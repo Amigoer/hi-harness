@@ -1,0 +1,612 @@
+import { ScrollLoader } from './scroll-loader.js';
+import { OverlayPresence } from './overlay-presence.js';
+import { desktopLanguage, t } from './locale.js';
+import { useEffect, useRef, useState } from 'react';
+import type {
+  ChannelConnectionView,
+  DecisionRequest,
+  EventRecord,
+  GoalSummary,
+  MessageEventReference,
+  Page,
+} from '@hh/contracts';
+import { client } from './chat-client.js';
+import { recordMonitoringView } from './monitoring.js';
+import { nativeDesktop, type DesktopStatus } from './native-channels.js';
+import { desktopIdentity } from './account-client.js';
+import {
+  compareEvents,
+  decisionLabels,
+  eventContent,
+  eventState,
+  needsReceiptReview,
+} from './activity.js';
+import { Drawer, Icon } from './components.js';
+import { DecisionRequestDrawer } from './decision-request.js';
+import { copyRequest } from './event-reference.js';
+import { MessageMarkdown } from './message-markdown.js';
+import { UiSelect } from './ui-select.js';
+import { goalAttentionMessage } from '@hh/prompts/goal-drafts';
+
+type NativeMethods = {
+  desktopStatus: DesktopStatus;
+  deliveryStatus: { configured: boolean; decisionConfigured?: boolean };
+  events: Page<EventRecord>;
+  event: EventRecord;
+  eventRequest: DecisionRequest | null;
+  retry: EventRecord;
+  deliver: EventRecord;
+};
+function call<K extends keyof NativeMethods>(
+  method: K,
+  input: { id?: string; cursor?: string } = {},
+): Promise<NativeMethods[K]> {
+  const bridge = window.webkit?.messageHandlers?.hh;
+  if (!bridge) return Promise.reject(new Error('native_required'));
+  return bridge.postMessage({ method, ...input, identity: desktopIdentity() }) as Promise<
+    NativeMethods[K]
+  >;
+}
+const loadEventRequest = (id: string) => call('eventRequest', { id });
+const errors: Record<string, string> = {
+  native_required: t('settings.ingestion.openHhOnYourDesktop'),
+  service_unavailable: t('settings.ingestion.startTheLocalServiceTo'),
+  unauthenticated: t('settings.ingestion.desktopConnectionAuthenticationFailedCheck'),
+  unauthorized: t('settings.ingestion.sourceAuthorizationFailedCheckPermissions'),
+  gateway_http_401: t('settings.ingestion.accessWasDeniedCheckThe'),
+  gateway_http_404: t('settings.ingestion.configureAnIngestionSourceAnd'),
+  gateway_http_409: t('settings.ingestion.couldNotPerformThisAction'),
+  gateway_http_503: t('settings.ingestion.theSourceServiceIsUnavailable'),
+};
+function errorText(error: unknown) {
+  const code = error instanceof Error ? error.message : String(error);
+  return errors[code] ?? t('settings.ingestion.theActionDidNotComplete');
+}
+const formatTime = (value: string) =>
+  new Date(value).toLocaleString(desktopLanguage(), { hour12: false });
+
+export function IngestionPanel({
+  goals,
+  onOpenMain,
+  onOpenProgress,
+}: {
+  goals: readonly GoalSummary[];
+  onOpenMain(): void;
+  onOpenProgress(): void;
+}) {
+  const loadedMore = useRef(false);
+  const loadingPage = useRef(false);
+  const [pageBusy, setPageBusy] = useState(false);
+  const [pageError, setPageError] = useState(false);
+  const selectedId = useRef('');
+  const [catalog, setCatalog] = useState<ChannelConnectionView[]>([]);
+  const [desktop, setDesktop] = useState<DesktopStatus>();
+  const [records, setRecords] = useState<EventRecord[]>([]);
+  const recordsRef = useRef(records);
+  const [cursor, setCursor] = useState<string>();
+  const [deliveryReady, setDeliveryReady] = useState(false);
+  const [decisionReady, setDecisionReady] = useState(false);
+  const [error, setError] = useState('');
+  const [refreshError, setRefreshError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [selected, setSelected] = useState<EventRecord>();
+  useEffect(() => recordMonitoringView('activity', selected?.eventId), [selected?.eventId]);
+  const [requestEventId, setRequestEventId] = useState<string>();
+  const [goalNames, setGoalNames] = useState<Record<string, string>>({});
+  const [goalNamesError, setGoalNamesError] = useState(false);
+  const [attentionEvent, setAttentionEvent] = useState<EventRecord>();
+  const [attentionGoalId, setAttentionGoalId] = useState('');
+  const [attentionNote, setAttentionNote] = useState('');
+  const [attentionBusy, setAttentionBusy] = useState(false);
+  const [attentionError, setAttentionError] = useState('');
+  const attentionSubmission = useRef<{
+    text: string;
+    displayText: string;
+    id: string;
+    eventReference: MessageEventReference;
+  }>(undefined);
+  const attentionSending = useRef(false);
+  const activeGoals = goals.filter((goal) => goal.state === 'active');
+  function openAttention(record: EventRecord) {
+    setAttentionEvent(record);
+    setAttentionGoalId('');
+    setAttentionNote('');
+    setAttentionError('');
+    attentionSubmission.current = undefined;
+  }
+  async function submitAttention() {
+    const goal = activeGoals.find((goal) => goal.goalId === attentionGoalId);
+    if (!attentionEvent || !goal || attentionSending.current) return;
+    attentionSending.current = true;
+    setAttentionBusy(true);
+    setAttentionError('');
+    try {
+      const main = await client.mainConversation();
+      if (!attentionSubmission.current) {
+        const decisionBatchId = attentionEvent.evaluation?.batchId;
+        if (
+          !decisionBatchId ||
+          !(await client.eventRequest(attentionEvent.eventId, decisionBatchId))
+        ) {
+          setAttentionError(t('settings.ingestion.thisDecisionHasNoSaved'));
+          return;
+        }
+        attentionSubmission.current = {
+          id: crypto.randomUUID(),
+          ...goalAttentionMessage(goal, attentionEvent.eventId, attentionNote),
+          eventReference: {
+            eventId: attentionEvent.eventId,
+            title: eventContent(attentionEvent).title,
+            decisionBatchId,
+          },
+        };
+      }
+      await client.send(
+        main.conversationId,
+        attentionSubmission.current.text,
+        attentionSubmission.current.id,
+        attentionSubmission.current.displayText,
+        undefined,
+        undefined,
+        attentionSubmission.current.eventReference,
+      );
+    } catch {
+      setAttentionError(
+        attentionSubmission.current
+          ? t('settings.ingestion.deliveryIsUnconfirmedCheckMain')
+          : t('settings.ingestion.couldNotLoadTheDecision'),
+      );
+      return;
+    } finally {
+      attentionSending.current = false;
+      setAttentionBusy(false);
+    }
+    onOpenMain();
+  }
+  const goalVersions = goals.map((goal) => `${goal.goalId}:${goal.revision}`).join(',');
+  selectedId.current = selected?.eventId ?? '';
+  recordsRef.current = records;
+  useEffect(() => {
+    let stopped = false;
+    Promise.all(goals.map((goal) => client.goal(goal.goalId)))
+      .then((items) => {
+        if (!stopped) {
+          setGoalNames(Object.fromEntries(items.map((goal) => [goal.goalSessionId, goal.title])));
+          setGoalNamesError(false);
+        }
+      })
+      .catch(() => !stopped && setGoalNamesError(true));
+    return () => {
+      stopped = true;
+    };
+  }, [goalVersions]);
+
+  async function refresh() {
+    if (!nativeDesktop) return;
+    let nativeError = '';
+    try {
+      setDesktop(await call('desktopStatus'));
+    } catch (error) {
+      nativeError = errorText(error);
+    }
+    try {
+      const id = selectedId.current;
+      const [page, delivery, catalog] = await Promise.all([
+        call('events'),
+        call('deliveryStatus'),
+        client.connections(),
+      ]);
+      const latestIds = new Set(page.items.map((record) => record.eventId));
+      const refreshIds = new Set(
+        recordsRef.current
+          .filter(
+            (record) =>
+              !latestIds.has(record.eventId) &&
+              (!record.evaluation ||
+                record.evaluation.status === 'pending' ||
+                record.evaluation.decisions.some((decision) => decision.tag === 'wait') ||
+                (record.evaluation.decisions.some((decision) => decision.tag === 'do') &&
+                  record.delivery?.status !== 'accepted')),
+          )
+          .map((record) => record.eventId),
+      );
+      if (id) refreshIds.add(id);
+      const details = await Promise.all([...refreshIds].map((id) => call('event', { id })));
+      const updates = [...page.items, ...details];
+      setRecords((current) =>
+        [
+          ...new Map([...current, ...updates].map((record) => [record.eventId, record])).values(),
+        ].sort(compareEvents),
+      );
+      const detail = details.find((record) => record.eventId === id);
+      if (id === selectedId.current && detail) setSelected(detail);
+      if (!loadedMore.current) setCursor(page.nextCursor);
+      setCatalog(catalog);
+      setDeliveryReady(delivery.configured);
+      setDecisionReady(delivery.decisionConfigured !== false);
+      setRefreshError(nativeError);
+    } catch (error) {
+      setRefreshError(errorText(error));
+    }
+  }
+  useEffect(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      await refresh();
+      if (!stopped && nativeDesktop) timer = setTimeout(() => void poll(), 4000);
+    }
+    void poll();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, []);
+  async function act(operation: () => Promise<unknown>, message = '') {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await operation();
+      setNotice(message);
+      await refresh();
+    } catch (error) {
+      setError(errorText(error));
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+  const sourceName = (record: EventRecord) => {
+    const { app, detail } = record.received.event.client;
+    const names = Object.fromEntries(
+      catalog.flatMap((item) =>
+        item.presentation.sources.map((source) => [source.id, source.name]),
+      ),
+    );
+    return names[app] ?? (typeof detail?.app_name === 'string' ? detail.app_name : app);
+  };
+  const stateLabel = (record: EventRecord) =>
+    desktop?.verification &&
+    record.delivery?.status === 'accepted' &&
+    record.evaluation?.decisions.some((decision) => decision.tag === 'do')
+      ? t('settings.ingestion.handoffUnconfirmed')
+      : eventState(record, decisionReady);
+  const targetName = (type: string, id: string) =>
+    type === 'main_session'
+      ? t('settings.ingestion.mainChat')
+      : (goalNames[id] ?? t('settings.ingestion.goalDetailsUnavailable'));
+  const content = selected && eventContent(selected);
+  const receiptNeedsReview = selected && needsReceiptReview(selected);
+  const displayError = error || refreshError;
+  const displayNotice = notice;
+  return (
+    <section className="page ingestion-page">
+      <div className="page-top">
+        <h1>{t('settings.ingestion.activity')}</h1>
+      </div>
+      {!nativeDesktop && (
+        <div className="surface">
+          <h2>{t('settings.ingestion.viewActivityInTheDesktop')}</h2>
+          <p>{t('settings.ingestion.receivedMessagesAndEventsAre')}</p>
+        </div>
+      )}
+      {nativeDesktop && (!decisionReady || !deliveryReady || desktop?.verification) && (
+        <p className="page-description">
+          {!decisionReady ? t('settings.ingestion.automaticDecisionsAreDisabled') : ''}
+          {!deliveryReady || desktop?.verification
+            ? t('settings.ingestion.theGoalExecutionServiceIs')
+            : ''}
+        </p>
+      )}
+      {displayError && (
+        <p className="ingestion-error" role="alert">
+          {displayError}
+        </p>
+      )}
+      {displayNotice && (
+        <p className="ingestion-notice" role="status">
+          {displayNotice}
+        </p>
+      )}
+      <div className="event-list">
+        {records.length === 0 && (
+          <div className="empty-state">
+            <Icon name="clock" />
+            <h2>{t('settings.ingestion.noActivityYet')}</h2>
+            <p>{t('settings.ingestion.incomingMailMessagesAndOther')}</p>
+          </div>
+        )}
+        {records.map((record) => {
+          const item = eventContent(record);
+          const decisions =
+            record.evaluation?.status === 'decided' ? record.evaluation.decisions : undefined;
+          const judgment = decisions
+            ? decisions.some((decision) => decision.tag === 'do')
+              ? t('settings.ingestion.notify')
+              : decisions.some((decision) => decision.tag === 'wait')
+                ? t('settings.ingestion.waitForMoreInformation')
+                : t('settings.ingestion.skipNotification')
+            : stateLabel(record);
+          return (
+            <details className="event-row" key={record.eventId}>
+              <summary className="event-summary">
+                <span className="event-timeline-node" aria-hidden="true" />
+                <span className="event-summary-text">
+                  <span className="event-meta">
+                    <span className="event-source">{sourceName(record)}</span>
+                    <time dateTime={record.received.event.timestamp}>
+                      {formatTime(record.received.event.timestamp)}
+                    </time>
+                  </span>
+                  <strong className="event-heading">{item.title}</strong>
+                </span>
+                <span
+                  className={
+                    'event-status-value ' +
+                    (decisions?.some((decision) => decision.tag === 'do') ? 'active' : '')
+                  }
+                >
+                  {judgment}
+                </span>
+                <Icon name="chevron" />
+              </summary>
+              <div className="event-expanded">
+                <p className="event-preview">{item.text.slice(0, 400)}</p>
+                <div className="event-actions">
+                  <button
+                    className="request-link"
+                    disabled={busy}
+                    onClick={() =>
+                      void act(async () => setSelected(await call('event', { id: record.eventId })))
+                    }
+                  >
+                    {t('settings.refinement.details')}
+                  </button>
+                  {record.evaluation && (
+                    <button
+                      className="request-link"
+                      onClick={() => setRequestEventId(record.eventId)}
+                    >
+                      <Icon name="file" />
+                      {t('settings.ingestion.originalRequest')}
+                    </button>
+                  )}
+                  <button className="request-link" onClick={() => openAttention(record)}>
+                    <Icon name="bell" />
+                    {t('settings.ingestion.followThis')}
+                  </button>
+                </div>
+              </div>
+            </details>
+          );
+        })}
+        {cursor && (
+          <ScrollLoader
+            busy={pageBusy}
+            automatic={!pageError}
+            onLoad={() => {
+              if (loadingPage.current) return;
+              loadingPage.current = true;
+              setPageBusy(true);
+              setPageError(false);
+              void call('events', { cursor })
+                .then((page) => {
+                  loadedMore.current = true;
+                  setRecords((current) =>
+                    [
+                      ...new Map(
+                        [...current, ...page.items].map((item) => [item.eventId, item]),
+                      ).values(),
+                    ].sort(compareEvents),
+                  );
+                  setCursor(page.nextCursor);
+                })
+                .catch((failure) => {
+                  setPageError(true);
+                  setError(errorText(failure));
+                })
+                .finally(() => {
+                  loadingPage.current = false;
+                  setPageBusy(false);
+                });
+            }}
+          />
+        )}
+      </div>
+
+      <OverlayPresence>
+        {requestEventId && (
+          <DecisionRequestDrawer
+            eventId={requestEventId}
+            load={loadEventRequest}
+            copyOriginal={copyRequest}
+            onClose={() => setRequestEventId(undefined)}
+          />
+        )}
+      </OverlayPresence>
+      <OverlayPresence>
+        {attentionEvent && (
+          <Drawer
+            title={t('settings.ingestion.followThis')}
+            className="event-attention-drawer"
+            onClose={() => !attentionBusy && setAttentionEvent(undefined)}
+          >
+            <form
+              className="goal-editor"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submitAttention();
+              }}
+            >
+              <div className="event-attention-preview">
+                <span className="event-meta">
+                  {sourceName(attentionEvent)}　
+                  {formatTime(attentionEvent.received.event.timestamp)}
+                </span>
+                <span className="event-heading">{eventContent(attentionEvent).title}</span>
+                <span className="event-preview">{eventContent(attentionEvent).text}</span>
+              </div>
+              <UiSelect
+                label={t('settings.ingestion.whichGoalShouldFollowThis')}
+                placeholder={t('settings.ingestion.chooseGoal')}
+                value={attentionGoalId}
+                required
+                disabled={attentionBusy || !!attentionSubmission.current}
+                options={activeGoals.map((goal) => ({ value: goal.goalId, label: goal.title }))}
+                onChange={setAttentionGoalId}
+              />
+              {activeGoals.length === 0 && <p>{t('settings.ingestion.noActiveGoalsCreateOne')}</p>}
+              <label>
+                {t('settings.ingestion.additionalNotesOptional')}
+                <textarea
+                  rows={3}
+                  placeholder={t('settings.ingestion.whatInformationShouldTheGoal')}
+                  value={attentionNote}
+                  disabled={attentionBusy || !!attentionSubmission.current}
+                  onChange={(event) => setAttentionNote(event.target.value)}
+                />
+              </label>
+              <p className="event-attention-hint">
+                {t('settings.ingestion.hhUsesTheFullDecision')}
+              </p>
+              {attentionError && <p role="alert">{attentionError}</p>}
+              <div className="event-attention-actions">
+                <button
+                  className="pill primary"
+                  type="submit"
+                  disabled={
+                    attentionBusy || !activeGoals.some((goal) => goal.goalId === attentionGoalId)
+                  }
+                >
+                  {attentionBusy
+                    ? t('settings.ingestion.sending')
+                    : attentionSubmission.current
+                      ? t('settings.ingestion.retrySending')
+                      : t('settings.ingestion.confirmFollow')}
+                </button>
+                {attentionError && (
+                  <button
+                    className="pill"
+                    type="button"
+                    disabled={attentionBusy}
+                    onClick={onOpenMain}
+                  >
+                    {t('settings.ingestion.openMainChat')}
+                  </button>
+                )}
+              </div>
+            </form>
+          </Drawer>
+        )}
+      </OverlayPresence>
+      <OverlayPresence>
+        {selected && content && !requestEventId && !attentionEvent && (
+          <Drawer
+            title={t('settings.ingestion.activityDetails')}
+            onClose={() => setSelected(undefined)}
+          >
+            {typeof selected.received.event.body !== 'string' && <h2>{content.title}</h2>}
+            <p>
+              {sourceName(selected)}　{formatTime(selected.received.event.timestamp)}
+            </p>
+            {content.sender && <p>{content.sender}</p>}
+            {typeof selected.received.event.body === 'string' ? (
+              <MessageMarkdown text={selected.received.event.body} />
+            ) : content.messages ? (
+              <>
+                <h3>{t('settings.ingestion.batchCount', { count: content.messages.length })}</h3>
+                <ol className="event-messages">
+                  {content.messages.map((message, index) => (
+                    <li key={index}>
+                      <div className="event-message-heading">
+                        <strong>{message.sender || t('settings.ingestion.unknownSender')}</strong>
+                        {message.sentAt && (
+                          <time dateTime={message.sentAt}>{formatTime(message.sentAt)}</time>
+                        )}
+                      </div>
+                      <p className="event-content">
+                        {message.text || t('settings.ingestion.thisMessageHasNoBody')}
+                      </p>
+                    </li>
+                  ))}
+                </ol>
+              </>
+            ) : (
+              <p className="event-content">
+                {content.text || t('settings.ingestion.thisMessageHasNoBody')}
+              </p>
+            )}
+            <h3>{t('settings.ingestion.eventHandoff')}</h3>
+            <p>{stateLabel(selected)}</p>
+            <button className="pill" onClick={onOpenProgress}>
+              {t('settings.ingestion.viewTaskProgress')}
+            </button>
+            <button className="pill" onClick={() => openAttention(selected)}>
+              {t('settings.ingestion.followThis')}
+            </button>
+            {selected.evaluation && (
+              <button className="pill" onClick={() => setRequestEventId(selected.eventId)}>
+                {t('settings.ingestion.originalRequest')}
+              </button>
+            )}
+            {goalNamesError && <p role="alert">{t('settings.ingestion.couldNotLoadTheGoal')}</p>}
+            {selected.memoryDecision && (
+              <div className="evidence">
+                <strong>{t('settings.ingestion.userMemoryDecision')}</strong>
+                <p>
+                  {selected.memoryDecision.tag === 'record'
+                    ? t('settings.ingestion.relevantToTheUserOr')
+                    : t('settings.ingestion.noDistinctMemoryValueFound')}
+                </p>
+              </div>
+            )}
+            {selected.evaluation?.decisions.map((decision) => (
+              <div className="evidence" key={`${decision.target.type}:${decision.target.id}`}>
+                <strong>{targetName(decision.target.type, decision.target.id)}</strong>
+                <p>
+                  {receiptNeedsReview
+                    ? eventState(selected, decisionReady)
+                    : decision.tag === 'do'
+                      ? selected.delivery?.status === 'accepted' && !desktop?.verification
+                        ? t('settings.ingestion.handedToSession')
+                        : t('settings.ingestion.waitingForHandoff')
+                      : decision.tag === 'wait' && selected.expiredAt
+                        ? t('settings.ingestion.waitExpired')
+                        : decisionLabels[decision.tag]}
+                </p>
+              </div>
+            ))}
+            {!selected.expiredAt && selected.evaluation?.status === 'pending' && (
+              <button
+                className="pill"
+                disabled={busy || !decisionReady}
+                onClick={() =>
+                  void act(async () => setSelected(await call('retry', { id: selected.eventId })))
+                }
+              >
+                {t('settings.ingestion.makeDecisionAgain')}
+              </button>
+            )}
+            {selected.evaluation?.status === 'decided' &&
+              selected.evaluation.decisions.some((decision) => decision.tag === 'do') &&
+              selected.delivery?.status !== 'accepted' && (
+                <button
+                  className="pill"
+                  disabled={busy || !deliveryReady || desktop?.verification || receiptNeedsReview}
+                  onClick={() =>
+                    void act(async () =>
+                      setSelected(await call('deliver', { id: selected.eventId })),
+                    )
+                  }
+                >
+                  {t('settings.ingestion.scheduleAgain')}
+                </button>
+              )}
+          </Drawer>
+        )}
+      </OverlayPresence>
+    </section>
+  );
+}

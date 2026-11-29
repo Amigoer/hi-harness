@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import { spawn, execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+import { promisify } from 'node:util';
+
+import { desktopConfigRoot, distributionRoot } from '../scripts/dev/distribution.mjs';
+
+const execute = promisify(execFile);
+const mac = { skip: process.platform !== 'darwin', timeout: 90_000 };
+
+async function installation(t, candidate) {
+  const directory = await mkdtemp(join(tmpdir(), 'hh-packaged-runtime-'));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 3 }));
+  const env = {
+    HOME: directory,
+    CFFIXED_USER_HOME: directory,
+    CODEX_HOME: join(directory, 'codex'),
+    PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+    TMPDIR: directory,
+  };
+  const resources = candidate
+    ? resolve(candidate, 'Contents/Resources')
+    : join(directory, 'Resources');
+  const executable = candidate ? join(resources, 'bin/node') : process.execPath;
+  const entry = candidate
+    ? join(resources, 'app/dist/desktop.js')
+    : join(distributionRoot, 'dist/desktop.js');
+  const options = { env, cwd: directory };
+  if (!candidate) {
+    await mkdir(resources);
+    await execute(
+      executable,
+      [entry, 'bundle', join(desktopConfigRoot, 'desktop-bundle.json'), resources],
+      options,
+    );
+  }
+  return { directory, resources, executable, entry, options };
+}
+
+async function launchAndClose(t, installed, mode) {
+  const { directory, resources, executable, entry, options } = installed;
+  const nonce = randomUUID();
+  const child = spawn(executable, [entry, mode, directory, resources, nonce], {
+    ...options,
+    stdio: ['pipe', 'ignore', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.on('data', (data) => {
+    stderr = (stderr + data).slice(-4000);
+  });
+  const closed = once(child, 'close');
+  try {
+    const file = join(directory, 'desktop-ready.json');
+    let ready;
+    await t.waitFor(
+      async () => {
+        if (child.exitCode !== null || child.signalCode !== null) return;
+        try {
+          ready = JSON.parse(await readFile(file, 'utf8'));
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error;
+        }
+        assert.equal(ready?.nonce, nonce);
+      },
+      { timeout: 40_000, interval: 80 },
+    );
+    assert.equal(child.exitCode, null, stderr);
+    assert.equal(child.signalCode, null, stderr);
+    const response = await fetch(ready.config.url + '/v1/agents', {
+      headers: { authorization: 'Bearer ' + ready.config.token },
+    });
+    assert.equal(response.status, 200);
+    assert.ok((await response.json()).items.length >= 1);
+    child.stdin.end();
+    assert.deepEqual(await closed, [0, null], stderr);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await closed;
+  }
+}
+
+// Release jobs may supply the .app extracted from their DMG to run its packaged Node and entry.
+test(
+  'the packaged setup Runtime serves its temporary user and exits when the desktop closes',
+  mac,
+  async (t) => {
+    await launchAndClose(t, await installation(t, process.env.HH_TEST_DESKTOP_APP), 'serve-setup');
+  },
+);
+
+test(
+  'the configured Runtime exits cleanly on desktop close after cold start and relaunch',
+  mac,
+  async (t) => {
+    const installed = await installation(t, process.env.HH_TEST_DESKTOP_APP);
+    const { entry, executable, resources, directory, options } = installed;
+    const { stdout } = await execute(executable, [entry, 'prepare', directory, resources], options);
+    const settings = JSON.parse(stdout);
+    settings.decision = {
+      enabled: true,
+      provider: 'jev-chat-completions',
+      endpoint: 'http://127.0.0.1:9/v1/chat/completions',
+      model: 'jev',
+      tokenEnv: 'HH_DECISION_TOKEN',
+    };
+    const configure = execute(executable, [entry, 'configure', directory, resources], options);
+    configure.child.stdin.end(
+      JSON.stringify({ settings, token: 'synthetic-offline-model-token', completeFirstRun: true }),
+    );
+    await configure;
+    await launchAndClose(t, installed, 'serve');
+    await launchAndClose(t, installed, 'serve');
+  },
+);

@@ -1,0 +1,17 @@
+{
+  "name": "@hh/pet-xiaohai",
+  "version": "1.3.4",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./pet.json",
+    "./manifest": "./pet.json"
+  },
+  "files": [
+    "pet.json",
+    "assets"
+  ],
+  "hhPlugin": {
+    "kind": "pet"
+  }
+}

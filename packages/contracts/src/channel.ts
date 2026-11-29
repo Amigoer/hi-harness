@@ -1,0 +1,196 @@
+import type { JsonValue } from './common.js';
+import type { PluginHttpRequest, PluginHttpResponse } from './plugin.js';
+
+export interface EventReceipt {
+  eventId: string;
+  status: 'persisted' | 'duplicate';
+}
+
+export interface EventSubscription {
+  subscriptionId: string;
+  goalId: string;
+  connectionId: string;
+  eventTypes: readonly string[];
+  resourceIds: readonly string[];
+  version: number;
+  provenance: 'user' | 'model';
+}
+
+export interface ChannelConnection {
+  connectionId: string;
+  pluginId: string;
+  state: 'connecting' | 'connected' | 'reauthorization_required' | 'disconnected';
+  lastError?: ChannelErrorCode;
+  /** Presentation source IDs that still need permission when connecting. */
+  missingPermissionSources?: readonly string[];
+}
+
+export type ChannelIcon =
+  | 'mail'
+  | 'message'
+  | 'calendar'
+  | 'document'
+  | 'notification'
+  | 'computer';
+
+/** Plugin-owned content, rendered by the client's common connection UI. No executable UI. */
+export interface ChannelPresentation {
+  name: string;
+  description: string;
+  summary: string;
+  /** An image data URL supplied by the installed plugin. */
+  logo: string;
+  sources: readonly {
+    id: string;
+    name: string;
+    icon: ChannelIcon;
+    /** Event.client.app for this source; omitted when no event mapping is declared. */
+    eventApp?: string;
+  }[];
+  abilities: readonly string[];
+  permissions: readonly string[];
+  deviceCapability?: 'system-notifications';
+  localization?: {
+    /** Language of the existing presentation fields. */
+    defaultLocale: string;
+    translations?: Readonly<Record<string, ChannelPresentationTranslation>>;
+  };
+}
+
+export interface ChannelPresentationTranslation {
+  name?: string;
+  description?: string;
+  summary?: string;
+  sourceNames?: Readonly<Record<string, string>>;
+  /** Entries match the default list by index. */
+  abilities?: readonly string[];
+  /** Entries match the default list by index. */
+  permissions?: readonly string[];
+}
+
+export interface ChannelSourcePolling {
+  /** Most recent successful poll, including polls that found no new events. */
+  lastSuccessAt?: string;
+}
+
+export type ChannelPreparationProgress =
+  | { phase: 'downloading'; percent?: number }
+  | { phase: 'installing' };
+
+export interface ChannelConnectionView extends ChannelConnection {
+  preparation?: ChannelPreparationProgress;
+  presentation: ChannelPresentation;
+  account?: string;
+  /** Present for account-wide grants. Lists Agents currently using this grant on this host. */
+  sharedAuthorizationAgentIds?: readonly string[];
+  sourcePolling?: Readonly<Record<string, ChannelSourcePolling>>;
+  /** Latest persisted event occurrence time, keyed by presentation source ID. */
+  sourceLatestEventAt?: Readonly<Record<string, string>>;
+}
+
+export type ChannelConnectResult =
+  | { status: 'connected' }
+  | { status: 'authorizing'; flow: AuthorizationFlow };
+
+export interface ChannelDelivery {
+  connectionId: string;
+  deliveryId: string;
+  idempotencyKey: string;
+  recipientRef: string;
+  body: JsonValue;
+  grantRef: string;
+}
+
+export interface ChannelDeliveryReceipt {
+  deliveryId: string;
+  state: 'sent' | 'failed' | 'unknown_outcome';
+  sourceReceiptId?: string;
+}
+
+export interface ChannelCapabilities {
+  ingress: readonly ('webhook' | 'stream' | 'poll' | 'device')[];
+  outbound: boolean;
+  resumable: boolean;
+}
+
+/** One bounded collection attempt. Connection lifetime remains owned by the host. */
+export interface ChannelSyncContext {
+  groupId: string;
+  signal: AbortSignal;
+  progress(phase: string, counts?: Readonly<Record<string, number>>): void;
+}
+
+export interface ChannelSyncStatus {
+  groupId: string;
+  runId: string;
+  state: 'running' | 'succeeded' | 'failed' | 'stalled' | 'cancel_stuck' | 'cancelled';
+  phase: string;
+  startedAt: string;
+  lastProgressAt: string;
+  lastSuccessAt?: string;
+  endedAt?: string;
+  error?: string;
+  lastFailure?: { runId: string; phase: string; at: string; error: string };
+  counts?: Readonly<Record<string, number>>;
+}
+
+export interface ChannelDiagnostic extends ChannelConnection {
+  groups: readonly ChannelSyncStatus[];
+}
+
+/** 入口协议由 Gateway 注册；来源协议解析/轮询逻辑由具体插件实现。 */
+export interface ChannelAdapter {
+  capabilities(): ChannelCapabilities;
+  start(connection: ChannelConnection): Promise<void>;
+  /** 已连接渠道再次连接时，同步本机授权的账号集合。 */
+  refreshAccounts?(): Promise<void>;
+  stop(connectionId: string): Promise<void>;
+  /** Display identity already learned by this adapter; must not perform network requests. */
+  account?(): string | undefined;
+  deliver(input: ChannelDelivery): Promise<ChannelDeliveryReceipt>;
+  /** Executes a tool declared by this channel plugin; host owns connection/identity. */
+  invokeTool?(name: string, input: JsonValue): Promise<JsonValue>;
+  /** Read-only GET queries may run alongside sync; must not mutate checkpoints or channel settings. */
+  queryHttp?(path: string, request: PluginHttpRequest): Promise<PluginHttpResponse>;
+  /** POST updates that may run alongside sync. Adapter must serialize its state persistence. */
+  updateHttp?(path: string, request: PluginHttpRequest): Promise<PluginHttpResponse>;
+  /** Connection management for plugin UI; host supplies identity and serializes with sync. */
+  handleHttp?(
+    method: 'GET' | 'POST',
+    path: string,
+    request: PluginHttpRequest,
+  ): Promise<PluginHttpResponse>;
+  sync?(run?: ChannelSyncContext): Promise<void>;
+  /** Stop this group's execution and drain accepted writes before resolving its sync call. */
+  terminateSync?(groupId: string): Promise<void>;
+  receive?(input: JsonValue): Promise<readonly EventReceipt[]>;
+}
+
+export type ChannelErrorCode =
+  | 'cli_install_failed'
+  | 'unauthorized'
+  | 'unavailable'
+  | 'invalid_input'
+  | 'unsupported'
+  | 'not_connected'
+  | 'not_found'
+  | 'insufficient_scope'
+  | 'unknown_outcome';
+export interface AuthorizationFlow {
+  flowId: string;
+  authorizationUrl: string;
+  expiresAt: string;
+}
+/** 'continue' finishes a setup step. A new user gesture begins the next authorization step. */
+export type AuthorizationStatus = 'pending' | 'continue' | 'ready' | 'failed' | 'expired';
+export class ChannelError extends Error {
+  constructor(
+    readonly code: ChannelErrorCode,
+    readonly missingPermissionSources?: readonly string[],
+    /** Sanitized by the channel for inclusion in the tool response. */
+    readonly toolMessage?: string,
+  ) {
+    super(code);
+    this.name = 'ChannelError';
+  }
+}
