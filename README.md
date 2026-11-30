@@ -17,8 +17,8 @@ pnpm package:mac:unsigned
 
 产物位于 `.runtime/macos-dist/unsigned/`。需要 Developer ID 签名时，配置签名身份后运行 `pnpm package:mac:signed`，并按发布流程公证。公版的基础版本、构建号和更新方式在 `distributions/public/config/desktop-release.json` 中维护。默认通过独立安装包更新。维护者提供正式 HTTPS 更新服务后，可移除 `manualUpdates` 并配置 `manifestURL`，同时将该 HTTPS origin 加入发行选择文件的 `updateOrigins`。发布方可通过 `HH_RELEASE_AUDIT_POLICY` 指定独立的 JSON 审计文件，使用 `blockedDomains` 与 `blockedPackagePrefixes` 检查实际部署内容。桌面预置模型处于关闭状态，用户可在首次配置时选择自己的服务。安装默认来源在同目录的 `desktop-ingestion.json` 中声明。
 
-## 贡献与持续集成
+## 贡献与本地验收
 
 通用宿主、SDK、插件接口及公版默认配置均在本仓维护。基于当前维护分支提交功能分支，在合并请求中记录变动范围与验证结果。下游发行通过固定提交升级，发行专属的插件、适配器和配置由下游维护。
 
-提交前运行 `pnpm check` 和相关测试。GitHub Actions 运行 Linux 检查和 Apple Silicon 打包。GitLab CI 从当前提交调用同一 macOS 入口，作业的 `MACOS_ARM64_RUNNER` 对应安装了上述工具链的 shell runner 标签，默认值为 `macos-arm64`。在 macOS 上运行 `bash scripts/ci/macos.sh` 可复现冻结安装、完整检查、DMG 构建、摘要核对与磁盘映像验证。CI 将验收用 DMG 和摘要作为作业产物保存。
+提交前运行 `pnpm check` 和相关测试。在 Apple Silicon macOS 上运行 `bash scripts/build/verify-macos.sh` 可复现冻结安装、完整检查、DMG 构建、摘要核对与磁盘映像验证。

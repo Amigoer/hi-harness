@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Run from the assembled workspace. CI can place artifacts outside the source tree.
+# Run from the workspace root. An optional output directory can be outside the checkout.
 output=${1:-"$PWD/.runtime/macos-dist/unsigned"}
 pnpm install --frozen-lockfile
 pnpm check:full
