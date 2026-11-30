@@ -136,6 +136,7 @@ header {
   color: var(--ink);
 }
 .brand img {
+  border-radius: 20%;
   width: 33px;
   height: 33px;
 }

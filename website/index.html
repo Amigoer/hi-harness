@@ -8,7 +8,7 @@
     <title>{{pageTitle}}</title>
     <link rel="alternate" hreflang="en" href="/" />
     <link rel="alternate" hreflang="zh-CN" href="/zh/" />
-    <link rel="icon" href="/assets/brand.png" />
+    <link rel="icon" type="image/png" href="/assets/favicon.png" />
     <script src="/docs/controls.js"></script>
     <link rel="stylesheet" href="/assets/home.css" />
     <link rel="stylesheet" href="/docs/controls.css" />
@@ -145,213 +145,199 @@
 
       <section class="wrap demo-section" id="intro" aria-labelledby="demo-title">
         <h2 class="sr" id="demo-title">{{explore}}</h2>
-        <div class="workspace">
-          <header class="window-bar">
-            <span class="window-name"
-              ><span class="hi-mark"></span><strong>hi harness</strong
-              ><span class="demo-badge">{{interactive}}</span></span
-            >
-            <span class="device"
-              ><svg class="icon" aria-hidden="true"><use href="#icon-desktop"></use></svg>
-              {{workspaceTitle}}</span
-            >
+        <div class="studio" id="cases">
+          <header class="studio-bar">
+            <span class="studio-brand"><span class="hi-mark"></span>hi harness</span>
+            <span class="studio-caption">{{demoKind}}</span>
+            <button class="studio-replay" type="button" data-action="restart" hidden>
+              {{restart}}
+            </button>
           </header>
-          <div class="desk-layout" id="cases">
-            <nav class="rail" aria-label="{{scenarios}}">
-              <div class="eyebrow rail-title">{{workspace}}</div>
-              <div class="scene-links">
-                <a href="#proactive" aria-current="true"
-                  ><svg class="icon" aria-hidden="true"><use href="#icon-chat"></use></svg
-                  >{{trial}}</a
+          <div class="studio-layout">
+            <nav class="studio-nav" aria-label="{{workspace}}">
+              <button class="pet-card" type="button" data-view="pet">
+                <img src="/assets/xiaohai.png" width="48" height="48" alt="" /><span
+                  ><b>{{petName}}</b><small id="pet-status">{{onWatch}}</small></span
                 >
-                <a href="#goals"
-                  ><svg class="icon" aria-hidden="true"><use href="#icon-target"></use></svg
-                  >{{review}}</a
-                >
-                <a href="#personal"
-                  ><svg class="icon" aria-hidden="true"><use href="#icon-memory"></use></svg
-                  >{{memory}}</a
-                >
-                <a href="#focus"
-                  ><svg class="icon" aria-hidden="true"><use href="#icon-bell"></use></svg
-                  >{{notifications}}</a
-                >
-              </div>
-              <div class="rail-runtime">
-                <svg class="icon" aria-hidden="true"><use href="#icon-terminal"></use></svg
-                ><span>{{runtime}}<strong>Codex</strong></span>
-              </div>
+              </button>
+              <div class="studio-group">{{goalChat}}</div>
+              <button type="button" data-view="goal" aria-current="page">
+                <svg class="icon" aria-hidden="true"><use href="#icon-target"></use></svg>{{pilot}}
+              </button>
+              <div class="studio-group">{{workspace}}</div>
+              <button type="button" data-view="activity">
+                <svg class="icon" aria-hidden="true"><use href="#icon-source"></use></svg
+                >{{activity}}<span id="event-count">0</span>
+              </button>
+              <button type="button" data-view="schedule">
+                <svg class="icon" aria-hidden="true"><use href="#icon-clock"></use></svg
+                >{{schedules}}
+              </button>
+              <button type="button" data-view="memory">
+                <svg class="icon" aria-hidden="true"><use href="#icon-memory"></use></svg
+                >{{memoryLibrary}}
+              </button>
             </nav>
-            <div class="scenes">
-              <article id="proactive" class="scene" aria-labelledby="trial-title">
-                <header class="scene-heading">
-                  <span
-                    ><svg class="icon" aria-hidden="true"><use href="#icon-chat"></use></svg
-                    ><strong>{{trial}}</strong></span
-                  ><small>{{goalChat}}</small>
-                </header>
-                <div class="split">
-                  <div class="thread">
-                    <div class="speaker">
-                      <span class="pet-avatar"></span><b>hi harness</b><time>{{timeTrial}}</time>
-                    </div>
-                    <h3 id="trial-title">{{trialHeadline}}</h3>
-                    <p>{{trialIntro}}</p>
-                    <div class="document">
-                      <div class="row">
-                        <b
-                          ><svg class="icon" aria-hidden="true"><use href="#icon-file"></use></svg
-                          >{{shortlist}}</b
-                        ><span>{{draft}}</span>
-                      </div>
-                      <div class="segments" aria-hidden="true">
-                        <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i
-                        ><i></i>
-                      </div>
-                      <div class="legend"><span>{{eligible}}</span><span>{{pending}}</span></div>
-                    </div>
-                    <p>{{trialQuestion}}</p>
-                    <div class="choices" aria-label="{{tryResponse}}">
-                      <button type="button" data-reply="{{inviteReply}}">{{invite}}</button
-                      ><button type="button" data-reply="{{waitReply}}">{{wait}}</button>
-                    </div>
-                    <p class="reply" id="trial-reply" role="status"></p>
-                  </div>
-                  <aside class="context">
-                    <div class="eyebrow">
-                      <svg class="icon" aria-hidden="true"><use href="#icon-source"></use></svg
-                      >{{source}}
-                    </div>
-                    <span class="source-label"
-                      ><svg class="icon" aria-hidden="true"><use href="#icon-mic"></use></svg>
-                      {{meetingNotes}}</span
-                    >
-                    <h4>{{trialMeeting}}</h4>
-                    <small>{{meetingTime}}</small>
-                    <blockquote>{{meetingQuote}}</blockquote>
-                    <div class="source-foot">
-                      <svg class="icon" aria-hidden="true"><use href="#icon-link"></use></svg>
-                      {{meetingAssistant}}
-                    </div>
-                  </aside>
+            <div class="studio-main">
+              <div class="studio-head">
+                <div>
+                  <small id="studio-parent">{{goalChat}}</small>
+                  <h3 id="studio-title" tabindex="-1">{{pilot}}</h3>
                 </div>
-              </article>
-              <article id="goals" class="scene" aria-labelledby="goals-title">
-                <header class="scene-heading">
-                  <span
-                    ><svg class="icon" aria-hidden="true"><use href="#icon-target"></use></svg
-                    ><strong>{{review}}</strong></span
-                  ><small>{{reviewPeriod}}</small>
-                </header>
-                <div class="split">
-                  <div class="thread">
-                    <div class="speaker">
-                      <span class="pet-avatar"></span><b>hi harness</b><small>{{weekly}}</small>
-                    </div>
-                    <h3 id="goals-title">{{reviewQuestion}}</h3>
-                    <p>{{reviewIntro}}</p>
-                    <figure class="chart">
-                      <figcaption><b>{{adoption}}</b><small>{{target}}</small></figcaption>
-                      <div class="bars">
-                        <div style="--level: 70%"><b>28%</b><i></i><small>{{earlySep}}</small></div>
-                        <div style="--level: 77.5%"><b>31%</b><i></i><small>{{midSep}}</small></div>
-                        <div style="--level: 82.5%">
-                          <b>33%</b><i></i><small>{{earlyOct}}</small>
-                        </div>
-                        <div style="--level: 82.5%">
-                          <b>33%</b><i></i><small>{{lateOct}}</small>
-                        </div>
+                <span class="studio-clock"
+                  ><svg class="icon" aria-hidden="true"><use href="#icon-clock"></use></svg
+                  ><time id="studio-time">09:00</time></span
+                >
+              </div>
+              <div class="studio-body" id="studio-body">
+                <section data-panel="goal" aria-label="{{goalChat}}">
+                  <div class="studio-messages" id="studio-messages">
+                    <div class="studio-user">{{assignment}}</div>
+                    <div class="studio-message">
+                      <img src="/assets/xiaohai.png" width="32" height="32" alt="" />
+                      <div>
+                        <div class="studio-by"><b>{{petName}}</b><time>09:00</time></div>
+                        <p>{{initialReply}}</p>
+                        <button type="button" class="schedule-attachment" data-view="schedule">
+                          <span class="studio-tile"
+                            ><svg class="icon" aria-hidden="true">
+                              <use href="#icon-clock"></use></svg
+                          ></span>
+                          <span><small>{{once}}</small><b>{{checkIn}}</b></span
+                          ><time>16:00</time>
+                        </button>
                       </div>
-                    </figure>
-                  </div>
-                  <aside class="context">
-                    <div class="eyebrow">
-                      <svg class="icon" aria-hidden="true"><use href="#icon-file"></use></svg
-                      >{{reviewDraft}}
-                    </div>
-                    <h4>{{nextCycle}}</h4>
-                    <p>{{reviewAction}}</p>
-                    <div class="note">
-                      <svg class="icon" aria-hidden="true"><use href="#icon-check"></use></svg
-                      ><span>{{reviewNote}}</span>
-                    </div>
-                  </aside>
-                </div>
-              </article>
-              <article id="personal" class="scene" aria-labelledby="personal-title">
-                <header class="scene-heading">
-                  <span
-                    ><svg class="icon" aria-hidden="true"><use href="#icon-memory"></use></svg
-                    ><strong>{{memory}}</strong></span
-                  ><small>{{newChat}}</small>
-                </header>
-                <div class="split">
-                  <div class="thread">
-                    <p class="user-message">{{memoryQuestion}}</p>
-                    <div class="speaker"><span class="pet-avatar"></span><b>hi harness</b></div>
-                    <h3 id="personal-title">{{memoryAnswer}}</h3>
-                    <p>{{memoryIntro}}</p>
-                    <div class="note">
-                      <svg class="icon" aria-hidden="true"><use href="#icon-memory"></use></svg
-                      ><span>{{memoryEvidence}}</span>
                     </div>
                   </div>
-                  <aside class="context">
-                    <div class="eyebrow">
-                      <svg class="icon" aria-hidden="true"><use href="#icon-source"></use></svg
-                      >{{savedContext}}
-                    </div>
-                    <div class="memory-item">
-                      <small>{{monday}}</small>
-                      <blockquote>{{mondayQuote}}</blockquote>
-                    </div>
-                    <div class="memory-item">
-                      <small>{{wednesday}}</small>
-                      <blockquote>{{wednesdayQuote}}</blockquote>
-                    </div>
-                  </aside>
-                </div>
-              </article>
-              <article id="focus" class="scene" aria-labelledby="focus-title">
-                <header class="scene-heading">
-                  <span
-                    ><svg class="icon" aria-hidden="true"><use href="#icon-bell"></use></svg
-                    ><strong>{{notifications}}</strong></span
-                  ><small>{{mainChat}}</small>
-                </header>
-                <div class="split">
-                  <div class="thread">
-                    <div class="speaker">
-                      <span class="pet-avatar"></span><b>hi harness</b><time>{{timeAlert}}</time>
-                    </div>
-                    <h3 id="focus-title">{{risk}}</h3>
-                    <p>{{riskIntro}}</p>
-                    <div class="note">
-                      <svg class="icon" aria-hidden="true"><use href="#icon-chat"></use></svg
-                      ><span>{{groupSource}}</span>
-                    </div>
-                    <div class="digest">
-                      <div class="row">
-                        <b
-                          ><svg class="icon" aria-hidden="true"><use href="#icon-clock"></use></svg
-                          >{{digest}}</b
-                        ><time>{{timeDigest}}</time>
-                      </div>
-                      <p>{{digestIntro}}</p>
+                  <div id="studio-decision" hidden>
+                    <button type="button" data-choice="prepare">{{prepare}}</button
+                    ><button type="button" data-choice="wait">{{hold}}</button>
+                  </div>
+                </section>
+                <section data-panel="activity" hidden>
+                  <p id="no-events">{{emptyFeed}}</p>
+                  <div id="studio-feed"></div>
+                </section>
+                <section data-panel="schedule" hidden>
+                  <div class="studio-item">
+                    <span class="studio-tile"
+                      ><svg class="icon" aria-hidden="true"><use href="#icon-clock"></use></svg
+                    ></span>
+                    <div>
+                      <small>{{once}}</small>
+                      <h4>{{checkIn}}</h4>
+                      <p>{{checkInstruction}}</p>
                     </div>
                   </div>
-                  <aside class="context">
-                    <div class="eyebrow">
-                      <svg class="icon" aria-hidden="true"><use href="#icon-sliders"></use></svg
-                      >{{preference}}
+                  <dl class="studio-facts">
+                    <div>
+                      <dt>{{scheduledFor}}</dt>
+                      <dd>{{dueTime}}</dd>
                     </div>
-                    <h4>{{interrupt}}</h4>
-                    <blockquote>{{interruptQuote}}</blockquote>
-                  </aside>
-                </div>
-              </article>
+                    <div>
+                      <dt>{{destination}}</dt>
+                      <dd>
+                        <button type="button" class="studio-link" data-view="goal">
+                          {{pilot}} ↗
+                        </button>
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>{{status}}</dt>
+                      <dd id="schedule-status">{{scheduled}}</dd>
+                    </div>
+                  </dl>
+                  <button
+                    type="button"
+                    class="studio-action"
+                    id="run-check"
+                    data-action="run"
+                    hidden
+                  >
+                    {{jumpCheck}}</button
+                  ><button
+                    type="button"
+                    class="studio-link"
+                    id="check-result"
+                    data-view="goal"
+                    hidden
+                  >
+                    {{openResult}} →
+                  </button>
+                </section>
+                <section data-panel="memory" hidden>
+                  <div class="studio-item">
+                    <span class="studio-tile"
+                      ><svg class="icon" aria-hidden="true"><use href="#icon-memory"></use></svg
+                    ></span>
+                    <div>
+                      <small>{{preference}}</small>
+                      <h4>{{memoryHeading}}</h4>
+                      <p>{{memoryBodyText}}</p>
+                    </div>
+                  </div>
+                  <blockquote class="studio-quote">
+                    {{memoryQuote}}<cite>{{memorySource}}</cite>
+                  </blockquote>
+                  <button type="button" class="studio-link" data-view="goal">{{openGoal}} →</button>
+                </section>
+                <section data-panel="pet" hidden>
+                  <div class="studio-item">
+                    <img
+                      class="pet-large"
+                      src="/assets/xiaohai.png"
+                      alt=""
+                      width="74"
+                      height="74"
+                    />
+                    <div>
+                      <small>{{desktopPet}}</small>
+                      <h4>{{petName}}</h4>
+                      <p id="pet-update">{{onWatch}}</p>
+                    </div>
+                  </div>
+                  <dl class="studio-facts">
+                    <div>
+                      <dt>{{nextCheck}}</dt>
+                      <dd id="pet-schedule">{{dueTime}}</dd>
+                    </div>
+                  </dl>
+                  <button
+                    class="studio-action"
+                    type="button"
+                    data-action="quiet"
+                    aria-pressed="false"
+                  >
+                    {{quiet}}
+                  </button>
+                </section>
+              </div>
+              <div class="studio-config" id="studio-config">
+                <svg class="icon" aria-hidden="true"><use href="#icon-terminal"></use></svg>
+                <label
+                  >{{runtime}}<select id="demo-runtime">
+                    <option>Codex</option>
+                    <option>Pi</option>
+                    <option>OpenClaw</option>
+                    <option>OpenCode</option>
+                  </select></label
+                >
+                <label>{{model}}<select id="demo-model"></select></label>
+              </div>
             </div>
           </div>
+          <footer class="studio-player">
+            <div>
+              <small id="studio-stage">{{storyLabel}}</small
+              ><strong id="studio-hint">{{startHint}}</strong>
+            </div>
+            <div class="studio-player-actions">
+              <button class="studio-step" data-action="step" type="button">{{nextEvent}}</button
+              ><button class="studio-primary" data-action="play" type="button">{{start}}</button>
+            </div>
+          </footer>
+          <div id="studio-notice" class="sr" role="status"></div>
+          <noscript><p>{{needsScript}}</p></noscript>
         </div>
       </section>
 
@@ -587,6 +573,10 @@
         <small class="pending-note" id="resource-note" role="status"></small>
       </div>
     </footer>
+    <script id="demo-copy" type="application/json">
+      {{demoData}}
+    </script>
+    <script src="/assets/demo.js"></script>
     <script src="/assets/home.js"></script>
     <script src="/assets/signature.js"></script>
   </body>

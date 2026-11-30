@@ -1,37 +1,3 @@
-const scenes = [...document.querySelectorAll('.scene')];
-const scenarioLinks = [...document.querySelectorAll('.scene-links a')];
-const workspace = document.querySelector('#intro');
-
-function selectScene(id) {
-  const selected = scenes.find((scene) => scene.id === id);
-  if (!selected) return;
-  for (const scene of scenes) scene.hidden = scene !== selected;
-  for (const link of scenarioLinks) {
-    if (link.hash === '#' + id) link.setAttribute('aria-current', 'true');
-    else link.removeAttribute('aria-current');
-  }
-}
-function showLinkedScene() {
-  const id = location.hash.slice(1);
-  if (['', 'intro', 'cases', 'main'].includes(id)) selectScene('proactive');
-  if (scenes.some((scene) => scene.id === id)) {
-    selectScene(id);
-    workspace.scrollIntoView({ block: 'start' });
-  }
-}
-selectScene('proactive');
-document.documentElement.classList.add('enhanced');
-showLinkedScene();
-window.addEventListener('hashchange', showLinkedScene);
-for (const link of scenarioLinks) {
-  link.addEventListener('click', (event) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    selectScene(link.hash.slice(1));
-    if (location.hash !== link.hash) history.pushState(null, '', link.hash);
-  });
-}
-
 let activeHint;
 function hideHint() {
   if (activeHint) activeHint.textContent = '';
@@ -75,13 +41,6 @@ for (const trigger of document.querySelectorAll('.enlarge')) {
 }
 imageView.querySelector('button').addEventListener('click', () => imageView.close());
 
-const choices = document.querySelectorAll('[data-reply]');
-for (const choice of choices) {
-  choice.addEventListener('click', () => {
-    for (const item of choices) item.setAttribute('aria-pressed', String(item === choice));
-    document.getElementById('trial-reply').textContent = choice.dataset.reply;
-  });
-}
 const quietToggle = document.getElementById('quiet-toggle');
 quietToggle.addEventListener('click', () => {
   const quiet = quietToggle.getAttribute('aria-pressed') === 'false';

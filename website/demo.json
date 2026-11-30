@@ -1,0 +1,342 @@
+{
+  "demoKind": {
+    "en": "Scripted demo",
+    "zh": "互动剧本"
+  },
+  "restart": {
+    "en": "Start over",
+    "zh": "重新开始"
+  },
+  "petName": {
+    "en": "Xiaohai",
+    "zh": "小嗨"
+  },
+  "onWatch": {
+    "en": "Watching the trial",
+    "zh": "正在跟进试用"
+  },
+  "pilot": {
+    "en": "Friday pilot",
+    "zh": "周五小组试用"
+  },
+  "activity": {
+    "en": "Activity",
+    "zh": "活动记录"
+  },
+  "schedules": {
+    "en": "Schedules",
+    "zh": "定时任务"
+  },
+  "memoryLibrary": {
+    "en": "Memory library",
+    "zh": "记忆库"
+  },
+  "model": {
+    "en": "Model",
+    "zh": "模型"
+  },
+  "goalChat": {
+    "en": "Goal conversation",
+    "zh": "目标会话"
+  },
+  "workspace": {
+    "en": "Workspace",
+    "zh": "工作区"
+  },
+  "assignment": {
+    "en": "Help me get Friday’s pilot ready. Flag anything I need to decide and give me a recap at 16:00.",
+    "zh": "帮我跟进周五的小组试用。需要我拍板的事及时提醒，下午四点给我一份小结。"
+  },
+  "initialReply": {
+    "en": "I’ll follow the meeting notes and sign-up sheet. If anything needs a decision, I’ll bring it here.",
+    "zh": "好，我来盯会议纪要和报名表。有需要你定的事，我回这里找你。"
+  },
+  "prepare": {
+    "en": "Draft 8 invitations",
+    "zh": "先准备 8 份邀请"
+  },
+  "hold": {
+    "en": "Wait for all 12",
+    "zh": "等 12 人资料齐全"
+  },
+  "emptyFeed": {
+    "en": "Incoming events will appear here when you start the demo.",
+    "zh": "开始演示后，可以在这里查看每条事件的原文和处理结果。"
+  },
+  "once": {
+    "en": "One-time check-in",
+    "zh": "单次任务"
+  },
+  "checkIn": {
+    "en": "Review the pilot roster",
+    "zh": "复核试用名单"
+  },
+  "checkInstruction": {
+    "en": "Review open device checks, include routine updates and publish a recap to the goal conversation.",
+    "zh": "核对还有谁缺设备资料，汇总日常变更，把小结发到目标会话。"
+  },
+  "scheduledFor": {
+    "en": "Scheduled for",
+    "zh": "执行时间"
+  },
+  "dueTime": {
+    "en": "Today at 16:00, local time",
+    "zh": "今天 16:00，本地时间"
+  },
+  "destination": {
+    "en": "Destination",
+    "zh": "发送到"
+  },
+  "status": {
+    "en": "Status",
+    "zh": "状态"
+  },
+  "scheduled": {
+    "en": "Scheduled",
+    "zh": "待执行"
+  },
+  "completed": {
+    "en": "Completed at 16:00",
+    "zh": "已于 16:00 完成"
+  },
+  "jumpCheck": {
+    "en": "Advance to 16:00",
+    "zh": "快进到 16:00"
+  },
+  "openResult": {
+    "en": "Read the recap",
+    "zh": "查看回顾结果"
+  },
+  "preference": {
+    "en": "Saved preference",
+    "zh": "已保存的偏好"
+  },
+  "memoryHeading": {
+    "en": "How to run a pilot",
+    "zh": "试用时的约定"
+  },
+  "memoryBodyText": {
+    "en": "From your previous pilot. Xiaohai uses it when preparing this round.",
+    "zh": "这是你在上次试用里定下的约定。小嗨整理这次名单时也会用到。"
+  },
+  "memoryQuote": {
+    "en": "“Use mock data for trials. Tell me when a decision is needed. Save routine edits for the recap.”",
+    "zh": "“试用只用模拟数据。需要我决定的事马上告诉我，日常改动留到小结。”"
+  },
+  "memorySource": {
+    "en": "Monday’s planning conversation",
+    "zh": "周一的试用筹备会话"
+  },
+  "openGoal": {
+    "en": "Open goal conversation",
+    "zh": "打开目标会话"
+  },
+  "desktopPet": {
+    "en": "Desktop companion",
+    "zh": "桌面伙伴"
+  },
+  "nextCheck": {
+    "en": "Scheduled check-in",
+    "zh": "定时回顾"
+  },
+  "quiet": {
+    "en": "Quiet for one hour",
+    "zh": "安静一小时"
+  },
+  "resume": {
+    "en": "Resume alerts",
+    "zh": "恢复提醒"
+  },
+  "snoozed": {
+    "en": "Alerts paused for one hour",
+    "zh": "提醒已暂停一小时"
+  },
+  "storyLabel": {
+    "en": "Friday pilot walkthrough",
+    "zh": "周五试用剧本"
+  },
+  "startHint": {
+    "en": "See what happens after the meeting ends.",
+    "zh": "散会以后，小嗨会先做什么？"
+  },
+  "nextEvent": {
+    "en": "Next event",
+    "zh": "下一条事件"
+  },
+  "start": {
+    "en": "Start demo",
+    "zh": "开始演示"
+  },
+  "pause": {
+    "en": "Pause",
+    "zh": "暂停"
+  },
+  "continuePlay": {
+    "en": "Continue",
+    "zh": "继续播放"
+  },
+  "needsScript": {
+    "en": "Enable JavaScript to play the demo.",
+    "zh": "请开启 JavaScript 体验互动剧本。"
+  },
+  "minutes": {
+    "en": "Meeting notes",
+    "zh": "会议纪要"
+  },
+  "notesTitle": {
+    "en": "The pilot gets a date",
+    "zh": "试用时间定了"
+  },
+  "notesQuote": {
+    "en": "“Let’s bring 12 people into Friday’s pilot. Check device details before preparing invitations.”",
+    "zh": "“周五找 12 个人试用。先核对设备信息，再准备邀请。”"
+  },
+  "notesAction": {
+    "en": "I’ve started a shortlist for Friday. I’ll check device details against the sign-ups and use mock data, as we agreed last time.",
+    "zh": "周五的候选名单已经建好。我会按报名表核对设备信息，也记着上次的约定，这轮只用模拟数据。"
+  },
+  "docSource": {
+    "en": "Trial brief",
+    "zh": "试用说明文档"
+  },
+  "docTitle": {
+    "en": "The brief gets a new title",
+    "zh": "试用说明改了标题"
+  },
+  "docQuote": {
+    "en": "“Changed the cover title to Friday pilot. The roster and device requirements are unchanged.”",
+    "zh": "“封面标题改为‘周五小组试用’。名单和设备要求没有改动。”"
+  },
+  "docAction": {
+    "en": "Saved for the 16:00 recap. No one needs to act on a title change.",
+    "zh": "已留到 16:00 小结。标题修改不影响报名和设备要求。"
+  },
+  "formSource": {
+    "en": "Sign-up sheet",
+    "zh": "报名表"
+  },
+  "formTitle": {
+    "en": "Four device details are missing",
+    "zh": "4 人还没填设备信息"
+  },
+  "formQuote": {
+    "en": "“12 sign-ups received. 8 device checks passed. 4 people left the device field blank.”",
+    "zh": "“共收到 12 份报名，8 人设备符合要求，4 人未填写设备信息。”"
+  },
+  "formAction": {
+    "en": "Eight people are ready. Four still owe us device details. Shall I draft the first eight invitations, or wait for everyone?",
+    "zh": "8 人的设备已经核对完，还有 4 人没填。先准备这 8 份邀请，还是等大家把资料补齐？"
+  },
+  "timerSource": {
+    "en": "Schedule",
+    "zh": "定时任务"
+  },
+  "timerTitle": {
+    "en": "The 16:00 check-in is due",
+    "zh": "到了 16:00 的回顾时间"
+  },
+  "timerQuote": {
+    "en": "“Review the pilot roster and send the recap to the Friday pilot goal.”",
+    "zh": "“复核试用名单，把小结发到周五小组试用的目标会话。”"
+  },
+  "prepReply": {
+    "en": "Eight invitation drafts are ready. I’ll keep the other four on the follow-up list.",
+    "zh": "8 份邀请草稿已备好，另外 4 人留在待跟进名单里。"
+  },
+  "holdReply": {
+    "en": "I’ll hold all invitations and keep the four missing device details on the follow-up list.",
+    "zh": "好，暂缓准备邀请。我会继续跟进那 4 份设备资料。"
+  },
+  "prepRecap": {
+    "en": "8 invitations are drafted. 4 device checks remain open. The brief has a new title; the pilot requirements are unchanged.",
+    "zh": "8 份邀请已备好，4 人的设备资料待补。试用说明只改了标题，要求照旧。"
+  },
+  "holdRecap": {
+    "en": "All 12 invitations are on hold as requested. 4 device checks remain open. The brief has a new title; the pilot requirements are unchanged.",
+    "zh": "按你的决定，12 份邀请都暂缓，4 人的设备资料待补。试用说明只改了标题，要求照旧。"
+  },
+  "recapHeading": {
+    "en": "Pilot recap",
+    "zh": "试用小结"
+  },
+  "followUp": {
+    "en": "Goal updated",
+    "zh": "已跟进目标"
+  },
+  "deferred": {
+    "en": "Saved for recap",
+    "zh": "留待小结"
+  },
+  "decisionNeeded": {
+    "en": "Decision needed",
+    "zh": "等你决定"
+  },
+  "decided": {
+    "en": "Decision recorded",
+    "zh": "已记录决定"
+  },
+  "published": {
+    "en": "Recap published",
+    "zh": "已发布小结"
+  },
+  "sourceText": {
+    "en": "Source text",
+    "zh": "来源原文"
+  },
+  "outcome": {
+    "en": "Outcome",
+    "zh": "处理结果"
+  },
+  "seeSource": {
+    "en": "View source",
+    "zh": "查看来源"
+  },
+  "usedMemory": {
+    "en": "Used saved preference",
+    "zh": "引用了已保存的偏好"
+  },
+  "decisionPrompt": {
+    "en": "Four device checks are missing. How should Xiaohai proceed?",
+    "zh": "4 人的设备资料还没齐，你想让小嗨怎么跟进？"
+  },
+  "chooseNow": {
+    "en": "Review decision",
+    "zh": "去做决定"
+  },
+  "afterChoice": {
+    "en": "Your decision is saved. Jump to the scheduled recap.",
+    "zh": "决定已记下，可以快进看看下午的回顾。"
+  },
+  "finished": {
+    "en": "The recap is ready in the goal conversation.",
+    "zh": "小结已发到目标会话。"
+  },
+  "readRecap": {
+    "en": "Read recap",
+    "zh": "查看小结"
+  },
+  "progress": {
+    "en": "Events",
+    "zh": "事件"
+  },
+  "eventOneHint": {
+    "en": "A meeting decision became a shortlist.",
+    "zh": "会议里的决定变成了一份候选名单。"
+  },
+  "eventTwoHint": {
+    "en": "A routine edit went into Activity without interrupting the chat.",
+    "zh": "普通修改已记入活动记录，会话保持安静。"
+  },
+  "rosterTitle": {
+    "en": "Pilot roster",
+    "zh": "试用名单"
+  },
+  "verified": {
+    "en": "verified",
+    "zh": "人已核对"
+  },
+  "outstanding": {
+    "en": "pending",
+    "zh": "人待补资料"
+  }
+}
