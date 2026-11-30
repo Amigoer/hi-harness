@@ -28,7 +28,7 @@ import {
 import { desktopAgentName, desktopLanguage, t } from './locale.js';
 import { BuildInfo } from './build-info.js';
 import { DesktopUpdateButton, DesktopUpdateProvider } from './desktop-update.js';
-import { ChatView, type AttentionNavigation } from './chat.js';
+import { ChatView, type AttentionNavigation, type ComposerDraft } from './chat.js';
 import { SchedulesPanel } from './schedules.js';
 import type { IdeaView } from '@hh/contracts';
 import { IdeaChoice, IdeaDialog, IdeasPanel, InspirationMenu } from './ideas.js';
@@ -743,7 +743,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
     submitId?: string;
     contextText?: string;
   }>({ text: '' });
-  const [mainDraftAddition, setMainDraftAddition] = useState<{ text: string }>();
+  const [mainDraftAdditions, setMainDraftAdditions] = useState<{ text: string }[]>([]);
   const [goalDraft, setGoalDraft] = useState({ text: '' });
   const mainMessageListeners = useRef(new Set<() => void>());
   const [runtimeTraceOpen, setRuntimeTraceOpen] = useState(false);
@@ -782,6 +782,10 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
   currentChatTarget.current = chatTarget;
   const [sessionQuery, setSessionQuery] = useState('');
   const scopeKey = dataScopeKey(scope);
+  const composerDraftsRef = useRef({ scopeKey, drafts: new Map<string, ComposerDraft>() });
+  if (composerDraftsRef.current.scopeKey !== scopeKey)
+    composerDraftsRef.current = { scopeKey, drafts: new Map<string, ComposerDraft>() };
+  const composerDrafts = composerDraftsRef.current.drafts;
   const [attention, setAttention] = useState<AttentionNavigation>();
   const [attentionOpenError, setAttentionOpenError] = useState('');
   const attentionVersion = useRef(0);
@@ -907,7 +911,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
   }
   function composeMainDraft(text: string) {
     navigate('chat');
-    setMainDraftAddition({ text });
+    setMainDraftAdditions((pending) => [...pending, { text }]);
   }
   function composeItemDraft(text: string, goalId: string | null) {
     if (goalId === null) {
@@ -1160,6 +1164,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
 
   const mainChat = mainChatRequired && (
     <ChatView
+      composerDrafts={composerDrafts}
       pluginChat={{ session, navigate, items: ui.items }}
       key="main"
       onSettingsPrewarmReadyChange={setSettingsPrewarmReady}
@@ -1207,7 +1212,10 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
       hidden={page !== 'chat' || chatTarget.kind !== 'main'}
       onLatestAssistantMessageChange={showChatSessions ? setMainReplyPreview : undefined}
       initialDraft={mainDraft}
-      draftAddition={mainDraftAddition}
+      draftAddition={mainDraftAdditions[0]}
+      onDraftAdditionConsumed={(addition) =>
+        setMainDraftAdditions((pending) => pending.filter((item) => item !== addition))
+      }
       onDraftConsumed={() => setMainDraft({ text: '' })}
       onMessageSubmitted={() => {
         for (const listener of mainMessageListeners.current) listener();
@@ -1282,6 +1290,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
     <>
       {page === 'chat' && chatTarget.kind === 'goal' && (
         <ChatView
+          composerDrafts={composerDrafts}
           pluginChat={{ session, navigate, items: ui.items }}
           key={chatTarget.goalId}
           {...attentionProps}
@@ -1301,6 +1310,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
       )}
       {page === 'chat' && chatTarget.kind === 'history' && (
         <ChatView
+          composerDrafts={composerDrafts}
           pluginChat={{ session, navigate, items: ui.items }}
           key={chatTarget.snapshot.conversationId}
           {...attentionProps}
@@ -1309,8 +1319,6 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
           harnessRevision={harnessRevision}
           modelSettingsRevision={modelSettingsRevision}
           initialChat={chatTarget.snapshot}
-          initialDraft={goalDraft}
-          onDraftConsumed={() => setGoalDraft({ text: '' })}
         />
       )}
       {itemsOpened && (
