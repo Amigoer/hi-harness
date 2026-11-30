@@ -745,3 +745,38 @@ dialog::backdrop {
 .prose code {
   overflow-wrap: anywhere;
 }
+:root {
+  color-scheme: light;
+  --control-hover: var(--hover);
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --paper: #111113;
+  --rail: #18191b;
+  --hover: #212225;
+  --line: #363a3f;
+  --strong-line: #5a6169;
+  --ink: #edeef0;
+  --muted: #b0b4ba;
+  --accent: #9eb1ff;
+  --focus: #7c9dff;
+  --pale: #182449;
+  --blue-edge: #304384;
+  --accent-dark: #d6e1ff;
+  --code-bg: #272a2d;
+}
+@media (max-width: 420px) {
+  .header-in {
+    gap: 4px;
+    padding-inline: 9px;
+  }
+  .menu-btn {
+    padding-inline: 7px;
+  }
+  .menu-btn span {
+    display: none;
+  }
+  .brand {
+    gap: 4px;
+  }
+}

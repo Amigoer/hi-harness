@@ -1,29 +1,26 @@
 <main id="content" class="home-content">
   <section class="hero">
     <div>
-      <h1>Get started with hi harness</h1>
-      <p>
-        Give your assistant a goal, track the work it still needs to do, and pick up where you left
-        off.
-      </p>
+      <h1>{{homeHeading}}</h1>
+      <p>{{homeIntro}}</p>
     </div>
-    <aside class="case" aria-label="Example goal">
-      <span class="small-label">Example goal</span>
-      <h2>Friday release</h2>
+    <aside class="case" aria-label="{{example}}">
+      <span class="small-label">{{example}}</span>
+      <h2>{{friday}}</h2>
       <dl>
         <div>
-          <dt>Open task</dt>
-          <dd>Verify the installer checksum.</dd>
+          <dt>{{task}}</dt>
+          <dd>{{checksum}}</dd>
         </div>
         <div>
-          <dt>Last update</dt>
-          <dd>The build is ready. The checksum is still outstanding.</dd>
+          <dt>{{last}}</dt>
+          <dd>{{ready}}</dd>
         </div>
       </dl>
     </aside>
   </section>
   <section>
-    <h2 class="section-title">Choose your starting point</h2>
+    <h2 class="section-title">{{pick}}</h2>
     <div class="path-grid">
       <a class="path-card" href="install.html"
         ><span class="card-icon"
@@ -33,8 +30,8 @@
             /></svg
         ></span>
         <div>
-          <b>Use hi harness</b>
-          <p>Install the Mac app, choose a model, and start tracking your first goal.</p>
+          <b>{{use}}</b>
+          <p>{{useIntro}}</p>
         </div>
         <svg aria-hidden="true" class="arrow" viewBox="0 0 24 24">
           <path d="M5 12h14m-6-6 6 6-6 6" /></svg></a
@@ -44,8 +41,8 @@
             <path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16" /></svg
         ></span>
         <div>
-          <b>Develop and integrate</b>
-          <p>Run the source, build a plugin, or use a runtime in your own application.</p>
+          <b>{{dev}}</b>
+          <p>{{devIntro}}</p>
         </div>
         <svg aria-hidden="true" class="arrow" viewBox="0 0 24 24">
           <path d="M5 12h14m-6-6 6 6-6 6" /></svg
@@ -53,25 +50,25 @@
     </div>
   </section>
   <section class="topics">
-    <h2 class="section-title">Common tasks</h2>
+    <h2 class="section-title">{{tasks}}</h2>
     <div class="topic-grid">
       <a class="topic-link" href="first-goal.html"
-        >Track your first goal<svg aria-hidden="true" class="" viewBox="0 0 24 24">
+        >{{first}}<svg aria-hidden="true" class="" viewBox="0 0 24 24">
           <path d="m9 5 7 7-7 7" /></svg></a
       ><a class="topic-link" href="plugin.html"
-        >Build your first plugin<svg aria-hidden="true" class="" viewBox="0 0 24 24">
+        >{{plugin}}<svg aria-hidden="true" class="" viewBox="0 0 24 24">
           <path d="m9 5 7 7-7 7" /></svg></a
       ><a class="topic-link" href="sources.html"
-        >Connect a message source<svg aria-hidden="true" class="" viewBox="0 0 24 24">
+        >{{source}}<svg aria-hidden="true" class="" viewBox="0 0 24 24">
           <path d="m9 5 7 7-7 7" /></svg></a
       ><a class="topic-link" href="adapter.html"
-        >Use the Harness Adapter<svg aria-hidden="true" class="" viewBox="0 0 24 24">
+        >{{adapter}}<svg aria-hidden="true" class="" viewBox="0 0 24 24">
           <path d="m9 5 7 7-7 7" /></svg></a
       ><a class="topic-link" href="runtime-model.html"
-        >Choose a runtime and model<svg aria-hidden="true" class="" viewBox="0 0 24 24">
+        >{{model}}<svg aria-hidden="true" class="" viewBox="0 0 24 24">
           <path d="m9 5 7 7-7 7" /></svg></a
       ><a class="topic-link" href="no-reply.html"
-        >Troubleshoot a missing reply<svg aria-hidden="true" class="" viewBox="0 0 24 24">
+        >{{reply}}<svg aria-hidden="true" class="" viewBox="0 0 24 24">
           <path d="m9 5 7 7-7 7" /></svg
       ></a>
     </div>

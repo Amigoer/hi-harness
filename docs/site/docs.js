@@ -6,12 +6,16 @@ const results = dialog.querySelector('.results');
 const pages = Array.from(sidebar.querySelectorAll('a')).map((link) => ({
   title: link.textContent.trim(),
   url: link.getAttribute('href'),
-  group: link.closest('details')?.querySelector('summary').textContent || 'Documentation',
+  group:
+    link.closest('details')?.querySelector('summary').textContent ||
+    document.querySelector('.site-name').textContent,
 }));
 function toggleMenu(open) {
   sidebar.classList.toggle('show', open);
   menu.setAttribute('aria-expanded', String(open));
-  menu.querySelector('span').textContent = open ? 'Close' : 'Menu';
+  const label = open ? menu.dataset.closeLabel : menu.dataset.openLabel;
+  menu.querySelector('span').textContent = label;
+  menu.setAttribute('aria-label', label);
 }
 menu.addEventListener('click', () => toggleMenu(!sidebar.classList.contains('show')));
 function showResults() {
@@ -31,7 +35,7 @@ function showResults() {
   }
   if (!matches.length) {
     const message = document.createElement('p');
-    message.textContent = 'No pages found. Try a shorter title.';
+    message.textContent = results.dataset.empty;
     results.append(message);
   }
 }

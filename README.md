@@ -2,7 +2,7 @@
 
 hi harness helps a personal agent follow goals over time. Keep tasks and progress with each goal, connect a message source, and ask the assistant to check back on a schedule.
 
-[Documentation](https://hi-harness.com/docs/) | [Illustrated first goal](docs/guides/first-goal.md) | [Developer guides and documentation source](docs/README.md)
+[Website](https://hi-harness.com/) | [English docs](https://hi-harness.com/docs/) | [中文文档](https://hi-harness.com/docs/zh/) | [Illustrated first goal](docs/guides/first-goal.md) | [Developer guides and documentation source](docs/README.md)
 
 ## Develop locally
 

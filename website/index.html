@@ -1,0 +1,624 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="description"
+      content="Turn Codex, Pi, or OpenClaw into a personal agent that remembers decisions and follows up on your work."
+    />
+    <title>hi harness — Your agent, already on it.</title>
+    <link rel="icon" href="/assets/mark.png" />
+    <script src="/docs/controls.js"></script>
+    <link rel="stylesheet" href="/assets/home.css" />
+    <link rel="stylesheet" href="/docs/controls.css" />
+  </head>
+  <body id="main">
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="0"
+      height="0"
+      aria-hidden="true"
+      style="position: absolute"
+    >
+      <defs>
+        <symbol id="icon-moon" viewBox="0 0 24 24">
+          <path d="M20.5 13.2a8.8 8.8 0 0 1-9.7-10A9.2 9.2 0 1 0 20.5 13.2Z" />
+        </symbol>
+        <symbol id="icon-sun" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" />
+        </symbol>
+        <symbol id="icon-play" viewBox="0 0 24 24">
+          <path d="m7 4.5 12 7.5-12 7.5z" fill="currentColor" stroke="none" />
+        </symbol>
+        <symbol id="icon-desktop" viewBox="0 0 24 24">
+          <rect x="3" y="4" width="18" height="13" rx="2" />
+          <path d="M12 17v3m-4 0h8" />
+        </symbol>
+        <symbol id="icon-chat" viewBox="0 0 24 24">
+          <path
+            d="M21 11.5a8.5 8.5 0 0 1-8.7 8.3 10 10 0 0 1-4.1-.9L3 20l1.2-4.6A7.6 7.6 0 0 1 3.5 9a8.8 8.8 0 0 1 17.5 2.5Z"
+          />
+        </symbol>
+        <symbol id="icon-target" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <circle cx="12" cy="12" r="5" />
+          <circle cx="12" cy="12" r="1" />
+        </symbol>
+        <symbol id="icon-memory" viewBox="0 0 24 24">
+          <rect x="5" y="4" width="15" height="16" rx="2" />
+          <path d="M9 4v16m2-11h5m-5 4h4M3 7h3m-3 5h3m-3 5h3" />
+        </symbol>
+        <symbol id="icon-bell" viewBox="0 0 24 24">
+          <path d="M18 9a6 6 0 0 0-12 0c0 4-1 6-3 8h18c-2-2-3-4-3-8ZM10 20a2.4 2.4 0 0 0 4 0" />
+        </symbol>
+        <symbol id="icon-terminal" viewBox="0 0 24 24">
+          <rect x="2.8" y="4" width="18.4" height="16" rx="3" />
+          <path d="m7 9 3 3-3 3m6 0h4" />
+        </symbol>
+        <symbol id="icon-file" viewBox="0 0 24 24">
+          <path d="M5 2.8h9l5 5V21H5zM14 3v5h5M8.5 12h7m-7 4h5" />
+        </symbol>
+        <symbol id="icon-source" viewBox="0 0 24 24">
+          <path d="M4 4h6l2 2h8v14H4z" />
+          <path d="M8 10h8m-8 4h6" />
+        </symbol>
+        <symbol id="icon-mic" viewBox="0 0 24 24">
+          <rect x="9" y="2" width="6" height="12" rx="3" />
+          <path d="M5 10a7 7 0 0 0 14 0m-7 7v5m-4 0h8" />
+        </symbol>
+        <symbol id="icon-link" viewBox="0 0 24 24">
+          <path
+            d="m10 13 4-4m-6 7-1 1a4 4 0 0 1-6-5l4-4a4 4 0 0 1 6 0m2 8a4 4 0 0 0 6-1l3-4a4 4 0 0 0-6-5l-2 2"
+            transform="translate(1 1) scale(.9)"
+          />
+        </symbol>
+        <symbol id="icon-clock" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 7v6l4 2" />
+        </symbol>
+        <symbol id="icon-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6" /></symbol>
+        <symbol id="icon-sliders" viewBox="0 0 24 24">
+          <path d="M4 6h7m4 0h5M4 12h2m4 0h10M4 18h10m4 0h2" />
+          <circle cx="13" cy="6" r="2" />
+          <circle cx="8" cy="12" r="2" />
+          <circle cx="16" cy="18" r="2" />
+        </symbol>
+        <symbol id="icon-spark" viewBox="0 0 24 24">
+          <path
+            d="m10 3 2.1 5.9L18 11l-5.9 2.2L10 19l-2.1-5.8L2 11l5.9-2.1Zm9-2 1.1 2.8L23 5l-2.9 1.1L19 9l-1.1-2.9L15 5l2.9-1.2Z"
+            fill="currentColor"
+            stroke="none"
+          />
+        </symbol>
+        <symbol id="icon-claw" viewBox="0 0 24 24">
+          <path
+            d="M5 3v4l3-2 2 3-2 3 1 3m10-11v4l-3-2-2 3 2 3-1 3M8 15a4 4 0 0 0 8 0m-6 4 1 2m3-2-1 2"
+          />
+        </symbol>
+        <symbol id="icon-asterisk" viewBox="0 0 24 24">
+          <path
+            d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M8 2.8l8 18.4M2 12.7l20-1.4M6.6 20.5l10.8-17"
+          />
+        </symbol>
+        <symbol id="icon-download" viewBox="0 0 24 24">
+          <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
+        </symbol>
+      </defs>
+    </svg>
+    <a class="skip" href="#intro">Skip to the demo</a>
+    <header class="masthead">
+      <div class="wrap bar">
+        <a class="brand" href="#main" aria-label="hi harness home"
+          ><span class="hi-mark"></span>hi harness</a
+        >
+        <nav class="primary-nav" aria-label="Main navigation">
+          <a href="#intro">Product</a
+          ><button type="button" data-pending aria-describedby="nav-note">GitHub</button
+          ><a href="/docs/" data-docs-link>Docs</a><a href="#faq">FAQ</a
+          ><small class="pending-note" id="nav-note" role="status"></small>
+        </nav>
+        {{controls}}
+      </div>
+    </header>
+    <main>
+      <section class="hero" aria-labelledby="hero-title">
+        <canvas class="wave wave-left" aria-hidden="true"></canvas>
+        <canvas class="wave wave-right" aria-hidden="true"></canvas>
+        <div class="hero-copy">
+          <h1 id="hero-title">
+            Your agent,<br /><span class="dot-type"
+              >already on it.<i class="ink-baseline" aria-hidden="true"></i
+              ><canvas class="ink-type" aria-hidden="true"></canvas
+            ></span>
+          </h1>
+          <p>
+            Turn Codex, Pi, or OpenClaw into a personal agent that<br class="desktop-break" />
+            remembers the plan and follows up for you.
+          </p>
+          <a class="button primary" href="#intro"
+            ><svg class="icon" aria-hidden="true"><use href="#icon-play"></use></svg>Try the demo</a
+          >
+        </div>
+      </section>
+
+      <section class="wrap demo-section" id="intro" aria-labelledby="demo-title">
+        <h2 class="sr" id="demo-title">Explore the hi harness workspace</h2>
+        <div class="workspace">
+          <header class="window-bar">
+            <span class="window-name"
+              ><span class="hi-mark"></span><strong>hi harness</strong
+              ><span class="demo-badge">Interactive demo</span></span
+            >
+            <span class="device"
+              ><svg class="icon" aria-hidden="true"><use href="#icon-desktop"></use></svg> Desktop
+              workspace</span
+            >
+          </header>
+          <div class="desk-layout" id="cases">
+            <nav class="rail" aria-label="Demo scenarios">
+              <div class="eyebrow rail-title">Workspace</div>
+              <div class="scene-links">
+                <a href="#proactive" aria-current="true"
+                  ><svg class="icon" aria-hidden="true"><use href="#icon-chat"></use></svg>Trial
+                  rollout</a
+                >
+                <a href="#goals"
+                  ><svg class="icon" aria-hidden="true"><use href="#icon-target"></use></svg>Goal
+                  review</a
+                >
+                <a href="#personal"
+                  ><svg class="icon" aria-hidden="true"><use href="#icon-memory"></use></svg>Working
+                  memory</a
+                >
+                <a href="#focus"
+                  ><svg class="icon" aria-hidden="true"><use href="#icon-bell"></use></svg
+                  >Notifications</a
+                >
+              </div>
+              <div class="rail-runtime">
+                <svg class="icon" aria-hidden="true"><use href="#icon-terminal"></use></svg
+                ><span>Runtime<strong>Codex</strong></span>
+              </div>
+            </nav>
+            <div class="scenes">
+              <article id="proactive" class="scene" aria-labelledby="trial-title">
+                <header class="scene-heading">
+                  <span
+                    ><svg class="icon" aria-hidden="true"><use href="#icon-chat"></use></svg
+                    ><strong>Trial rollout</strong></span
+                  ><small>Goal conversation</small>
+                </header>
+                <div class="split">
+                  <div class="thread">
+                    <div class="speaker">
+                      <span class="pet-avatar"></span><b>hi harness</b><time>2:36 PM</time>
+                    </div>
+                    <h3 id="trial-title">Eight people are ready for Friday.</h3>
+                    <p>
+                      I checked the sign-ups against the device requirements. Four people still need
+                      to send their device details.
+                    </p>
+                    <div class="document">
+                      <div class="row">
+                        <b
+                          ><svg class="icon" aria-hidden="true"><use href="#icon-file"></use></svg
+                          >Trial shortlist</b
+                        ><span>Draft</span>
+                      </div>
+                      <div class="segments" aria-hidden="true">
+                        <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i
+                        ><i></i>
+                      </div>
+                      <div class="legend"><span>8 eligible</span><span>4 pending</span></div>
+                    </div>
+                    <p>Shall we invite the first eight, or wait for the rest?</p>
+                    <div class="choices" aria-label="Try a response">
+                      <button type="button" data-reply="invite">Invite the first 8</button
+                      ><button type="button" data-reply="wait">Wait for all 12</button>
+                    </div>
+                    <p class="reply" id="trial-reply" role="status"></p>
+                  </div>
+                  <aside class="context">
+                    <div class="eyebrow">
+                      <svg class="icon" aria-hidden="true"><use href="#icon-source"></use></svg
+                      >Source
+                    </div>
+                    <span class="source-label"
+                      ><svg class="icon" aria-hidden="true"><use href="#icon-mic"></use></svg>
+                      Meeting notes</span
+                    >
+                    <h4>Feature trial review</h4>
+                    <small>Today, 2:00–2:30 PM</small>
+                    <blockquote>“Let’s open the trial to a small group on Friday.”</blockquote>
+                    <div class="source-foot">
+                      <svg class="icon" aria-hidden="true"><use href="#icon-link"></use></svg> Hi
+                      Meeting Assistant
+                    </div>
+                  </aside>
+                </div>
+              </article>
+              <article id="goals" class="scene" aria-labelledby="goals-title">
+                <header class="scene-heading">
+                  <span
+                    ><svg class="icon" aria-hidden="true"><use href="#icon-target"></use></svg
+                    ><strong>Goal review</strong></span
+                  ><small>September – October</small>
+                </header>
+                <div class="split">
+                  <div class="thread">
+                    <div class="speaker">
+                      <span class="pet-avatar"></span><b>hi harness</b
+                      ><small>Weekly check-in</small>
+                    </div>
+                    <h3 id="goals-title">Which change helped new users?</h3>
+                    <p>
+                      The goal was 40% adoption. Usage rose after we simplified the entry point,
+                      then held steady after the guide went live.
+                    </p>
+                    <figure class="chart">
+                      <figcaption><b>New-user adoption</b><small>Target 40%</small></figcaption>
+                      <div class="bars">
+                        <div style="--level: 70%"><b>28%</b><i></i><small>Early Sep</small></div>
+                        <div style="--level: 77.5%"><b>31%</b><i></i><small>Mid-Sep</small></div>
+                        <div style="--level: 82.5%"><b>33%</b><i></i><small>Early Oct</small></div>
+                        <div style="--level: 82.5%"><b>33%</b><i></i><small>Late Oct</small></div>
+                      </div>
+                    </figure>
+                  </div>
+                  <aside class="context">
+                    <div class="eyebrow">
+                      <svg class="icon" aria-hidden="true"><use href="#icon-file"></use></svg>Review
+                      draft
+                    </div>
+                    <h4>Next cycle</h4>
+                    <p>Keep the new entry point. Try removing one more step from the first use.</p>
+                    <div class="note">
+                      <svg class="icon" aria-hidden="true"><use href="#icon-check"></use></svg
+                      ><span>Ready for your review before updating OKR Team.</span>
+                    </div>
+                  </aside>
+                </div>
+              </article>
+              <article id="personal" class="scene" aria-labelledby="personal-title">
+                <header class="scene-heading">
+                  <span
+                    ><svg class="icon" aria-hidden="true"><use href="#icon-memory"></use></svg
+                    ><strong>Working memory</strong></span
+                  ><small>New conversation</small>
+                </header>
+                <div class="split">
+                  <div class="thread">
+                    <p class="user-message">Can we try that tool with real data?</p>
+                    <div class="speaker"><span class="pet-avatar"></span><b>hi harness</b></div>
+                    <h3 id="personal-title">Use mock data for this trial.</h3>
+                    <p>
+                      You mean the survey tool we picked on Monday. The trial agreement says we need
+                      separate approval to use customer data.
+                    </p>
+                    <div class="note">
+                      <svg class="icon" aria-hidden="true"><use href="#icon-memory"></use></svg
+                      ><span>Based on two saved memories</span>
+                    </div>
+                  </div>
+                  <aside class="context">
+                    <div class="eyebrow">
+                      <svg class="icon" aria-hidden="true"><use href="#icon-source"></use></svg
+                      >Saved context
+                    </div>
+                    <div class="memory-item">
+                      <small>Monday / Team chat</small>
+                      <blockquote>“Let’s try the third-party survey tool this round.”</blockquote>
+                    </div>
+                    <div class="memory-item">
+                      <small>Wednesday / Trial agreement</small>
+                      <blockquote>
+                        “Mock data only. Customer data requires separate approval.”
+                      </blockquote>
+                    </div>
+                  </aside>
+                </div>
+              </article>
+              <article id="focus" class="scene" aria-labelledby="focus-title">
+                <header class="scene-heading">
+                  <span
+                    ><svg class="icon" aria-hidden="true"><use href="#icon-bell"></use></svg
+                    ><strong>Notifications</strong></span
+                  ><small>Main chat</small>
+                </header>
+                <div class="split">
+                  <div class="thread">
+                    <div class="speaker">
+                      <span class="pet-avatar"></span><b>hi harness</b><time>2:20 PM</time>
+                    </div>
+                    <h3 id="focus-title">Tonight’s delivery is at risk.</h3>
+                    <p>
+                      The last file won’t arrive until tomorrow. Would you like to deliver the
+                      finished part today?
+                    </p>
+                    <div class="note">
+                      <svg class="icon" aria-hidden="true"><use href="#icon-chat"></use></svg
+                      ><span>From the project group chat</span>
+                    </div>
+                    <div class="digest">
+                      <div class="row">
+                        <b
+                          ><svg class="icon" aria-hidden="true"><use href="#icon-clock"></use></svg
+                          >End-of-day digest</b
+                        ><time>5:30 PM</time>
+                      </div>
+                      <p>
+                        Two documents were updated. A teammate is already following up on the
+                        recurring feedback.
+                      </p>
+                    </div>
+                  </div>
+                  <aside class="context">
+                    <div class="eyebrow">
+                      <svg class="icon" aria-hidden="true"><use href="#icon-sliders"></use></svg
+                      >Your preference
+                    </div>
+                    <h4>When to interrupt</h4>
+                    <blockquote>
+                      “Tell me if delivery is at risk. Save everything else for the end of the day.”
+                    </blockquote>
+                  </aside>
+                </div>
+              </article>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="setup" class="wrap setup" aria-labelledby="setup-title">
+        <div class="section-heading"><h2 id="setup-title">What hi harness can do.</h2></div>
+        <div class="features">
+          <article class="feature" id="task-follow-up">
+            <div class="feature-art">
+              <button
+                class="enlarge"
+                type="button"
+                aria-haspopup="dialog"
+                aria-label="Enlarge image: Proactive follow-up"
+              >
+                <img
+                  width="1200"
+                  height="696"
+                  loading="lazy"
+                  decoding="async"
+                  alt="Friday trial meeting notes next to a shortlist of eight eligible people and four pending device checks."
+                  src="/assets/trial-shortlist.webp"
+                />
+              </button>
+            </div>
+            <h3>Proactive follow-up.</h3>
+            <p>A meeting decision becomes a trial shortlist, ready for review.</p>
+          </article>
+          <article class="feature" id="goal-tracking">
+            <div class="feature-art">
+              <button
+                class="enlarge"
+                type="button"
+                aria-haspopup="dialog"
+                aria-label="Enlarge image: Track goals over time"
+              >
+                <img
+                  width="1200"
+                  height="696"
+                  loading="lazy"
+                  decoding="async"
+                  alt="A goal review plots adoption at 28%, 31%, 33% and 33% against a 40% target."
+                  src="/assets/goal-review.webp"
+                />
+              </button>
+            </div>
+            <h3>Track goals over time.</h3>
+            <p>See which changes moved adoption closer to your goal.</p>
+          </article>
+          <article class="feature" id="work-context">
+            <div class="feature-art">
+              <button
+                class="enlarge"
+                type="button"
+                aria-haspopup="dialog"
+                aria-label="Enlarge image: An agent that knows you"
+              >
+                <img
+                  width="1200"
+                  height="696"
+                  loading="lazy"
+                  decoding="async"
+                  alt="Two saved sources identify the survey tool and explain why the trial uses mock data."
+                  src="/assets/working-memory.webp"
+                />
+              </button>
+            </div>
+            <h3>An agent that knows you.</h3>
+            <p>Pick up a conversation with earlier decisions already in context.</p>
+          </article>
+          <article class="feature" id="timely-alerts">
+            <div class="feature-art">
+              <button
+                class="enlarge"
+                type="button"
+                aria-haspopup="dialog"
+                aria-label="Enlarge image: Only the alerts that matter"
+              >
+                <img
+                  width="1200"
+                  height="696"
+                  loading="lazy"
+                  decoding="async"
+                  alt="A 2:20 PM delivery risk calls for a decision. Two document updates wait for the 5:30 PM digest."
+                  src="/assets/notifications.webp"
+                />
+              </button>
+            </div>
+            <h3>Only the alerts that matter.</h3>
+            <p>Hear about delivery risks now. Read routine updates in one digest.</p>
+          </article>
+          <article class="feature" id="runtime">
+            <div class="feature-art">
+              <button
+                class="enlarge"
+                type="button"
+                aria-haspopup="dialog"
+                aria-label="Enlarge image: Connect your harness"
+              >
+                <img
+                  width="1200"
+                  height="696"
+                  loading="lazy"
+                  decoding="async"
+                  alt="Harness settings list Codex, Pi, and OpenClaw, with Codex selected."
+                  src="/assets/runtime.webp"
+                />
+              </button>
+            </div>
+            <h3>Connect your harness.</h3>
+            <p>Keep the agent you use today and carry your progress across sessions.</p>
+          </article>
+          <article class="feature" id="companion">
+            <div class="feature-art">
+              <button
+                class="enlarge"
+                type="button"
+                aria-haspopup="dialog"
+                aria-label="Enlarge image: Your desktop companion"
+              >
+                <img
+                  id="companion-content"
+                  width="1200"
+                  height="696"
+                  loading="lazy"
+                  decoding="async"
+                  alt="The desktop companion shows a goal review in progress and a new adoption result of 33%."
+                  src="/assets/companion.webp"
+                /><img
+                  id="quiet-content"
+                  hidden
+                  width="1200"
+                  height="696"
+                  loading="lazy"
+                  decoding="async"
+                  alt="Quiet mode pauses desktop updates for one hour."
+                  src="/assets/quiet-mode.webp"
+                /></button
+              ><button type="button" id="quiet-toggle" aria-pressed="false">
+                <svg class="icon" aria-hidden="true"><use href="#icon-moon"></use></svg
+                ><span>Quiet for one hour</span>
+              </button>
+            </div>
+            <h3>Your desktop companion.</h3>
+            <p>Check progress at a glance or pause updates for a quiet hour.</p>
+          </article>
+        </div>
+      </section>
+      <dialog id="image-view" aria-labelledby="image-title">
+        <div class="image-toolbar">
+          <strong id="image-title"></strong
+          ><button type="button" aria-label="Close image">Close</button>
+        </div>
+        <div class="image-scroll"><img alt="" /></div>
+      </dialog>
+      <section id="faq" class="faq-section" aria-labelledby="faq-title">
+        <div class="wrap faq-layout">
+          <div>
+            <h2 id="faq-title">Common <br />questions.</h2>
+          </div>
+          <div class="faq-list">
+            <details>
+              <summary>Do I need to install Codex first?</summary>
+              <p>
+                If you choose Codex as your harness, install it on your Mac and sign in before
+                connecting it to hi harness.
+              </p>
+            </details>
+            <details>
+              <summary>Where does hi harness store my data?</summary>
+              <p>
+                The personal edition keeps conversations, goals and memories on your computer. Task
+                execution depends on the harness you connect.
+              </p>
+            </details>
+            <details>
+              <summary>What can hi harness remember?</summary>
+              <p>
+                It can use decisions and preferences from the sources you authorize, including
+                direct messages, group chats, document comments, meeting notes, calendars and
+                approvals. That context carries into your next conversation.
+              </p>
+            </details>
+            <details>
+              <summary>How do I start a follow-up?</summary>
+              <p>
+                Give hi harness a goal, the sources to watch and a time to check in. For example,
+                “Track Friday’s trial and tell me when the shortlist is ready.”
+              </p>
+            </details>
+            <details>
+              <summary>When will hi harness notify me?</summary>
+              <p>
+                Delivery risks and decisions can trigger an immediate alert. Routine updates can
+                wait for a digest. You choose what matters and when to hear about it.
+              </p>
+            </details>
+            <details>
+              <summary>Can I close the main window?</summary>
+              <p>
+                Yes. The desktop companion can stay active while the client service runs. Follow-up
+                needs a network connection and access to the relevant sources. Quitting the app or
+                putting your Mac to sleep can interrupt it.
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
+      <section id="download" class="download wrap" aria-labelledby="download-title">
+        <div class="download-box">
+          <canvas class="end-wave" aria-hidden="true"></canvas>
+          <div class="download-copy">
+            <h2 id="download-title">Give hi harness its first follow-up.</h2>
+            <p>Start with one thing you want to keep an eye on.</p>
+            <button
+              class="button download-cta"
+              type="button"
+              data-pending
+              aria-describedby="download-note"
+            >
+              <svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg>Download
+              for macOS
+            </button>
+            <small>macOS / Apple silicon</small
+            ><small class="pending-note" id="download-note" role="status"></small>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap footer">
+      <div>
+        <div class="footer-brand">
+          <a href="#main" class="brand" aria-label="hi harness home"
+            ><span class="hi-mark"></span>hi harness</a
+          >
+        </div>
+        <p>Make room for creative work.</p>
+      </div>
+      <div class="footer-links">
+        <span class="eyebrow">Resources &amp; community</span>
+        <div class="pending-resources">
+          <button type="button" data-pending aria-describedby="resource-note">GitHub</button
+          ><button type="button" data-pending aria-describedby="resource-note">Discord</button
+          ><button type="button" data-pending aria-describedby="resource-note">X</button
+          ><button type="button" data-pending aria-describedby="resource-note">Reddit</button
+          ><a href="/docs/" data-docs-link>Docs</a>
+        </div>
+        <small class="pending-note" id="resource-note" role="status"></small>
+      </div>
+    </footer>
+    <script src="/assets/home.js"></script>
+    <script src="/assets/signature.js"></script>
+  </body>
+</html>

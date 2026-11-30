@@ -16,7 +16,7 @@ In the change request, explain the behavior a reader can observe, where you chan
 
 ## Choose the owning interface
 
-Edit product records under `packages/contracts`, client operations under `packages/client-sdk`, and plugin host contracts under `packages/plugin-sdk`. Runtime-specific settings belong with their driver. Update the English guide and its example in the same change when the public behavior changes. Use a fictional account and source data for screenshots.
+Edit product records under `packages/contracts`, client operations under `packages/client-sdk`, and plugin host contracts under `packages/plugin-sdk`. Runtime-specific settings belong with their driver. Update both language editions of the guide and its example in the same change when the public behavior changes. Use a fictional account and source data for screenshots.
 
 ## Document the evidence
 

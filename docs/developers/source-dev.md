@@ -14,13 +14,15 @@ pnpm install --frozen-lockfile
 
 On macOS, start the runtime and desktop app together:
 
-````sh
+```sh
 pnpm dev
-```To work on the service alone, use:
+```
+
+To work on the service alone, use:
 
 ```sh
 pnpm runtime:dev
-````
+```
 
 ## Verify a change
 
