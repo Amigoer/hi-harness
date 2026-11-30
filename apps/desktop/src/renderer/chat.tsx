@@ -981,6 +981,8 @@ export function ChatView({
   );
   const [petGreeting, setPetGreeting] = useState(0);
   const submittedDraft = useRef('');
+  // Editing a prefill cancels only its automatic send; manual submission stays available.
+  const cancelledAutoSubmit = useRef('');
   const incomingDraft = useRef(initialDraft);
   const appliedInitialDraft = useRef<typeof initialDraft>(undefined);
   const appliedAddition = useRef<typeof draftAddition>(undefined);
@@ -1291,7 +1293,7 @@ export function ChatView({
     // The caller keeps pending additions queued until this session can consume them.
     if (!draftAddition || !draftKey || appliedAddition.current === draftAddition) return;
     appliedAddition.current = draftAddition;
-    if (initialDraft.submitId) submittedDraft.current = initialDraft.submitId;
+    if (initialDraft.submitId) cancelledAutoSubmit.current = initialDraft.submitId;
     setDraft((current) =>
       current.trim() ? current + '\n\n' + draftAddition.text : draftAddition.text,
     );
@@ -1902,7 +1904,9 @@ export function ChatView({
     }
   }
   useEffect(() => {
-    if (!hidden && initialDraft.submitId) void send(initialDraft.text, initialDraft.submitId);
+    const submitId = initialDraft.submitId;
+    if (!hidden && submitId && cancelledAutoSubmit.current !== submitId)
+      void send(initialDraft.text, submitId);
   }, [
     initialDraft,
     profiles,
@@ -2280,7 +2284,7 @@ export function ChatView({
       appliedInitialDraft.current === initialDraft ? draft : initialDraft.text || draft;
     appliedInitialDraft.current = initialDraft;
     const next = current.trim() ? current + '\n\n' + text : text;
-    if (initialDraft.submitId) submittedDraft.current = initialDraft.submitId;
+    if (initialDraft.submitId) cancelledAutoSubmit.current = initialDraft.submitId;
     pendingInput.current = undefined;
     setDraft(next);
     sessionRefs.changed(next, next.length);
@@ -3156,7 +3160,7 @@ export function ChatView({
                 value={draft}
                 disabled={!chat || sessionRefs.preparing || !chat.canSend || cardInputLocked}
                 onChange={(value, caret) => {
-                  if (initialDraft.submitId) submittedDraft.current = initialDraft.submitId;
+                  if (initialDraft.submitId) cancelledAutoSubmit.current = initialDraft.submitId;
                   const input = [value.trim(), initialDraft.contextText]
                     .filter(Boolean)
                     .join('\n\n');
