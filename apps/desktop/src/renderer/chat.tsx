@@ -934,13 +934,20 @@ export function ChatView({
     else composerDrafts.delete(draftKey);
     setDraftRevision((revision) => revision + 1);
   }
+  function cancelAutoSubmit() {
+    if (initialDraft.submitId) cancelledAutoSubmit.current = initialDraft.submitId;
+  }
+  // User edits (including reference insertion and file paste) all use these setters.
+  // Initial prefill and send cleanup write the draft directly instead.
   function setDraft(value: string | ((previous: string) => string)) {
+    cancelAutoSubmit();
     updateComposerDraft((previous) => ({
       ...previous,
       text: typeof value === 'function' ? value(previous.text) : value,
     }));
   }
   function setAttachments(update: (previous: Attachment[]) => Attachment[]) {
+    cancelAutoSubmit();
     updateComposerDraft((previous) => ({ ...previous, attachments: update(previous.attachments) }));
   }
   function setReferences(
@@ -1281,8 +1288,13 @@ export function ChatView({
     if (appliedInitialDraft.current === initialDraft || (!draftKey && initialDraft.text)) return;
     appliedInitialDraft.current = initialDraft;
     if (initialDraft.text) {
-      setDraft(initialDraft.text);
-      sessionRefs.clear();
+      updateComposerDraft((previous) => ({
+        ...previous,
+        text: goal
+          ? [previous.text, initialDraft.text].filter(Boolean).join('\n\n')
+          : initialDraft.text,
+      }));
+      if (!goal) sessionRefs.clear();
       // Goal prefill is text-only; submitId/contextText belong to the main-chat path.
       if (goal) onDraftConsumed?.();
     }
@@ -1290,10 +1302,9 @@ export function ChatView({
     if (initialDraft.text) requestAnimationFrame(() => composerInput.current?.focus());
   }, [initialDraft, draftKey]);
   useEffect(() => {
-    // The caller keeps pending additions queued until this session can consume them.
+    // Apply prefill in the preceding effect before consuming queued user additions.
     if (!draftAddition || !draftKey || appliedAddition.current === draftAddition) return;
     appliedAddition.current = draftAddition;
-    if (initialDraft.submitId) cancelledAutoSubmit.current = initialDraft.submitId;
     setDraft((current) =>
       current.trim() ? current + '\n\n' + draftAddition.text : draftAddition.text,
     );
@@ -1660,6 +1671,7 @@ export function ChatView({
   function quoteMessage(input: MessageQuoteInput) {
     const source = displayMessages.find((m) => m.id === input.messageId);
     if (!source) return;
+    cancelAutoSubmit();
     setQuote({
       input,
       preview: {
@@ -1674,6 +1686,7 @@ export function ChatView({
     composerInput.current?.focus();
   }
   function removeQuote() {
+    cancelAutoSubmit();
     setQuote(undefined);
     pendingInput.current = undefined;
   }
@@ -2284,7 +2297,6 @@ export function ChatView({
       appliedInitialDraft.current === initialDraft ? draft : initialDraft.text || draft;
     appliedInitialDraft.current = initialDraft;
     const next = current.trim() ? current + '\n\n' + text : text;
-    if (initialDraft.submitId) cancelledAutoSubmit.current = initialDraft.submitId;
     pendingInput.current = undefined;
     setDraft(next);
     sessionRefs.changed(next, next.length);
@@ -3160,7 +3172,6 @@ export function ChatView({
                 value={draft}
                 disabled={!chat || sessionRefs.preparing || !chat.canSend || cardInputLocked}
                 onChange={(value, caret) => {
-                  if (initialDraft.submitId) cancelledAutoSubmit.current = initialDraft.submitId;
                   const input = [value.trim(), initialDraft.contextText]
                     .filter(Boolean)
                     .join('\n\n');
