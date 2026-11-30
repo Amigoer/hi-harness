@@ -824,16 +824,18 @@ details[open] summary::after {
   padding-block: clamp(52px, 5.5vw, 82px);
 }
 .download-box {
-  isolation: isolate;
-  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 26%;
+  align-items: center;
   overflow: hidden;
   border-radius: 15px;
   background: var(--blue-3);
   color: var(--deep);
 }
 .download-copy {
-  position: relative;
+  grid-area: 1 / 1;
   padding: clamp(36px, 4vw, 65px);
+  padding-inline-end: 0;
 }
 .download p {
   margin: 12px 0 20px;
@@ -853,15 +855,13 @@ details[open] summary::after {
   color: var(--deep);
   margin-top: 10px;
 }
-.end-wave {
-  z-index: -1;
+.download-mark {
+  grid-area: 1 / 2;
+  justify-self: center;
+  width: min(82%, 230px);
+  aspect-ratio: 1;
+  color: var(--blue-11);
   pointer-events: none;
-  position: absolute;
-  top: -20%;
-  right: 0;
-  width: 42%;
-  height: 141%;
-  transform: scaleX(-1);
 }
 .footer {
   border-top: 0.5px solid var(--line);
@@ -1034,12 +1034,8 @@ details[open] summary::after {
   .faq-layout h2 br::after {
     content: ' ';
   }
-  .end-wave {
-    opacity: 0.52;
-    width: 24%;
-  }
   .download-copy {
-    padding: 32px 21px;
+    padding: 32px 0 32px 21px;
   }
   .footer {
     flex-wrap: wrap;
@@ -1100,9 +1096,6 @@ details[open] summary::after {
   }
   .primary-nav {
     gap: 10px;
-  }
-  .end-wave {
-    width: 15%;
   }
 }
 @media (forced-colors: active) {

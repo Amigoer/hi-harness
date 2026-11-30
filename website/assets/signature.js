@@ -59,15 +59,14 @@
   }
   const leftPath = sampleStroke(arch);
   const rightPath = sampleStroke(exitStroke);
-  function sampleMark(f) {
-    const scale = Math.min(f.h / 128, f.w / (f.left ? 71 : 61));
-    const originX = f.left ? -62 * scale : f.w - 151 * scale;
-    const originY = (f.h - 117 * scale) / 2 - 44 * scale;
+  const fullPath = [...leftPath, ...rightPath];
+
+  function sampleMark({ w, h }, spine, scale, originX, originY) {
+    const leftOnly = spine === leftPath;
     const pitch = clamp(scale * 1.1, 2.7, 4.7),
       dots = [];
-    const spine = f.left ? leftPath : rightPath;
-    for (let y = pitch / 2; y < f.h; y += pitch) {
-      for (let x = pitch / 2; x < f.w; x += pitch) {
+    for (let y = pitch / 2; y < h; y += pitch) {
+      for (let x = pitch / 2; x < w; x += pitch) {
         const sx = (x - originX) / scale,
           sy = (y - originY) / scale;
         let best = Infinity,
@@ -79,7 +78,7 @@
             near = k;
           }
         }
-        const isDot = !f.left && ((sx - 140) ** 2 + (sy - 57) ** 2) / 170 < best;
+        const isDot = !leftOnly && ((sx - 140) ** 2 + (sy - 57) ** 2) / 170 < best;
         if (isDot) {
           best = ((sx - 140) ** 2 + (sy - 57) ** 2) / 170;
         }
@@ -101,11 +100,38 @@
           ty,
           r: radius,
           tone: clamp(0.13 + 0.52 * relief + 0.12 * edge),
-          along: f.left ? along * 0.3 : 0.72 + 0.28 * along,
+          along: leftOnly ? along * 0.3 : 0.72 + 0.28 * along,
         });
       }
     }
     return dots;
+  }
+
+  function sampleHeroMark(f) {
+    const scale = Math.min(f.h / 128, f.w / (f.left ? 71 : 61));
+    const originX = f.left ? -62 * scale : f.w - 151 * scale;
+    const originY = (f.h - 117 * scale) / 2 - 44 * scale;
+    return sampleMark(f, f.left ? leftPath : rightPath, scale, originX, originY);
+  }
+
+  const downloadMark = document.querySelector('.download-mark');
+  function drawDownloadMark() {
+    const { width: w, height: h } = downloadMark.getBoundingClientRect();
+    const ctx = downloadMark.getContext('2d');
+    if (!ctx || !w || !h) return;
+    const dpr = Math.min(devicePixelRatio, 2);
+    downloadMark.width = Math.round(w * dpr);
+    downloadMark.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const scale = Math.min(w / 140, h / 132);
+    const dots = sampleMark({ w, h }, fullPath, scale, w / 2 - 102 * scale, h / 2 - 103 * scale);
+    ctx.fillStyle = getComputedStyle(downloadMark).color;
+    for (const p of dots) {
+      ctx.globalAlpha = 0.22 + 0.95 * p.tone;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   function sampleWord(f) {
@@ -174,7 +200,7 @@
       f.canvas.width = Math.round(f.w * scale);
       f.canvas.height = Math.round(f.h * scale);
       f.ctx.setTransform(scale, 0, 0, scale, 0, 0);
-      f.dots = f.text ? sampleWord(f) : sampleMark(f);
+      f.dots = f.text ? sampleWord(f) : sampleHeroMark(f);
       f.palette = Array.from({ length: 32 }, (_, i) => {
         const t = i / 31;
         const color = f.text
@@ -344,7 +370,11 @@
     prepare();
     enter();
   }).observe(hero);
-  new MutationObserver(prepare).observe(document.documentElement, {
+  new ResizeObserver(drawDownloadMark).observe(downloadMark);
+  new MutationObserver(() => {
+    prepare();
+    drawDownloadMark();
+  }).observe(document.documentElement, {
     attributes: true,
     attributeFilter: ['data-theme'],
   });
