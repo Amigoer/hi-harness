@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { openSqliteStorage } from '../packages/storage/dist/index.js';
 import { createDiagnosticService } from '../packages/diagnostics/dist/index.js';
+import {
+  attachModelUsageSqlite,
+  attachPromptCaptureSqlite,
+} from '../packages/model-usage/dist/sqlite.js';
 import { ApplicationError } from '../packages/contracts/dist/index.js';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -74,6 +78,18 @@ function decode(result) {
     executions: lines('executions.jsonl'),
     manifest: JSON.parse(files['manifest.json']),
   };
+}
+async function recordLocalObservation(storage) {
+  await attachModelUsageSqlite(storage).upsert(context, {
+    id: 'local-model-observation',
+    source: 'user',
+    scenario: 'main_chat',
+    sessionId: 'run',
+    title: 'local-model-observation',
+    occurredAt: at,
+    sequence: 1,
+    usage: { inputTokens: 12, outputTokens: 2 },
+  });
 }
 async function setup(t) {
   const dir = await mkdtemp(join(tmpdir(), 'hh-diagnostic-'));
@@ -172,6 +188,7 @@ test('ZIP retains per-target judgment, exact handoff, failed execution and only 
     logPath,
     `orphan line\n[${earlier}][INFO][test][old log]\n${errorLog}[2026-11-05T03:30:00.000Z][INFO][test][later log]\n`,
   );
+  await recordLocalObservation(storage);
   const before = await storage.transaction(context, (tx) => tx.list('events', { limit: 100 }));
   const result = decode(
     await createDiagnosticService({
@@ -207,7 +224,7 @@ test('ZIP retains per-target judgment, exact handoff, failed execution and only 
   );
   assert.doesNotMatch(
     JSON.stringify(result.files),
-    /excluded-config|irrelevant|private-other-scope|unrelated|old log|later log/,
+    /excluded-config|irrelevant|private-other-scope|unrelated|old log|later log|local-model-observation/,
   );
   assert.deepEqual(
     await storage.transaction(context, (tx) => tx.list('events', { limit: 100 })),
@@ -244,5 +261,66 @@ test('upload failures do not retry or expose signed URLs; the task slot is relea
   assert.equal(attempts, 1);
   assert.doesNotMatch(JSON.stringify(result), /must-not-leak/);
   await service.export(context, range);
-  assert.equal(createDiagnosticService({ storage }).status(context).available, false);
+});
+
+test('without an upload adapter, feedback cannot start and local export remains available', async (t) => {
+  const { storage } = await setup(t);
+  const service = createDiagnosticService({ storage });
+  assert.throws(() => service.startUpload(context, range), { code: 'unavailable' });
+  assert.deepEqual(service.status(context), { available: false, upload: null });
+  decode(await service.export(context, range));
+});
+
+test('feedback uploads the diagnostic archive with local Prompt capture enabled', async (t) => {
+  const { dir, storage, put } = await setup(t);
+  const eventId = hash('feedback-event');
+  const received = source('feedback-event');
+  await put('events', eventId, { eventId, received });
+  const run = detail('feedback-run', at, at, eventId);
+  await put('conversation-run-details', 'feedback-run', run);
+  const logPath = join(dir, 'runtime.log');
+  const log = `[${at}][ERROR][test][synthetic feedback log]\n`;
+  await writeFile(logPath, log);
+  const channels = [
+    { connectionId: 'test-connection', pluginId: 'test-channel', state: 'connected', groups: [] },
+  ];
+
+  await recordLocalObservation(storage);
+  const prompts = attachPromptCaptureSqlite(storage);
+  const captureId = 'synthetic-local-capture';
+  const prompt = { instruction: 'prompt ordinary feedback must never collect' };
+  await prompts.settings(context, true);
+  await prompts.record(context, 'feedback-run', 'hh_input', () => prompt, undefined, captureId);
+
+  let uploaded;
+  const service = createDiagnosticService({
+    storage,
+    logPath,
+    channels: async () => channels,
+    upload: async (_context, id, file) => {
+      uploaded = await readFile(file.path);
+      return { objectKey: 'synthetic/' + id + '.zip' };
+    },
+  });
+  service.startUpload(context, range);
+  assert.equal((await waitUpload(service)).state, 'succeeded');
+  const files = Object.fromEntries(
+    Object.entries(unzipSync(uploaded)).map(([name, data]) => [name, strFromU8(data)]),
+  );
+  assert.deepEqual(Object.keys(files).sort(), [
+    'channels.json',
+    'decisions.jsonl',
+    'executions.jsonl',
+    'manifest.json',
+    'runtime.log',
+  ]);
+  assert.equal(files['runtime.log'], log);
+  assert.deepEqual(JSON.parse(files['channels.json']), channels);
+  assert.deepEqual(JSON.parse(files['decisions.jsonl']).value.received, received);
+  assert.deepEqual(JSON.parse(files['executions.jsonl']).value, run);
+  for (const content of Object.values(files)) {
+    assert.ok(!content.includes(prompt.instruction));
+    assert.doesNotMatch(content, /local-model-observation/);
+  }
+  assert.deepEqual((await prompts.prompt(context, captureId)).content, prompt);
 });

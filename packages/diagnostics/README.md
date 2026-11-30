@@ -16,6 +16,6 @@ ZIP 固定包含 runtime.log、decisions.jsonl、executions.jsonl、manifest.jso
 
 会话迁移后，诊断按消息创建时间和轮次更新时间读取对应记录。尚未迁移的账号仍从旧会话记录读取，ZIP 中的执行证据采用相同格式。
 
-后台反馈上传只包含筛选后的记录标识和汇总清单。本地诊断导出仍按所选时间段读取原记录。开发者工具的 Prompt 留存有独立的本地导出入口，不进入诊断收集。
+用户主动上传反馈与本地导出使用相同的时间范围和诊断材料。开发者工具单独留存的 Prompt 和模型用量观察记录不进入反馈包或本地诊断包。需要导出已留存的 Prompt 时，使用开发者工具的本地导出入口。
 
 自动诊断的发行接口为本包导出的 `DesktopDiagnosticReporter`，输入类型 `DesktopDiagnosticReport` 由 `@hh/contracts` 导出。文件 hook 需要按原账号、安装和事故 ID 幂等写入，详细报告可以升级同一文件。可选通知 hook 仅准备发送函数；普通通知的实际发送由 Runtime 在持久记录尝试后调用，本次明确无需通知返回 `null`，身份暂不可用返回 `undefined`。自动诊断与手动反馈分别注册。

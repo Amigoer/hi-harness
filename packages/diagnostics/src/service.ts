@@ -48,7 +48,6 @@ export function createDiagnosticService(options: DiagnosticOptions): DiagnosticS
     context: RequestContext,
     input: DiagnosticRange,
     selected: DiagnosticRange,
-    includeBodies: boolean,
     use: (file: DiagnosticUploadFile) => Promise<T>,
   ): Promise<T> {
     const username = (await options.accountUsername?.(context)) ?? context.scope.accountId;
@@ -65,11 +64,8 @@ export function createDiagnosticService(options: DiagnosticOptions): DiagnosticS
         const executions = await createPrivateFile(join(directory, 'executions.jsonl'));
         try {
           counts = await options.storage.transaction(context, (tx) =>
-            collectRecords(
-              tx,
-              selected,
-              (chunk, kind) => (kind === 'decisions' ? decisions : executions).writeFile(chunk),
-              includeBodies,
+            collectRecords(tx, selected, (chunk, kind) =>
+              (kind === 'decisions' ? decisions : executions).writeFile(chunk),
             ),
           );
         } finally {
@@ -79,7 +75,7 @@ export function createDiagnosticService(options: DiagnosticOptions): DiagnosticS
         await decisions.close();
       }
       const warnings: string[] = [];
-      const channels = includeBodies ? await options.channels?.(context) : undefined;
+      const channels = await options.channels?.(context);
       const path = join(directory, 'diagnostics.zip');
       const archive = await createArchive(path);
       let result;
@@ -87,8 +83,7 @@ export function createDiagnosticService(options: DiagnosticOptions): DiagnosticS
         yield Buffer.from(JSON.stringify(value, null, 2) + '\n');
       }
       try {
-        if (includeBodies)
-          archive.add('runtime.log', runtimeLog(options.logPath, selected, warnings));
+        archive.add('runtime.log', runtimeLog(options.logPath, selected, warnings));
         for (const name of ['decisions.jsonl', 'executions.jsonl'])
           await archive.add(name, readLocalFileChunks(join(directory, name)));
         if (channels) await archive.add('channels.json', json(channels));
@@ -108,9 +103,7 @@ export function createDiagnosticService(options: DiagnosticOptions): DiagnosticS
               '按事件发生时间、判断和交付时间、执行与所选时段的重叠范围导出。',
               '当前版本与判断服务为导出时的配置。',
               '运行日志按时间戳近似定位，无时间戳的续行随前一条日志导出。',
-              includeBodies
-                ? '包内包含所选记录中的消息、判断上下文和工具执行内容。'
-                : '上传包仅包含诊断记录标识和汇总。',
+              '包内包含所选记录中的消息、判断上下文和工具执行内容。',
             ],
           }),
         );
@@ -152,7 +145,6 @@ export function createDiagnosticService(options: DiagnosticOptions): DiagnosticS
             context,
             input as DiagnosticRange,
             selected,
-            false,
             async (file) => {
               Object.assign(job, {
                 filename: file.filename,
@@ -183,7 +175,7 @@ export function createDiagnosticService(options: DiagnosticOptions): DiagnosticS
       const selected = range(input);
       claim();
       try {
-        return await prepare(context, input as DiagnosticRange, selected, true, async (file) => {
+        return await prepare(context, input as DiagnosticRange, selected, async (file) => {
           const chunks: Uint8Array[] = [];
           for await (const chunk of readLocalFileChunks(file.path)) chunks.push(chunk);
           return {

@@ -16,12 +16,11 @@ export async function collectRecords(
   tx: StorageTransaction,
   range: DiagnosticRange,
   write: (chunk: string, kind: Kind) => Promise<void>,
-  includeBodies: boolean,
 ) {
   const counts = { decisions: 0, executions: 0 };
   const pending = { decisions: '', executions: '' };
   async function emit(kind: Kind, collection: string, id: string, value: unknown) {
-    pending[kind] += JSON.stringify({ collection, id, ...(includeBodies ? { value } : {}) }) + '\n';
+    pending[kind] += JSON.stringify({ collection, id, value }) + '\n';
     counts[kind]++;
     if (pending[kind].length >= 64 * 1024) {
       await write(pending[kind], kind);

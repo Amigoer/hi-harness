@@ -1309,8 +1309,7 @@ export const zhCN = {
   'settings.diagnostics.couldNotLoadFeedbackStatus': '暂时无法获取反馈状态，请刷新后查看。',
   'settings.diagnostics.selectAValidStartAnd': '请选择有效的起止时间。',
   'settings.diagnostics.sendFeedback': '问题反馈',
-  'settings.diagnostics.selectWhenTheIssueOccurred':
-    '选择问题发生的时间段，上传诊断记录标识和汇总。',
+  'settings.diagnostics.selectWhenTheIssueOccurred': '选择问题发生的时间段，上传日志供排查。',
   'settings.diagnostics.selectWhenTheIssueOccurred2': '选择问题发生的时间段，导出日志供排查。',
   'settings.diagnostics.startTime': '开始时间',
   'settings.diagnostics.endTime': '结束时间',
@@ -1320,7 +1319,7 @@ export const zhCN = {
   'settings.diagnostics.workingInTheBackground': '正在后台处理…',
   'settings.diagnostics.uploadFeedback': '上传反馈',
   'settings.diagnostics.exportArchive': '导出压缩包',
-  'settings.diagnostics.collectingAndCompressingLogs': '正在打包诊断摘要…',
+  'settings.diagnostics.collectingAndCompressingLogs': '正在收集并压缩日志…',
   'settings.diagnostics.confirmingUploadResult': '正在确认上传结果…',
   'settings.diagnostics.uploading': '正在上传 {value}%',
   'settings.diagnostics.feedbackUploadProgress': '反馈上传进度',
@@ -3947,7 +3946,7 @@ export const en = {
   'settings.diagnostics.selectAValidStartAnd': 'Select a valid start and end time.',
   'settings.diagnostics.sendFeedback': 'Send feedback',
   'settings.diagnostics.selectWhenTheIssueOccurred':
-    'Select when the issue occurred to upload diagnostic record IDs and a summary.',
+    'Select when the issue occurred and upload the logs.',
   'settings.diagnostics.selectWhenTheIssueOccurred2':
     'Select when the issue occurred and export the logs.',
   'settings.diagnostics.startTime': 'Start time',
@@ -3958,7 +3957,7 @@ export const en = {
   'settings.diagnostics.workingInTheBackground': 'Working in the background…',
   'settings.diagnostics.uploadFeedback': 'Upload feedback',
   'settings.diagnostics.exportArchive': 'Export archive',
-  'settings.diagnostics.collectingAndCompressingLogs': 'Preparing diagnostic summary…',
+  'settings.diagnostics.collectingAndCompressingLogs': 'Collecting and compressing logs…',
   'settings.diagnostics.confirmingUploadResult': 'Confirming upload result…',
   'settings.diagnostics.uploading': 'Uploading {value}%',
   'settings.diagnostics.feedbackUploadProgress': 'Feedback upload progress',
