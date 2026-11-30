@@ -119,8 +119,8 @@ async function buildLanguage(locale) {
 }
 await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
-for (const name of ['docs.css', 'docs.js', 'brand.png'])
-  await cp(join(docs, 'site', name), join(out, name));
+for (const name of ['docs.css', 'docs.js']) await cp(join(docs, 'site', name), join(out, name));
+await cp(join(docs, '../website/assets/brand.png'), join(out, 'brand.png'));
 for (const name of ['controls.js', 'controls.css'])
   await cp(join(docs, '../website/controls', name), join(out, name));
 await cp(join(docs, 'assets'), join(out, 'assets'), { recursive: true });

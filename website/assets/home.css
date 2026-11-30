@@ -79,8 +79,8 @@
   --body: 1rem;
   --heading: clamp(1.85rem, 2.85vw, 2.65rem);
   --display: clamp(3.5rem, 6.65vw, 6.25rem);
-  --mark: url('/assets/mark.png');
-  --pet: url('/assets/companion.png');
+  --mark: url('/assets/brand.png');
+  --pet: url('/assets/xiaohai.png');
   --lift: 0 18px 55px -22px rgb(0 0 0 / 17%);
 }
 :root[data-theme='dark'] {
@@ -237,8 +237,7 @@ time,
   height: 34px;
   display: inline-block;
   flex: none;
-  border-radius: 9px;
-  background: var(--mark) center / cover no-repeat;
+  background: var(--mark) center / contain no-repeat;
 }
 .primary-nav {
   position: relative;
@@ -357,7 +356,6 @@ h1 {
 .window-name .hi-mark {
   width: 26px;
   height: 26px;
-  border-radius: 6px;
 }
 .demo-badge {
   font-size: var(--small);

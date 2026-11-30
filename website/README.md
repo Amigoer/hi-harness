@@ -1,6 +1,6 @@
 # hi harness website
 
-The landing page is maintained in `index.html` with English and Simplified Chinese text in `copy.json`. Its illustrations, font, styles and interactive demo are in `assets/`. The Inter font license is included in the stylesheet. The header controls in `controls/` are shared with both editions of the [documentation](../docs/README.md).
+The landing page is maintained in `index.html` with English and Simplified Chinese text in `copy.json`. Its illustrations, font, styles and interactive demo are in `assets/`. The homepage and docs share the product mark in `assets/brand.png`. Demo avatars and desktop companion illustrations use the poster, working and waiting frames from the [default companion](../plugins/pets/xiaohai/pet.json). The Inter font license is included in the stylesheet. The header controls in `controls/` are shared with both editions of the [documentation](../docs/README.md).
 
 ## Preview or publish manually
 

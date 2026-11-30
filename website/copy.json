@@ -392,12 +392,12 @@
     "zh": "放大查看桌面伙伴"
   },
   "companionAlt": {
-    "en": "The desktop companion shows a goal review in progress and a new adoption result of 33%.",
-    "zh": "桌面伙伴显示正在进行的目标复盘，以及采用率达到 33% 的新结果。"
+    "en": "The desktop companion sits at a laptop next to a weekly review showing that adoption reached 33%.",
+    "zh": "小嗨坐在电脑前，旁边的每周目标复盘显示采用率达到 33%。"
   },
   "quietAlt": {
-    "en": "Quiet mode pauses desktop updates for one hour.",
-    "zh": "安静模式将桌面更新暂停一小时。"
+    "en": "The desktop companion sits beside an hourglass while updates are paused for one hour.",
+    "zh": "小嗨坐在沙漏旁，桌面提醒已暂停一小时。"
   },
   "quiet": {
     "en": "Quiet for one hour",
