@@ -3,7 +3,6 @@ import {
   useImperativeHandle,
   useLayoutEffect,
   useRef,
-  useState,
   type ClipboardEvent,
   type KeyboardEvent,
   type Ref,
@@ -32,6 +31,7 @@ function syncTrailingLine(root: HTMLDivElement, value: string) {
 
 export interface ReferenceComposerHandle {
   focus(): void;
+  focusEnd(): void;
   readonly selectionStart: number;
   readonly selectionEnd: number;
   setSelectionRange(start: number, end: number): void;
@@ -45,6 +45,8 @@ export function ReferenceComposer({
   disabled,
   agentName,
   placeholder = t('desktop.referenceComposer.messagePlaceholder', { agent: agentName }),
+  isComposing,
+  onCompositionChange,
   onChange,
   onPaste,
   onKeyDown,
@@ -59,6 +61,8 @@ export function ReferenceComposer({
   agentName: string;
   placeholder?: string | undefined;
   'aria-describedby'?: string | undefined;
+  isComposing: boolean;
+  onCompositionChange: (active: boolean) => void;
   onChange: (value: string, caret: number) => void;
   onPaste: (event: ClipboardEvent<HTMLDivElement>) => void;
   onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
@@ -71,7 +75,6 @@ export function ReferenceComposer({
 }) {
   const editor = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
-  const [isComposing, setIsComposing] = useState(false);
   const selection = useRef({ start: value.length, end: value.length });
   const renderedIcons = useRef('');
   const pendingCaret = useRef<number | undefined>(undefined);
@@ -139,6 +142,10 @@ export function ReferenceComposer({
   }
   useImperativeHandle(ref, () => ({
     focus: () => editor.current?.focus(),
+    focusEnd() {
+      editor.current?.focus();
+      setSelectionRange(value.length, value.length);
+    },
     get selectionStart() {
       return rememberSelection().start;
     },
@@ -248,11 +255,11 @@ export function ReferenceComposer({
       }}
       onCompositionStart={() => {
         composing.current = true;
-        setIsComposing(true);
+        onCompositionChange(true);
       }}
       onCompositionEnd={() => {
         composing.current = false;
-        setIsComposing(false);
+        onCompositionChange(false);
         changed();
       }}
       onFocus={(event) => {

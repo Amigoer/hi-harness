@@ -1,0 +1,117 @@
+import React, { act, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { ChatView } from '../src/renderer/chat';
+import { client } from '../src/renderer/chat-client';
+
+window.IS_REACT_ACT_ENVIRONMENT = true;
+const snapshot = {
+  conversationId: 'fixture',
+  profileId: 'fixture',
+  purpose: 'main',
+  kind: 'codex',
+  model: { id: 'test' },
+  messages: [],
+  events: [],
+  runs: [],
+  status: 'idle',
+  canSend: true,
+};
+const task = { text: '预填任务', submitId: 'request', contextText: '测试上下文' };
+const editor = () => document.querySelector('#root [contenteditable]');
+function check(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+async function exercise(order) {
+  const catalog = Promise.withResolvers();
+  const drafts = new Map();
+  const sends = [];
+  client.profiles = async () => [
+    { profileId: snapshot.profileId, kind: 'codex', availability: 'ready' },
+  ];
+  client.get = async () => snapshot;
+  client.models = () => catalog.promise;
+  client.watch = () => ({ refresh() {}, close() {} });
+  client.referenceSources = async () => [];
+  client.send = async (...args) => {
+    sends.push(args);
+    return snapshot;
+  };
+  let setPrefill;
+  let changeKey;
+  let consumed = 0;
+  function Host() {
+    const [incoming, setIncoming] = useState({ text: '' });
+    const [key, setKey] = useState(0);
+    setPrefill = () => setIncoming(task);
+    changeKey = () => setKey((n) => n + 1);
+    return React.createElement(ChatView, {
+      key,
+      agentName: 'HH',
+      initialChat: snapshot,
+      composerDrafts: drafts,
+      harnessRevision: 0,
+      modelSettingsRevision: 0,
+      initialDraft: incoming,
+      onDraftConsumed() {
+        consumed++;
+        setIncoming({ text: '' });
+      },
+      onOpenSettings() {},
+    });
+  }
+  const root = createRoot(document.querySelector('#root'));
+  try {
+    await act(async () => root.render(React.createElement(Host)));
+    const composing = order !== '自动发送';
+    if (order !== '先组词') await act(async () => setPrefill());
+    if (composing)
+      await act(async () =>
+        editor().dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })),
+      );
+    if (order === '先组词') await act(async () => setPrefill());
+    await act(async () => catalog.resolve([snapshot.model]));
+    if (composing) {
+      check(sends.length === 0, '输入法尚未上屏就自动发送了');
+      await act(async () => {
+        editor().textContent += '中文';
+        editor().dispatchEvent(
+          new CompositionEvent('compositionend', { bubbles: true, data: '中文' }),
+        );
+      });
+      await act(async () => changeKey());
+      check(!sends.length && consumed === 1, '重挂后重复消费或自动提交');
+      await act(async () =>
+        editor().dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+        ),
+      );
+    }
+    check(consumed === 1 && sends.length === 1, '消费或发送次数不正确');
+    const [, input, id] = sends[0];
+    const expected =
+      order === '先组词' ? '中文\n\n预填任务' : order === '先预填' ? '预填任务中文' : task.text;
+    check(input === expected + '\n\n' + task.contextText, '发送正文或上下文不正确');
+    check((id === task.submitId) === !composing, '提交 ID 不正确');
+    check(!drafts.has(snapshot.conversationId), '发送后草稿未清空');
+  } finally {
+    await act(async () => root.unmount());
+  }
+}
+
+const button = document.querySelector('#run');
+button.onclick = async () => {
+  const result = document.querySelector('#result');
+  result.textContent = '';
+  button.disabled = true;
+  try {
+    for (const order of ['自动发送', '先组词', '先预填']) {
+      await exercise(order);
+      result.textContent += '通过 ' + order + '\n';
+    }
+  } catch (error) {
+    result.textContent += '失败 ' + error.message;
+  } finally {
+    button.disabled = false;
+  }
+};

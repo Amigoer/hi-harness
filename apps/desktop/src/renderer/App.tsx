@@ -28,7 +28,8 @@ import {
 import { desktopAgentName, desktopLanguage, t } from './locale.js';
 import { BuildInfo } from './build-info.js';
 import { DesktopUpdateButton, DesktopUpdateProvider } from './desktop-update.js';
-import { ChatView, type AttentionNavigation, type ComposerDraft } from './chat.js';
+import type { ComposerDraft, Prefill } from './composer-draft.js';
+import { ChatView, type AttentionNavigation } from './chat.js';
 import { SchedulesPanel } from './schedules.js';
 import type { IdeaView } from '@hh/contracts';
 import { IdeaChoice, IdeaDialog, IdeasPanel, InspirationMenu } from './ideas.js';
@@ -738,11 +739,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
     (idea) => idea.placements.includes('create') && idea.form === 'goal',
   );
   const [endingGoalId, setEndingGoalId] = useState('');
-  const [mainDraft, setMainDraft] = useState<{
-    text: string;
-    submitId?: string;
-    contextText?: string;
-  }>({ text: '' });
+  const [mainDraft, setMainDraft] = useState<Prefill>({ text: '' });
   const [mainDraftAdditions, setMainDraftAdditions] = useState<{ text: string }[]>([]);
   const [goalDraft, setGoalDraft] = useState({ text: '' });
   const mainMessageListeners = useRef(new Set<() => void>());
@@ -1216,7 +1213,9 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
       onDraftAdditionConsumed={(addition) =>
         setMainDraftAdditions((pending) => pending.filter((item) => item !== addition))
       }
-      onDraftConsumed={() => setMainDraft({ text: '' })}
+      onDraftConsumed={() =>
+        setMainDraft((pending) => (pending === mainDraft ? { text: '' } : pending))
+      }
       onMessageSubmitted={() => {
         for (const listener of mainMessageListeners.current) listener();
       }}
@@ -1305,7 +1304,9 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
             onOpenGoal: () => setSelectedId(chatGoal.goalId),
           })}
           initialDraft={goalDraft}
-          onDraftConsumed={() => setGoalDraft({ text: '' })}
+          onDraftConsumed={() =>
+            setGoalDraft((pending) => (pending === goalDraft ? { text: '' } : pending))
+          }
         />
       )}
       {page === 'chat' && chatTarget.kind === 'history' && (

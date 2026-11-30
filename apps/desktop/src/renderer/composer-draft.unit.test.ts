@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { applyPrefill, emptyComposerDraft, type ComposerDraft } from './composer-draft.js';
+
+const prefill = { text: 'Task', submitId: 'submit-1', contextText: 'Task details' };
+const image = { kind: 'image' as const, name: 'draft.png', path: '/draft.png' };
+const reference = {
+  id: 'ref',
+  title: 'Note',
+  sourceId: 'notes',
+  sourceLabel: 'Notes',
+  contextText: 'Reference details',
+};
+
+test('an automatic prefill retains its request ID and context in an empty composer', () => {
+  const result = applyPrefill(emptyComposerDraft, prefill, false);
+  assert.equal(result.autoSubmitId, prefill.submitId);
+  assert.equal(result.text, prefill.text);
+  assert.equal(result.contextText, prefill.contextText);
+});
+
+const existing: Record<string, Partial<ComposerDraft>> = {
+  text: { text: 'Draft' },
+  attachment: { attachments: [image] },
+  reference: { references: [reference] },
+  combined: {
+    text: 'Draft',
+    attachments: [image],
+    references: [reference],
+    contextText: 'Earlier context',
+  },
+};
+for (const [kind, fields] of Object.entries(existing)) {
+  test('preserves a draft containing ' + kind + ' for manual submission', () => {
+    const draft = { ...emptyComposerDraft, ...fields };
+    const result = applyPrefill(draft, prefill, false);
+    assert.equal(result.autoSubmitId, undefined);
+    assert.equal(result.text, draft.text ? 'Draft\n\nTask' : 'Task');
+    assert.equal(
+      result.contextText,
+      draft.contextText ? 'Earlier context\n\nTask details' : 'Task details',
+    );
+    assert.deepEqual(result.attachments, draft.attachments);
+    assert.deepEqual(result.references, draft.references);
+  });
+}
+test('a message quote or an edit in progress prevents automatic submission even while the draft is empty', () => {
+  assert.equal(applyPrefill(emptyComposerDraft, prefill, true).autoSubmitId, undefined);
+});
+test('a second prefill keeps both texts and contexts pending manual submission', () => {
+  const first = applyPrefill(emptyComposerDraft, prefill, false);
+  const next = applyPrefill(
+    first,
+    { text: 'Next', submitId: 'submit-2', contextText: 'More' },
+    false,
+  );
+  assert.equal(next.autoSubmitId, undefined);
+  assert.equal(next.text, 'Task\n\nNext');
+  assert.equal(next.contextText, 'Task details\n\nMore');
+});
