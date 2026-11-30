@@ -2,7 +2,7 @@
 
 A macOS desktop assistant for goals that span more than one conversation. Give your agent a goal, schedule a check-in, and pick up where you left off.
 
-[![The hi harness desktop companion reports that adoption reached 33% in its weekly goal review.](website/assets/companion.webp)](docs/guides/goals.md)
+[![The hi harness desktop companion reports that adoption reached 33% in its weekly goal review.](docs/assets/readme/desktop-companion.png)](docs/guides/goals.md)
 
 [Quick start](#quick-start) · [Documentation](docs/README.md) · [First goal in Chinese](docs/zh/guides/first-goal.md) · [Website](https://hi-harness.com/)
 
