@@ -42,7 +42,7 @@ for (const button of document.querySelectorAll('button[data-pending]')) {
   const showHint = () => {
     hideHint();
     activeHint = note;
-    note.textContent = 'coming soon...';
+    note.textContent = document.body.dataset.pendingHint;
   };
   button.addEventListener('pointerenter', showHint);
   button.addEventListener('focus', showHint);
@@ -75,23 +75,20 @@ for (const trigger of document.querySelectorAll('.enlarge')) {
 }
 imageView.querySelector('button').addEventListener('click', () => imageView.close());
 
-const trialReplies = {
-  invite:
-    'I’ll prepare invitations for the eight eligible people and keep the other four on the follow-up list.',
-  wait: 'I’ll hold the invitations and check back when the remaining four send their device details.',
-};
 const choices = document.querySelectorAll('[data-reply]');
 for (const choice of choices) {
   choice.addEventListener('click', () => {
     for (const item of choices) item.setAttribute('aria-pressed', String(item === choice));
-    document.getElementById('trial-reply').textContent = trialReplies[choice.dataset.reply];
+    document.getElementById('trial-reply').textContent = choice.dataset.reply;
   });
 }
 const quietToggle = document.getElementById('quiet-toggle');
 quietToggle.addEventListener('click', () => {
   const quiet = quietToggle.getAttribute('aria-pressed') === 'false';
   quietToggle.setAttribute('aria-pressed', String(quiet));
-  quietToggle.querySelector('span').textContent = quiet ? 'Resume updates' : 'Quiet for one hour';
+  quietToggle.querySelector('span').textContent = quiet
+    ? quietToggle.dataset.resume
+    : quietToggle.dataset.pause;
   document.getElementById('companion-content').hidden = quiet;
   document.getElementById('quiet-content').hidden = !quiet;
 });

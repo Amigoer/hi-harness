@@ -1334,3 +1334,14 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   position: relative;
   z-index: 2;
 }
+
+:lang(zh-CN) .hero h1 {
+  letter-spacing: -0.035em;
+  line-height: 1.18;
+}
+:lang(zh-CN) .dot-type {
+  letter-spacing: 0;
+}
+:lang(zh-CN) .faq-layout h2 br {
+  display: none;
+}

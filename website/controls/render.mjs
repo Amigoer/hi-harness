@@ -1,5 +1,5 @@
 export function controls({ english, chinese, zh = false }) {
-  const language = zh ? '文档语言' : 'Documentation language';
+  const language = zh ? '选择语言' : 'Select language';
   const theme = zh ? '切换到深色模式' : 'Switch to dark mode';
   return `<div class="site-controls">
     <button type="button" class="theme-control" aria-label="${theme}" title="${theme}">
@@ -9,6 +9,6 @@ export function controls({ english, chinese, zh = false }) {
     <details class="language-control"><summary aria-label="${language}" title="${language}">
       <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
       <span>${zh ? '中文' : 'EN'}</span></summary>
-      <div><a lang="en" hreflang="en" href="${english}">English</a><a lang="zh-CN" hreflang="zh-CN" href="${chinese}">简体中文</a></div>
+      <div><a lang="en" hreflang="en" href="${english}"${zh ? '' : ' aria-current="true"'}>English</a><a lang="zh-CN" hreflang="zh-CN" href="${chinese}"${zh ? ' aria-current="true"' : ''}>简体中文</a></div>
     </details></div>`;
 }

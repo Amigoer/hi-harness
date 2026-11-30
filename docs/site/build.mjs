@@ -2,23 +2,12 @@ import { readFile, writeFile, mkdir, cp, rm } from 'node:fs/promises';
 import { basename, dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { marked } from 'marked';
+import { escape, fill } from '../../website/template.mjs';
 import { controls } from '../../website/controls/render.mjs';
 
 const docs = fileURLToPath(new URL('../', import.meta.url));
 const out = join(docs, '../dist/docs');
 const read = (file) => readFile(join(docs, file), 'utf8');
-const escape = (value) =>
-  value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-function fill(template, values) {
-  return template.replace(/\{\{(\w+)\}\}/g, (_, key) => {
-    if (!Object.hasOwn(values, key)) throw Error('Missing template value: ' + key);
-    return values[key];
-  });
-}
 const groups = JSON.parse(await read('site/navigation.json'));
 const translations = JSON.parse(await read('site/strings.json'));
 const chineseGroups = {
@@ -116,6 +105,7 @@ async function buildLanguage(locale) {
       ...t,
       lang: zh ? 'zh-CN' : 'en',
       base,
+      homeUrl: zh ? '/zh/' : '/',
       english,
       chinese,
       title: escape(page.title),
