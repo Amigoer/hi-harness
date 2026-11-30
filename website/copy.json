@@ -5,7 +5,7 @@
   },
   "pageTitle": {
     "en": "hi harness — Your agent, already on it.",
-    "zh": "hi harness — 你定目标，助手跟进。"
+    "zh": "hi harness — 尚未开口，它已着手"
   },
   "skipDemo": {
     "en": "Skip to the demo",
@@ -33,11 +33,11 @@
   },
   "heroFirst": {
     "en": "Your agent,",
-    "zh": "你定目标，"
+    "zh": "尚未开口，"
   },
   "heroSecond": {
     "en": "already on it.",
-    "zh": "助手跟进。"
+    "zh": "它已着手"
   },
   "heroLead": {
     "en": "Turn Codex, Pi, or OpenClaw into a personal agent that",

@@ -1333,12 +1333,21 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
   z-index: 2;
 }
 
-:lang(zh-CN) .hero h1 {
-  letter-spacing: -0.035em;
-  line-height: 1.18;
+html:lang(zh-CN) #hero-title {
+  font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: clamp(2.5rem, 5.2vw, 4.875rem);
+  font-weight: 500;
+  line-height: 1.44;
+  letter-spacing: 0.075em;
+  /* Hang the full-width comma beside the first four characters. */
+  text-indent: 1em;
 }
-:lang(zh-CN) .dot-type {
-  letter-spacing: 0;
+html:lang(zh-CN) #hero-title .dot-type {
+  text-indent: 0;
+}
+html:lang(zh-CN) .hero-copy p {
+  letter-spacing: 0.025em;
+  line-height: 1.8;
 }
 :lang(zh-CN) .faq-layout h2 br {
   display: none;
