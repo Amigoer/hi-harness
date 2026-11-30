@@ -1,70 +1,81 @@
-# <img src="website/assets/brand.png" alt="" width="34"> hi harness
+![hi harness — Your agent, already on it. The desktop companion has a red light on its head.](docs/assets/readme/hi-harness.png)
 
-A macOS desktop assistant for goals that span more than one conversation. Give your agent a goal, schedule a check-in, and pick up where you left off.
+Turn Codex, Pi, or OpenClaw into a personal agent that remembers the plan and follows up for you.
 
-[![The hi harness desktop companion reports that adoption reached 33% in its weekly goal review.](docs/assets/readme/desktop-companion.png)](docs/guides/goals.md)
+[Quick start](#quick-start) · [How it works](#how-it-works) · [Harness Adapter](docs/developers/adapter.md) · [Documentation](docs/README.md) · [Website](https://hi-harness.com/)
 
-[Quick start](#quick-start) · [Documentation](docs/README.md) · [First goal in Chinese](docs/zh/guides/first-goal.md) · [Website](https://hi-harness.com/)
+[![Friday release walkthrough. A goal keeps the installer checksum task open and publishes an update showing what still needs verification.](docs/assets/readme/friday-release.gif)](docs/guides/first-goal.md)
+
+[Follow the illustrated walkthrough](docs/guides/first-goal.md) · [Read it in Chinese](docs/zh/guides/first-goal.md)
+
+## What you can do
+
+- **Keep a goal going across conversations.** Give Friday’s release its own goal. When you come back, open it to find the tasks still in progress, earlier decisions and the latest published update. [Goals and tasks](docs/guides/goals.md)
+- **Ask for a check-in.** Tell the assistant when to revisit the release and what you want to know. A scheduled check can review the open tasks and publish what still blocks the release. Keep the local service running for the check. [Schedules](docs/guides/schedules.md)
+- **Follow a document as it changes.** Connect a Feishu document you want to track. Once you enable event decisions, a relevant edit can bring the assistant back to the goal. [Message sources](docs/guides/sources.md)
+- **Keep your preferences and review decisions.** The memory library lets you inspect a preference such as “list remaining checks first.” When a task needs your decision, read the proposal, confirm it or ask for a change. [Memory](docs/guides/memory.md) · [Approvals](docs/guides/approvals.md)
 
 ## Quick start
 
-On a Mac with the Xcode Command Line Tools, Node.js 22.19 or later, and pnpm 10.32.1, run these commands from the repository root:
+1. **Open hi harness on your Mac.** From a checkout, [start the desktop app](#development). If you have a release DMG and its checksum, follow [Install on macOS](docs/guides/install.md) for Apple silicon and macOS 14 or later.
+2. **Connect your runtime and model.** Choose your existing Codex setup or use the bundled Pi runtime with a model service you can reach. The public build also supports OpenClaw and OpenCode. [Runtime setup](docs/guides/runtime-model.md)
+3. **Give the assistant a goal.** Try this in the main chat:
+
+   > Help me track Friday’s release. Create a goal called Friday release and add one task: verify the installer checksum.
+
+Open **Goals → Friday release** to find the task. In the goal conversation, ask the assistant to publish what remains. The result appears in **Tasks → Updates** and links back to the goal.
+
+## How it works
+
+A goal has its own conversation, tasks and progress history. Your next message, a scheduled check-in or a relevant source event can bring work back to that conversation. The selected runtime executes the agent’s turn. A published update stays with the goal, so you can see both the finding and the work it refers to.
+
+```mermaid
+graph LR
+    M[Your message] --> G[Goal conversation]
+    S[Scheduled check-in] --> G
+    D[Source event] --> E[Event decision]
+    E --> G
+    G --> A[Harness Adapter]
+    A --> R[Selected runtime]
+```
+
+| If you are building…                 | Start here                                                                                                                                                                                |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A client for goals and tasks         | [Follow a request](docs/developers/request.md) for the goal, task and progress records. [SDKs and protocols](docs/reference/sdk.md) lists the HTTP operations.                            |
+| A message source or extension        | [Build your first plugin](docs/developers/plugin.md) for manifests, host permissions and the bundled debug extension.                                                                     |
+| An integration with an agent runtime | [Use the Harness Adapter](docs/developers/adapter.md) for driver selection, sessions and run results. The [adapter examples](packages/harness-adapter/examples/) show how callers use it. |
+
+## Supported runtimes
+
+| Runtime  | What you connect                                                     |
+| -------- | -------------------------------------------------------------------- |
+| Codex    | A local Codex installation signed in to the account you want to use. |
+| Pi       | A model service for the runtime bundled with the desktop app.        |
+| OpenClaw | A reachable gateway and the agent bound to your runtime profile.     |
+| OpenCode | An OpenCode runtime and its connection settings.                     |
+
+[Runtime support](docs/reference/runtimes.md) · [Configuration and data](docs/reference/config.md)
+
+## Development
+
+On macOS, install the Xcode Command Line Tools, Node.js 22.19 or later and pnpm 10.32.1. From the repository root:
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-This starts the local service and opens the desktop app. If you already have a release DMG and its matching checksum, follow [Install on macOS](docs/guides/install.md). The installer targets Apple silicon and macOS 14 or later.
-
-1. Complete account and assistant setup in the desktop app.
-2. [Choose a runtime and model](docs/guides/runtime-model.md). Use an existing Codex setup, choose the bundled Pi runtime with a model you can access, or connect OpenClaw or OpenCode.
-3. Send “Reply with the word ready.” Once you get a reply, try tracking a release below.
-
-## Track a Friday release
-
-In the main chat, ask your assistant to create a goal:
-
-> Help me track Friday’s release. Add a task to verify the installer checksum.
-
-Open the goal’s conversation and ask it to publish a progress update. In **Tasks → Updates**, you can see which check is still open and return to the same goal.
-
-[![One release check remains. The installer checksum still needs verification.](docs/assets/first-goal/published-update.png)](docs/guides/first-goal.md)
-
-To check again on Friday afternoon, give the assistant a time and timezone in the goal conversation. Keep the local service running for the check. [Illustrated walkthrough](docs/guides/first-goal.md) · [Schedule a check-in](docs/guides/schedules.md)
-
-## Using hi harness
-
-| If you want to…                        | Start here                                                                                                                 |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| See what changed while you were away   | [Goals and tasks](docs/guides/goals.md) · [Scheduled check-ins](docs/guides/schedules.md)                                  |
-| Follow changes to a Feishu document    | [Connect a message source](docs/guides/sources.md)                                                                         |
-| Review an action or a saved preference | [Approvals and permissions](docs/guides/approvals.md) · [Memory and history](docs/guides/memory.md)                        |
-| Find out why nothing happened          | [My assistant does not reply](docs/troubleshooting/no-reply.md) · [A goal did not react](docs/troubleshooting/no-event.md) |
-
-## Building with hi harness
-
-| If you are building…        | Start here                                                                                                                 |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| A client for goals or tasks | [Follow a request](docs/developers/request.md) traces a goal from an API call to its saved progress.                       |
-| A plugin or message source  | [Build your first plugin](docs/developers/plugin.md) explains manifests, host permissions and a bundled example.           |
-| A runtime integration       | [Use the Harness Adapter](docs/developers/adapter.md) covers driver selection, session ownership and runtime capabilities. |
-
-[SDK and protocol reference](docs/reference/sdk.md) · [Runtime support](docs/reference/runtimes.md) · [Run from source](docs/developers/source-dev.md)
+This starts the local service and opens the desktop app. For service-only development, run `pnpm runtime:dev`. [Run from source](docs/developers/source-dev.md)
 
 <details>
-<summary>Build the macOS package</summary>
+<summary>Build a macOS disk image</summary>
 
-On an Apple silicon Mac with Xcode Command Line Tools, Swift 6.2 or later on your path, and the official standalone Node.js 22.x distribution (22.22.3 or later), run:
+On an Apple silicon Mac, use the official standalone Node.js 22.x distribution (22.22.3 or later), Xcode Command Line Tools and Swift 6.2 or later on your path. Run `pnpm package:mac:unsigned` to write the DMG and checksum to `.runtime/macos-dist/unsigned/`.
 
-```sh
-pnpm package:mac:unsigned
-```
-
-The DMG and checksum are written to `.runtime/macos-dist/unsigned/`. For distribution, configure a Developer ID signing identity, use `pnpm package:mac:signed`, and notarize the result. The public build uses manual updates by default. To reproduce the install, full checks, DMG build and checksum verification on Apple silicon, run `bash scripts/build/verify-macos.sh`. [Release configuration](distributions/public/config/desktop-release.json) · [Distribution build notes (Chinese)](distributions/public/BUILD.md)
+For distribution, configure a Developer ID signing identity, run `pnpm package:mac:signed` and notarize the result. The public build uses manual updates by default. [Release configuration](distributions/public/config/desktop-release.json)
 
 </details>
 
 ## Contributing
 
-Branch from the current maintenance branch. Run `pnpm check` and the tests covering your change, then describe what changed and how someone else can verify it. For the full workspace build and test suite, run `pnpm check:full`. Native coverage depends on the host platform. [Contribution guide](docs/developers/contribute.md)
+A first contribution could add a field to the [example plugin](docs/developers/plugin.md), improve an [illustrated guide](docs/README.md) or extend a [runtime driver](docs/developers/adapter.md). Run `pnpm check` and the tests that cover your change. In the merge request, describe what a user can now do and how a reviewer can try it. [Contribution guide](docs/developers/contribute.md)
