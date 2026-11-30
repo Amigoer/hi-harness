@@ -1,25 +1,10 @@
-<h1 align="center"><img src="website/assets/brand.png" width="72" alt=""><br>hi harness</h1>
+# <img src="website/assets/brand.png" alt="" width="34"> hi harness
 
-<p align="center"><strong>A desktop assistant that follows up on the goals you give it.</strong></p>
+A macOS desktop assistant for goals that span more than one conversation. Give your agent a goal, schedule a check-in, and pick up where you left off.
 
-<p align="center">
-  <a href="https://hi-harness.com/">Website</a> ·
-  <a href="docs/guides/first-goal.md">Try your first goal</a> ·
-  <a href="docs/README.md">Documentation</a> ·
-  <a href="docs/zh/guides/first-goal.md">First goal in Chinese</a>
-</p>
+[![The hi harness desktop companion reports that adoption reached 33% in its weekly goal review.](website/assets/companion.webp)](docs/guides/goals.md)
 
-## See a goal through
-
-Suppose you are shipping on Friday. In the main chat, give your assistant a goal and one concrete task:
-
-> Help me track Friday’s release. Add a task to verify the installer checksum.
-
-Open the goal’s conversation and ask it to publish a progress update. When you return, **Tasks → Updates** shows the outstanding check and links back to the goal.
-
-[![Example progress update for Friday release. The installer checksum still needs verification and the task is open.](docs/assets/first-goal/published-update.png)](docs/guides/first-goal.md)
-
-To have the assistant check again on Friday afternoon, give it a time and timezone in the same conversation. Keep the local service running for the scheduled check. You can try the whole example before connecting an inbox. [Follow the illustrated walkthrough](docs/guides/first-goal.md) · [Schedule a check-in](docs/guides/schedules.md)
+[Quick start](#quick-start) · [Documentation](docs/README.md) · [First goal in Chinese](docs/zh/guides/first-goal.md) · [Website](https://hi-harness.com/)
 
 ## Quick start
 
@@ -34,7 +19,19 @@ This starts the local service and opens the desktop app. If you already have a r
 
 1. Complete account and assistant setup in the desktop app.
 2. [Choose a runtime and model](docs/guides/runtime-model.md). Use an existing Codex setup, choose the bundled Pi runtime with a model you can access, or connect OpenClaw or OpenCode.
-3. Send “Reply with the word ready.” Once you get a reply, try the Friday release example above.
+3. Send “Reply with the word ready.” Once you get a reply, try tracking a release below.
+
+## Track a Friday release
+
+In the main chat, ask your assistant to create a goal:
+
+> Help me track Friday’s release. Add a task to verify the installer checksum.
+
+Open the goal’s conversation and ask it to publish a progress update. In **Tasks → Updates**, you can see which check is still open and return to the same goal.
+
+[![One release check remains. The installer checksum still needs verification.](docs/assets/first-goal/published-update.png)](docs/guides/first-goal.md)
+
+To check again on Friday afternoon, give the assistant a time and timezone in the goal conversation. Keep the local service running for the check. [Illustrated walkthrough](docs/guides/first-goal.md) · [Schedule a check-in](docs/guides/schedules.md)
 
 ## Using hi harness
 
