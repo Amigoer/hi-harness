@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { escape, fill } from './template.mjs';
 import { controls } from './controls/render.mjs';
@@ -8,7 +9,13 @@ await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
 await cp(new URL('assets/', source), new URL('assets/', output), { recursive: true });
 await cp(new URL('../dist/docs/', source), new URL('docs/', output), { recursive: true });
-const html = await readFile(new URL('index.html', source), 'utf8');
+const template = await readFile(new URL('index.html', source), 'utf8');
+let html = template;
+for (const [, path] of template.matchAll(/(?:src|href)="(\/[^"]+\.(?:css|js))"/g)) {
+  const bytes = await readFile(new URL('.' + path, output));
+  const version = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
+  html = html.replaceAll(`"${path}"`, `"${path}?v=${version}"`);
+}
 const copy = JSON.parse(await readFile(new URL('copy.json', source), 'utf8'));
 const demo = JSON.parse(await readFile(new URL('./demo.json', source), 'utf8'));
 for (const locale of ['en', 'zh']) {
