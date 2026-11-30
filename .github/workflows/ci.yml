@@ -1,9 +1,6 @@
 name: CI
 
-on:
-  pull_request:
-  push:
-    branches: [master, release-1.0]
+on: [push, pull_request, workflow_dispatch]
 
 permissions:
   contents: read
@@ -11,7 +8,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -21,3 +18,25 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:full
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+          cache: pnpm
+      - run: bash scripts/ci/macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-macos-arm64
+          path: |
+            .runtime/macos-dist/unsigned/*.dmg
+            .runtime/macos-dist/unsigned/*.dmg.sha256
+          include-hidden-files: true
+          if-no-files-found: error
