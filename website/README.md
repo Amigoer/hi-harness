@@ -1,19 +1,14 @@
 # hi harness website
 
-The landing page is maintained in `index.html` with English and Simplified Chinese text in `copy.json`. The walkthrough uses bilingual copy in `demo.json` and a browser event sequence in `assets/demo.js`. The illustrations, font and styles are in `assets/`. The homepage and docs share the product mark in `assets/brand.png`. Demo avatars and desktop companion illustrations use the poster, working and waiting frames from the [default companion](../plugins/pets/xiaohai/pet.json). The Inter font license is included in the stylesheet. The header controls in `controls/` are shared with both editions of the [documentation](../docs/README.md).
+The landing page is maintained in `index.html` with English and Simplified Chinese text in `copy.json`. The walkthrough uses bilingual copy in `demo.json` and the scene interactions in `assets/demo.js`. The illustrations, font and styles are in `assets/`. The homepage and docs share the product mark in `assets/brand.png`. Demo avatars and desktop companion illustrations use the poster, working and waiting frames from the [default companion](../plugins/pets/xiaohai/pet.json). The Inter font license is included in the stylesheet. The header controls in `controls/` are shared with both editions of the [documentation](../docs/README.md).
 
-## Interactive walkthrough
+## Interactive demo
 
-The visitor opens **Friday pilot**, a goal conversation with Xiaohai. **Start demo** plays the day in under a minute of playback. **Pause** and **Next event** let visitors inspect an incoming source at their own pace. Playback waits for their decision.
+The [English workspace](http://localhost:8080/demo/) and [Chinese workspace](http://localhost:8080/zh/demo/) run the same four-week team reporting story as the embedded homepage demo. Sending the goal schedules four Friday reports at 16:00 and starts the simulated clock. Follow three projects through six updates each week. Choose whether the client receives six charts on the original date or all eight together four days later. The choice carries through subsequent updates and reports. Each report summarizes the three projects and links its six source messages. The schedule and saved writing preference can be inspected while the clock runs.
 
-| Demo time | Incoming event                                                                                                          | What the visitor can do                                                                                         |
-| --------- | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| 09:05     | Meeting notes ask for 12 pilot participants and device checks. Xiaohai starts a shortlist.                              | Open the source from the reply or inspect the saved preference to use mock data.                                |
-| 09:12     | A routine title edit arrives. The agent saves it for the recap.                                                         | Find the original edit and the reason it stayed out of the conversation in **Activity**.                        |
-| 09:20     | Eight device checks pass and four are missing. Xiaohai asks for a decision.                                             | Draft eight invitations or wait for all twelve. Read the acknowledgement in the goal conversation.              |
-| 16:00     | A one-time schedule fires. The recap includes the visitor’s decision, the four outstanding checks and the routine edit. | Open **Schedules** to inspect the time, instruction, destination and result. Follow the link back to the recap. |
+The homepage demo keeps a fixed height as events arrive and reports expand. When the content fits, scrolling over the demo scrolls the homepage. Longer conversations and reports scroll inside the content pane, and scrolling past either end continues down or up the page. The timeline follows incoming messages while the reader is at the bottom. The demo reveals the assistant’s replies and weekly reports a few words at a time. Readers who prefer reduced motion see the full text immediately.
 
-Switch the runtime and model below the conversation. Each subsequent agent reply records the selection used for that turn. The desktop companion shows when a decision needs attention and can mute its alert for one simulated hour. **Start over** resets the walkthrough, including the clock and the event log. The demo runs entirely in the browser using sample sources, model choices and scripted responses.
+The workspace runs in the browser with sample messages and model choices. It uses no credentials or external model calls. The sample catalog was checked on November 30, 2026 against the [OpenAI catalog](https://developers.openai.com/api/docs/models), [Claude catalog](https://platform.claude.com/docs/en/models/overview) and [DeepSeek model details](https://api-docs.deepseek.com/quick_start/pricing/).
 
 ## Preview or publish manually
 
@@ -25,6 +20,6 @@ pnpm site:build
 python3 -m http.server 8080 --directory dist/site
 ```
 
-Open [the English homepage](http://localhost:8080/), [中文首页](http://localhost:8080/zh/), [English docs](http://localhost:8080/docs/) or [中文文档](http://localhost:8080/docs/zh/). The language menu switches the current homepage or documentation article and keeps its section. The homepage and docs link to each other in the current language.
+Open [the English homepage](http://localhost:8080/), [中文首页](http://localhost:8080/zh/), [English docs](http://localhost:8080/docs/) or [中文文档](http://localhost:8080/docs/zh/). Switching languages in the homepage header opens the translated homepage at the top. In the documentation, the language menu keeps the current article and section. The homepage and docs link to each other in the current language.
 
 For a manual release, upload the contents of `dist/site/` as one static site at the web root. It includes the homepage, its assets and both documentation editions. Keep the server's connection details and credentials outside this repository.

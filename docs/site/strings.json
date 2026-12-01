@@ -39,30 +39,6 @@
     "en": "Give your assistant a goal, track the work it still needs to do, and pick up where you left off.",
     "zh": "给助手一个目标，跟进剩余工作，下次回来时从上次的进展继续。"
   },
-  "example": {
-    "en": "Example goal",
-    "zh": "示例目标"
-  },
-  "friday": {
-    "en": "Friday release",
-    "zh": "周五发布"
-  },
-  "task": {
-    "en": "Open task",
-    "zh": "待办任务"
-  },
-  "checksum": {
-    "en": "Verify the installer checksum.",
-    "zh": "核对安装包校验值。"
-  },
-  "last": {
-    "en": "Last update",
-    "zh": "最近进展"
-  },
-  "ready": {
-    "en": "The build is ready. The checksum is still outstanding.",
-    "zh": "构建已就绪，安装包校验值仍待核对。"
-  },
   "pick": {
     "en": "Choose your starting point",
     "zh": "选择起点"

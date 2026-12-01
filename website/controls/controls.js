@@ -47,7 +47,7 @@
     function keepLocation() {
       for (const link of menu.querySelectorAll('a')) {
         link.search = location.search;
-        link.hash = location.hash;
+        if (document.body.id !== 'main') link.hash = location.hash;
       }
     }
     keepLocation();

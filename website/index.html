@@ -14,99 +14,7 @@
     <link rel="stylesheet" href="/docs/controls.css" />
   </head>
   <body id="main" data-pending-hint="{{pendingHint}}">
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      width="0"
-      height="0"
-      aria-hidden="true"
-      style="position: absolute"
-    >
-      <defs>
-        <symbol id="icon-moon" viewBox="0 0 24 24">
-          <path d="M20.5 13.2a8.8 8.8 0 0 1-9.7-10A9.2 9.2 0 1 0 20.5 13.2Z" />
-        </symbol>
-        <symbol id="icon-sun" viewBox="0 0 24 24">
-          <circle cx="12" cy="12" r="4" />
-          <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" />
-        </symbol>
-        <symbol id="icon-play" viewBox="0 0 24 24">
-          <path d="m7 4.5 12 7.5-12 7.5z" fill="currentColor" stroke="none" />
-        </symbol>
-        <symbol id="icon-desktop" viewBox="0 0 24 24">
-          <rect x="3" y="4" width="18" height="13" rx="2" />
-          <path d="M12 17v3m-4 0h8" />
-        </symbol>
-        <symbol id="icon-chat" viewBox="0 0 24 24">
-          <path
-            d="M21 11.5a8.5 8.5 0 0 1-8.7 8.3 10 10 0 0 1-4.1-.9L3 20l1.2-4.6A7.6 7.6 0 0 1 3.5 9a8.8 8.8 0 0 1 17.5 2.5Z"
-          />
-        </symbol>
-        <symbol id="icon-target" viewBox="0 0 24 24">
-          <circle cx="12" cy="12" r="9" />
-          <circle cx="12" cy="12" r="5" />
-          <circle cx="12" cy="12" r="1" />
-        </symbol>
-        <symbol id="icon-memory" viewBox="0 0 24 24">
-          <rect x="5" y="4" width="15" height="16" rx="2" />
-          <path d="M9 4v16m2-11h5m-5 4h4M3 7h3m-3 5h3m-3 5h3" />
-        </symbol>
-        <symbol id="icon-bell" viewBox="0 0 24 24">
-          <path d="M18 9a6 6 0 0 0-12 0c0 4-1 6-3 8h18c-2-2-3-4-3-8ZM10 20a2.4 2.4 0 0 0 4 0" />
-        </symbol>
-        <symbol id="icon-terminal" viewBox="0 0 24 24">
-          <rect x="2.8" y="4" width="18.4" height="16" rx="3" />
-          <path d="m7 9 3 3-3 3m6 0h4" />
-        </symbol>
-        <symbol id="icon-file" viewBox="0 0 24 24">
-          <path d="M5 2.8h9l5 5V21H5zM14 3v5h5M8.5 12h7m-7 4h5" />
-        </symbol>
-        <symbol id="icon-source" viewBox="0 0 24 24">
-          <path d="M4 4h6l2 2h8v14H4z" />
-          <path d="M8 10h8m-8 4h6" />
-        </symbol>
-        <symbol id="icon-mic" viewBox="0 0 24 24">
-          <rect x="9" y="2" width="6" height="12" rx="3" />
-          <path d="M5 10a7 7 0 0 0 14 0m-7 7v5m-4 0h8" />
-        </symbol>
-        <symbol id="icon-link" viewBox="0 0 24 24">
-          <path
-            d="m10 13 4-4m-6 7-1 1a4 4 0 0 1-6-5l4-4a4 4 0 0 1 6 0m2 8a4 4 0 0 0 6-1l3-4a4 4 0 0 0-6-5l-2 2"
-            transform="translate(1 1) scale(.9)"
-          />
-        </symbol>
-        <symbol id="icon-clock" viewBox="0 0 24 24">
-          <circle cx="12" cy="12" r="9" />
-          <path d="M12 7v6l4 2" />
-        </symbol>
-        <symbol id="icon-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6" /></symbol>
-        <symbol id="icon-sliders" viewBox="0 0 24 24">
-          <path d="M4 6h7m4 0h5M4 12h2m4 0h10M4 18h10m4 0h2" />
-          <circle cx="13" cy="6" r="2" />
-          <circle cx="8" cy="12" r="2" />
-          <circle cx="16" cy="18" r="2" />
-        </symbol>
-        <symbol id="icon-spark" viewBox="0 0 24 24">
-          <path
-            d="m10 3 2.1 5.9L18 11l-5.9 2.2L10 19l-2.1-5.8L2 11l5.9-2.1Zm9-2 1.1 2.8L23 5l-2.9 1.1L19 9l-1.1-2.9L15 5l2.9-1.2Z"
-            fill="currentColor"
-            stroke="none"
-          />
-        </symbol>
-        <symbol id="icon-claw" viewBox="0 0 24 24">
-          <path
-            d="M5 3v4l3-2 2 3-2 3 1 3m10-11v4l-3-2-2 3 2 3-1 3M8 15a4 4 0 0 0 8 0m-6 4 1 2m3-2-1 2"
-          />
-        </symbol>
-        <symbol id="icon-asterisk" viewBox="0 0 24 24">
-          <path
-            d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M8 2.8l8 18.4M2 12.7l20-1.4M6.6 20.5l10.8-17"
-          />
-        </symbol>
-        <symbol id="icon-download" viewBox="0 0 24 24">
-          <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
-        </symbol>
-      </defs>
-    </svg>
+    {{icons}}
     <a class="skip" href="#intro">{{skipDemo}}</a>
     <header class="masthead">
       <div class="wrap bar">
@@ -121,8 +29,6 @@
         </nav>
         {{controls}}
       </div>
-    </header>
-    <main>
       <section class="hero" aria-labelledby="hero-title">
         <canvas class="wave wave-left" aria-hidden="true"></canvas>
         <canvas class="wave wave-right" aria-hidden="true"></canvas>
@@ -142,204 +48,9 @@
           >
         </div>
       </section>
-
-      <section class="wrap demo-section" id="intro" aria-labelledby="demo-title">
-        <h2 class="sr" id="demo-title">{{explore}}</h2>
-        <div class="studio" id="cases">
-          <header class="studio-bar">
-            <span class="studio-brand"><span class="hi-mark"></span>hi harness</span>
-            <span class="studio-caption">{{demoKind}}</span>
-            <button class="studio-replay" type="button" data-action="restart" hidden>
-              {{restart}}
-            </button>
-          </header>
-          <div class="studio-layout">
-            <nav class="studio-nav" aria-label="{{workspace}}">
-              <button class="pet-card" type="button" data-view="pet">
-                <img src="/assets/xiaohai.png" width="48" height="48" alt="" /><span
-                  ><b>{{petName}}</b><small id="pet-status">{{onWatch}}</small></span
-                >
-              </button>
-              <div class="studio-group">{{goalChat}}</div>
-              <button type="button" data-view="goal" aria-current="page">
-                <svg class="icon" aria-hidden="true"><use href="#icon-target"></use></svg>{{pilot}}
-              </button>
-              <div class="studio-group">{{workspace}}</div>
-              <button type="button" data-view="activity">
-                <svg class="icon" aria-hidden="true"><use href="#icon-source"></use></svg
-                >{{activity}}<span id="event-count">0</span>
-              </button>
-              <button type="button" data-view="schedule">
-                <svg class="icon" aria-hidden="true"><use href="#icon-clock"></use></svg
-                >{{schedules}}
-              </button>
-              <button type="button" data-view="memory">
-                <svg class="icon" aria-hidden="true"><use href="#icon-memory"></use></svg
-                >{{memoryLibrary}}
-              </button>
-            </nav>
-            <div class="studio-main">
-              <div class="studio-head">
-                <div>
-                  <small id="studio-parent">{{goalChat}}</small>
-                  <h3 id="studio-title" tabindex="-1">{{pilot}}</h3>
-                </div>
-                <span class="studio-clock"
-                  ><svg class="icon" aria-hidden="true"><use href="#icon-clock"></use></svg
-                  ><time id="studio-time">09:00</time></span
-                >
-              </div>
-              <div class="studio-body" id="studio-body">
-                <section data-panel="goal" aria-label="{{goalChat}}">
-                  <div class="studio-messages" id="studio-messages">
-                    <div class="studio-user">{{assignment}}</div>
-                    <div class="studio-message">
-                      <img src="/assets/xiaohai.png" width="32" height="32" alt="" />
-                      <div>
-                        <div class="studio-by"><b>{{petName}}</b><time>09:00</time></div>
-                        <p>{{initialReply}}</p>
-                        <button type="button" class="schedule-attachment" data-view="schedule">
-                          <span class="studio-tile"
-                            ><svg class="icon" aria-hidden="true">
-                              <use href="#icon-clock"></use></svg
-                          ></span>
-                          <span><small>{{once}}</small><b>{{checkIn}}</b></span
-                          ><time>16:00</time>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                  <div id="studio-decision" hidden>
-                    <button type="button" data-choice="prepare">{{prepare}}</button
-                    ><button type="button" data-choice="wait">{{hold}}</button>
-                  </div>
-                </section>
-                <section data-panel="activity" hidden>
-                  <p id="no-events">{{emptyFeed}}</p>
-                  <div id="studio-feed"></div>
-                </section>
-                <section data-panel="schedule" hidden>
-                  <div class="studio-item">
-                    <span class="studio-tile"
-                      ><svg class="icon" aria-hidden="true"><use href="#icon-clock"></use></svg
-                    ></span>
-                    <div>
-                      <small>{{once}}</small>
-                      <h4>{{checkIn}}</h4>
-                      <p>{{checkInstruction}}</p>
-                    </div>
-                  </div>
-                  <dl class="studio-facts">
-                    <div>
-                      <dt>{{scheduledFor}}</dt>
-                      <dd>{{dueTime}}</dd>
-                    </div>
-                    <div>
-                      <dt>{{destination}}</dt>
-                      <dd>
-                        <button type="button" class="studio-link" data-view="goal">
-                          {{pilot}} ↗
-                        </button>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{{status}}</dt>
-                      <dd id="schedule-status">{{scheduled}}</dd>
-                    </div>
-                  </dl>
-                  <button
-                    type="button"
-                    class="studio-action"
-                    id="run-check"
-                    data-action="run"
-                    hidden
-                  >
-                    {{jumpCheck}}</button
-                  ><button
-                    type="button"
-                    class="studio-link"
-                    id="check-result"
-                    data-view="goal"
-                    hidden
-                  >
-                    {{openResult}} →
-                  </button>
-                </section>
-                <section data-panel="memory" hidden>
-                  <div class="studio-item">
-                    <span class="studio-tile"
-                      ><svg class="icon" aria-hidden="true"><use href="#icon-memory"></use></svg
-                    ></span>
-                    <div>
-                      <small>{{preference}}</small>
-                      <h4>{{memoryHeading}}</h4>
-                      <p>{{memoryBodyText}}</p>
-                    </div>
-                  </div>
-                  <blockquote class="studio-quote">
-                    {{memoryQuote}}<cite>{{memorySource}}</cite>
-                  </blockquote>
-                  <button type="button" class="studio-link" data-view="goal">{{openGoal}} →</button>
-                </section>
-                <section data-panel="pet" hidden>
-                  <div class="studio-item">
-                    <img
-                      class="pet-large"
-                      src="/assets/xiaohai.png"
-                      alt=""
-                      width="74"
-                      height="74"
-                    />
-                    <div>
-                      <small>{{desktopPet}}</small>
-                      <h4>{{petName}}</h4>
-                      <p id="pet-update">{{onWatch}}</p>
-                    </div>
-                  </div>
-                  <dl class="studio-facts">
-                    <div>
-                      <dt>{{nextCheck}}</dt>
-                      <dd id="pet-schedule">{{dueTime}}</dd>
-                    </div>
-                  </dl>
-                  <button
-                    class="studio-action"
-                    type="button"
-                    data-action="quiet"
-                    aria-pressed="false"
-                  >
-                    {{quiet}}
-                  </button>
-                </section>
-              </div>
-              <div class="studio-config" id="studio-config">
-                <svg class="icon" aria-hidden="true"><use href="#icon-terminal"></use></svg>
-                <label
-                  >{{runtime}}<select id="demo-runtime">
-                    <option>Codex</option>
-                    <option>Pi</option>
-                    <option>OpenClaw</option>
-                    <option>OpenCode</option>
-                  </select></label
-                >
-                <label>{{model}}<select id="demo-model"></select></label>
-              </div>
-            </div>
-          </div>
-          <footer class="studio-player">
-            <div>
-              <small id="studio-stage">{{storyLabel}}</small
-              ><strong id="studio-hint">{{startHint}}</strong>
-            </div>
-            <div class="studio-player-actions">
-              <button class="studio-step" data-action="step" type="button">{{nextEvent}}</button
-              ><button class="studio-primary" data-action="play" type="button">{{start}}</button>
-            </div>
-          </footer>
-          <div id="studio-notice" class="sr" role="status"></div>
-          <noscript><p>{{needsScript}}</p></noscript>
-        </div>
-      </section>
+    </header>
+    <main>
+      <div class="demo-stage">{{workspace}}</div>
 
       <section id="setup" class="wrap setup" aria-labelledby="setup-title">
         <div class="section-heading"><h2 id="setup-title">{{features}}</h2></div>
@@ -500,8 +211,16 @@
       </dialog>
       <section id="faq" class="faq-section" aria-labelledby="faq-title">
         <div class="wrap faq-layout">
-          <div>
+          <div class="faq-intro">
             <h2 id="faq-title">{{faqFirst}} <br />{{faqSecond}}</h2>
+            <img
+              class="faq-pet"
+              src="/assets/xiaohai.png"
+              width="320"
+              height="320"
+              alt=""
+              loading="lazy"
+            />
           </div>
           <div class="faq-list">
             <details>
@@ -552,7 +271,7 @@
         </div>
       </section>
     </main>
-    <footer class="wrap footer">
+    <footer class="wrap footer" id="resources">
       <div>
         <div class="footer-brand">
           <a href="#main" class="brand" aria-label="{{homeLabel}}"

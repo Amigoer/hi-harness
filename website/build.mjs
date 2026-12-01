@@ -9,15 +9,24 @@ await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
 await cp(new URL('assets/', source), new URL('assets/', output), { recursive: true });
 await cp(new URL('../dist/docs/', source), new URL('docs/', output), { recursive: true });
-const template = await readFile(new URL('index.html', source), 'utf8');
-let html = template;
-for (const [, path] of template.matchAll(/(?:src|href)="(\/[^"]+\.(?:css|js))"/g)) {
-  const bytes = await readFile(new URL('.' + path, output));
-  const version = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
-  html = html.replaceAll(`"${path}"`, `"${path}?v=${version}"`);
+const icons = await readFile(new URL('icons.html', source), 'utf8');
+const workspace = await readFile(new URL('workspace.html', source), 'utf8');
+async function layout(file) {
+  let html = (await readFile(new URL(file, source), 'utf8'))
+    .replace('{{icons}}', icons)
+    .replace('{{workspace}}', workspace);
+  for (const [, path] of html.matchAll(/(?:src|href)="(\/[^"]+\.(?:css|js))"/g)) {
+    const bytes = await readFile(new URL('.' + path, output));
+    const version = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
+    html = html.replaceAll(`"${path}"`, `"${path}?v=${version}"`);
+  }
+  return html;
 }
+const html = await layout('index.html'),
+  demoPage = await layout('demo-page.html');
 const copy = JSON.parse(await readFile(new URL('copy.json', source), 'utf8'));
 const demo = JSON.parse(await readFile(new URL('./demo.json', source), 'utf8'));
+const reportScript = await readFile(new URL('weekly-reports.json', source), 'utf8');
 for (const locale of ['en', 'zh']) {
   const zh = locale === 'zh';
   const dir = zh ? new URL('zh/', output) : output;
@@ -25,15 +34,26 @@ for (const locale of ['en', 'zh']) {
     Object.entries(copy).map(([key, labels]) => [key, escape(labels[locale])]),
   );
   const story = Object.fromEntries(Object.entries(demo).map(([key, pair]) => [key, pair[locale]]));
-  const page = fill(html, {
+  const weeks = JSON.parse(reportScript, (_, value) => value?.[locale] ?? value);
+  const values = {
     ...text,
     ...Object.fromEntries(Object.entries(story).map(([key, value]) => [key, escape(value)])),
-    demoData: JSON.stringify(story).replaceAll('<', '\\u003c'),
+    demoData: JSON.stringify({ ...story, weeks }).replaceAll('<', '\\u003c'),
     lang: zh ? 'zh-CN' : 'en',
     docsUrl: zh ? '/docs/zh/' : '/docs/',
     artDir: zh ? 'zh/' : '',
+    homeUrl: zh ? '/zh/' : '/',
     controls: controls({ english: '/', chinese: '/zh/', zh }),
-  });
+  };
   await mkdir(dir, { recursive: true });
-  await writeFile(new URL('index.html', dir), page);
+  await writeFile(new URL('index.html', dir), fill(html, values));
+  const demoDir = new URL('demo/', dir);
+  await mkdir(demoDir, { recursive: true });
+  await writeFile(
+    new URL('index.html', demoDir),
+    fill(demoPage, {
+      ...values,
+      controls: controls({ english: '/demo/', chinese: '/zh/demo/', zh }),
+    }),
+  );
 }

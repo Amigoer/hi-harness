@@ -5,7 +5,7 @@
   },
   "pageTitle": {
     "en": "hi harness — Your agent, already on it.",
-    "zh": "hi harness — 尚未开口，它已着手"
+    "zh": "hi harness — 把琐事交给小嗨，让工作回归创造。"
   },
   "skipDemo": {
     "en": "Skip to the demo",
@@ -33,11 +33,11 @@
   },
   "heroFirst": {
     "en": "Your agent,",
-    "zh": "尚未开口，"
+    "zh": "把琐事交给小嗨，"
   },
   "heroSecond": {
     "en": "already on it.",
-    "zh": "它已着手"
+    "zh": "让工作回归创造。"
   },
   "heroLead": {
     "en": "Turn Codex, Pi, or OpenClaw into a personal agent that",
@@ -52,8 +52,8 @@
     "zh": "体验演示"
   },
   "explore": {
-    "en": "Explore the hi harness workspace",
-    "zh": "体验 hi harness 工作区"
+    "en": "Interactive demo",
+    "zh": "互动演示"
   },
   "runtime": {
     "en": "Runtime",
@@ -245,7 +245,7 @@
   },
   "footerMotto": {
     "en": "Make room for creative work.",
-    "zh": "让工作回归创造"
+    "zh": "把琐事交给小嗨，让工作回归创造。"
   },
   "community": {
     "en": "Resources & community",
@@ -254,5 +254,13 @@
   "pendingHint": {
     "en": "coming soon...",
     "zh": "即将开放"
+  },
+  "quiet": {
+    "en": "Quiet for one hour",
+    "zh": "安静一小时"
+  },
+  "resume": {
+    "en": "Resume updates",
+    "zh": "恢复提醒"
   }
 }

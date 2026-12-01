@@ -108,7 +108,7 @@ kbd {
 .skip:focus {
   top: 0;
 }
-header {
+body > header {
   height: 66px;
   border-bottom: 0.5px solid var(--line);
   position: sticky;
@@ -248,60 +248,18 @@ main {
 }
 .home-content {
   padding: 52px clamp(28px, 4.3vw, 72px) 52px;
+  width: 100%;
   max-width: 1210px;
-  margin: auto;
+  margin: 0 auto;
 }
 .hero {
-  display: grid;
-  grid-template-columns: 1.2fr 1fr;
-  align-items: center;
-  gap: clamp(22px, 3vw, 60px);
-  padding: 0 0 35px;
-}
-.hero h1 {
-  max-width: 510px;
+  padding-bottom: 12px;
 }
 .hero p,
 .page-lead {
   color: var(--muted);
   max-width: 55ch;
   margin-top: 16px;
-}
-.case {
-  background: var(--pale);
-  border: 0.5px solid var(--blue-edge);
-  border-radius: 10px;
-  padding: 20px 24px;
-  color: var(--accent-dark);
-}
-.small-label {
-  font-size: var(--small);
-  color: var(--muted);
-  font-weight: 550;
-}
-.case .small-label {
-  color: var(--accent);
-}
-.case h2 {
-  margin: 4px 0 13px;
-}
-.case dl {
-  margin: 0;
-  display: grid;
-  gap: 8px;
-}
-.case dl div {
-  display: grid;
-  grid-template-columns: 84px 1fr;
-  gap: 8px;
-  font-size: var(--small);
-}
-.case dt {
-  color: var(--accent);
-  font-weight: 560;
-}
-.case dd {
-  margin: 0;
 }
 .home-content h2.section-title {
   margin: 20px 0 14px;
@@ -543,18 +501,8 @@ dialog::backdrop {
   .shell {
     grid-template-columns: 220px minmax(0, 1fr);
   }
-  .hero {
-    gap: 22px;
-  }
-  .case {
-    padding: 17px;
-  }
   .article-wrap {
     grid-template-columns: minmax(0, 1fr) 150px;
-  }
-  .case dl div {
-    grid-template-columns: 1fr;
-    gap: 0;
   }
 }
 @media (max-width: 900px) {
@@ -563,19 +511,6 @@ dialog::backdrop {
   }
   .toc {
     display: none;
-  }
-  .hero {
-    grid-template-columns: 1fr;
-  }
-  .case {
-    max-width: none;
-  }
-  .case dl {
-    display: flex;
-    gap: 30px;
-  }
-  .case h2 {
-    margin-bottom: 8px;
   }
   .home-content {
     padding-top: 30px;
@@ -588,7 +523,7 @@ dialog::backdrop {
   }
 }
 @media (max-width: 720px) {
-  header {
+  body > header {
     height: 58px;
   }
   .header-in {
@@ -642,22 +577,10 @@ dialog::backdrop {
     padding: 28px 20px 40px;
   }
   .hero {
-    gap: 16px;
     padding-bottom: 8px;
   }
   .hero p {
     margin-top: 10px;
-  }
-  .case {
-    padding: 14px 18px;
-  }
-  .case dl {
-    display: grid;
-    gap: 4px;
-  }
-  .case dl div {
-    grid-template-columns: 78px 1fr;
-    gap: 6px;
   }
   .path-grid,
   .topic-grid {

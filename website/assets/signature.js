@@ -108,8 +108,9 @@
   }
 
   function sampleHeroMark(f) {
-    const scale = Math.min(f.h / 128, f.w / (f.left ? 71 : 61));
-    const originX = f.left ? -62 * scale : f.w - 151 * scale;
+    // Keep the inner edge of each complete letter beside the headline.
+    const scale = Math.min(f.h / 128, f.w / 99);
+    const originX = f.left ? f.w - 131 * scale : -110 * scale;
     const originY = (f.h - 117 * scale) / 2 - 44 * scale;
     return sampleMark(f, f.left ? leftPath : rightPath, scale, originX, originY);
   }

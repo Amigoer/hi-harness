@@ -1,339 +1,415 @@
 (() => {
-  const studio = document.querySelector('.studio');
-  const $ = (selector) => studio.querySelector(selector);
+  const app = document.querySelector('.desk-app');
+  const $ = (selector) => app.querySelector(selector);
   const t = JSON.parse(document.getElementById('demo-copy').textContent);
-  const runtime = $('#demo-runtime'),
-    model = $('#demo-model');
-  const models = {
-    Codex: ['GPT-5.2', 'GPT-5.2-Codex'],
-    Pi: ['Sonnet 4.5', 'Haiku 4.5'],
-    OpenClaw: ['Sonnet 4.5', 'GPT-5.2'],
-    OpenCode: ['GPT-5.2-Codex', 'Sonnet 4.5'],
+  const content = $('#desk-content');
+  const atBottom = () => content.scrollHeight - content.scrollTop - content.clientHeight <= 2;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const words =
+    Intl.Segmenter && new Intl.Segmenter(document.documentElement.lang, { granularity: 'word' });
+  const model = $('#desk-model');
+  const config = $('#desk-config');
+  const catalog = {
+    OpenAI: ['GPT-6.2 Sol', 'GPT-6.2 Astra'],
+    Anthropic: ['Claude Sonnet 5.5', 'Claude Haiku 5.5', 'Claude Opus 5.5', 'Claude Fable 5.2'],
+    DeepSeek: ['DeepSeek V4.1 Flash', 'DeepSeek V4 Pro'],
   };
-  const events = [
-    {
-      time: '09:05',
-      source: 'minutes',
-      title: 'notesTitle',
-      quote: 'notesQuote',
-      result: 'followUp',
-      message: 'notesAction',
-    },
-    {
-      time: '09:12',
-      source: 'docSource',
-      title: 'docTitle',
-      quote: 'docQuote',
-      result: 'deferred',
-      message: 'docAction',
-    },
-    {
-      time: '09:20',
-      source: 'formSource',
-      title: 'formTitle',
-      quote: 'formQuote',
-      result: 'decisionNeeded',
-      message: 'formAction',
-      roster: { ready: 8, total: 12 },
-    },
-    {
-      time: '16:00',
-      source: 'timerSource',
-      title: 'timerTitle',
-      quote: 'timerQuote',
-      result: 'published',
-    },
-  ];
-  const titles = {
-    goal: 'pilot',
-    activity: 'activity',
-    schedule: 'schedules',
-    memory: 'memoryLibrary',
-    pet: 'petName',
+  const destinations = {
+    setup: 'engine',
+    compose: 'chat',
+    created: 'goal',
+    incoming: 'goal',
+    question: 'goal',
+    schedule: 'schedule',
+    memory: 'memory',
+    ready: 'memory',
+    running: 'goal',
+    done: 'goal',
   };
-  const messages = $('#studio-messages');
-  const initialMessages = [...messages.children].map((node) => node.cloneNode(true));
-  let count = 0,
-    choice = null,
-    playing = false,
-    timer = 0,
-    view = 'goal',
-    quietUntil = 0;
-  const awaitingChoice = () => count === 3 && !choice;
-  const finished = () => count === events.length;
-  const currentTime = () => (count ? events[count - 1].time : '09:00');
-  const minutes = () => {
-    const [h, m] = currentTime().split(':').map(Number);
-    return h * 60 + m;
-  };
-  const button = (action) => $('[data-action="' + action + '"]');
-
-  function el(tag, cls, text) {
+  const owners = { A: 'maya', B: 'omar', C: 'sofia' };
+  const timeline = t.weeks.flatMap(({ events, friday }, index) => [
+    ...events,
+    { day: friday, time: '16:00', reportWeek: index + 1 },
+  ]);
+  let phase, page, engine, editingFrom, decision, schedule, position, clock, timer;
+  let visible = false;
+  let readingReport = false;
+  let finishReply;
+  const followingGoal = () => page === 'goal' && !readingReport && atBottom();
+  const stamp = (day, time) => t.sampleDate.replace('{d}', day) + '  ' + time;
+  const created = () => schedule !== null;
+  const awaitingDecision = () => !decision && timeline[position - 1]?.asks;
+  const storyText = (value) => (typeof value === 'string' ? value : value[decision]);
+  const selectedRuntime = () => config.elements.runtime.value;
+  function element(tag, cls, text) {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
     if (text) node.textContent = text;
     return node;
   }
-  function link(label, data, value) {
-    const node = el('button', 'studio-link', label);
-    node.type = 'button';
-    node.dataset[data] = value;
-    return node;
-  }
-  function fillModels() {
-    model.replaceChildren(...models[runtime.value].map((name) => new Option(name, name)));
-  }
-  function showView(next, focus = true) {
-    view = next;
-    for (const panel of studio.querySelectorAll('[data-panel]'))
-      panel.hidden = panel.dataset.panel !== next;
-    for (const tab of studio.querySelectorAll('.studio-nav [data-view]')) {
-      if (tab.dataset.view === next) tab.setAttribute('aria-current', 'page');
-      else tab.removeAttribute('aria-current');
+  function streamReply(...paragraphs) {
+    finishReply?.();
+    if (page === 'chat')
+      $('#desk-announcement').textContent = t.pet + ' — ' + paragraphs[0].textContent;
+    if (!words || reducedMotion.matches || document.hidden || !visible) return;
+    const lines = paragraphs.map((node) => {
+      const text = node.textContent;
+      const chunks = [];
+      for (const { segment, isWordLike } of words.segment(text)) {
+        if (isWordLike || !chunks.length) chunks.push(segment);
+        else chunks[chunks.length - 1] += segment;
+      }
+      const partial = element('span', 'desk-writing');
+      partial.setAttribute('aria-hidden', 'true');
+      node.replaceChildren(element('span', 'sr', text), partial);
+      return { node, text, chunks, partial };
+    });
+    let timeout;
+    finishReply = () => {
+      const follow = followingGoal();
+      clearTimeout(timeout);
+      for (const { node, text } of lines) node.textContent = text;
+      finishReply = null;
+      if (follow) bottom();
+    };
+    function writeChunk() {
+      const follow = followingGoal();
+      const line = lines[0];
+      const chunk = line.chunks.shift();
+      line.partial.append(chunk);
+      if (!line.chunks.length) {
+        line.node.textContent = line.text;
+        lines.shift();
+      }
+      if (lines.length) timeout = setTimeout(writeChunk, /[.!?。！？]\s*$/.test(chunk) ? 105 : 46);
+      else finishReply = null;
+      if (follow) bottom();
     }
-    $('#studio-title').textContent = t[titles[next]];
-    $('#studio-parent').textContent = t[next === 'goal' ? 'goalChat' : 'workspace'];
-    $('#studio-config').hidden = next !== 'goal';
-    if (focus) $('#studio-title').focus({ preventScroll: true });
-    $('#studio-body').scrollTop = next === 'goal' ? $('#studio-body').scrollHeight : 0;
+    writeChunk();
+  }
+  reducedMotion.addEventListener('change', () => finishReply?.());
+  function loadModels(preferred) {
+    model.replaceChildren();
+    for (const [provider, names] of Object.entries(catalog)) {
+      if (selectedRuntime() === 'Codex' && provider !== 'OpenAI') continue;
+      const group = document.createElement('optgroup');
+      group.label = provider;
+      for (const name of names) group.append(new Option(name, name));
+      model.append(group);
+    }
+    if ([...model.options].some((o) => o.value === preferred)) model.value = preferred;
+  }
+  function message(person, text, project) {
+    const row = element('div', 'desk-message');
+    row.dataset.author = person;
+    const by = element('div', 'desk-by');
+    if (person === 'pet') {
+      const img = element('img');
+      img.src = '/assets/xiaohai.png';
+      img.alt = '';
+      by.append(img);
+      by.title = engine.runtime + ' / ' + engine.model;
+    }
+    by.append(element('b', '', t[person]));
+    if (project) by.append(element('span', 'desk-source', t['project' + project]));
+    by.append(element('time', '', clock));
+    const body = element('p', '', text);
+    row.append(by, body);
+    $('#desk-history').append(row);
+    $('#desk-announcement').textContent = t[person] + ' — ' + text;
+    return body;
+  }
+  function incoming(event) {
+    const item = element('details', 'event-entry');
+    const person = owners[event.project];
+    const text = storyText(event.text);
+    const head = element('summary');
+    head.append(element('b', '', t['project' + event.project]), element('time', '', clock));
+    item.append(head, element('p', '', t[person] + ' — ' + text));
+    $('#desk-events').prepend(item);
+    message(person, text, event.project);
+  }
+  function report(week, follow) {
+    schedule.delivered = week;
+    const { events, report: copy } = t.weeks[week - 1];
+    const card = element('details', 'desk-report');
+    card.id = 'weekly-report-' + week;
+    const title = t.reportHeading.replace('{n}', week);
+    const summary = element('summary');
+    summary.append(element('b', '', title), element('time', '', clock));
+    const lead = element('p', 'report-lead', copy.lead);
+    const body = element('dl');
+    for (const [project, person] of Object.entries(owners)) {
+      const label = element('dt', '', t['project' + project]);
+      label.append(element('small', '', t[person]));
+      body.append(label, element('dd', '', storyText(copy[project])));
+    }
+    const sources = element('details', 'report-sources');
+    sources.append(element('summary', '', t.sourceCount.replace('{n}', events.length)));
+    const list = element('ul');
+    for (const event of events) {
+      const line = element('li');
+      line.append(
+        element('small', '', stamp(event.day, event.time) + '　' + t['project' + event.project]),
+        element('p', '', storyText(event.text)),
+      );
+      list.append(line);
+    }
+    sources.append(list);
+    card.append(summary, lead, body, sources);
+    if (follow) {
+      for (const previous of app.querySelectorAll('.desk-report')) previous.open = false;
+    }
+    card.open = follow;
+    $('#desk-history').append(card);
+    $('#desk-announcement').textContent = title + ' — ' + copy.lead;
+    return [lead, ...body.querySelectorAll('dd')];
   }
   function refresh() {
-    const clock = currentTime();
-    $('#studio-time').textContent = clock;
-    $('#event-count').textContent = count;
-    $('#no-events').hidden = count > 0;
-    $('#studio-decision').hidden = !awaitingChoice();
-    $('#schedule-status').textContent = t[finished() ? 'completed' : 'scheduled'];
-    $('#run-check').hidden = count !== 3 || !choice;
-    $('#check-result').hidden = !finished();
-    const muted = minutes() < quietUntil;
-    const pet = muted
-      ? 'snoozed'
-      : finished()
-        ? 'published'
-        : awaitingChoice()
-          ? 'decisionNeeded'
-          : 'onWatch';
-    $('.pet-card').toggleAttribute('data-alert', !muted && awaitingChoice());
-    $('#pet-schedule').textContent = t[finished() ? 'completed' : 'dueTime'];
-    $('#pet-status').textContent = $('#pet-update').textContent = t[pet];
-    button('quiet').textContent = t[muted ? 'resume' : 'quiet'];
-    button('quiet').setAttribute('aria-pressed', String(muted));
-    const hint = [
-      'startHint',
-      'eventOneHint',
-      'eventTwoHint',
-      choice ? 'afterChoice' : 'decisionPrompt',
-      'finished',
-    ][count];
-    $('#studio-hint').textContent = t[hint];
-    $('#studio-stage').textContent = count
-      ? t.progress + ' ' + count + ' / ' + events.length
-      : t.storyLabel;
-    button('restart').hidden = count === 0;
-    button('step').hidden = count === 0 || awaitingChoice() || finished();
-    button('step').textContent = t[count === 3 ? 'jumpCheck' : 'nextEvent'];
-    button('play').textContent =
-      t[
-        finished()
-          ? 'readRecap'
-          : awaitingChoice()
-            ? 'chooseNow'
-            : playing
-              ? 'pause'
-              : count
-                ? 'continuePlay'
-                : 'start'
-      ];
-  }
-  function queueNext() {
-    clearTimeout(timer);
-    if (playing && !awaitingChoice() && !finished() && !document.hidden)
-      timer = setTimeout(advance, 6500);
-  }
-  function appendReply(time, text, options = {}) {
-    const row = el('div', 'studio-message');
-    const avatar = el('img');
-    avatar.src = '/assets/xiaohai.png';
-    avatar.alt = '';
-    avatar.width = 32;
-    avatar.height = 32;
-    const body = el('div'),
-      by = el('div', 'studio-by');
-    by.append(el('b', '', t.petName), el('time', '', time));
-    body.append(by);
-    if (options.heading) body.append(el('h4', '', options.heading));
-    body.append(el('p', '', text));
-    if (options.roster) {
-      const { ready, total } = options.roster;
-      const roster = link('', 'source', options.source);
-      roster.className = 'studio-roster';
-      const heading = el('span', 'roster-heading');
-      heading.append(el('b', '', t.rosterTitle), el('span', '', t.seeSource + ' →'));
-      const track = el('span', 'roster-track');
-      track.setAttribute('aria-hidden', 'true');
-      for (let i = 0; i < total; i++) track.append(el('i', i < ready ? 'ready' : ''));
-      const legend = el('span', 'roster-legend');
-      legend.append(
-        el('span', '', ready + ' ' + t.verified),
-        el('span', '', total - ready + ' ' + t.outstanding),
+    const delivered = schedule?.delivered ?? 0;
+    const done = delivered === t.weeks.length;
+    $('#desk-time').textContent = clock;
+    const titles = {
+      chat: t.chat,
+      engine: engine ? t.runtime : t.chat,
+      goal: created() ? t.goalName : t.goals,
+      schedule: t.schedules,
+      memory: t.memory,
+      activity: t.activity,
+    };
+    $('#desk-title').textContent = titles[page];
+    $('#desk-status').textContent =
+      page === 'goal' && created()
+        ? done
+          ? t.complete
+          : t.progressCount.replace('{n}', delivered)
+        : engine
+          ? engine.runtime + ' / ' + engine.model
+          : '';
+    for (const p of app.querySelectorAll('[data-panel]')) p.hidden = p.dataset.panel !== page;
+    for (const b of app.querySelectorAll('.desk-sidebar [data-page]')) {
+      if (b.dataset.page === (page === 'engine' && !engine ? 'chat' : page))
+        b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+      b.toggleAttribute(
+        'data-next',
+        engine &&
+          b.dataset.page === destinations[phase] &&
+          page !== destinations[phase] &&
+          phase !== 'done',
       );
-      roster.append(heading, track, legend);
-      body.append(roster);
     }
-    const meta = el('div', 'studio-meta');
-    meta.append(el('span', '', runtime.value + ' / ' + model.value));
-    if (options.source !== undefined && !options.roster)
-      meta.append(link(t.seeSource, 'source', options.source));
-    if (options.memory) meta.append(link(t.usedMemory, 'view', 'memory'));
-    body.append(meta);
-    row.append(avatar, body);
-    messages.append(row);
-  }
-  function addRecord(index, event, text) {
-    const record = el('details', 'studio-record');
-    record.dataset.record = index;
-    const summary = el('summary'),
-      title = el('span', 'studio-record-title');
-    title.append(
-      el('small', '', event.time + '  /  ' + t[event.source]),
-      el('b', '', t[event.title]),
-    );
-    summary.append(title, el('span', 'studio-outcome', t[event.result]));
-    const details = el('div', 'studio-record-body');
-    details.append(
-      el('small', '', t.sourceText),
-      el('blockquote', '', t[event.quote]),
-      el('small', '', t.outcome),
-      el('p', '', text),
-    );
-    if (event.result !== 'deferred')
-      details.append(
-        el('small', '', runtime.value + ' / ' + model.value),
-        link(t.openGoal + ' →', 'view', 'goal'),
-      );
-    record.append(summary, details);
-    $('#studio-feed').prepend(record);
-  }
-  function advance() {
-    if (awaitingChoice() || finished()) return;
-    const index = count++,
-      event = events[index];
-    const text = t[event.message || (choice === 'prepare' ? 'prepRecap' : 'holdRecap')];
-    addRecord(index, event, text);
-    if (event.result !== 'deferred') {
-      appendReply(event.time, text, {
-        source: index,
-        memory: index === 0,
-        roster: event.roster,
-        heading: index === 3 ? t.recapHeading : '',
-      });
+    $('#engine-label').textContent = engine ? engine.runtime : t.runtime;
+    $('#goal-count').textContent = created() ? '1' : '';
+    $('#chat-intro').hidden = created();
+    $('#sent-goal').hidden = !created();
+    const composing = page === 'chat' && phase === 'compose';
+    $('#desk-compose').hidden = !composing;
+    $('#desk-compose button').disabled = !composing;
+    $('#goal-empty').hidden = created();
+    $('#goal-detail').hidden = !created();
+    $('#desk-choices').hidden = phase !== 'question';
+    $('#see-schedule').hidden = phase !== 'schedule';
+    $('#see-memory').hidden = phase !== 'memory';
+    $('#follow-clock').hidden = phase !== 'ready';
+    $('#event-empty').hidden = !!$('#desk-events').childElementCount;
+    $('#schedule-empty').hidden = created();
+    $('#schedule-detail').hidden = !created();
+    if (schedule) {
+      $('#receipt-first-run').textContent = stamp(t.weeks[0].friday, '16:00');
+      $('#next-run').textContent = done ? t.allRuns : stamp(t.weeks[delivered].friday, '16:00');
     }
-    if (finished()) playing = false;
-    refresh();
-    if (view === 'goal' && event.result !== 'deferred')
-      $('#studio-body').scrollTop = $('#studio-body').scrollHeight;
-    $('#studio-notice').textContent = event.time + ' ' + t[event.title] + ' — ' + t[event.result];
-    queueNext();
+    app.querySelectorAll('.desk-checks button').forEach((b, i) => {
+      b.disabled = i >= delivered;
+      b.toggleAttribute('data-done', i < delivered);
+    });
+    const next = destinations[phase];
+    $('#desk-return').hidden =
+      page === next ||
+      page === 'engine' ||
+      (page === 'chat' && phase === 'created') ||
+      (page === 'goal' && phase === 'schedule') ||
+      (page === 'schedule' && phase === 'memory') ||
+      phase === 'done';
   }
-  function decide(selected) {
-    if (!awaitingChoice()) return;
-    choice = selected;
-    messages.append(el('div', 'studio-user', t[choice === 'prepare' ? 'prepare' : 'hold']));
-    appendReply(currentTime(), t[choice === 'prepare' ? 'prepReply' : 'holdReply']);
-    const record = $('[data-record="2"]');
-    record.querySelector('.studio-outcome').textContent = t.decided;
-    record
-      .querySelector('.studio-record-body')
-      .append(el('p', '', t[choice === 'prepare' ? 'prepReply' : 'holdReply']));
-    refresh();
-    $('#studio-body').scrollTop = $('#studio-body').scrollHeight;
-    button('step').focus({ preventScroll: true });
-    $('#studio-notice').textContent = t.decided;
-    queueNext();
+  function bottom() {
+    if (page === 'goal') content.scrollTop = content.scrollHeight;
   }
-  function reset() {
-    clearTimeout(timer);
-    count = 0;
-    choice = null;
-    playing = false;
-    quietUntil = 0;
-    $('#studio-feed').replaceChildren();
-    messages.replaceChildren(...initialMessages.map((node) => node.cloneNode(true)));
-    runtime.value = 'Codex';
-    fillModels();
-    showView('goal', false);
-    refresh();
-    $('#studio-notice').textContent = '';
-    button('play').focus({ preventScroll: true });
-  }
-  studio.addEventListener('click', (event) => {
-    const target = event.target.closest('button');
-    if (!target) return;
-    if (target.dataset.view) {
-      showView(target.dataset.view);
+  function queue() {
+    if (
+      timer ||
+      !visible ||
+      document.hidden ||
+      !schedule ||
+      awaitingDecision() ||
+      position === timeline.length
+    )
       return;
-    }
-    if (target.hasAttribute('data-source')) {
-      showView('activity');
-      const record = $('[data-record="' + target.dataset.source + '"]');
-      record.open = true;
-      record.querySelector('summary').focus({ preventScroll: true });
-      $('#studio-body').scrollTop +=
-        record.getBoundingClientRect().top - $('#studio-body').getBoundingClientRect().top - 12;
-      return;
-    }
-    if (target.dataset.choice) {
-      decide(target.dataset.choice);
-      return;
-    }
-    switch (target.dataset.action) {
-      case 'play':
-        if (awaitingChoice() || finished()) {
-          showView('goal');
-          if (awaitingChoice()) $('[data-choice]').focus({ preventScroll: true });
-        } else {
-          playing = !playing;
-          if (!count) advance();
-          else {
-            refresh();
-            queueNext();
-          }
+    // Leave the published report on screen longer than a single incoming update.
+    const delay = timeline[position - 1]?.reportWeek ? 6000 : 1650;
+    timer = setTimeout(() => {
+      timer = null;
+      const follow = followingGoal();
+      const item = timeline[position++];
+      clock = stamp(item.day, item.time);
+      const reply = [];
+      if (item.reportWeek) {
+        reply.push(...report(item.reportWeek, follow || page !== 'goal'));
+        if (position === timeline.length) {
+          phase = 'done';
+          reply.push(message('pet', t.finished));
         }
-        break;
-      case 'step':
-      case 'run':
-        playing = false;
-        advance();
-        break;
-      case 'restart':
-        reset();
-        break;
-      case 'quiet':
-        quietUntil = quietUntil > minutes() ? 0 : minutes() + 60;
-        refresh();
-        break;
-    }
-  });
-  runtime.addEventListener('change', fillModels);
-  document.addEventListener('visibilitychange', queueNext);
-  const legacy = { proactive: 'goal', goals: 'goal', personal: 'memory', focus: 'activity' };
-  function openLinkedView() {
-    const hash = location.hash.slice(1);
-    const next = Object.hasOwn(legacy, hash) ? legacy[hash] : null;
-    if (next) {
-      showView(next, false);
-      studio.scrollIntoView({ block: 'start' });
-    }
+      } else {
+        incoming(item);
+        if (item.asks) {
+          if (phase === 'incoming') phase = 'question';
+          reply.push(message('pet', t.askDecision));
+        }
+      }
+      refresh();
+      if (follow && reply.length) streamReply(...reply);
+      if (follow) bottom();
+      queue();
+    }, delay);
   }
-  document.querySelector('.hero .primary').addEventListener('click', () => {
-    if (count === 0) {
-      playing = true;
-      advance();
+  function visibilityChanged() {
+    if (!visible || document.hidden) {
+      finishReply?.();
+      clearTimeout(timer);
+      timer = null;
+    } else queue();
+  }
+  function go(next, focus = true) {
+    finishReply?.();
+    if (!engine && next === 'chat') next = 'engine';
+    if (next === 'engine' && engine) {
+      if (page !== 'engine') editingFrom = page;
+      config.elements.runtime.value = engine.runtime;
+      loadModels(engine.model);
     }
+    page = next;
+    readingReport = false;
+    const openingGoal = next === 'goal' && phase === 'created';
+    if (openingGoal) phase = awaitingDecision() ? 'question' : 'incoming';
+    else if (next === 'goal' && phase === 'ready')
+      phase = position === timeline.length ? 'done' : 'running';
+    else if (next === 'schedule' && phase === 'schedule') phase = 'memory';
+    else if (next === 'memory' && phase === 'memory') phase = 'ready';
+    refresh();
+    if (focus) $('#desk-title').focus({ preventScroll: true });
+    content.scrollTop = 0;
+    if (openingGoal && position === 0) streamReply($('#desk-history .desk-message p'));
+    if (next === 'goal') bottom();
+    queue();
+  }
+  function reset(focus = false) {
+    clearTimeout(timer);
+    phase = 'setup';
+    page = 'engine';
+    engine = null;
+    editingFrom = null;
+    decision = null;
+    schedule = null;
+    timer = null;
+    position = 0;
+    clock = t.startTime;
+    $('#desk-history').replaceChildren();
+    $('#desk-events').replaceChildren();
+    $('#desk-announcement').textContent = '';
+    config.elements.runtime.value = 'Pi';
+    loadModels('GPT-6.2 Sol');
+    go('engine', focus);
+  }
+  config.addEventListener('change', (event) => {
+    if (event.target.name === 'runtime') loadModels(model.value);
   });
-  fillModels();
-  refresh();
-  openLinkedView();
-  window.addEventListener('hashchange', openLinkedView);
+  config.addEventListener('submit', (event) => {
+    event.preventDefault();
+    engine = { runtime: selectedRuntime(), model: model.value };
+    const firstSetup = phase === 'setup';
+    if (firstSetup) phase = 'compose';
+    go(editingFrom || 'chat');
+    if (firstSetup) streamReply($('#chat-intro'));
+    editingFrom = null;
+  });
+  $('#desk-compose').addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (phase !== 'compose') return;
+    schedule = { delivered: 0 };
+    phase = 'created';
+    message('pet', t.watching);
+    go('chat');
+    streamReply($('#created-reply'));
+    $('.goal-shortcut').focus({ preventScroll: true });
+  });
+  content.addEventListener('scroll', () => {
+    if (atBottom()) readingReport = false;
+  });
+  if (app.closest('#main')) {
+    content.addEventListener(
+      'wheel',
+      (event) => {
+        if (
+          !event.cancelable ||
+          event.ctrlKey ||
+          event.shiftKey ||
+          event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL ||
+          Math.abs(event.deltaY) <= Math.abs(event.deltaX) ||
+          content.scrollHeight <= content.clientHeight
+        )
+          return;
+        // A fractional scroll limit can consume the first wheel tick after an automatic update.
+        const leaving = event.deltaY > 0 ? atBottom() : content.scrollTop <= 1;
+        if (leaving) {
+          event.preventDefault();
+          window.scrollBy({ top: event.deltaY, behavior: 'instant' });
+        }
+      },
+      { passive: false },
+    );
+  }
+  app.addEventListener('click', (event) => {
+    const b = event.target.closest('button');
+    const summary = event.target.closest('.desk-report summary');
+    if (summary) {
+      finishReply?.();
+      readingReport = !summary.parentElement.open;
+    }
+    if (!b) return;
+    if (b.dataset.page) {
+      go(b.dataset.page);
+      return;
+    }
+    if (b.dataset.decision && phase === 'question') {
+      decision = b.dataset.decision;
+      phase = 'schedule';
+      streamReply(message('pet', t[decision === 'split' ? 'splitAck' : 'togetherAck']));
+      refresh();
+      bottom();
+      $('#see-schedule').focus({ preventScroll: true });
+      queue();
+      return;
+    }
+    if (b.dataset.week) {
+      finishReply?.();
+      readingReport = true;
+      const card = $('#weekly-report-' + b.dataset.week);
+      card.open = true;
+      content.scrollTop +=
+        card.getBoundingClientRect().top - $('.desk-progress').getBoundingClientRect().bottom - 8;
+      card.querySelector('summary').focus({ preventScroll: true });
+    }
+    if (b.id === 'resume-story') go(destinations[phase]);
+    if (b.id === 'follow-clock') go('goal');
+    if (b.id === 'desk-reset') reset(true);
+  });
+  reset();
+  new IntersectionObserver(
+    ([entry]) => {
+      visible = entry.isIntersecting;
+      visibilityChanged();
+    },
+    { threshold: 0 },
+  ).observe(app);
+  document.addEventListener('visibilitychange', visibilityChanged);
 })();
