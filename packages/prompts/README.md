@@ -82,7 +82,7 @@ Decision 保持 decision.role@1.1.0、decision.criteria@1.0.0、decision.events@
 
 通用产品 Prompt 统一放 templates 并在 manifest 登记版本、变量。createPromptService().render 按 ID/版本加载，通过 @hh/fs 读取受信资源，检查变量并单次替换；插入文本中的模板符号不二次解释。pnpm build 复制资源到 dist/templates。
 
-普通点子的宿主处理器按 ID 和版本渲染 `ideas.*` 模板，桌面把生成的草稿放入主聊输入框供编辑。例会与文档讨论使用 1.1.0。发行可提供对应版本的草稿。
+点子页、主聊「灵感」和目标页的点子入口在开始时传递当前 App 显示语言。普通点子和手动创建目标分别渲染 `ideas.*` 和 `goal.draft-create`，生成的草稿放入主聊输入框供编辑。英文模板的 ID 加 `.en` 后缀，版本与简中相同。发行可按 ID 和版本提供自己的草稿。带来源的插件点子保存首次选择时的语言，用于确认后的目标、计划和会话文案。
 
 通知与进展使用 system@1.15.0、main-rules@1.7.0、goal-rules@1.5.0、goal-report@1.1.0。分别判断用户关系、实质增量和知情时效；do、Progress、goals_notify、wake 与 speak 不形成必经链。重要且确实相关的新诊断仍可在独立验证或修复前告知，用户直接请求和明确交付约定保持回应。正式 Progress 只记录目标层面的重要变化，普通消息处理及常规操作留在执行记录，一条消息带来的关键诊断也可记录。指南和模型回放不等于服务端强制过滤；见[验收与评测边界](../../evals/20261110-notification-signal.md)。
 

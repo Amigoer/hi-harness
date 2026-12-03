@@ -9,15 +9,60 @@ type TopicIconPalette = {
 };
 
 const palettes = {
+  'connect-apps': {
+    icon: 'plug-connection',
+    light: ['#ecfeff', '#cffafe'],
+    dark: ['#1f424a', '#17333a'],
+  },
+  'sync-memory': {
+    icon: 'memory',
+    light: ['#eef2ff', '#e0e7ff'],
+    dark: ['#313659', '#252a47'],
+  },
+  'intro-work': {
+    icon: 'robot-companion',
+    light: ['#fff1f2', '#ffe4e6'],
+    dark: ['#522f37', '#41232b'],
+  },
+  projects: {
+    icon: 'goals',
+    light: ['#eff6ff', '#dbeafe'],
+    dark: ['#2a3f5f', '#20314b'],
+  },
   meetings: {
     icon: 'calendar',
-    light: ['#eff6ff', '#deecff'],
+    light: ['#eef4ff', '#dce8ff'],
     dark: ['#2b4058', '#223247'],
   },
   messages: {
     icon: 'chat',
     light: ['#ebfcf5', '#d8faeb'],
     dark: ['#234638', '#1a352d'],
+  },
+  'industry-watch': {
+    icon: 'binoculars',
+    light: ['#fff4e7', '#ffead7'],
+    dark: ['#523b2b', '#412e21'],
+  },
+  deadlines: {
+    icon: 'bell',
+    light: ['#fff9df', '#fff0bd'],
+    dark: ['#4d4427', '#3d351f'],
+  },
+  'daily-plan': {
+    icon: 'checklist',
+    light: ['#fff0f4', '#ffdeeb'],
+    dark: ['#513347', '#42283a'],
+  },
+  'weekly-report': {
+    icon: 'progress-feed',
+    light: ['#f7edff', '#efdefb'],
+    dark: ['#453154', '#362741'],
+  },
+  'clean-backlog': {
+    icon: 'folder',
+    light: ['#f0fdfa', '#ccfbf1'],
+    dark: ['#204542', '#183634'],
   },
   documents: {
     icon: 'file',

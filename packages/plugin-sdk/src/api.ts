@@ -93,6 +93,7 @@ export interface PluginHostContext {
         context: RequestContext,
         selection: JsonValue,
         signal: AbortSignal,
+        locale: import('@hh/contracts').IdeaLocale,
       ) => Promise<import('@hh/contracts').IdeaPreparation>,
     ): void;
   };

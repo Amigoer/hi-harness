@@ -1,7 +1,8 @@
 import type { GoalTaskService } from './operations.js';
 import { createHash } from 'node:crypto';
 import { ApplicationError, type Goal, type RequestContext, type ToolOrigin } from '@hh/contracts';
-import type { GoalFollowupDraft, PrepareFollowup, IdeaMaterial } from '@hh/contracts';
+import type { GoalFollowupDraft, PrepareFollowup, IdeaMaterial, IdeaLocale } from '@hh/contracts';
+import { followupCopy } from './followup-copy.js';
 import type { SqliteStorageHandle } from '@hh/storage';
 import type { ConversationService } from '@hh/conversations';
 
@@ -107,6 +108,7 @@ export function createGoalFollowups<Source>(
       context: RequestContext,
       requestId: string,
       selected: readonly IdeaMaterial<Source>[],
+      locale: IdeaLocale = 'zh-CN',
     ) {
       const main = await deps.conversations.main(context);
       const result: GoalFollowupDraft<Source>[] = [];
@@ -124,6 +126,7 @@ export function createGoalFollowups<Source>(
             expectedRevision: null,
             value: {
               draftId,
+              locale,
               owner: context.principalId,
               pluginId: deps.pluginId,
               ideaId: deps.ideaId,
@@ -255,11 +258,12 @@ export function createGoalFollowups<Source>(
             throw new ApplicationError('conflict', 'Follow-up changed');
           return { draft: view(row), registerDefaults: row.value.registerDefaults };
         }
+        const copy = followupCopy(row.value.locale);
         if (row.revision !== expectedRevision || row.value.state !== 'ready')
-          throw new ApplicationError('conflict', '请等待整理完成后确认最新方案');
+          throw new ApplicationError('conflict', copy.planChanged);
         const tracking = row.value.plan?.tracking;
         if (!tracking?.sources.length || tracking.blockers.length)
-          throw new ApplicationError('conflict', '请先核实可用的数据来源并对齐跟踪方式');
+          throw new ApplicationError('conflict', copy.missingSources);
         const saved = await tx.put<DraftRecord<Source>>(collection, {
           id,
           expectedRevision,
@@ -275,25 +279,20 @@ export function createGoalFollowups<Source>(
       const { draft, registerDefaults } = confirmation;
       if (draft.state === 'confirmed') return draft;
       const constraints = deps.goalContext(draft);
+      const copy = followupCopy(draft.locale);
       const goal = await goals.createGoal(context, {
         operationId: `followup:${id}`,
-        title: `跟进「${draft.title}」`,
+        title: copy.title(draft.title),
         kind: 'ongoing',
         homeConversationId: draft.conversationId,
         description: constraints.description,
         rules: [
           // A legacy confirming record may already have created its Goal before an activation failure.
           ...(draft.plan!.tracking
-            ? [
-                draft.plan!.tracking.method,
-                ...draft.plan!.tracking.sources.map(
-                  (source) =>
-                    `跟进来源：${source.ref}\n已查到：${source.finding}\n后续取数：${source.retrieval}`,
-                ),
-              ]
+            ? [draft.plan!.tracking.method, ...draft.plan!.tracking.sources.map(copy.source)]
             : []),
           ...draft.plan!.rules,
-          ...draft.plan!.evidenceRefs.map((ref) => `参考资料：${ref}`),
+          ...draft.plan!.evidenceRefs.map(copy.reference),
           ...constraints.rules,
         ],
       });

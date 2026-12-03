@@ -505,6 +505,7 @@ async function startWithProvider(
     join(config.storage.dataRoot, 'auth', 'plugin-secrets.json'),
   );
   const plugins = createPluginHost({
+    displayLanguage: () => readAppDisplayLanguage(deviceEnvironmentFile),
     secrets: (context, pluginId) =>
       createScopedSecretStore(pluginSecrets, context, 'plugin', pluginId),
     ideaBindings(pluginId, ideaId) {

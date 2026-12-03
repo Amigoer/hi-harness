@@ -1,5 +1,6 @@
 import type {
   MessageView,
+  IdeaLocale,
   JsonValue,
   Event,
   ChannelDelivery,
@@ -11,6 +12,7 @@ import type {
 import type { StorageService } from '@hh/storage';
 
 export interface PluginHostDependencies {
+  displayLanguage?(): Promise<IdeaLocale>;
   ideaBindings?(
     pluginId: string,
     ideaId: string,
@@ -19,6 +21,7 @@ export interface PluginHostDependencies {
       context: RequestContext,
       requestId: string,
       items: readonly import('@hh/contracts').IdeaMaterial[],
+      locale: IdeaLocale,
     ): Promise<{ conversationId: string; items: readonly { draftId: string }[] }>;
     status(
       context: RequestContext,

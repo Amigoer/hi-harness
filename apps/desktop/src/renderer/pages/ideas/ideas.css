@@ -1,29 +1,84 @@
+.ideas-page.card-tab .card-tab-surface {
+  --card-tab-content-gutter: var(--card-tab-title-gutter);
+}
+
+.ideas-feedback {
+  margin-block-end: calc(var(--spacing) * 4);
+}
+
+.idea-groups {
+  display: grid;
+  gap: calc(var(--spacing) * 7);
+  min-width: 0;
+}
+
+.idea-group {
+  display: grid;
+  gap: calc(var(--spacing) * 3.5);
+  min-width: 0;
+}
+
+.idea-group-header {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing) * 2);
+}
+
+.idea-group-title {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+}
+
+.idea-group-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding-inline: 6px;
+  border-radius: 999px;
+  background: var(--default);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+}
+
 .card-tab-grid > .idea-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: auto auto;
+  grid-template-rows: auto 1fr;
   align-items: start;
-  align-content: center;
-  gap: calc(var(--spacing) * 4);
+  align-content: start;
+  gap: calc(var(--spacing) * 3.5);
+  cursor: pointer;
+}
+
+.card-tab-grid > .idea-row[data-busy='true'] {
+  cursor: progress;
+  opacity: 0.68;
 }
 
 .card-tab-grid > .idea-row > .idea-copy {
   grid-column: 1 / -1;
   grid-row: 2;
-  gap: calc(var(--spacing) * 2);
+  gap: calc(var(--spacing) * 1.5);
 }
 
 .card-tab-grid > .idea-row .idea-copy > strong {
   color: var(--foreground);
-  font-size: calc(var(--spacing) * 4);
-  font-weight: 500;
-  line-height: 1.5;
+  font-size: 15.5px;
+  font-weight: 550;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
 .card-tab-grid > .idea-row .idea-copy > span {
   font-size: var(--hh-font-size-base);
-  line-height: 1.7;
+  line-height: 1.65;
   overflow-wrap: anywhere;
 }
 
@@ -33,12 +88,21 @@
   flex: none;
   width: var(--hh-button-height-sm);
   height: var(--hh-button-height-sm);
+  border-radius: var(--hh-button-radius);
   color: var(--muted);
+  transition:
+    background-color 160ms var(--ease-out),
+    color 160ms var(--ease-out),
+    transform 160ms var(--ease-out);
 }
 
 .idea-choice-action > svg {
   width: var(--hh-icon-size);
   height: var(--hh-icon-size);
+}
+
+.idea-choice-action.is-navigate > svg {
+  transform: rotate(45deg);
 }
 
 .card-tab-grid > .idea-row > .idea-choice-action {
@@ -48,10 +112,46 @@
   align-self: center;
 }
 
+@media (hover: hover) {
+  .card-tab-grid > .idea-row:not(:disabled):hover > .idea-choice-action {
+    background: var(--default);
+    color: var(--foreground);
+  }
+
+  .card-tab-grid > .idea-row:not(:disabled):hover > .idea-choice-action.is-navigate {
+    transform: translate(1px, -1px);
+  }
+}
+
 /* 点子选择器占一列，业务表单和提示独占一行。 */
 .idea-card-grid > :not(.tab-card, [data-idea-placement]) {
   grid-column: 1 / -1;
   min-width: 0;
+}
+
+/* Group headers inside the main-chat inspiration menu. */
+.idea-menu-group {
+  display: grid;
+  gap: var(--hh-space-1);
+}
+
+.idea-menu-group + .idea-menu-group {
+  margin-block-start: calc(var(--spacing) * 2);
+  padding-block-start: calc(var(--spacing) * 2);
+  border-top: var(--hh-divider-width) solid var(--line);
+}
+
+.idea-menu-group-label {
+  padding: 2px 8px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.inspiration-popover .idea-row[data-busy='true'] {
+  cursor: progress;
+  opacity: 0.68;
 }
 
 /* 同一个 InspirationMenu 只换视觉入口，原弹出内容和开关事件不变。 */

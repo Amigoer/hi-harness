@@ -1,0 +1,1 @@
+I have a backlog of saved bookmarks, local files, and docs I haven’t had time to read. Please help distill them into practical takeaways I can actually use. First ask which bookmarks, files, or links to review and what themes matter most to me right now; if I’ll keep adding to them, we can also decide whether to set up a recurring digest goal.

@@ -5,8 +5,17 @@ import { desktopLanguage } from '../renderer/i18n/locale.js';
 import './style-workbench-idea-icons.css';
 
 const topicLabels = {
+  'connect-apps': ['连接应用', 'Work apps'],
+  'sync-memory': ['同步记忆', 'Agent memory'],
+  'intro-work': ['聊聊工作', 'Work style'],
+  projects: ['跟进项目', 'Projects'],
   meetings: ['例会', 'Meetings'],
   messages: ['消息', 'Messages'],
+  'industry-watch': ['行业动态', 'Industry watch'],
+  deadlines: ['截止日', 'Deadlines'],
+  'daily-plan': ['开工清单', 'Daily plan'],
+  'weekly-report': ['周报', 'Weekly report'],
+  'clean-backlog': ['整理资料', 'Backlog'],
   documents: ['文档', 'Documents'],
   todos: ['待办', 'To-dos'],
   inspection: ['巡检', 'Inspection'],

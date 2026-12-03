@@ -4,8 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { UiSelect } from '../../ui/ui-select.js';
 import { desktopBridge } from '../../host/desktop-bridge.js';
 import { Tabs } from '@heroui/react/tabs';
-import { t } from '../../i18n/locale.js';
-import { desktopLanguage } from '../../i18n/locale.js';
+import { desktopLanguage, t } from '../../i18n/locale.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AccountSessionView, PluginUiSnapshot, PluginUiView, IdeaView } from '@hh/contracts';
@@ -317,7 +316,7 @@ export function PluginSurface({
                 placement,
                 start(selection, requestId) {
                   assertActive();
-                  return client.startIdea(idea, requestId, selection);
+                  return client.startIdea(idea, requestId, selection, desktopLanguage());
                 },
                 status(keys) {
                   assertActive();

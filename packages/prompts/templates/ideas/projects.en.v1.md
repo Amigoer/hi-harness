@@ -1,0 +1,1 @@
+Help me create a goal to track a project. If you can read my recent work messages or docs, list a few active candidate projects for me to pick from; otherwise ask for the project name, target date, and relevant chats or docs. Confirm the scope before creating the goal. Log routine updates quietly, and alert me early when delays, blockers, disagreements, or decisions come up.
