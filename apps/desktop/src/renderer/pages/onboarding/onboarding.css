@@ -89,9 +89,13 @@
   position: relative;
   padding-inline-end: calc(var(--row-inset) + 16px + 12px);
 }
-.harness-pick-row.with-configure > .pill {
+.harness-pick-row.with-configure > .button {
   position: relative;
   z-index: 1;
+}
+.harness-pick-row > .harness-row-action {
+  flex: none;
+  border-radius: var(--hh-control-radius);
 }
 .harness-pick-choice {
   display: flex;

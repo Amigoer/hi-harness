@@ -27,38 +27,39 @@ export function CodexAccountButtons({
 }) {
   return (
     <div className="cr-actions cr-login-actions">
-      <Button
-        type="button"
-        variant="secondary"
-        size="sm"
-        className="cr-button"
-        isDisabled={disabled || local || !localKey}
-        onPress={() => {
-          if (localKey) onLocal(localKey);
-        }}
-      >
-        {t(local ? 'settings.onboarding.usingLocalAccount' : 'settings.codexAccount.useLocal')}
-      </Button>
-      <Button
-        type="button"
-        variant="secondary"
-        size="sm"
-        className="cr-button"
-        isDisabled={disabled || (signedIn && !local)}
-        onPress={onBrowser}
-      >
-        {t(
-          signedIn && !local
-            ? 'settings.onboarding.otherAccountSignedIn'
-            : 'settings.onboarding.signInOtherAccount',
-        )}
-      </Button>
+      {signedIn && (
+        <span className="cr-account-source">
+          {t(
+            local
+              ? 'settings.onboarding.usingLocalAccount'
+              : 'settings.onboarding.otherAccountSignedIn',
+          )}
+        </span>
+      )}
+      {!local && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          isDisabled={disabled || !localKey}
+          onPress={() => {
+            if (localKey) onLocal(localKey);
+          }}
+        >
+          {t('settings.codexAccount.useLocal')}
+        </Button>
+      )}
+      {(!signedIn || local) && (
+        <Button type="button" variant="outline" size="sm" isDisabled={disabled} onPress={onBrowser}>
+          {t('settings.onboarding.signInOtherAccount')}
+        </Button>
+      )}
       {signedIn && onLogout && (
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          className="cr-link cr-sign-out"
+          className="cr-sign-out"
           isDisabled={disabled}
           onPress={onLogout}
         >

@@ -39,26 +39,25 @@
 .cr-actions.cr-login-actions {
   width: 100%;
   min-width: 0;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   justify-content: flex-start;
+  gap: 8px 12px;
 }
 
-.cr-login-actions > .cr-button {
-  flex: 0 1 auto;
+.cr-account-source {
   min-width: 0;
-  height: auto;
-  min-height: 32px;
-  padding: 6px 10px;
-  white-space: normal;
-  line-height: 1.4;
-  text-align: center;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.cr-login-actions > .button {
+  max-width: 100%;
+  border-radius: var(--hh-control-radius);
 }
 
 .cr-login-actions > .cr-sign-out {
-  flex: none;
   margin-inline-start: auto;
-  padding-inline: 4px;
-  background: transparent;
   color: var(--muted);
 }
 

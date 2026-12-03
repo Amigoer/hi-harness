@@ -840,8 +840,9 @@ function AgentSelection({
                     {activeCodex ? (
                       <Button
                         type="button"
-                        variant="secondary"
-                        className="pill"
+                        variant="outline"
+                        size="sm"
+                        className="harness-row-action"
                         aria-expanded={expanded}
                         aria-controls="onboarding-codex"
                         isDisabled={!!busy}
@@ -852,8 +853,9 @@ function AgentSelection({
                     ) : showSetupAction ? (
                       <Button
                         type="button"
-                        variant="secondary"
-                        className="pill"
+                        variant="outline"
+                        size="sm"
+                        className="harness-row-action"
                         isDisabled={!!busy || reconnecting || detectionPending}
                         onPress={() => void connect(kind)}
                       >
@@ -898,7 +900,7 @@ function AgentSelection({
                               </dd>
                               <dt>{t('settings.onboarding.codexCliVersion')}</dt>
                               <dd>
-                                <CliCode>{activeCodex.version}</CliCode>
+                                <CliCode inline>{activeCodex.version}</CliCode>
                               </dd>
                             </dl>
                           )}

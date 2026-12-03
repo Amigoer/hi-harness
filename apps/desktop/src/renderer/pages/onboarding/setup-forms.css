@@ -207,7 +207,9 @@
 
 .setup-layout .setup-suite .channel-account-list .settings-list-entry {
   min-height: 52px;
-  padding: 0 var(--setup-connection-row-inset);
+  padding-block: 0;
+  padding-inline: var(--setup-connection-row-inset)
+    calc(var(--setup-connection-row-inset) + var(--setup-connection-arrow-size) + 4px);
 }
 
 .setup-layout .channel-account-list .settings-list-entry[data-arrow-on-hover] > svg {
@@ -221,14 +223,6 @@
   transform: rotate(90deg);
   opacity: 0;
   transition: opacity 120ms ease;
-}
-
-.setup-layout
-  .channel-account-list
-  .settings-list-entry[data-arrow-on-hover]:is(:hover, :focus-within) {
-  padding-inline-end: calc(
-    var(--setup-connection-row-inset) + var(--setup-connection-arrow-size) + 4px
-  );
 }
 
 .setup-layout

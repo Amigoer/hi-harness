@@ -540,9 +540,10 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
 .onboarding-account-actions > .cr-actions {
   margin: 0;
 }
-.onboarding-account-actions > .onboarding-sign-out {
-  margin-inline-start: auto;
-  flex-shrink: 0;
+.harness-pick-cli-details + .onboarding-account-actions {
+  margin-block-start: 16px;
+  padding-block-start: 12px;
+  border-block-start: var(--hh-divider-width) solid var(--border);
 }
 
 /* Keep all four connector rows visible in the fixed onboarding content region. */
@@ -616,13 +617,6 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
   color: var(--blue);
 }
 
-.setup-connections-suite .settings-list-entry > .channel-connect {
-  flex: 0 0 92px;
-  width: 92px;
-  padding-inline: 0;
-  text-align: center;
-}
-
 /* The access cards use the panel width, without the settings page's extra gutters. */
 .setup-followup-content > .auth-title {
   flex: none;
@@ -642,29 +636,9 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
   font-weight: 600;
 }
 
-/* Shared card edges; connector actions and chevrons each have a stable column. */
+/* The list owns its insets in both the standalone and embedded layouts. */
 .setup-followup .setup-connections-suite {
   padding: 12px 16px;
-}
-.setup-followup .setup-connections-suite .settings-list-entry {
-  padding-inline: 0;
-}
-.setup-followup .setup-connections-suite .settings-list-entry:has(> .channel-connect) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 92px 14px;
-  align-items: center;
-  gap: 10px;
-  padding-inline: 0;
-}
-.setup-connections-suite .settings-list-row:has(+ .channel-connect) {
-  grid-template-columns: 32px minmax(0, 1fr);
-}
-.setup-connections-suite .settings-list-entry > .channel-connect {
-  justify-self: end;
-  text-align: right;
-}
-.setup-connections-suite .settings-list-entry > svg {
-  justify-self: end;
 }
 
 .onboarding .setup-final-actions button.pill.primary[aria-busy='true'] {
