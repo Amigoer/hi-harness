@@ -38,6 +38,8 @@ export interface ExecutionFactoryInput {
   storage: StorageService;
 }
 export interface RuntimeServiceDependencies {
+  /** Installed local host capability, delivered privately at launch. */
+  storageControlToken?: string;
   harnessInstallations?: ReturnType<
     typeof import('./install/harness-tools.js').createHarnessInstallations
   >;

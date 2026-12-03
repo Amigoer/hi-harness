@@ -22,7 +22,9 @@ export async function runInstalledService(data, resources, pipe) {
   commands.on('line', (line) => {
     if (
       !stopping &&
-      (line === '{"kind":"apply_embedding_settings"}' || line === '{"kind":"apply_codex_account"}')
+      (line === '{"kind":"apply_embedding_settings"}' ||
+        line === '{"kind":"apply_codex_account"}' ||
+        line === '{"kind":"apply_storage_primary"}')
     )
       worker?.stdin.write(line + '\n');
   });
@@ -45,7 +47,10 @@ export async function runInstalledService(data, resources, pipe) {
         if (error.code !== 'EPIPE') throw error;
       });
       const closed = once(worker, 'close').then(([code]) => code ?? 1);
-      const ready = await Promise.race([waitForReady(data, nonce, worker, worker.pid), closed]);
+      const ready = await Promise.race([
+        waitForReady(data, nonce, worker, worker.pid, true),
+        closed,
+      ]);
       if (typeof ready === 'number') {
         if (ready === 75 && Date.now() < until) {
           await delay(100);
@@ -55,7 +60,7 @@ export async function runInstalledService(data, resources, pipe) {
         return;
       }
       if (!stopping) {
-        transport = accountPipe(ready, data, key, true, true);
+        transport = accountPipe(ready.connection, data, key, true, true, ready.storageControlToken);
         if (originalServiceId && originalServiceId !== transport.serviceId)
           throw new Error('runtime_workspace_changed');
         await listenAccountPipe(transport, pipe, readyLabel);
@@ -63,8 +68,9 @@ export async function runInstalledService(data, resources, pipe) {
       }
       const code = await closed;
       // 76 is the shared supervisor's codexRestartExitCode after an orderly idle shutdown.
-      if (!stopping && (code === 76 || code === 77)) {
-        readyLabel = code === 77 ? 'embedding-ready ' : 'codex-ready ';
+      if (!stopping && (code === 76 || code === 77 || code === 78)) {
+        readyLabel =
+          code === 78 ? 'storage-ready ' : code === 77 ? 'embedding-ready ' : 'codex-ready ';
         const disconnected = once(transport.httpServer, 'close');
         transport.close();
         transport = undefined;
