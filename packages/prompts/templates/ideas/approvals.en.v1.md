@@ -1,0 +1,1 @@
+Help me set up a goal to track approval requests. Before creating it, confirm with me which request types or individual requests to follow, their sources, and when to notify me. Track new requests, requests for additional information, and status changes. Tell me what needs my attention and ask my permission before taking any approval action.

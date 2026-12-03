@@ -1,0 +1,1 @@
+Help me set up a goal for routine checks. Use the services and websites I’ve been following and any existing check logs to suggest what to check and how. By default, check daily, log normal results, and alert me when something is wrong. Ask me for clarification only if you can’t identify what to check or what you need to run the check.

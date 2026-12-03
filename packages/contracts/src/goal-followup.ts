@@ -32,6 +32,8 @@ export const FollowupPlanSchema = z.strictObject({
 });
 export type FollowupPlan = z.infer<typeof FollowupPlanSchema>;
 export interface GoalFollowupDraft<Source> {
+  /** Display language at selection time. Older drafts were prepared in Simplified Chinese. */
+  locale?: import('./ideas.js').IdeaLocale;
   pluginId?: string;
   ideaId?: string;
   constraints?: import('./ideas.js').IdeaMaterial['constraints'];
