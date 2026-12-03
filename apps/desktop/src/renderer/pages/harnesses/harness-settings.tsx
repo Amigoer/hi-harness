@@ -258,8 +258,8 @@ export function HarnessSettingsPanel({
   const [settingsAvailable, setSettingsAvailable] = useState(
     cache.installed.value?.settingsAvailable === true,
   );
-  const [configError, setConfigError] = useState(() =>
-    cache.installed.failed ? { message: configFailure } : undefined,
+  const [configError, setConfigError] = useState<{ message: typeof configFailure } | undefined>(
+    () => (cache.installed.failed ? { message: configFailure } : undefined),
   );
   const [revision, setRevision] = useState(0);
   const setup = useHarnessSetup();
@@ -1146,7 +1146,7 @@ export function HarnessSettingsPanel({
                           {t('settings.harnessSettings.couldNotDetectCliTools')}
                         </FeedbackToast>
                       )}
-                      {activity && !activity.dismissed && !progress && (
+                      {local && activity && !activity.dismissed && !progress && (
                         <FeedbackToast
                           event={activity}
                           tone={activity.state === 'error' ? 'danger' : 'default'}

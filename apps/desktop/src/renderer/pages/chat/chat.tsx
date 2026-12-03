@@ -468,7 +468,7 @@ function TriggerEvents({ batchId }: { batchId: string }) {
               scope: t(
                 d.target.type === 'goal_session' ? 'desktop.chat.goal' : 'desktop.chat.mainChat',
               ),
-              decision: Object.hasOwn(tagLabels, d.tag) ? t(tagLabels[d.tag]) : undefined,
+              decision: Object.hasOwn(tagLabels, d.tag) ? t(tagLabels[d.tag]) : d.tag,
             }),
           ),
         );
@@ -1585,7 +1585,7 @@ export function ChatView({
     r.trigger.kind !== 'human'
       ? Object.hasOwn(triggerTitles, r.trigger.kind)
         ? t(triggerTitles[r.trigger.kind])
-        : undefined
+        : ''
       : ((
           displayMessages.find((m) => m.id === (r.trigger as { messageId: string }).messageId) ??
           displayMessages.find((m) => m.runId === r.runId && m.role === 'user')
