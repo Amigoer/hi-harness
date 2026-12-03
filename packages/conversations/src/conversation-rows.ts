@@ -35,6 +35,7 @@ export interface Work {
   /** Frozen request lives in `conversation-work-requests` until the turn settles. */
   requestRef?: WorkRequestRef;
   forceFullHistory?: true;
+  recoveringAfterRestart?: true;
   attemptId?: string;
   cancelRequested: boolean;
   receipts: Record<string, string>;
