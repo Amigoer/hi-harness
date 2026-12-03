@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { StorageCleanupFile, StorageFileCleanup, StorageCleanupContext } from './backend.js';
 import type { StorageCleanupMutation, StorageLayout } from './layout.js';
 import type { RetiredStorageRecord, StorageRetirementRequest } from './retirement.js';
@@ -8,6 +9,7 @@ type CleanupRequest = StorageRetirementRequest;
 export type StorageCleanupRecord = CleanupRequest &
   (
     | { readonly state: 'pending'; readonly files: readonly StorageCleanupFile[] }
+    | { readonly state: 'pending'; readonly inventory: 'retirement' }
     | { readonly state: 'done' }
   );
 
@@ -28,6 +30,9 @@ export function readStorageCleanupRecord(value: unknown): StorageCleanupRecord {
   const { targetId, operationId, expectedRevision, state } = value;
   if (state === 'done') return { targetId, operationId, expectedRevision, state };
   if (state !== 'pending') throw new Error('Invalid storage cleanup intent');
+  if (value.inventory === 'retirement' && value.files === undefined)
+    return { targetId, operationId, expectedRevision, state, inventory: value.inventory };
+  if (value.inventory !== undefined) throw new Error('Invalid storage cleanup intent');
   return {
     targetId,
     operationId,
@@ -38,7 +43,8 @@ export function readStorageCleanupRecord(value: unknown): StorageCleanupRecord {
 }
 
 export function readStorageCleanupFiles(value: unknown): StorageCleanupFile[] {
-  if (!Array.isArray(value) || value.length > 32) throw new Error('Invalid storage cleanup files');
+  // A split storage can own many files. The layout byte limit bounds this inventory.
+  if (!Array.isArray(value)) throw new Error('Invalid storage cleanup files');
   const files = value.map((file: unknown) => {
     if (
       !isRecord(file) ||
@@ -68,16 +74,48 @@ export async function inspectRetiredStorage(
 ) {
   const proof = retired.cleanupProof!;
   const files = await capability.inspect(proof.config, context);
-  const captured = proof.files;
+  const captured = proof.files && new Map(proof.files.map(({ name, fileKey }) => [name, fileKey]));
   if (
     files.some(({ name, fileKey }) =>
-      captured
-        ? !captured.some((file) => file.name === name && file.fileKey === fileKey)
-        : fileKey !== proof.identity.fileKey,
+      captured ? captured.get(name) !== fileKey : fileKey !== proof.identity.fileKey,
     )
   )
     throw new Error('storage_cleanup_target_unavailable');
   return files;
+}
+
+function compactCleanupProof(retired: RetiredStorageRecord): RetiredStorageRecord {
+  if (!retired.cleanupProof?.files || retired.cleanupProof.formerPrimary) return retired;
+  const { files: _files, ...proof } = retired.cleanupProof;
+  return { ...retired, cleanupProof: proof };
+}
+
+/** The only retirement change a cleanup may publish is removal of its now-unused inventory. */
+export function completesStorageCleanup(current: StorageLayout, next: StorageLayout): boolean {
+  const pending = current.cleanupOperations?.find(
+    (entry) =>
+      entry.state === 'pending' &&
+      'inventory' in entry &&
+      next.cleanupOperations?.some(
+        (result) => result.operationId === entry.operationId && result.state === 'done',
+      ),
+  );
+  if (!pending || !('inventory' in pending)) return false;
+  const { inventory: _inventory, ...operation } = pending;
+  return (
+    isDeepStrictEqual(
+      current.cleanupOperations?.map((entry) =>
+        entry === pending ? { ...operation, state: 'done' } : entry,
+      ),
+      next.cleanupOperations,
+    ) &&
+    isDeepStrictEqual(
+      current.retiredStorages?.map((retired) =>
+        retired.id === pending.targetId ? compactCleanupProof(retired) : retired,
+      ),
+      next.retiredStorages,
+    )
+  );
 }
 
 export function storageCleanupTargetAvailable(layout: StorageLayout, id: string): boolean {
@@ -160,6 +198,10 @@ export async function performStorageCleanup(
       throw new Error('storage_control_operation_conflict');
     const { retired, capability, context } = await requireCleanupAccess(layout, request, access);
     const files = await inspectRetiredStorage(retired, capability, context);
+    const useRetiredInventory =
+      capability.acceptsRetirementInventory &&
+      retired.cleanupProof?.files &&
+      !retired.cleanupProof.formerPrimary;
     return {
       value: true,
       next: {
@@ -167,7 +209,9 @@ export async function performStorageCleanup(
         configRevision: layout.configRevision + 1,
         cleanupOperations: [
           ...(layout.cleanupOperations ?? []),
-          { ...request, state: 'pending', files },
+          useRetiredInventory
+            ? { ...request, state: 'pending', inventory: 'retirement' }
+            : { ...request, state: 'pending', files },
         ],
       },
     };
@@ -179,14 +223,28 @@ export async function performStorageCleanup(
     const existing = getCleanupOperation(layout, request);
     if (!existing) throw new Error('storage_config_revision_conflict');
     if (existing.state === 'done') return { value: undefined };
-    const { capability, config, context } = await requireCleanupAccess(layout, request, access);
+    const { retired, capability, config, context } = await requireCleanupAccess(
+      layout,
+      request,
+      access,
+    );
+    const fromRetirement = 'inventory' in existing;
+    const files = fromRetirement
+      ? capability.acceptsRetirementInventory && retired.cleanupProof?.files
+      : existing.files;
+    if (!files) throw new Error('storage_cleanup_target_unavailable');
     // The durable intent survives interruption during unlink or receipt publication.
-    await capability.remove(config, context, existing.files);
+    await capability.remove(config, context, files);
     return {
       value: undefined,
       next: {
         ...layout,
         configRevision: layout.configRevision + 1,
+        ...(fromRetirement && {
+          retiredStorages: (layout.retiredStorages ?? []).map((entry) =>
+            entry.id === request.targetId ? compactCleanupProof(entry) : entry,
+          ),
+        }),
         cleanupOperations: (layout.cleanupOperations ?? []).map((operation) =>
           operation.operationId === request.operationId ? { ...request, state: 'done' } : operation,
         ),

@@ -35,6 +35,7 @@ export interface SqliteV2StorageOptions {
   readonly execution?: SqliteV2Execution;
   readonly readHistory?: SqliteStorageHandle['readHistory'];
   readonly beforeClose?: () => Promise<void>;
+  readonly ensureAgent?: SqliteV2Layout['ensureAgent'];
 }
 
 export function createSqliteV2Storage(
@@ -77,7 +78,9 @@ export function createSqliteV2Storage(
     return result;
   }
   const ensure = (scope: DataScope) =>
-    layout.getAgent(scope) ?? execution.run(layout.shared, () => layout.ensureAgent(scope));
+    layout.getAgent(scope) ??
+    options.ensureAgent?.(scope) ??
+    execution.run(layout.shared, () => layout.ensureAgent(scope));
   const versions = new GoalListVersions(true);
   const accountImplementation = createAccountStore(layout.shared.database, (owner) =>
     [
@@ -211,7 +214,9 @@ export function createSqliteV2Storage(
         typeof agent.agentId !== 'string'
       )
         throw new Error('storage_v2_invalid_agent_directory');
-      await ensure({ ...context.scope, agentId: agent.agentId });
+      const scope = { ...context.scope, agentId: agent.agentId };
+      // Provisioning can have reached only this instance before a promotion.
+      await (options.ensureAgent?.(scope) ?? ensure(scope));
     }
   }
 

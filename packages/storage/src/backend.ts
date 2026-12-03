@@ -68,6 +68,8 @@ export interface StorageCleanupContext {
 export interface StorageFileCleanup {
   /** Accept the original implicit database after a verified online primary switch. */
   readonly allowsFormerPrimary?: true;
+  /** Remove accepts the earlier retirement inventory, including files that no longer exist. */
+  readonly acceptsRetirementInventory?: true;
   inspect(
     config: StorageConnectionConfig,
     context: StorageCleanupContext,
@@ -212,7 +214,9 @@ export function validateStorageFormatRegistration(registration: StorageFormatReg
       (typeof registration.cleanup?.inspect !== 'function' ||
         typeof registration.cleanup?.remove !== 'function' ||
         (registration.cleanup.allowsFormerPrimary !== undefined &&
-          registration.cleanup.allowsFormerPrimary !== true))) ||
+          registration.cleanup.allowsFormerPrimary !== true) ||
+        (registration.cleanup.acceptsRetirementInventory !== undefined &&
+          registration.cleanup.acceptsRetirementInventory !== true))) ||
     typeof registration.create !== 'function'
   )
     throw new Error(`Invalid storage registration: ${key}`);

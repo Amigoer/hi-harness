@@ -51,14 +51,16 @@ function isBusy(error: unknown): boolean {
 }
 
 /** Wait for SQLite's writer lock without holding the JavaScript event loop. */
-async function beginFileWrite(file: SqliteV2File) {
+export async function retryFileLock<T>(
+  operation: () => T | Promise<T>,
+  mayRetry: () => boolean = () => true,
+): Promise<T> {
   const deadline = performance.now() + lockWaitMs;
   for (;;) {
     try {
-      return beginTransaction(file.database);
+      return await operation();
     } catch (error) {
-      if (!isBusy(error) || performance.now() >= deadline) throw error;
-      // Avoid rerunning the caller after it has staged a change or observed a snapshot.
+      if (!isBusy(error) || performance.now() >= deadline || !mayRetry()) throw error;
       await setTimeout(10);
     }
   }
@@ -66,7 +68,7 @@ async function beginFileWrite(file: SqliteV2File) {
 
 export function writeFile<T>(file: SqliteV2File, operation: () => T | Promise<T>): Promise<T> {
   return runFile(file, async () => {
-    const transaction = await beginFileWrite(file);
+    const transaction = await retryFileLock(() => beginTransaction(file.database));
     try {
       const result = await operation();
       transaction.commit();

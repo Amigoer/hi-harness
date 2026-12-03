@@ -25,9 +25,17 @@ import {
 } from '@hh/storage/migration';
 import { z } from 'zod';
 import { countSqliteMigrationRows } from '../sqlite/migration-data.js';
+import { sqliteV2Cleanup } from './cleanup.js';
 import { openSqliteV2Layout, sqliteV2Files, type SqliteV2Layout } from './layout.js';
+import {
+  copySqliteV2Logical,
+  inspectSqliteV2Data,
+  isSqliteV2MigrationSource,
+  registerSqliteV2MigrationSource,
+} from './logical-copy.js';
 import { copySqliteV1LogicalToV2 } from './logical-migration.js';
 import { createSqliteV2Storage } from './storage.js';
+import { SqliteV2SynchronousStorage } from './synchronous.js';
 
 const configSchema = {
   definition: { type: 'object', additionalProperties: false, properties: {} },
@@ -131,16 +139,25 @@ async function requireIdentity(layout: SqliteV2Layout): Promise<StorageMigration
   return expected;
 }
 
-function makeBackend(layout: SqliteV2Layout) {
-  const { storage } = createSqliteV2Storage(layout);
+function makeBackend(layout: SqliteV2Layout, exclusive: boolean) {
+  const synchronous = new SqliteV2SynchronousStorage(layout, exclusive);
+  const { storage, invalidateReadCaches } = createSqliteV2Storage(layout, {
+    execution: synchronous.execution,
+    ensureAgent: synchronous.ensureAgent.bind(synchronous),
+    beforeClose: async () => synchronous.stop(),
+  });
+  synchronous.setCacheInvalidation(invalidateReadCaches);
+  const migration = {
+    identify: () => requireIdentity(layout),
+    inspect: () => inspectSqliteV2Data(layout),
+    snapshot: unsupportedCopy,
+    restore: unsupportedCopy,
+  };
+  registerSqliteV2MigrationSource(migration, layout);
   return {
     storage,
-    migration: {
-      identify: () => requireIdentity(layout),
-      inspect: unsupportedCopy,
-      snapshot: unsupportedCopy,
-      restore: unsupportedCopy,
-    },
+    migration,
+    synchronousWrites: synchronous.writes,
     check: () => checkLayout(layout),
     close: storage.close,
   };
@@ -169,7 +186,7 @@ export async function provisionSqliteV2Copy(
   );
   try {
     await copy(layout);
-    const backend = makeBackend(layout);
+    const backend = makeBackend(layout, true);
     await updatePrivateTextFile(
       join(root, selectorName),
       (current) => {
@@ -202,13 +219,24 @@ export const sqliteV2StorageFormat: StorageFormatRegistration = {
   formatComment: 'v2: SQLite files split by account, assistant, and data domain',
   configSchema,
   managedConfigSchema: configSchema,
-  canCopyManagedFrom: isLegacyLogicalCopy,
+  cleanup: sqliteV2Cleanup,
+  canCopyManagedFrom(source, method) {
+    return (
+      isLegacyLogicalCopy(source, method) ||
+      (source.type === 'standard' &&
+        source.format === 'sqlite' &&
+        source.formatVersion === 2 &&
+        method === 'logical')
+    );
+  },
   managedCopyReplacesSource: isLegacyLogicalCopy,
   async provisionManagedCopy(config, context, source, options = {}) {
     configSchema.parse(config);
-    if (options.method !== 'logical') throw new Error('storage_migration_unsupported_method');
+    if ((options.method ?? 'logical') !== 'logical')
+      throw new Error('storage_migration_unsupported_method');
     return provisionSqliteV2Copy(context, async (layout) => {
-      await copySqliteV1LogicalToV2(layout, source, options);
+      if (isSqliteV2MigrationSource(source)) await copySqliteV2Logical(layout, source, options);
+      else await copySqliteV1LogicalToV2(layout, source, options);
     });
   },
   async identify(config, context) {
@@ -222,7 +250,7 @@ export const sqliteV2StorageFormat: StorageFormatRegistration = {
     try {
       if (!storageMigrationIdentityMatches(selected.identity, await requireIdentity(layout)))
         throw new Error('storage_database_identity_changed');
-      return makeBackend(layout);
+      return makeBackend(layout, context.exclusive === true);
     } catch (error) {
       await layout.close();
       throw error;

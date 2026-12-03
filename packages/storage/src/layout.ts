@@ -6,7 +6,11 @@ import {
   type StorageConnectionConfig,
   type StorageFormatKey,
 } from './backend.js';
-import { readStorageCleanupRecord, type StorageCleanupRecord } from './cleanup.js';
+import {
+  completesStorageCleanup,
+  readStorageCleanupRecord,
+  type StorageCleanupRecord,
+} from './cleanup.js';
 import {
   finishStoragePublication,
   largestRejectedPublication,
@@ -177,10 +181,13 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
   if (
     cleanupOperations &&
     (new Set(cleanupOperations.map(({ targetId }) => targetId)).size !== cleanupOperations.length ||
-      cleanupOperations.some(({ targetId, expectedRevision }) => {
+      cleanupOperations.some((operation) => {
+        const { targetId, expectedRevision } = operation;
         const retired = retiredStorages?.find(({ id }) => id === targetId);
         return (
           !retired?.cleanupProof ||
+          ('inventory' in operation &&
+            (!retired.cleanupProof.files || retired.cleanupProof.formerPrimary)) ||
           expectedRevision < retired.retiredRevision ||
           expectedRevision >= configRevision
         );
@@ -473,7 +480,8 @@ async function transactLayout<Result>(
         current &&
         mutation !== 'retire' &&
         !sourceReplacement &&
-        (!isDeepStrictEqual(current.retiredStorages, next.retiredStorages) ||
+        ((!isDeepStrictEqual(current.retiredStorages, next.retiredStorages) &&
+          (mutation !== 'cleanup' || !completesStorageCleanup(current, next))) ||
           current.activeStorages.some(
             ({ id }) => !next.activeStorages.some((candidate) => candidate.id === id),
           ))
