@@ -55,7 +55,8 @@ export function SettingsFormDialog({
   const descriptionId = useId();
   useLayoutEffect(() => {
     const element = dialog.current!;
-    const trigger = returnFocusTo ?? document.activeElement;
+    const previousFocus = document.activeElement;
+    const trigger = returnFocusTo ?? previousFocus;
     element.showModal();
     const first = element.querySelector<HTMLElement>(
       '.settings-form-body :is(input:not([type="hidden"]), textarea, select, [role="combobox"]):not(:disabled):not([hidden])',
@@ -71,7 +72,9 @@ export function SettingsFormDialog({
           !element.open &&
           trigger instanceof HTMLElement &&
           trigger.isConnected &&
-          (!returnFocusTo || document.activeElement === document.body)
+          (!returnFocusTo ||
+            document.activeElement === document.body ||
+            document.activeElement === previousFocus)
         )
           trigger.focus({ preventScroll: true });
       });

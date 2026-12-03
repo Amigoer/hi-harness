@@ -1,3 +1,10 @@
+import { Button } from '@heroui/react/button';
+import { Card } from '@heroui/react/card';
+import { Disclosure } from '@heroui/react/disclosure';
+import { Label } from '@heroui/react/label';
+import { ListBox } from '@heroui/react/list-box';
+import { ProgressBar } from '@heroui/react/progress-bar';
+import { Select } from '@heroui/react/select';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { desktopBridge, windowsHost, windowsCodexBridge } from '../../host/desktop-bridge.js';
@@ -154,26 +161,27 @@ export type RuntimeSelection = {
 };
 
 function RuntimeModelCatalog({ children }: { children: ReactNode }) {
+  const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button
-        type="button"
-        className="cr-catalog"
+      <Button
+        ref={trigger}
+        variant="ghost"
+        fullWidth
+        className="cr-navigation cr-catalog"
         aria-haspopup="dialog"
-        onClick={(event) => {
-          event.currentTarget.focus({ preventScroll: true });
-          setOpen(true);
-        }}
+        onPress={() => setOpen(true)}
       >
         <span>{t('settings.codexAccount.list')}</span>
         <Icon name="chevron" />
-      </button>
+      </Button>
       <OverlayPresence>
-        {open && (
+        {open && trigger.current && (
           <SettingsFormDialog
             title={t('settings.codexAccount.models')}
             className="cr-model-dialog"
+            returnFocusTo={trigger.current}
             onClose={() => setOpen(false)}
           >
             {children}
@@ -275,6 +283,8 @@ export function HarnessSettingsPanel({
     cache.codex.value ?? (cache.codex.failed ? null : undefined),
   );
   const [advancedCodex, setAdvancedCodex] = useState(false);
+  const cliTrigger = useRef<HTMLButtonElement>(null);
+  const [cliPortal, setCliPortal] = useState<HTMLDialogElement>();
 
   const [codexHealthError, setCodexHealthError] = useState(false);
   const [codexCheck, setCodexCheck] = useState(0);
@@ -676,6 +686,11 @@ export function HarnessSettingsPanel({
             );
           const needsAttention =
             kind === 'codex' && (Boolean(codexWarning) || codex?.cliAvailability === 'unavailable');
+          const cliAvailabilityInHeader =
+            kind === 'codex' &&
+            localHarnesses?.canManage &&
+            localHarnesses.codex &&
+            codex?.cliAvailability === 'available';
           const description = kind === 'codex' ? codexDescription : descriptions[kind];
           const statusText = needsAttention
             ? t('settings.harnessSettings.actionNeeded')
@@ -882,7 +897,7 @@ export function HarnessSettingsPanel({
                       )}
                       {kind === 'codex' && localHarnesses?.canManage && (
                         <div className="grouped-settings cr-groups">
-                          <div className="settings-group cr-account-group">
+                          <Card className="settings-group cr-account-group">
                             {codexBridge &&
                               (hasWindowsCodex || settingsAvailable) &&
                               codex?.accountManageable &&
@@ -898,9 +913,11 @@ export function HarnessSettingsPanel({
                               )}
                             {catalog}
                             {hasWindowsCodex && !codex?.accountManageable && loggingIn && (
-                              <button
-                                className="settings-row-action cr-windows-login"
-                                onClick={() => {
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                className="cr-windows-login"
+                                onPress={() => {
                                   cancelledWindowsLogin.current = true;
                                   void windowsCodexBridge
                                     .postMessage({
@@ -913,16 +930,18 @@ export function HarnessSettingsPanel({
                                 }}
                               >
                                 {t('settings.codexAccount.cancel')}
-                              </button>
+                              </Button>
                             )}
                             {hasWindowsCodex &&
                               !codex?.accountManageable &&
                               !loggingIn &&
                               codex?.cliAvailability === 'available' && (
-                                <button
-                                  className="settings-row-action cr-windows-login"
-                                  disabled={loggingIn || codexBusy}
-                                  onClick={async () => {
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  className="cr-windows-login"
+                                  isDisabled={loggingIn || codexBusy}
+                                  onPress={async () => {
                                     setLoggingIn(true);
                                     cancelledWindowsLogin.current = false;
                                     setCodexUpdateError('');
@@ -941,10 +960,14 @@ export function HarnessSettingsPanel({
                                   }}
                                 >
                                   {t('settings.codex.windowsLogin')}
-                                </button>
+                                </Button>
                               )}
-                          </div>
-                          <section className="settings-group cr-section cr-release">
+                          </Card>
+                          <Card
+                            role="region"
+                            aria-label={t('settings.codexAccount.cli')}
+                            className="settings-group cr-section cr-release"
+                          >
                             <div className="cr-row">
                               <div className="cr-copy">
                                 <h3>{t('settings.codexAccount.cli')}</h3>
@@ -975,24 +998,24 @@ export function HarnessSettingsPanel({
                                 </p>
                               </div>
                               <div className="cr-row-actions">
-                                <button
-                                  type="button"
-                                  className="settings-row-action"
-                                  disabled={readingCodex || codexBusy}
-                                  onClick={recheckCodex}
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  isDisabled={readingCodex || codexBusy}
+                                  onPress={recheckCodex}
                                 >
                                   {t(
                                     readingCodex
                                       ? 'settings.version.checkingUpdate'
                                       : 'settings.version.check',
                                   )}
-                                </button>
+                                </Button>
                                 {codex && (codex.canRepair || codex.canUpdate || codexBusy) && (
-                                  <button
-                                    type="button"
-                                    className="settings-row-action"
-                                    disabled={codexBusy || readingCodex}
-                                    onClick={() => void updateCodex()}
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    isDisabled={codexBusy || readingCodex}
+                                    onPress={() => void updateCodex()}
                                   >
                                     {codex.canRepair
                                       ? codexBusy
@@ -1003,31 +1026,9 @@ export function HarnessSettingsPanel({
                                       : codexBusy
                                         ? t('settings.harnessSettings.updating')
                                         : t('settings.harnessSettings.updateNow')}
-                                  </button>
+                                  </Button>
                                 )}
                               </div>
-                              {codex?.candidates && codex.candidates.length > 1 && (
-                                <select
-                                  aria-label={t('settings.onboarding.chooseCodexCli')}
-                                  title={codex.pendingPath ?? codex.runningPath}
-                                  value={codex.pendingPath ?? codex.runningPath}
-                                  onChange={async (event) => {
-                                    try {
-                                      await client.selectCodexEntry(event.target.value);
-                                      cache.codex = {};
-                                      recheckCodex();
-                                    } catch {
-                                      setCodexUpdateError(t('settings.codexAccount.chooseFailed'));
-                                    }
-                                  }}
-                                >
-                                  {codex.candidates.map((path) => (
-                                    <option key={path} value={path}>
-                                      {path}
-                                    </option>
-                                  ))}
-                                </select>
-                              )}
                             </div>
                             {codex?.devCodexRestartPending && (
                               <FeedbackToast>{t('settings.codex.devRestartPending')}</FeedbackToast>
@@ -1042,15 +1043,20 @@ export function HarnessSettingsPanel({
                                     'settings.harnessSettings.codexInstallationIsIncompleteRepair',
                                   )}
                                 </FeedbackToast>
-                                <details className="ui-disclosure">
-                                  <summary>
-                                    {t('settings.harnessSettings.technicalDetails')}
-                                  </summary>
-                                  <p>
-                                    {t('settings.harnessSettings.componentsThatFailedToStart')}
-                                    {codex.helperFailures.join('、')}
-                                  </p>
-                                </details>
+                                <Disclosure>
+                                  <Disclosure.Heading>
+                                    <Disclosure.Trigger className="cr-navigation">
+                                      <span>{t('settings.harnessSettings.technicalDetails')}</span>
+                                      <Disclosure.Indicator />
+                                    </Disclosure.Trigger>
+                                  </Disclosure.Heading>
+                                  <Disclosure.Content>
+                                    <Disclosure.Body>
+                                      {t('settings.harnessSettings.componentsThatFailedToStart')}
+                                      {codex.helperFailures.join('、')}
+                                    </Disclosure.Body>
+                                  </Disclosure.Content>
+                                </Disclosure>
                               </>
                             )}
                             {codex?.restartRequired && (
@@ -1066,22 +1072,19 @@ export function HarnessSettingsPanel({
                                   {codexUpdateLabel[codexProgress?.phase ?? 'checking']}
                                 </p>
                                 {codexProgress?.phase === 'downloading' && (
-                                  <div>
-                                    <progress
-                                      aria-label={t(
-                                        'settings.harnessSettings.codexCliDownloadProgress',
-                                      )}
-                                      value={codexProgress.receivedBytes}
-                                      max={codexProgress.totalBytes}
-                                    />
-                                    <span>
-                                      {Math.floor(
-                                        (codexProgress.receivedBytes / codexProgress.totalBytes) *
-                                          100,
-                                      )}
-                                      %
-                                    </span>
-                                  </div>
+                                  <ProgressBar
+                                    size="sm"
+                                    aria-label={t(
+                                      'settings.harnessSettings.codexCliDownloadProgress',
+                                    )}
+                                    value={codexProgress.receivedBytes}
+                                    maxValue={codexProgress.totalBytes}
+                                  >
+                                    <ProgressBar.Output />
+                                    <ProgressBar.Track>
+                                      <ProgressBar.Fill />
+                                    </ProgressBar.Track>
+                                  </ProgressBar>
                                 )}
                               </div>
                             )}
@@ -1093,34 +1096,90 @@ export function HarnessSettingsPanel({
                             {codexUpdateError && (
                               <FeedbackToast tone="danger">{codexUpdateError}</FeedbackToast>
                             )}
-                          </section>
-                          <details
+                          </Card>
+                          <Disclosure
                             className="settings-group cr-advanced"
-                            open={advancedCodex}
-                            onToggle={(event) => setAdvancedCodex(event.currentTarget.open)}
+                            isExpanded={advancedCodex}
+                            onExpandedChange={setAdvancedCodex}
                           >
-                            <summary>
-                              <span>{t('settings.codexAccount.advanced')}</span>
-                              <Icon name="chevron" />
-                            </summary>
-                            <div className="cr-row cr-path">
-                              <div className="cr-copy">
-                                <span>{t('settings.codexAccount.cliPath')}</span>
-                                <CliCode>{codex?.runningPath || '—'}</CliCode>
-                              </div>
-                            </div>
-                            {codex?.pendingPath && (
-                              <div className="cr-row cr-path">
-                                <div className="cr-copy">
-                                  <span>{t('settings.codexAccount.nextCliPath')}</span>
-                                  <CliCode>{codex.pendingPath}</CliCode>
+                            <Disclosure.Heading>
+                              <Disclosure.Trigger className="cr-navigation">
+                                <span>{t('settings.codexAccount.advanced')}</span>
+                                <Disclosure.Indicator />
+                              </Disclosure.Trigger>
+                            </Disclosure.Heading>
+                            <Disclosure.Content>
+                              <Disclosure.Body>
+                                <div className="cr-row cr-path">
+                                  <div className="cr-copy">
+                                    <span>{t('settings.codexAccount.cliPath')}</span>
+                                    <CliCode>{codex?.runningPath || '—'}</CliCode>
+                                  </div>
                                 </div>
-                              </div>
-                            )}
-                          </details>
+                                {codex?.pendingPath && (
+                                  <div className="cr-row cr-path">
+                                    <div className="cr-copy">
+                                      <span>{t('settings.codexAccount.nextCliPath')}</span>
+                                      <CliCode>{codex.pendingPath}</CliCode>
+                                    </div>
+                                  </div>
+                                )}
+                                {codex?.candidates && codex.candidates.length > 1 && (
+                                  <Select
+                                    fullWidth
+                                    variant="secondary"
+                                    className="cr-cli-picker"
+                                    value={codex.pendingPath ?? codex.runningPath ?? null}
+                                    onOpenChange={(open) => {
+                                      if (open)
+                                        setCliPortal(
+                                          cliTrigger.current?.closest('dialog') ?? undefined,
+                                        );
+                                    }}
+                                    onChange={async (path) => {
+                                      if (typeof path !== 'string') return;
+                                      try {
+                                        await client.selectCodexEntry(path);
+                                        cache.codex = {};
+                                        recheckCodex();
+                                      } catch {
+                                        setCodexUpdateError(
+                                          t('settings.codexAccount.chooseFailed'),
+                                        );
+                                      }
+                                    }}
+                                  >
+                                    <Label>{t('settings.onboarding.chooseCodexCli')}</Label>
+                                    <Select.Trigger ref={cliTrigger}>
+                                      <Select.Value />
+                                      <Select.Indicator />
+                                    </Select.Trigger>
+                                    <Select.Popover
+                                      className="cr-cli-options"
+                                      placement="bottom start"
+                                      isNonModal
+                                      {...(cliPortal && {
+                                        boundaryElement: cliPortal,
+                                        UNSTABLE_portalContainer: cliPortal,
+                                      })}
+                                    >
+                                      <ListBox>
+                                        {codex.candidates.map((path) => (
+                                          <ListBox.Item key={path} id={path} textValue={path}>
+                                            {path}
+                                            <ListBox.ItemIndicator />
+                                          </ListBox.Item>
+                                        ))}
+                                      </ListBox>
+                                    </Select.Popover>
+                                  </Select>
+                                )}
+                              </Disclosure.Body>
+                            </Disclosure.Content>
+                          </Disclosure>
                         </div>
                       )}
-                      {local && !activity && !progress && (
+                      {local && !activity && !progress && !cliAvailabilityInHeader && (
                         <p>
                           {localHarnesses === undefined
                             ? t('settings.harnessSettings.lookingForAvailableCliTools')
@@ -1153,7 +1212,7 @@ export function HarnessSettingsPanel({
                       )}
                       {(kind !== 'codex' || !localHarnesses?.canManage) && catalog && (
                         <div className="grouped-settings cr-groups">
-                          <div className="settings-group cr-account-group">{catalog}</div>
+                          <Card className="settings-group cr-account-group">{catalog}</Card>
                         </div>
                       )}
                     </div>

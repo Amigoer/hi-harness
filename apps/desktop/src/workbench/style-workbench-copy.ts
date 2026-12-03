@@ -87,7 +87,7 @@ const zhCN = {
   emptyStates: '空状态',
   responsiveControls: '窄面板与文字适配',
   sampleWidth: '示例面板宽度',
-  responsiveHint: '标签保持单行，窄面板收紧间距和字号，放不下时省略；悬停可查看完整名称。',
+  responsiveHint: '悬停或用键盘聚焦图标可查看标签名称。',
   dividers: '全局分割线',
   horizontalDivider: '水平分割线',
   navigationSurface: '灰色导航',
@@ -254,8 +254,7 @@ const en: Record<keyof typeof zhCN, string> = {
   emptyStates: 'Empty states',
   responsiveControls: 'Narrow panels and text',
   sampleWidth: 'Sample panel width',
-  responsiveHint:
-    'Labels stay on one line. Narrow panels reduce spacing and type size, then truncate. Hover to read the full label.',
+  responsiveHint: 'Hover over or focus an icon to see its tab name.',
   dividers: 'Global dividers',
   horizontalDivider: 'Horizontal divider',
   navigationSurface: 'Gray navigation',

@@ -1,3 +1,6 @@
+import { Button } from '@heroui/react/button';
+import { SettingsChoice } from '../settings/settings-choice.js';
+import { SettingsFormRow } from '../settings/settings-form-row.js';
 import { Input } from '@heroui/react/input';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { SetupModelCheck } from '../onboarding/setup-model-card.js';
@@ -58,38 +61,38 @@ export function RuntimeConversationModels({
   const customTitle = t('settings.modelSettings.customModels');
   return (
     <SettingsFieldGroup
-      title={title}
-      cardClassName="runtime-conversation-models setup-main-picker"
-      headingInside
-      actions={
-        <div className="setup-card-actions">
-          {(kind === 'codex' || kind === 'pi') && (
-            <button
-              type="button"
-              className="pill"
-              aria-haspopup="dialog"
-              onClick={() => setEditing(true)}
-            >
-              {customTitle}
-            </button>
-          )}
-          <SetupModelCheck ready={Boolean(selected && !selected.disabled && !error)} />
-        </div>
-      }
+      title={t('settings.models.conversationGroup')}
+      cardClassName="settings-form-group settings-rows-card runtime-conversation-models"
     >
-      <UiSelect
-        label={label}
-        appearance="compact"
-        value={value}
-        options={options}
-        placeholder={placeholder}
-        disabled={disabled || busy || !options.some((o) => !o.disabled)}
-        onChange={async (key) => {
-          if (await onSave(key)) showToast(t('settings.modelSettings.modelSaved'));
-        }}
+      <SettingsFormRow
+        label={title}
+        description={nextRunNote || t('settings.models.conversationHelp')}
+        action={
+          <SettingsChoice
+            label={label}
+            value={value}
+            options={options}
+            placeholder={placeholder}
+            disabled={disabled || busy || !options.some((option) => !option.disabled)}
+            leading={<SetupModelCheck ready={Boolean(selected && !selected.disabled && !error)} />}
+            onChange={async (key) => {
+              if (await onSave(key)) showToast(t('settings.modelSettings.modelSaved'));
+            }}
+          />
+        }
       />
+      {(kind === 'codex' || kind === 'pi') && (
+        <Button
+          variant="ghost"
+          className="settings-navigation-row"
+          aria-haspopup="dialog"
+          onPress={() => setEditing(true)}
+        >
+          <span className="settings-form-label">{customTitle}</span>
+          <span className="settings-navigation-action">{t('settings.models.manage')}</span>
+        </Button>
+      )}
       {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
-      {nextRunNote && <p className="run-muted">{nextRunNote}</p>}
       <OverlayPresence>
         {editing && (
           <SettingsFormDialog title={customTitle} onClose={() => setEditing(false)}>

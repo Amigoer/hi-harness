@@ -647,7 +647,7 @@ function AgentSelection({
           aria-label={t('settings.onboarding.mainChatAgent')}
         >
           {runtimeKinds.map((kind) => {
-            const nativeCodex = kind === 'codex' && !!bridge && (!!codex || installed.canManage);
+            const nativeCodex = kind === 'codex' && !!bridge && (!!codex || !!installed.canManage);
             const entries =
               nativeCodex && codex?.state === 'login'
                 ? selectable.filter((item) => item.kind === 'codex').slice(0, 1)
@@ -679,12 +679,7 @@ function AgentSelection({
                 (installedCli || installed.canManage);
               const showInstallActionOnly =
                 showSetupAction && installedCli === false && !checking && !statusUnverified;
-              const applyingLocal =
-                activeCodex?.state === 'login' &&
-                activeCodex.preferLocalAccount &&
-                !!activeCodex.localAccountKey &&
-                (attemptedLocal.current !== activeCodex.localAccountKey ||
-                  codexAction === 'local');
+              const applyingLocal = activeCodex?.state === 'login' && codexAction === 'local';
               const showSignedIn = activeCodex?.signedIn === true;
               const showLogin = activeCodex?.state === 'login' && !showSignedIn && !applyingLocal;
               const loginAccountKey = showLogin ? activeCodex.localAccountKey : undefined;
