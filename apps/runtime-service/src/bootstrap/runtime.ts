@@ -949,6 +949,7 @@ export async function assembleRuntime(
       },
     },
     execution: bundle.execution,
+    pauseDispatch: bundle.pauseDispatch,
     tryPauseForRestart: () =>
       bundle.tryPauseForRestart(
         () =>
