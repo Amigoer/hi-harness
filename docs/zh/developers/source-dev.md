@@ -44,6 +44,8 @@ pnpm runtime:dev
 
 在目标平台运行 `pnpm build:desktop`。macOS 产物是 `.runtime/products/hi harness Desktop.app`，独立客户端无需安装系统 Node.js。Windows x64 需要 .NET 10 SDK 构建 WPF 客户端，产物位于 `.runtime/products/windows-desktop/`，内含供 WebView 通信和桌宠使用的 Node.js。启动 `HH.Desktop.Windows.exe` 后选择连接文件，也可以用 `--connection <file>` 指定。文件字段见[配置与数据](../reference/config.md)。
 
+公开版 Windows 安装包启动本机 Runtime Service。首次启动时，填写称呼即可使用本地账号继续。桌面账号登录是可选的。
+
 ## 构建并启动运行服务
 
 运行 `pnpm build:runtime`，将整个 `.runtime/products/runtime/` 目录复制到操作系统和架构相同的机器上，保留符号链接。目录中包含 Node.js、选定的 Harness 插件和发行资源。

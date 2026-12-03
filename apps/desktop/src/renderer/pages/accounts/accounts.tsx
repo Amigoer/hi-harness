@@ -1,7 +1,7 @@
 import { Input } from '@heroui/react/input';
 import { SetupProgress, WelcomeStory } from '../onboarding/setup-frame.js';
 import { transitionSetup } from '../onboarding/setup-transition.js';
-import { desktopBridge } from '../../host/desktop-bridge.js';
+import { desktopBridge, installedWindows } from '../../host/desktop-bridge.js';
 import { FeedbackToast, useResultToast } from '../../ui/result-toast.js';
 import { hasSetup, presentation } from '../../app/desktop-presentation.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
@@ -103,8 +103,8 @@ function SignInPage() {
   const [busy, setBusy] = useState(false);
   if (!options && !error) return <p role="status">{t('settings.accounts.preparingSignIn')}</p>;
   const { items: providers = [], transferGuest } = options ?? {};
-  const form =
-    desktopBridge() && !presentation ? (
+  const localFirstRun = !presentation && (desktopBridge() || installedWindows());
+  const form = localFirstRun ? (
       <LocalNameForm
         transferGuest={transferGuest}
         emailError={error}
@@ -128,7 +128,7 @@ function SignInPage() {
       </AccountForm>
     );
   const language = <LanguageSettings login disabled={busy} />;
-  if (desktopBridge() && !presentation)
+  if (localFirstRun)
     return (
       <main className="onboarding setup-layout signed-out-welcome">
         <WelcomeStory agentName={desktopAgentName()} intro />

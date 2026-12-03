@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { createServer } from 'node:http';
+import { createServer, request } from 'node:http';
 import { copyFile, mkdir, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -90,13 +90,14 @@ test('Windows client bridge forwards Runtime, grouped task and Goal draft reques
   }
 });
 test(
-  'installed Windows pipe stays available after a Codex worker restart',
+  'installed Windows pipe accepts a public local name and survives worker restarts',
   {
-    skip: process.platform !== 'win32',
     timeout: 20_000,
   },
   async (t) => {
-    const directory = await mkdtemp(join(tmpdir(), 'hh-windows-codex-restart-'));
+    const directory = await mkdtemp(
+      join(process.platform === 'win32' ? tmpdir() : '/tmp', 'hh-win-first-run-'),
+    );
     const resources = join(directory, 'resources');
     const dist = join(resources, 'app', 'dist');
     await mkdir(dist, { recursive: true });
@@ -108,7 +109,20 @@ test(
     const { join } = require('node:path');
     const { createInterface } = require('node:readline');
     const [, , , data, , nonce] = process.argv;
-    const server = createServer((_, response) => response.end('{}'));
+    let displayName;
+    const server = createServer(async (request, response) => {
+      response.setHeader('content-type', 'application/json');
+      if (request.headers.authorization !== 'Bearer persistent') {
+        response.writeHead(401).end('{}');
+      } else if (request.method === 'POST' && request.url === '/v1/auth/profile') {
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        displayName = JSON.parse(Buffer.concat(chunks)).displayName;
+        response.end('{}');
+      } else {
+        response.end(JSON.stringify({ account: { displayName } }));
+      }
+    });
     server.listen(0, '127.0.0.1', () => {
       writeFileSync(join(data, 'desktop-ready.json'), JSON.stringify({
         nonce, hostPid: process.pid, workerPid: process.pid, config: { url: 'http://127.0.0.1:' + server.address().port, token: 'persistent' }
@@ -123,18 +137,14 @@ test(
   `,
     );
     const entry = resolve('apps/desktop/native-windows/installed-entry.mjs');
+    const name = 'hh-' + randomBytes(16).toString('hex');
+    const key = randomBytes(32).toString('hex');
     const child = spawn(
       process.execPath,
-      [
-        '--import',
-        pathToFileURL(gate).href,
-        entry,
-        directory,
-        resources,
-        'hh-' + randomBytes(16).toString('hex'),
-      ],
+      ['--import', pathToFileURL(gate).href, entry, directory, resources, name, 'public'],
       {
-        env: { ...process.env, HH_WINDOWS_PIPE_KEY: randomBytes(32).toString('hex') },
+        cwd: directory,
+        env: { ...process.env, HH_WINDOWS_PIPE_KEY: key },
         stdio: ['pipe', 'pipe', 'inherit'],
       },
     );
@@ -148,8 +158,49 @@ test(
     child.stdin.write(Buffer.from([1]));
     const first = (await lines.next()).value;
     assert.match(first, /^ready [a-f0-9]{64}$/);
+    const pipe = '\\\\.\\pipe\\' + name;
+    const callAccount = (action, { cookie, body } = {}) =>
+      new Promise((resolve, reject) => {
+        request(
+          {
+            socketPath: process.platform === 'win32' ? pipe : join(directory, pipe),
+            path: '/hh-account/' + action,
+            method: body ? 'POST' : 'GET',
+            headers: {
+              host: 'hh-desktop.invalid',
+              'x-hh-host': key,
+              ...(cookie ? { cookie } : {}),
+              ...(body ? { 'content-type': 'application/json' } : {}),
+            },
+          },
+          async (response) => {
+            try {
+              const chunks = [];
+              for await (const chunk of response) chunks.push(chunk);
+              resolve({
+                status: response.statusCode,
+                cookie: response.headers['set-cookie']?.[0].split(';')[0],
+                body: JSON.parse(Buffer.concat(chunks)),
+              });
+            } catch (error) {
+              reject(error);
+            }
+          },
+        )
+          .on('error', reject)
+          .end(body && JSON.stringify(body));
+      });
+    assert.equal((await callAccount('session')).body.session, null);
+    const local = await callAccount('local', { body: { displayName: '小海' } });
+    assert.equal(local.status, 200);
+    assert.ok(local.cookie);
+    const localSession = await callAccount('session', { cookie: local.cookie });
+    assert.equal(localSession.body.session.account.displayName, '小海');
+    assert.equal(localSession.body.serviceId, first.slice(6));
     child.stdin.write('{"kind":"apply_codex_account"}\n');
     assert.equal((await lines.next()).value, 'codex-ready ' + first.slice(6));
+    const resumed = await callAccount('session', { cookie: local.cookie });
+    assert.equal(resumed.body.serviceId, localSession.body.serviceId);
     child.stdin.write('{"kind":"apply_embedding_settings"}\n');
     assert.equal((await lines.next()).value, 'embedding-ready ' + first.slice(6));
     child.stdin.end();

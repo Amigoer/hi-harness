@@ -166,7 +166,7 @@ internal sealed partial class InstalledRuntime : IDisposable
         start.ArgumentList.Add("--import");
         start.ArgumentList.Add(new Uri(Path.Combine(Resources, "worker-gate.mjs")).AbsoluteUri);
         var entryArgs = descriptor == null
-            ? new[] { Path.Combine(Resources, "installed-entry.mjs"), Data, Resources, pipe }
+            ? new[] { Path.Combine(Resources, "installed-entry.mjs"), Data, Resources, pipe, WindowsEdition.Workspace }
             : new[] { Path.Combine(Resources, "client-entry.mjs"), Data, pipe, descriptor, descriptorHash! };
         foreach (var arg in entryArgs)
             start.ArgumentList.Add(arg);
