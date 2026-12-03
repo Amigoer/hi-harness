@@ -38,6 +38,16 @@ Run `pnpm check` and the tests that cover your change. `pnpm check:full` builds 
 
 The desktop development script checks whether its local runtime is already available. If the port is occupied, identify the existing instance before starting another one.
 
+### Verify packaged storage migration
+
+After building the workspace on macOS, run the packaged Runtime test from the repository root. It checks controlled startup migration, primary switches, synchronous writes and file cleanup. The default input is synthetic.
+
+```sh
+node --test --test-name-pattern='the packaged host copies SQLite' tests/runtime/packaged-runtime.platform.test.mjs
+```
+
+Set `HH_TEST_DESKTOP_APP` to an extracted `.app` to test that candidate's bundled Runtime and Node. For a large-data acceptance run, set `HH_TEST_REAL_STORAGE_SOURCE` to a closed, checkpointed SQLite database larger than 5 GB. The harness copies the source to a private temporary profile, checks that the two files have different identities, and performs all writes and cleanup inside that profile. Large-data runs verify both logical and physical copies against their source and report migration timings, SQLite metadata and sampled disk use without printing record contents.
+
 ## Build the standalone desktop client
 
 Run `pnpm build:desktop` on the target platform. On macOS, the result is `.runtime/products/hi harness Desktop.app`. The standalone client runs without a system Node.js installation. On Windows x64, install the .NET 10 SDK for the WPF build. The command writes a portable desktop client to `.runtime/products/windows-desktop/`, including Node.js for the WebView transport and desktop companion. Launch `HH.Desktop.Windows.exe` and select a connection file, or pass `--connection <file>`. See [Configuration and data](../reference/config.md) for the connection fields.
