@@ -347,6 +347,7 @@ async function startWithProvider(
     {
       ...config.storage,
       databasePath: config.databasePath,
+      databasePathExplicit: config.databasePathExplicit,
       exclusive: true,
     },
     registry,
