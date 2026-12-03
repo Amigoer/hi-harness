@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { readConfig, startRuntimeService } from '../apps/runtime-service/dist/index.js';
-import { createGatewayClient, createMemoryClient } from '../packages/client-sdk/dist/index.js';
+import {
+  createChatClient,
+  createGatewayClient,
+  createMemoryClient,
+} from '../packages/client-sdk/dist/index.js';
+import { compileConversationContext } from '../packages/context/dist/index.js';
 import { createDebugExecution, debugContext } from '../packages/conversations/dist/debug.js';
 import { localAgentDefinePlugin } from '../plugins/agent-definitions/local/dist/index.js';
+import { piInstallations } from './fixtures/pi-cli.mjs';
 import { testDirectory } from './support/test-directory.mjs';
 
 const query = 'RX42';
@@ -123,4 +130,149 @@ test('main chat assesses local lexical and semantic evidence together before inj
       },
     );
   }
+});
+
+test('continued main chat assesses a persisted recent original together with long-term memory', async (t) => {
+  const dataRoot = await testDirectory('hh-main-recent-recall-');
+  const runtimeConfigPath = join(dataRoot, 'runtime.json');
+  const pluginCatalog = join(dataRoot, 'plugins.json');
+  await writeFile(
+    runtimeConfigPath,
+    JSON.stringify({ profiles: [{ kind: 'pi', profileId: 'pi', cwd: dataRoot }] }),
+  );
+  await writeFile(pluginCatalog, JSON.stringify({ version: 1, plugins: [] }));
+
+  const inputs = [];
+  const provider = createServer(async (req, res) => {
+    if (req.url !== '/v1/chat/completions') return res.writeHead(404).end();
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const { model, messages } = JSON.parse(Buffer.concat(chunks));
+    const { content } = messages.findLast(({ role }) => role === 'user') ?? {};
+    inputs.push(
+      Array.isArray(content) ? content.map((part) => part.text ?? '').join('\n') : content,
+    );
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    for (const [delta, reason] of [
+      [{ role: 'assistant' }, null],
+      [{ content: 'Acknowledged.' }, null],
+      [{}, 'stop'],
+    ]) {
+      res.write(
+        `data: ${JSON.stringify({
+          id: 'recent-main-fixture',
+          object: 'chat.completion.chunk',
+          created: 1,
+          model,
+          choices: [{ index: 0, delta, finish_reason: reason }],
+        })}\n\n`,
+      );
+    }
+    res.end('data: [DONE]\n\n');
+  });
+  await new Promise((resolve) => provider.listen(0, '127.0.0.1', resolve));
+  let service;
+  t.after(async () => {
+    await service?.stop();
+    provider.closeAllConnections();
+    await new Promise((resolve) => provider.close(resolve));
+  });
+
+  const token = 'recent-memory-test-account-token-'.repeat(2);
+  const assessments = [];
+  let compileInput;
+  service = await startRuntimeService(
+    readConfig(
+      { HH_API_TOKEN: token },
+      {
+        version: 1,
+        logLevel: 'silent',
+        pluginCatalog,
+        runtimeConfigPath,
+        gateway: { host: '127.0.0.1', port: 0 },
+        storage: { dataRoot },
+        agent: { config: { workspaceRoot: join(dataRoot, 'agents') } },
+        memory: { enabled: true, graph: { enabled: false } },
+        models: {
+          providers: {
+            local: {
+              protocol: 'chat-completions',
+              model: 'recent-fixture',
+              baseUrl: `http://127.0.0.1:${provider.address().port}/v1`,
+              apiKey: 'fixture',
+            },
+          },
+        },
+      },
+    ),
+    {
+      agentDefineProviders: [localAgentDefinePlugin],
+      harnessInstallations: piInstallations,
+      context: {
+        supportsIncrementalHistory: true,
+        compile(context, input) {
+          if (input.trigger.text === query) compileInput = input;
+          return compileConversationContext(context, input);
+        },
+      },
+      memoryReranker: {
+        profile: 'recent-fixture',
+        async close() {},
+        async assess(_context, { query: text, candidates }) {
+          if (text === query) {
+            assessments.push(
+              candidates.flatMap(({ snippets }) => snippets.map(({ content }) => content)),
+            );
+          }
+          return candidates.map(({ id }) => ({ id, relevant: text === query }));
+        },
+      },
+    },
+  );
+  const gateway = createGatewayClient({ baseUrl: service.url, token });
+  const transport = {
+    request: (path, method = 'GET', body) => gateway.request(method, path, body),
+  };
+  const chat = createChatClient(transport);
+  const memory = createMemoryClient(transport);
+  const { conversationId } = await chat.main('pi');
+  await chat.selectRuntime(conversationId, {
+    profileId: 'pi',
+    model: { provider: 'hh-local', id: 'recent-fixture' },
+    permission: 'ask',
+  });
+
+  async function send(text, key) {
+    const { turn, message } = await gateway.send(conversationId, text, key);
+    await t.waitFor(
+      async () => {
+        const { turns } = await gateway.snapshot();
+        assert.equal(turns.find(({ turnId }) => turnId === turn.turnId)?.state, 'succeeded');
+      },
+      { timeout: 10_000 },
+    );
+    return message;
+  }
+  const recent = await send('RX42 was moved to the noon deployment today.', 'recent-original');
+  await send('The Canary timeline is a separate topic.', 'intervening-message');
+  await memory.upsert({
+    memoryId: keyword.memoryId,
+    operationId: keyword.memoryId,
+    expectedRevision: null,
+    content: keyword.content,
+    format: 'text',
+    source: { kind: 'document', id: keyword.memoryId },
+  });
+  await send(query, 'ask-for-recent-and-long');
+
+  assert.equal(compileInput?.continuationOnly, true);
+  assert.ok(!compileInput.messages.some(({ messageId }) => messageId === recent.messageId));
+  assert.deepEqual(
+    assessments.map((contents) => contents.sort()),
+    [[keyword.content, recent.text].sort()],
+  );
+  const prompt = inputs.find((text) => text?.includes('"source":"recent"'));
+  assert.ok(prompt?.includes(recent.messageId));
+  assert.ok(prompt.includes(recent.text));
+  assert.ok(prompt.includes(`local/${keyword.memoryId}`));
 });
