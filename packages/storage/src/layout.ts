@@ -29,8 +29,10 @@ import {
 import type { StorageMigrationIdentity } from './migration.js';
 import type { VerifiedStorageEpoch } from './storage-epoch.js';
 import {
+  completesStorageSourceReplacement,
   readStorageCreation,
   storageCreationOutcomes,
+  storageCreationReservedBytes,
   type StorageCreationRecord,
 } from './storage-creation.js';
 import { readStorageLegacyUpgrade, type StorageLegacyUpgrade } from './storage-legacy-upgrade.js';
@@ -431,6 +433,8 @@ async function transactLayout<Result>(
       const supplied = encodeLayout(outcome.next);
       if (supplied.byteLength > maxLayoutBytes) throw new Error('Invalid storage layout size');
       const next = parseLayout(supplied)!;
+      const sourceReplacement =
+        current && mutation === 'creation' && completesStorageSourceReplacement(current, next);
       if (next.configRevision !== (current?.configRevision ?? 0) + 1)
         throw new Error('Storage layout revision must advance by one');
       if (
@@ -459,6 +463,7 @@ async function transactLayout<Result>(
       if (
         mutation !== 'retire' &&
         mutation !== 'legacyUpgrade' &&
+        !sourceReplacement &&
         !isDeepStrictEqual(current?.synchronousStorageIdentities, next.synchronousStorageIdentities)
       )
         throw new Error('storage_synchronous_identity_change_requires_upgrade');
@@ -467,6 +472,7 @@ async function transactLayout<Result>(
       if (
         current &&
         mutation !== 'retire' &&
+        !sourceReplacement &&
         (!isDeepStrictEqual(current.retiredStorages, next.retiredStorages) ||
           current.activeStorages.some(
             ({ id }) => !next.activeStorages.some((candidate) => candidate.id === id),
@@ -504,7 +510,9 @@ async function transactLayout<Result>(
         next.storageCreations?.some(({ state }) => state === 'pending') &&
         (!Number.isSafeInteger(next.configRevision + 5) ||
           storageCreationOutcomes(next).some(
-            (outcome) => encodeLayout(outcome).byteLength > maxLayoutBytes,
+            (outcome) =>
+              encodeLayout(outcome).byteLength + storageCreationReservedBytes(next) >
+              maxLayoutBytes,
           ))
       )
         throw new Error('storage_creation_layout_capacity');

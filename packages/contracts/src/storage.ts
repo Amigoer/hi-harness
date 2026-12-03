@@ -54,6 +54,8 @@ export interface StorageInstancesSnapshot {
     readonly configSchema: JsonValue;
     readonly physicalCopyAvailable?: boolean;
     readonly makePrimaryAvailable?: boolean;
+    /** This logical copy replaces the current primary instead of adding a second instance. */
+    readonly makePrimaryRequired?: boolean;
   })[];
   readonly instances: readonly (StorageInstanceFormat & {
     readonly id: string;

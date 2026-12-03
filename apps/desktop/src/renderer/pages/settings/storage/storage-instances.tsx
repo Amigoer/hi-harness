@@ -206,6 +206,7 @@ function StorageInstancesForSession({
   const selected = formats.find((format) => storageFormatId(format) === formatId);
   const fields = selected && storageFields(selected.configSchema);
   const standard = selected?.type === 'standard';
+  const replacesPrimary = selected?.makePrimaryRequired === true;
   const initializationPending = snapshot?.instances.some(
     ({ creation }) => creation?.state === 'pending' || creation?.state === 'running',
   );
@@ -251,7 +252,8 @@ function StorageInstancesForSession({
     setOptions((current) => ({
       ...current,
       physicalCopy: !!next?.physicalCopyAvailable && current.physicalCopy,
-      makePrimary: next?.makePrimaryAvailable !== false && current.makePrimary,
+      makePrimary:
+        next?.makePrimaryAvailable !== false && !next?.makePrimaryRequired && current.makePrimary,
     }));
   }
 
@@ -259,7 +261,7 @@ function StorageInstancesForSession({
     if (!intent || submitting.current) return;
     let command: StorageInstancesCommand;
     if (intent.action === 'create') {
-      if (!selected || !fields) return;
+      if (!selected || !fields || (replacesPrimary && !options.makePrimary)) return;
       const { type, format, formatVersion } = selected;
       try {
         command = {
@@ -270,7 +272,7 @@ function StorageInstancesForSession({
             ? {
                 copyMethod:
                   selected.physicalCopyAvailable && options.physicalCopy ? 'physical' : 'logical',
-                verifyData: options.verifyData,
+                verifyData: replacesPrimary || options.verifyData,
                 makePrimary: selected.makePrimaryAvailable !== false && options.makePrimary,
               }
             : {}),
@@ -433,7 +435,9 @@ function StorageInstancesForSession({
           }}
           onSubmit={submit}
           busy={busy}
-          submitDisabled={intent.action === 'create' && !fields}
+          submitDisabled={
+            intent.action === 'create' && (!fields || (replacesPrimary && !options.makePrimary))
+          }
           submitLabel={
             (intent.action === 'create' && standard) || intent.action === 'retryCreate'
               ? t('settings.storageInstances.restartAndInitialize')
@@ -466,11 +470,18 @@ function StorageInstancesForSession({
               </fieldset>
               {standard && (
                 <fieldset disabled={busy} className="storage-instance-form">
-                  <p>{t('settings.storageInstances.initializeDescription')}</p>
+                  <p>
+                    {t(
+                      replacesPrimary
+                        ? 'settings.storageInstances.replacePrimaryDescription'
+                        : 'settings.storageInstances.initializeDescription',
+                    )}
+                  </p>
                   {creationOptions
                     .filter(
                       ({ key }) =>
                         (key !== 'physicalCopy' || selected.physicalCopyAvailable) &&
+                        (key !== 'verifyData' || !replacesPrimary) &&
                         (key !== 'makePrimary' || selected.makePrimaryAvailable !== false),
                     )
                     .map(({ key, label }) => (

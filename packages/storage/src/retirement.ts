@@ -31,6 +31,7 @@ export interface RetiredStorageRecord extends Omit<StorageInstanceConfiguration,
   readonly operationId: string;
   readonly expectedRevision: number;
   readonly retiredRevision: number;
+  readonly cleanupNotBefore?: number;
   readonly cleanupProof?: StorageCleanupProof;
 }
 
@@ -81,7 +82,11 @@ export function readRetiredStorage(value: unknown): RetiredStorageRecord {
     value.expectedRevision < 1 ||
     typeof value.retiredRevision !== 'number' ||
     !Number.isSafeInteger(value.retiredRevision) ||
-    value.retiredRevision !== value.expectedRevision + 1
+    value.retiredRevision !== value.expectedRevision + 1 ||
+    (value.cleanupNotBefore !== undefined &&
+      (typeof value.cleanupNotBefore !== 'number' ||
+        !Number.isSafeInteger(value.cleanupNotBefore) ||
+        value.cleanupNotBefore <= 0))
   )
     throw new Error('Invalid retired storage instance');
   const { type, format, formatVersion } = value;
@@ -98,6 +103,7 @@ export function readRetiredStorage(value: unknown): RetiredStorageRecord {
     operationId: value.operationId,
     expectedRevision: value.expectedRevision,
     retiredRevision: value.retiredRevision,
+    ...(value.cleanupNotBefore === undefined ? {} : { cleanupNotBefore: value.cleanupNotBefore }),
     ...(value.cleanupProof === undefined
       ? {}
       : { cleanupProof: readCleanupProof(value.cleanupProof) }),

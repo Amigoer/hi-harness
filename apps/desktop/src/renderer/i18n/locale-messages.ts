@@ -1329,6 +1329,8 @@ export const zhCN = {
   'settings.storageInstances.initializationErrorGeneric': '请查看 Runtime 日志后重试。',
   'settings.storageInstances.initializeDescription':
     'Runtime 将重启，默认从当前主存储逻辑复制数据。',
+  'settings.storageInstances.replacePrimaryDescription':
+    'Runtime 将重启，逻辑复制并校验数据。启用新存储后，旧主库会退出读写并至少保留 72 小时。',
   'settings.storageInstances.physicalCopy': '使用物理复制',
   'settings.storageInstances.verifyData': '校验源库与目标库的数据一致性',
   'settings.storageInstances.makePrimary': '将新建存储设为主存储',
@@ -4241,6 +4243,8 @@ export const en = {
   'settings.storageInstances.initializationErrorGeneric': 'Check the Runtime log and try again.',
   'settings.storageInstances.initializeDescription':
     'Runtime will restart and use a logical copy from the current primary by default.',
+  'settings.storageInstances.replacePrimaryDescription':
+    'Runtime will restart to copy and verify the data. After the upgrade, the old primary will be kept for at least 72 hours.',
   'settings.storageInstances.physicalCopy': 'Use a physical copy',
   'settings.storageInstances.verifyData': 'Verify data against the source',
   'settings.storageInstances.makePrimary': 'Make the new instance primary',

@@ -42,6 +42,7 @@ import {
 } from './layout.js';
 import {
   applyStartupCreation,
+  canReplaceStorageSource,
   replaceCreation,
   type StorageCreationRecord,
 } from './storage-creation.js';
@@ -528,6 +529,14 @@ export class StorageManager<Service extends StorageService = StorageService> {
       if (preparedCreation && !published.synchronousStorageIds)
         await backends.get(published.primaryStorageId)?.synchronousWrites?.configure(null);
       await configureSynchronousStorage(published, backends);
+      // A completed format upgrade removed the source from the published layout.
+      for (const { id } of selected.activeStorages) {
+        if (published.activeStorages.some((instance) => instance.id === id)) continue;
+        await backends.get(id)?.close();
+        backends.delete(id);
+        const index = instances.findIndex((instance) => instance.id === id);
+        if (index >= 0) instances.splice(index, 1);
+      }
       for (const { config, ...description } of published.activeStorages) {
         if (backends.has(description.id) && !instances.some(({ id }) => id === description.id))
           instances.push({ ...description, state: 'ready' });
@@ -941,11 +950,16 @@ export class StorageManager<Service extends StorageService = StorageService> {
             !this.supportsStorageStartup ||
             format.type === 'auxiliary' ||
             (!legacyStandardTargets &&
-              this.registry.getFormat(format)?.canCopyManagedFrom?.(primary, 'logical')),
+              this.registry.getFormat(format)?.canCopyManagedFrom?.(primary, 'logical') &&
+              (!this.registry.getFormat(format)?.managedCopyReplacesSource?.(primary, 'logical') ||
+                canReplaceStorageSource(layout, primary.id))),
         )
         .map((format) => ({
           ...format,
           ...(format.type === 'standard' && layout.replication && { makePrimaryAvailable: false }),
+          ...(this.registry.getFormat(format)?.managedCopyReplacesSource?.(primary, 'logical') && {
+            makePrimaryRequired: true,
+          }),
           ...(this.supportsStorageStartup &&
             format.type === 'standard' &&
             storageFormatKey(format) === storageFormatKey(primary) &&
@@ -1021,6 +1035,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
                   this.supportsStorageStartup &&
                   !layout.pendingPublication &&
                   layout.primaryStorageId === entry.sourceId &&
+                  (!entry.sourceRetirementId || canReplaceStorageSource(layout, entry.sourceId)) &&
                   (entry.state === 'pending' ||
                     (entry.state === 'failed' && !creationInFlight && !legacyStandardTargets))
                     ? ['retryCreate']
@@ -1111,6 +1126,15 @@ export class StorageManager<Service extends StorageService = StorageService> {
       if (layout.storageCreations?.some(({ state }) => state === 'pending' || state === 'running'))
         throw new Error('storage_creation_pending');
       const source = layout.activeStorages.find(({ id }) => id === layout.primaryStorageId)!;
+      const replacesSource = registration.managedCopyReplacesSource?.(source, method) ?? false;
+      if (
+        replacesSource &&
+        (method !== 'logical' || !makePrimary || !canReplaceStorageSource(layout, source.id))
+      )
+        throw new ApplicationError(
+          'invalid_request',
+          'Replacing storage requires making it primary with one active standard instance',
+        );
       if (
         !registration.canCopyManagedFrom?.(source, method) ||
         (method === 'physical' && storageFormatKey(source) !== storageFormatKey(command.format)) ||
@@ -1123,6 +1147,9 @@ export class StorageManager<Service extends StorageService = StorageService> {
         );
       const migration = this.#backends.get(source.id)?.migration;
       if (!migration) throw new Error('storage_creation_source_changed');
+      const sourceIdentity = await migration.identify();
+      if (replacesSource && !sourceIdentity.fileKey)
+        throw new Error('storage_creation_source_changed');
       const id = nextStorageInstanceId(command.format, [
         ...layout.activeStorages.map((entry) => entry.id),
         ...Object.keys(layout.managedInstances ?? {}),
@@ -1149,11 +1176,12 @@ export class StorageManager<Service extends StorageService = StorageService> {
         operationId: command.operationId,
         expectedRevision: command.expectedRevision,
         sourceId: source.id,
-        sourceIdentity: await migration.identify(),
+        sourceIdentity,
         target: { ...command.format, formatComment: registration.formatComment, id, config },
         method,
         verifyData,
         makePrimary,
+        ...(replacesSource && { sourceRetirementId: randomUUID() }),
       };
       return {
         value: true,
@@ -1182,6 +1210,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
       const source = this.#backends.get(creation.sourceId)?.migration;
       if (
         layout.primaryStorageId !== creation.sourceId ||
+        (creation.sourceRetirementId && !canReplaceStorageSource(layout, creation.sourceId)) ||
         hasLegacyStandardTargets(layout) ||
         !source ||
         !storageMigrationIdentityMatches(creation.sourceIdentity, await source.identify())
