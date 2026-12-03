@@ -366,11 +366,15 @@ async function verify() {
         text(),
         /Create, advance, update, and report on goals[\s\S]*Queries and one-off collaboration do not require creating a goal/,
       );
-    searchSkills('临时协作');
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await waitFor(() => root.querySelector('.skill-row')?.textContent.includes('hh-goal'));
+    async function findGoalSkill() {
+      searchSkills('no-such-skill-description');
+      await waitFor(() => !root.querySelector('.skill-row'));
+      searchSkills('临时协作');
+      await waitFor(() => root.querySelector('.skill-row')?.textContent.includes('hh-goal'));
+    }
+    await findGoalSkill();
     await changeLanguage('zh-CN');
-    await waitFor(() => root.querySelector('.skill-row')?.textContent.includes('hh-goal'));
+    await findGoalSkill();
     if (mode !== 'search') match(text(), /查询和临时协作不要求创建目标/);
     return;
   } else {
