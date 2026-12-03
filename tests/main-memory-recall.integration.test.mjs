@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
+import { inspect } from 'node:util';
 import { readConfig, startRuntimeService } from '../apps/runtime-service/dist/index.js';
 import {
   createChatClient,
@@ -148,15 +149,38 @@ test('continued main chat assesses a persisted recent original together with lon
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const { model, messages } = JSON.parse(Buffer.concat(chunks));
-    const { content } = messages.findLast(({ role }) => role === 'user') ?? {};
-    inputs.push(
-      Array.isArray(content) ? content.map((part) => part.text ?? '').join('\n') : content,
-    );
+    const latest = messages.at(-1);
+    const reply = latest?.role === 'user';
+    if (reply) {
+      const { content } = latest;
+      inputs.push(
+        Array.isArray(content) ? content.map((part) => part.text ?? '').join('\n') : content,
+      );
+    }
+    // Publish the Main reply using its output tool, so the host doesn't enqueue a reply reminder.
+    const delta = reply
+      ? {
+          tool_calls: [
+            {
+              index: 0,
+              id: `recent-reply-${inputs.length}`,
+              type: 'function',
+              function: {
+                name: 'request_output',
+                arguments: JSON.stringify({
+                  reason: 'direct_reply',
+                  content: { type: 'text', text: 'Acknowledged.' },
+                }),
+              },
+            },
+          ],
+        }
+      : { content: 'Acknowledged.' };
     res.writeHead(200, { 'content-type': 'text/event-stream' });
-    for (const [delta, reason] of [
+    for (const [value, reason] of [
       [{ role: 'assistant' }, null],
-      [{ content: 'Acknowledged.' }, null],
-      [{}, 'stop'],
+      [delta, null],
+      [{}, reply ? 'tool_calls' : 'stop'],
     ]) {
       res.write(
         `data: ${JSON.stringify({
@@ -164,7 +188,7 @@ test('continued main chat assesses a persisted recent original together with lon
           object: 'chat.completion.chunk',
           created: 1,
           model,
-          choices: [{ index: 0, delta, finish_reason: reason }],
+          choices: [{ index: 0, delta: value, finish_reason: reason }],
         })}\n\n`,
       );
     }
@@ -173,9 +197,17 @@ test('continued main chat assesses a persisted recent original together with lon
   await new Promise((resolve) => provider.listen(0, '127.0.0.1', resolve));
   let service;
   t.after(async () => {
-    await service?.stop();
-    provider.closeAllConnections();
-    await new Promise((resolve) => provider.close(resolve));
+    try {
+      await service?.stop();
+    } catch (error) {
+      t.diagnostic(inspect(error, { depth: 5 }));
+      throw error;
+    } finally {
+      provider.closeAllConnections();
+      await new Promise((resolve, reject) =>
+        provider.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
   });
 
   const token = 'recent-memory-test-account-token-'.repeat(2);
@@ -271,8 +303,13 @@ test('continued main chat assesses a persisted recent original together with lon
     assessments.map((contents) => contents.sort()),
     [[keyword.content, recent.text].sort()],
   );
+  assert.equal(inputs.length, 3);
   const prompt = inputs.find((text) => text?.includes('"source":"recent"'));
   assert.ok(prompt?.includes(recent.messageId));
   assert.ok(prompt.includes(recent.text));
   assert.ok(prompt.includes(`local/${keyword.memoryId}`));
+  // A persisted turn can finish before the native session releases its work.
+  await t.waitFor(async () => assert.equal(await service.tryPauseForRestart(), true), {
+    timeout: 10_000,
+  });
 });
