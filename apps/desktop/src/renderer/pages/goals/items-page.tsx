@@ -467,7 +467,10 @@ export function ItemsPage({
           </header>
           <div ref={itemsBody} tabIndex={0}>
             {notice && (
-              <FeedbackToast>
+              <FeedbackToast
+                event={notice}
+                onDismiss={() => setNotice((current) => (current === notice ? undefined : current))}
+              >
                 {t(notice.key, notice.count === undefined ? undefined : { count: notice.count })}
               </FeedbackToast>
             )}

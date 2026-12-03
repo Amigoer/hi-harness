@@ -3,7 +3,6 @@ import { client, runtimeConnection } from '../src/renderer/host/chat-client.js';
 import { saveDesktopLanguage, useDesktopLanguage } from '../src/renderer/i18n/locale.js';
 import { DesktopToastLayer } from '../src/renderer/ui/result-toast.js';
 import { ItemsPage } from '../src/renderer/pages/goals/items-page.js';
-import { itemTaskGroup, matchesTaskFilter } from '../src/renderer/pages/goals/task-status.js';
 import { SkillsPanel } from '../src/renderer/pages/skills/skills.js';
 import { HarnessSettingsPanel } from '../src/renderer/pages/harnesses/harness-settings.js';
 
@@ -32,19 +31,41 @@ const tasks = [
 }));
 const mode = new URLSearchParams(location.search).get('case');
 const taskRows = mode === 'empty' ? [] : tasks;
+const taskGroups = {
+  needs_me: { open: [2, 0, 1] },
+  human: { open: [0, 1], done: [4] },
+  agent: { open: [2, 3], closed: [5] },
+  all: { open: [0, 1, 2, 3], done: [4], closed: [5] },
+};
+const taskRequests = [];
+let failedOperations = 0;
 const profile = (kind, availability) => ({ kind, profileId: kind, availability });
 Object.assign(client, {
   skills: async () => ({
     items: [
-      { name: 'hh-goal', source: 'builtin', description: '内置技能原始说明', enabled: true },
+      {
+        name: 'hh-goal',
+        source: 'builtin',
+        description:
+          '管理目标的创建、推进、调整和汇报；持续托付、工作事件、协作请求与本人待办适用。按当前场景加载相关指南，查询和临时协作不要求创建目标。',
+        enabled: true,
+      },
       { name: 'hh-goal', source: 'workspace', description: '用户自定义技能说明', enabled: true },
+      { name: 'imported-skill', source: 'workspace', description: '第三方技能说明', enabled: true },
     ],
   }),
-  allTasks: async (_cursor, _limit, filter, group) => ({
-    items: taskRows.filter(
-      (task) => matchesTaskFilter(task, filter) && itemTaskGroup(task.state) === group,
-    ),
-  }),
+  allTasks: async (cursor, limit, filter, group) => {
+    taskRequests.push([cursor, limit, filter, group]);
+    if (cursor !== undefined || limit !== 20 || !Object.hasOwn(taskGroups, filter))
+      throw Error('Unexpected Tasks request');
+    return {
+      items: mode === 'empty' ? [] : (taskGroups[filter][group] ?? []).map((id) => tasks[id]),
+    };
+  },
+  setTaskState: async () => {
+    failedOperations += 1;
+    throw Error('fixture');
+  },
   taskCounts: async () => ({
     items: taskRows.map(({ worker, state }) => ({ worker, state, count: 1 })),
   }),
@@ -68,6 +89,7 @@ Object.assign(client, {
     helperFailures: [],
   }),
   installHarness: async () => {
+    failedOperations += 1;
     await new Promise((resolve) => setTimeout(resolve, 200));
     throw Error('harness_install_failed');
   },
@@ -132,6 +154,87 @@ async function waitFor(find) {
 const item = (selector, value) =>
   Array.from(root.querySelectorAll(selector)).find((node) => node.textContent.includes(value));
 
+function assert(condition, message) {
+  if (!condition) throw Error(message + ': ' + text());
+}
+
+async function changeLanguage(language) {
+  root.querySelector('[data-fixture-language]').click();
+  await waitFor(() => root.querySelector(`[data-language=${language}]`));
+}
+
+const taskTitles = () =>
+  [...root.querySelectorAll('.task-state-open .item-title')].map((title) => title.textContent);
+
+async function checkTaskFilter(label, id, titles) {
+  const before = taskRequests.length;
+  item('.items-switch button', label).click();
+  await waitFor(
+    () => taskRequests.length > before && taskRequests.at(-1).slice(2).join(':') === id + ':open',
+  );
+  await waitFor(() => taskTitles().join('|') === titles.join('|'));
+}
+
+function searchSkills(value) {
+  const field = root.querySelector('.skills-search input');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, value);
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+const closeToast = () =>
+  document.querySelector(
+    'button[data-slot="toast-close-button"], button[data-slot="toast-close"], button[aria-label="Close toast"]',
+  );
+
+async function failTask() {
+  if (!root.querySelector('dialog[open]'))
+    root.querySelector('[aria-label="用户写的任务"]').click();
+  const button = await waitFor(() =>
+    root.querySelector('dialog[open] .item-actions .primary:not([disabled])'),
+  );
+  button.click();
+}
+
+async function failInstall() {
+  const install = await waitFor(
+    () =>
+      root.querySelector('dialog[open] .channel-connect:not([disabled])') ??
+      root.querySelector('button[aria-label="Connect OpenClaw"]:not([disabled])'),
+  );
+  match(install.textContent, /Install|安装/);
+  install.click();
+  await waitFor(() => /Downloading and installing|正在下载安装/.test(text()));
+}
+
+async function verifyToast(fail, en, zh) {
+  await fail();
+  await waitFor(() => en.test(text()));
+  const englishClose = await waitFor(closeToast);
+  await changeLanguage('zh-CN');
+  await waitFor(() => zh.test(text()));
+  assert(closeToast() === englishClose, 'An active toast was replaced on locale change');
+  closeToast().click();
+  await waitFor(() => !zh.test(text()));
+  await changeLanguage('en');
+  assert(!en.test(text()), 'A dismissed Chinese toast reappeared in English');
+
+  await fail();
+  await waitFor(() => en.test(text()));
+  closeToast().click();
+  await waitFor(() => !en.test(text()));
+  await changeLanguage('zh-CN');
+  assert(!zh.test(text()), 'A dismissed English toast reappeared in Chinese');
+
+  await fail();
+  await waitFor(() => zh.test(text()));
+  const oldClose = await waitFor(closeToast);
+  await fail();
+  await waitFor(() => zh.test(text()) && closeToast() && closeToast() !== oldClose);
+  oldClose.click();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert(zh.test(text()) && failedOperations === 4, 'The old dismissal consumed a new event');
+}
+
 async function verify() {
   await waitFor(() =>
     screen === 'tasks'
@@ -140,68 +243,112 @@ async function verify() {
         ? text().includes('用户自定义技能说明')
         : item('button,span', '当前 Runtime'),
   );
-  root.querySelector('[data-fixture-language]').click();
-  await waitFor(() => root.querySelector('[data-language=en]'));
-  // Assert first after the language change: the cached copy stays Chinese on the old implementation.
+  await changeLanguage('en');
   if (screen === 'tasks') {
     match(
       text(),
       /Needs my attention[\s\S]*Assigned to me[\s\S]*Assigned to hi harness[\s\S]*All[\s\S]*To do/,
     );
+    if (mode === 'toast') {
+      await verifyToast(
+        failTask,
+        /Updates to 1 tasks are unconfirmed/,
+        /有 1 项任务未确认更新结果/,
+      );
+      return;
+    }
     if (mode === 'empty') match(text(), /No tasks yet/);
     else {
       match(text(), /In progress/);
       match(text(), /Awaiting confirmation/);
+      assert(
+        taskTitles().join('|') === 'Approval task|用户写的任务|In-flight task',
+        'Unexpected default task order',
+      );
+      assert(
+        taskRequests.some((request) => request.slice(2).join(':') === 'needs_me:open'),
+        'Missing needs_me request',
+      );
       root.querySelector('[aria-label="用户写的任务"]').click();
       const details = await waitFor(() => root.querySelector('dialog'));
       match(details.innerText, /Status[\s\S]*To do[\s\S]*Assigned to me[\s\S]*用户写的描述/);
       details.dispatchEvent(new Event('cancel', { cancelable: true }));
-      for (const filter of ['Assigned to me', 'Assigned to hi harness', 'All']) {
-        item('.items-switch button', filter).click();
-        await waitFor(() => {
-          const titles = [...root.querySelectorAll('.task-state-open .item-title')].map(
-            (title) => title.textContent,
-          );
-          if (filter === 'Assigned to me')
-            return titles.includes('用户写的任务') && !titles.includes('Agent task');
-          if (filter === 'Assigned to hi harness')
-            return !titles.includes('用户写的任务') && titles.includes('Agent task');
-          return titles.includes('用户写的任务') && titles.includes('Agent task');
-        });
+      await checkTaskFilter('Assigned to me', 'human', ['用户写的任务', 'In-flight task']);
+      await checkTaskFilter('Assigned to hi harness', 'agent', ['Approval task', 'Agent task']);
+      await checkTaskFilter('All', 'all', [
+        'Approval task',
+        '用户写的任务',
+        'In-flight task',
+        'Agent task',
+      ]);
+      for (const [group, label] of [
+        ['done', 'Completed'],
+        ['closed', 'Closed'],
+      ]) {
+        const summary = root.querySelector(`.task-state-${group} summary`);
+        assert(summary.textContent.trim().startsWith(label), 'Unexpected task group label');
+        summary.click();
+        await waitFor(() =>
+          taskRequests.some((request) => request.slice(2).join(':') === 'all:' + group),
+        );
       }
-      for (const group of ['done', 'closed'])
-        root.querySelector(`.task-state-${group} summary`).click();
       await waitFor(() => text().includes('Completed task') && text().includes('Closed task'));
+      const before = taskTitles().join('|');
+      const reads = taskRequests.length;
+      await changeLanguage('zh-CN');
+      assert(
+        !taskRequests.slice(reads).some((request) => request[2] !== 'all'),
+        'Locale changed the requested task filter',
+      );
+      assert(
+        root.querySelector('.items-switch button[data-selected=true]')?.textContent.trim() ===
+          '全部',
+        'Locale changed selection',
+      );
+      assert(taskTitles().join('|') === before, 'Locale changed the task order or membership');
+      return;
     }
   } else if (screen === 'skills') {
     match(text(), /用户自定义技能说明/);
+    match(text(), /第三方技能说明/);
+    searchSkills('第三方技能说明');
+    await waitFor(
+      () => text().includes('imported-skill') && !text().includes('用户自定义技能说明'),
+    );
+    searchSkills('');
+    await waitFor(() => text().includes('用户自定义技能说明'));
     item('[role=tab]', 'Official').click();
-    await waitFor(() => /Manage goals and tasks/.test(text()));
-    if (text().includes('内置技能原始说明')) throw Error(text());
+    await waitFor(() => root.querySelector('.skill-row')?.textContent.includes('hh-goal'));
+    if (mode !== 'search')
+      match(
+        text(),
+        /Create, advance, update, and report on goals[\s\S]*Queries and one-off collaboration do not require creating a goal/,
+      );
+    searchSkills('临时协作');
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await waitFor(() => root.querySelector('.skill-row')?.textContent.includes('hh-goal'));
+    await changeLanguage('zh-CN');
+    await waitFor(() => root.querySelector('.skill-row')?.textContent.includes('hh-goal'));
+    if (mode !== 'search') match(text(), /查询和临时协作不要求创建目标/);
+    return;
   } else {
+    for (const [kind, expected] of [
+      ['Pi', /Select a model/],
+      ['Claude Code', /Uses your configured Claude Code/],
+      ['OpenClaw', /OpenClaw CLI/],
+      ['OpenCode', /OpenCode CLI/],
+    ]) {
+      const row = item('.settings-list-row', kind);
+      assert(row, 'Missing Runtime ' + kind);
+      match(row.textContent, expected);
+    }
     match(text(), /Current runtime/);
-    match(text(), /Select a model/);
-    match(text(), /Uses your configured Claude Code/);
-    match(text(), /OpenClaw CLI/);
-    match(text(), /OpenCode CLI/);
     if (/\p{Script=Han}/u.test(text().replace('简体中文', ''))) throw Error(text());
-    const install = root.querySelector('button[aria-label="Connect OpenClaw"]');
-    match(install.textContent, /Install/);
-    install.click();
-    await waitFor(() => /Downloading and installing/.test(text()));
-    await waitFor(() => /Installation did not finish/.test(text()));
+    await verifyToast(failInstall, /Installation did not finish/, /安装未完成，请重试/);
+    return;
   }
-  root.querySelector('[data-fixture-language]').click();
-  await waitFor(() => root.querySelector('[data-language=zh-CN]'));
-  match(
-    text(),
-    screen === 'tasks'
-      ? /需我处理/
-      : screen === 'skills'
-        ? /管理目标与任务/
-        : /hi harness 内置执行器/,
-  );
-  if (screen === 'runtime') await waitFor(() => /安装未完成，请重试/.test(text()));
+  await changeLanguage('zh-CN');
+  match(text(), /需我处理/);
 }
 
 if (new URLSearchParams(location.search).has('verify')) {

@@ -164,7 +164,7 @@ export function SkillsPanel() {
     ?.filter(
       (skill) =>
         skill.source === tab &&
-        [skill.name, skill.displayName, skillDescription(skill)].some((text) =>
+        [skill.name, skill.displayName, skill.description].some((text) =>
           text?.toLowerCase().includes(search),
         ),
     )

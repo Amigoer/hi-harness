@@ -94,7 +94,8 @@ const codexUpdateLabel = {
   installing: 'settings.harnessSettings.installingAndCheckingCodexCli',
   activating: 'settings.onboarding.activatingCodex',
 } as const;
-type Feedback = { state: 'success' | 'error'; message: MessageKey };
+type Feedback = { state: 'success' | 'error'; message: MessageKey; dismissed?: boolean };
+const configFailure = 'settings.harnessSettings.couldNotLoadLocalConfiguration';
 
 // Keep only the current identity's settings snapshot, including reads still in flight.
 type SettingsRead<T> = { value?: T | undefined; pending?: Promise<T>; failed?: boolean };
@@ -257,7 +258,9 @@ export function HarnessSettingsPanel({
   const [settingsAvailable, setSettingsAvailable] = useState(
     cache.installed.value?.settingsAvailable === true,
   );
-  const [configError, setConfigError] = useState(cache.installed.failed === true);
+  const [configError, setConfigError] = useState(() =>
+    cache.installed.failed ? { message: configFailure } : undefined,
+  );
   const [revision, setRevision] = useState(0);
   const setup = useHarnessSetup();
   const [feedback, setFeedback] = useState<Partial<Record<LocalHarness, Feedback>>>({});
@@ -278,7 +281,8 @@ export function HarnessSettingsPanel({
   const [codexCheck, setCodexCheck] = useState(0);
   const [readingCodex, setReadingCodex] = useState(false);
   const [updatingCodex, setUpdatingCodex] = useState(false);
-  const [codexUpdateError, setCodexUpdateError] = useState<MessageKey>();
+  const [codexUpdateError, setCodexUpdateError] = useState<{ message: MessageKey }>();
+  const reportCodexError = (message: MessageKey) => setCodexUpdateError({ message });
   const [retryingDefault, setRetryingDefault] = useState(false);
   const { tenantId, accountId, agentId } = scope;
   const codexBusy =
@@ -375,10 +379,10 @@ export function HarnessSettingsPanel({
         if (!active) return;
 
         setSettingsAvailable(status.settingsAvailable === true);
-        setConfigError(false);
+        setConfigError(undefined);
       })
       .catch(() => {
-        if (active) setConfigError(true);
+        if (active) setConfigError({ message: configFailure });
       });
     return () => {
       active = false;
@@ -477,23 +481,23 @@ export function HarnessSettingsPanel({
         return;
       }
       if (code.includes('codex_release_changed')) {
-        setCodexUpdateError('settings.harnessSettings.theLatestStableVersionChanged');
+        reportCodexError('settings.harnessSettings.theLatestStableVersionChanged');
         setCodex({ ...codex, canUpdate: false });
         setRevision((value) => value + 1);
         return;
       }
       if (code.includes('codex_release_unavailable'))
-        setCodexUpdateError('settings.harnessSettings.couldNotCheckTheLatest');
+        reportCodexError('settings.harnessSettings.couldNotCheckTheLatest');
       else if (code.includes('codex_download_failed'))
-        setCodexUpdateError('settings.harnessSettings.couldNotDownloadCodexCli');
+        reportCodexError('settings.harnessSettings.couldNotDownloadCodexCli');
       else if (code.includes('codex_update_integrity'))
-        setCodexUpdateError('settings.harnessSettings.theDownloadCouldNotBe');
+        reportCodexError('settings.harnessSettings.theDownloadCouldNotBe');
       else if (code.includes('codex_update_configuration_changed'))
-        setCodexUpdateError('settings.harnessSettings.codexConfigurationChangedDuringThe');
+        reportCodexError('settings.harnessSettings.codexConfigurationChangedDuringThe');
       else if (code.includes('conflict'))
-        setCodexUpdateError('settings.harnessSettings.codexSetupIsInProgress');
+        reportCodexError('settings.harnessSettings.codexSetupIsInProgress');
       else
-        setCodexUpdateError(
+        reportCodexError(
           repair
             ? 'settings.harnessSettings.couldNotRepairCodexCheck'
             : 'settings.harnessSettings.theUpdateResultIsUnconfirmed',
@@ -901,7 +905,7 @@ export function HarnessSettingsPanel({
                                       identity: desktopIdentity(),
                                     })
                                     .catch(() =>
-                                      setCodexUpdateError('settings.codex.windowsLoginFailed'),
+                                      reportCodexError('settings.codex.windowsLoginFailed'),
                                     );
                                 }}
                               >
@@ -926,7 +930,7 @@ export function HarnessSettingsPanel({
                                       });
                                     } catch {
                                       if (!cancelledWindowsLogin.current)
-                                        setCodexUpdateError('settings.codex.windowsLoginFailed');
+                                        reportCodexError('settings.codex.windowsLoginFailed');
                                     } finally {
                                       setLoggingIn(false);
                                       setCodexCheck((v) => v + 1);
@@ -1010,7 +1014,7 @@ export function HarnessSettingsPanel({
                                       cache.codex = {};
                                       recheckCodex();
                                     } catch {
-                                      setCodexUpdateError('settings.codexAccount.chooseFailed');
+                                      reportCodexError('settings.codexAccount.chooseFailed');
                                     }
                                   }}
                                 >
@@ -1084,7 +1088,17 @@ export function HarnessSettingsPanel({
                               </FeedbackToast>
                             )}
                             {codexUpdateError && (
-                              <FeedbackToast tone="danger">{t(codexUpdateError)}</FeedbackToast>
+                              <FeedbackToast
+                                event={codexUpdateError}
+                                tone="danger"
+                                onDismiss={() =>
+                                  setCodexUpdateError((current) =>
+                                    current === codexUpdateError ? undefined : current,
+                                  )
+                                }
+                              >
+                                {t(codexUpdateError.message)}
+                              </FeedbackToast>
                             )}
                           </section>
                           <details
@@ -1132,8 +1146,18 @@ export function HarnessSettingsPanel({
                           {t('settings.harnessSettings.couldNotDetectCliTools')}
                         </FeedbackToast>
                       )}
-                      {activity && !progress && (
-                        <FeedbackToast tone={activity.state === 'error' ? 'danger' : 'default'}>
+                      {activity && !activity.dismissed && !progress && (
+                        <FeedbackToast
+                          event={activity}
+                          tone={activity.state === 'error' ? 'danger' : 'default'}
+                          onDismiss={() =>
+                            setFeedback((current) =>
+                              current[kind] === activity
+                                ? { ...current, [kind]: { ...activity, dismissed: true } }
+                                : current,
+                            )
+                          }
+                        >
                           {t(activity.message, { runtime: harnessLabels[kind] })}
                         </FeedbackToast>
                       )}
@@ -1184,8 +1208,14 @@ export function HarnessSettingsPanel({
         </p>
       )}
       {configError && (
-        <FeedbackToast tone="danger">
-          {t('settings.harnessSettings.couldNotLoadLocalConfiguration')}
+        <FeedbackToast
+          event={configError}
+          tone="danger"
+          onDismiss={() =>
+            setConfigError((current) => (current === configError ? undefined : current))
+          }
+        >
+          {t(configError.message)}
         </FeedbackToast>
       )}
     </section>

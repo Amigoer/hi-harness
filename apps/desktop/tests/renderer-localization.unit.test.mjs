@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 const renderer = new URL('../src/renderer/', import.meta.url);
@@ -107,13 +108,21 @@ test('Desktop renderer uses locale messages for Chinese interface strings', () =
   assert.deepEqual(missed, [], 'Move desktop interface strings into the locale messages');
 });
 
-test('desktop renderer resolves localized copy when it is used', () => {
+// This check detects direct calls to imported t() outside function bodies. It does
+// not follow aliases, callbacks, or functions invoked during module initialization.
+test('desktop renderer avoids direct module-scope calls to t()', () => {
   const eager = [];
   for (const entry of readdirSync(renderer, { recursive: true, withFileTypes: true })) {
     if (
       !entry.isFile() ||
       !/\.[jt]sx?$/.test(entry.name) ||
       /\.(test|d)\.[jt]sx?$/.test(entry.name)
+    )
+      continue;
+    // Only main.tsx's DEV + VITE_HH_QUESTION_PREVIEW branch imports this fixture.
+    if (
+      join(entry.parentPath, entry.name) ===
+      fileURLToPath(new URL('pages/chat/user-question-preview.tsx', renderer))
     )
       continue;
     const source = ts.createSourceFile(

@@ -1230,7 +1230,8 @@ export const zhCN = {
   'settings.skills.skillFilesMustTotal1': '技能文件总大小不能超过 1 MiB。',
   'settings.skills.theFolderIsMissingSkill': '技能目录中缺少 SKILL.md。',
   'settings.skills.builtIn': '内置',
-  'settings.skills.goalSkillDescription': '管理目标与任务，跟进工作事件和协作请求，汇报进展。',
+  'settings.skills.goalSkillDescription':
+    '创建、推进、调整和汇报目标。处理持续托付、工作事件、协作请求及本人待办时，按当前场景加载相关指南。查询和临时协作不要求创建目标。',
   'settings.skills.mine': '我的',
   'settings.skills.delete': '删除',
   'settings.skills.close': '关闭',
@@ -4060,7 +4061,7 @@ export const en = {
   'settings.skills.theFolderIsMissingSkill': 'The folder is missing SKILL.md.',
   'settings.skills.builtIn': 'Built-in',
   'settings.skills.goalSkillDescription':
-    'Manage goals and tasks, follow up on work events and requests, and report progress.',
+    'Create, advance, update, and report on goals. Use the guide for the current situation when handling ongoing delegations, work events, collaboration requests, or your own to-dos. Queries and one-off collaboration do not require creating a goal.',
   'settings.skills.mine': 'Mine',
   'settings.skills.delete': 'Delete',
   'settings.skills.close': 'Close',

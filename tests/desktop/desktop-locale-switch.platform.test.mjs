@@ -41,8 +41,10 @@ onunhandledrejection = e => { document.querySelector('#result').textContent = St
   for (const [screen, mode] of [
     ['tasks', 'empty'],
     ['tasks', 'data'],
+    ['tasks', 'toast'],
     ['runtime', 'error'],
     ['skills', 'skills'],
+    ['skills', 'search'],
   ]) {
     await t.test(`${screen} (${mode})`, async (scenario) => {
       try {
@@ -54,7 +56,7 @@ onunhandledrejection = e => { document.querySelector('#result').textContent = St
             '--disable-background-networking',
             '--no-first-run',
             '--allow-file-access-from-files',
-            '--user-data-dir=' + join(dir, 'profile-' + mode),
+            '--user-data-dir=' + join(dir, 'profile-' + screen + '-' + mode),
             '--virtual-time-budget=12000',
             '--dump-dom',
             pathToFileURL(join(dir, 'index.html')).href + `?verify&screen=${screen}&case=${mode}`,

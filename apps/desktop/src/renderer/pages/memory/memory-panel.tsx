@@ -1,3 +1,4 @@
+import type { MessageKey } from '../../i18n/locale-messages.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { desktopLanguage, t } from '../../i18n/locale.js';
 import { LoadingLabel } from '../../ui/loading.js';
@@ -32,159 +33,75 @@ import { UiTooltip } from '../../ui/ui-tooltip.js';
 import './memory-panel.css';
 
 const types = {
-  get ACTOR() {
-    return t('desktop.graph.people');
-  },
-  get CONCEPT() {
-    return t('desktop.graph.concepts');
-  },
-  get RESOURCE() {
-    return t('desktop.graph.resources');
-  },
-  get FACT() {
-    return t('desktop.memory.fact');
-  },
-};
+  ACTOR: 'desktop.graph.people',
+  CONCEPT: 'desktop.graph.concepts',
+  RESOURCE: 'desktop.graph.resources',
+  FACT: 'desktop.memory.fact',
+} as const;
 const statuses = {
-  get current() {
-    return t('desktop.graph.confirmed');
-  },
-  get proposed() {
-    return t('desktop.graph.unconfirmed');
-  },
-  get superseded() {
-    return t('desktop.graph.superseded');
-  },
-  get cancelled() {
-    return t('desktop.graph.cancelled');
-  },
-  get unknown() {
-    return t('desktop.graph.unknown');
-  },
+  current: 'desktop.graph.confirmed',
+  proposed: 'desktop.graph.unconfirmed',
+  superseded: 'desktop.graph.superseded',
+  cancelled: 'desktop.graph.cancelled',
+  unknown: 'desktop.graph.unknown',
+} as const;
+const predicates: Readonly<Partial<Record<string, MessageKey>>> = {
+  mentions: 'desktop.graph.mentions',
+  responsible_for: 'desktop.graph.responsible',
+  member_of: 'desktop.graph.memberOf',
+  participates_in: 'desktop.graph.participates',
+  commits_to: 'desktop.graph.commits',
+  decides: 'desktop.graph.decides',
+  depends_on: 'desktop.graph.depends',
+  defines: 'desktop.graph.defines',
+  uses: 'desktop.graph.uses',
+  part_of: 'desktop.graph.partOf',
+  prefers: 'desktop.memory.preference',
+  has_property: 'desktop.graph.property',
+  occurred: 'desktop.graph.occurs',
+  related_to: 'desktop.graph.related',
 };
-const predicates: Record<string, string> = {
-  get mentions() {
-    return t('desktop.graph.mentions');
-  },
-  get responsible_for() {
-    return t('desktop.graph.responsible');
-  },
-  get member_of() {
-    return t('desktop.graph.memberOf');
-  },
-  get participates_in() {
-    return t('desktop.graph.participates');
-  },
-  get commits_to() {
-    return t('desktop.graph.commits');
-  },
-  get decides() {
-    return t('desktop.graph.decides');
-  },
-  get depends_on() {
-    return t('desktop.graph.depends');
-  },
-  get defines() {
-    return t('desktop.graph.defines');
-  },
-  get uses() {
-    return t('desktop.graph.uses');
-  },
-  get part_of() {
-    return t('desktop.graph.partOf');
-  },
-  get prefers() {
-    return t('desktop.memory.preference');
-  },
-  get has_property() {
-    return t('desktop.graph.property');
-  },
-  get occurred() {
-    return t('desktop.graph.occurs');
-  },
-  get related_to() {
-    return t('desktop.graph.related');
-  },
-};
-const indexNames: Record<string, string> = {
-  get ready() {
-    return t('desktop.graph.ready');
-  },
-  get rebuilding() {
-    return t('desktop.graph.building');
-  },
-  get pending() {
-    return t('desktop.graph.pending');
-  },
-  get processing() {
-    return t('desktop.graph.processing');
-  },
-  get failed() {
-    return t('desktop.graph.failed');
-  },
-  get disabled() {
-    return t('desktop.graph.disabled');
-  },
-  get unavailable() {
-    return t('desktop.graph.unavailable');
-  },
+const indexNames: Readonly<Partial<Record<string, MessageKey>>> = {
+  ready: 'desktop.graph.ready',
+  rebuilding: 'desktop.graph.building',
+  pending: 'desktop.graph.pending',
+  processing: 'desktop.graph.processing',
+  failed: 'desktop.graph.failed',
+  disabled: 'desktop.graph.disabled',
+  unavailable: 'desktop.graph.unavailable',
 };
 const emptyGraphMessages: Partial<
-  Record<MemoryServiceStatus['graph']['state'], { title: string; description: string }>
+  Record<MemoryServiceStatus['graph']['state'], { title: MessageKey; description: MessageKey }>
 > = {
   failed: {
-    get title() {
-      return t('desktop.graph.buildFailed');
-    },
-    get description() {
-      return t('desktop.graph.viewJobLog');
-    },
+    title: 'desktop.graph.buildFailed',
+    description: 'desktop.graph.viewJobLog',
   },
   rebuilding: {
-    get title() {
-      return t('desktop.graph.buildingTitle');
-    },
-    get description() {
-      return t('desktop.graph.buildingHint');
-    },
+    title: 'desktop.graph.buildingTitle',
+    description: 'desktop.graph.buildingHint',
   },
 };
 export const graphSettingsChanged = 'hh-memory-graph-settings-changed';
-export const graphReasonHelp: Record<string, string> = {
-  get background_budget_exhausted() {
-    return t('budget.paused');
-  },
-  get background_budget_unavailable() {
-    return t('budget.unavailable');
-  },
-  get graph_model_not_selected() {
-    return t('settings.memoryGraph.graphModelNotSelected');
-  },
-  get graph_native_inference_unsupported() {
-    return t('settings.memoryGraph.graphNativeInferenceUnsupported');
-  },
-  get graph_native_cli_missing() {
-    return t('settings.memoryGraph.graphNativeCliMissing');
-  },
-  get graph_model_login_required() {
-    return t('settings.memoryGraph.graphModelLoginRequired');
-  },
-  get graph_model_access_denied() {
-    return t('settings.memoryGraph.graphModelAccessDenied');
-  },
-  get graph_model_configuration_missing() {
-    return t('settings.memoryGraph.graphModelConfigurationMissing');
-  },
-  get model_configuration_changed() {
-    return t('settings.memoryGraph.modelConfigurationChanged');
-  },
-  get model_credential_missing() {
-    return t('settings.memoryGraph.modelCredentialMissing');
-  },
-  get model_protocol_unavailable() {
-    return t('settings.memoryGraph.modelProtocolUnavailable');
-  },
+const graphReasonHelp: Readonly<Partial<Record<string, MessageKey>>> = {
+  background_budget_exhausted: 'budget.paused',
+  background_budget_unavailable: 'budget.unavailable',
+  graph_model_not_selected: 'settings.memoryGraph.graphModelNotSelected',
+  graph_native_inference_unsupported: 'settings.memoryGraph.graphNativeInferenceUnsupported',
+  graph_native_cli_missing: 'settings.memoryGraph.graphNativeCliMissing',
+  graph_model_login_required: 'settings.memoryGraph.graphModelLoginRequired',
+  graph_model_access_denied: 'settings.memoryGraph.graphModelAccessDenied',
+  graph_model_configuration_missing: 'settings.memoryGraph.graphModelConfigurationMissing',
+  model_configuration_changed: 'settings.memoryGraph.modelConfigurationChanged',
+  model_credential_missing: 'settings.memoryGraph.modelCredentialMissing',
+  model_protocol_unavailable: 'settings.memoryGraph.modelProtocolUnavailable',
 };
+
+function labelFor(keys: Readonly<Partial<Record<string, MessageKey>>>, code: string | undefined) {
+  const key = code && Object.hasOwn(keys, code) ? keys[code] : undefined;
+  return key ? t(key) : undefined;
+}
+
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : t('desktop.graph.readFailed');
 const short = (text: string, length = 22) =>
@@ -264,34 +181,37 @@ function GraphTaskLog({
       {showGraphReason && (
         <p>
           {!graph.reason?.startsWith('background_budget_') && <code>{graph.reason}</code>}{' '}
-          {graphReasonHelp[graph.reason!]}
+          {labelFor(graphReasonHelp, graph.reason)}
         </p>
       )}
       {rows.length ? (
         <ul>
-          {rows.map(({ reason, count, lastFailedAt, outcome }) => (
-            <li key={`${outcome ?? 'failed'}:${reason}`}>
-              <div>
-                {!reason.startsWith('background_budget_') && <code>{reason}</code>}
-                <span>
-                  {t('desktop.graph.jobSummary', {
-                    status:
-                      outcome === 'skipped'
-                        ? t('desktop.graph.skipped')
-                        : t('desktop.graph.failed'),
-                    count,
-                  })}
-                </span>
-                <time dateTime={lastFailedAt}>
-                  {outcome === 'skipped'
-                    ? t('desktop.graph.lastSkipped')
-                    : t('desktop.graph.lastFailed')}{' '}
-                  {new Date(lastFailedAt).toLocaleString(desktopLanguage(), { hour12: false })}
-                </time>
-              </div>
-              {graphReasonHelp[reason] && <p>{graphReasonHelp[reason]}</p>}
-            </li>
-          ))}
+          {rows.map(({ reason, count, lastFailedAt, outcome }) => {
+            const reasonHelp = labelFor(graphReasonHelp, reason);
+            return (
+              <li key={`${outcome ?? 'failed'}:${reason}`}>
+                <div>
+                  {!reason.startsWith('background_budget_') && <code>{reason}</code>}
+                  <span>
+                    {t('desktop.graph.jobSummary', {
+                      status:
+                        outcome === 'skipped'
+                          ? t('desktop.graph.skipped')
+                          : t('desktop.graph.failed'),
+                      count,
+                    })}
+                  </span>
+                  <time dateTime={lastFailedAt}>
+                    {outcome === 'skipped'
+                      ? t('desktop.graph.lastSkipped')
+                      : t('desktop.graph.lastFailed')}{' '}
+                    {new Date(lastFailedAt).toLocaleString(desktopLanguage(), { hour12: false })}
+                  </time>
+                </div>
+                {reasonHelp && <p>{reasonHelp}</p>}
+              </li>
+            );
+          })}
         </ul>
       ) : (
         !showGraphReason && <p>{t('desktop.graph.noJobDetails')}</p>
@@ -683,7 +603,7 @@ function GraphCanvas({
                   }
                   className={`memory-edge${active ? ' active' : selected && !touchesSearchHit ? ' faded' : ''}`}
                 >
-                  <title>{predicates[edge.predicate] ?? edge.predicate}</title>
+                  <title>{labelFor(predicates, edge.predicate) ?? edge.predicate}</title>
                   <line
                     x1={a.x + dx * sourceInset}
                     y1={a.y + dy * sourceInset}
@@ -701,7 +621,7 @@ function GraphCanvas({
                     (local || fewActiveEdges) &&
                     length >= (mention ? 38 : local ? 94 : 70) && (
                       <text x={(a.x + b.x) / 2} y={(a.y + b.y) / 2 - 6}>
-                        {predicates[edge.predicate] ?? edge.predicate}
+                        {labelFor(predicates, edge.predicate) ?? edge.predicate}
                       </text>
                     )}
                 </g>
@@ -717,7 +637,7 @@ function GraphCanvas({
                 key={node.id}
                 role="button"
                 tabIndex={0}
-                aria-label={`${types[node.type]}：${node.name}`}
+                aria-label={`${labelFor(types, node.type)}：${node.name}`}
                 aria-pressed={selected === node.id}
                 className={`memory-node ${node.type.toLowerCase()}${node.factIds.length >= 3 ? ' major' : ''}${selected === node.id ? ' selected' : ''}${isSearchHit ? ' search-match' : selected && !neighborhood.has(node.id) ? ' faded' : ''}`}
                 transform={`translate(${p.x} ${p.y})`}
@@ -782,7 +702,7 @@ function GraphCanvas({
         >
           <strong>{hoveredNode.name}</strong>
           <span>
-            {types[hoveredNode.type]} ·{' '}
+            {labelFor(types, hoveredNode.type)} ·{' '}
             {t('desktop.graph.factCount', { count: hoveredNode.factIds.length })}
             {hoveredLinks ? t('desktop.graph.linkCount', { count: String(hoveredLinks) }) : ''}
           </span>
@@ -965,7 +885,8 @@ export function MemoryPanel({
         reason
           ? t('desktop.graph.retryNotSubmitted', {
               reason: String(
-                graphReasonHelp[reason] ?? t('desktop.graph.modelUnavailable', { reason }),
+                labelFor(graphReasonHelp, reason) ??
+                  t('desktop.graph.modelUnavailable', { reason }),
               ),
             })
           : queued
@@ -1068,14 +989,14 @@ export function MemoryPanel({
       ? t('desktop.graph.off')
       : graphReadOnly
         ? t('desktop.graph.readOnly')
-        : graphStatus && indexNames[graphStatus.state];
+        : graphStatus && labelFor(indexNames, graphStatus.state);
   const filteredGraph = Boolean(query.trim()) || type !== 'all';
   const buildEmptyState = !hasBuiltGraph && graphStatus && emptyGraphMessages[graphStatus.state];
   const emptyGraph = filteredGraph
-    ? { title: t('desktop.graph.noMatches'), description: t('desktop.graph.adjustSearch') }
+    ? ({ title: 'desktop.graph.noMatches', description: 'desktop.graph.adjustSearch' } as const)
     : buildEmptyState || {
-        title: t('desktop.graph.noRelationships'),
-        description: t('desktop.graph.noRelationshipsHint'),
+        title: 'desktop.graph.noRelationships',
+        description: 'desktop.graph.noRelationshipsHint',
       };
 
   const waitingForStatus = loadError === 'not_found' && !status && !statusError;
@@ -1189,7 +1110,7 @@ export function MemoryPanel({
               <div className="memory-capabilities">
                 <span className="memory-capability" data-ready={status.embedding.state === 'ready'}>
                   <span>{t('desktop.graph.localVector')}</span>
-                  <strong>{indexNames[status.embedding.state]}</strong>
+                  <strong>{labelFor(indexNames, status.embedding.state)}</strong>
                   {status.embedding.model ? ' · ' + status.embedding.model : ''}
                 </span>
                 <span
@@ -1237,7 +1158,7 @@ export function MemoryPanel({
                     <p>
                       {status?.graph.reason === 'graph_native_inference_unsupported'
                         ? t('desktop.graph.noGraphModel')
-                        : (graphReasonHelp[status?.graph.reason ?? ''] ??
+                        : (labelFor(graphReasonHelp, status?.graph.reason) ??
                           t('desktop.graph.checkModel'))}{' '}
                       {t('desktop.graph.searchStillAvailable')}
                     </p>
@@ -1249,8 +1170,8 @@ export function MemoryPanel({
                 ) : !data.graph.nodes.length ? (
                   <div className="memory-empty memory-result-empty memory-graph-empty">
                     <Icon name="graph" />
-                    <strong>{emptyGraph.title}</strong>
-                    <p>{emptyGraph.description}</p>
+                    <strong>{t(emptyGraph.title)}</strong>
+                    <p>{t(emptyGraph.description)}</p>
                     {onBackToLibrary && !filteredGraph && !buildEmptyState && (
                       <button
                         type="button"
@@ -1270,7 +1191,7 @@ export function MemoryPanel({
                           {Object.entries(types).map(([key, label]) => (
                             <span key={key} className={key.toLowerCase()}>
                               <i />
-                              {label}
+                              {t(label)}
                             </span>
                           ))}
                         </div>
@@ -1297,13 +1218,13 @@ export function MemoryPanel({
                           </button>
                         </header>
                         <p>
-                          {types[selected.type]} ·{' '}
+                          {labelFor(types, selected.type)} ·{' '}
                           {t('desktop.graph.factCount', { count: facts.length })}
                         </p>
                         {facts.map((fact) => (
                           <article key={fact.factId}>
                             <div className="memory-fact-tags">
-                              <span>{statuses[fact.status]}</span>
+                              <span>{labelFor(statuses, fact.status)}</span>
                               {fact.polarity !== 'affirmed' && (
                                 <span>
                                   {fact.polarity === 'negated'
@@ -1379,7 +1300,9 @@ export function MemoryPanel({
                       <small>
                         {item.source.kind} ·{' '}
                         {t('desktop.graph.statusInline', {
-                          status: indexNames[item.index.graph.state] ?? t('desktop.graph.unknown'),
+                          status:
+                            labelFor(indexNames, item.index.graph.state) ??
+                            t('desktop.graph.unknown'),
                         })}{' '}
                         ·{' '}
                         {new Date(item.updatedAt).toLocaleString(desktopLanguage(), {
