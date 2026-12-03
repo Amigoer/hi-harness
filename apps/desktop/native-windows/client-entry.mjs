@@ -27,7 +27,7 @@ if (
   (connection.connectionId === undefined) !== (connection.deviceId === undefined)
 )
   throw new Error('invalid_runtime_connection');
-const transport = accountPipe(connection, data, key, false);
+const transport = accountPipe(connection, data, key, { requiresLogin: false });
 process.stdin.once('end', () => transport.close());
 process.stdin.resume();
 await listenAccountPipe(transport, pipe);

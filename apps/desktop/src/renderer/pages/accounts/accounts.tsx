@@ -1,7 +1,7 @@
 import { Input } from '@heroui/react/input';
 import { SetupProgress, WelcomeStory } from '../onboarding/setup-frame.js';
 import { transitionSetup } from '../onboarding/setup-transition.js';
-import { desktopBridge } from '../../host/desktop-bridge.js';
+import { desktopBridge, installedWindows } from '../../host/desktop-bridge.js';
 import { FeedbackToast, useResultToast } from '../../ui/result-toast.js';
 import { hasSetup, presentation } from '../../app/desktop-presentation.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
@@ -100,31 +100,31 @@ function SignInPage() {
     };
   }, []);
   if (!providers) return <p role="status">{t('settings.accounts.preparingSignIn')}</p>;
-  const form =
-    desktopBridge() && !presentation ? (
-      <LocalNameForm
-        transferGuest={transferGuest}
-        submitEmail={
-          providers.some((provider) => provider.exclusive)
-            ? undefined
-            : ({ action, input }) => changeIdentity(action, input, restartOnboarding)
-        }
-        submit={(displayName) => changeIdentity('local', { displayName }, restartOnboarding)}
-        onBusyChange={setBusy}
-      />
-    ) : (
-      <AccountForm
-        transferGuest={transferGuest}
-        providers={providers}
-        onExternalLogin={(providerId) => changeIdentity('externalLogin', { providerId })}
-        onBusyChange={setBusy}
-        onSubmit={({ action, input }) => changeIdentity(action, input, restartOnboarding)}
-      >
-        {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
-      </AccountForm>
-    );
+  const localFirstRun = !presentation && (desktopBridge() || installedWindows());
+  const form = localFirstRun ? (
+    <LocalNameForm
+      transferGuest={transferGuest}
+      submitEmail={
+        providers.some((provider) => provider.exclusive)
+          ? undefined
+          : ({ action, input }) => changeIdentity(action, input, restartOnboarding)
+      }
+      submit={(displayName) => changeIdentity('local', { displayName }, restartOnboarding)}
+      onBusyChange={setBusy}
+    />
+  ) : (
+    <AccountForm
+      transferGuest={transferGuest}
+      providers={providers}
+      onExternalLogin={(providerId) => changeIdentity('externalLogin', { providerId })}
+      onBusyChange={setBusy}
+      onSubmit={({ action, input }) => changeIdentity(action, input, restartOnboarding)}
+    >
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+    </AccountForm>
+  );
   const language = <LanguageSettings login disabled={busy} />;
-  if (desktopBridge() && !presentation)
+  if (localFirstRun)
     return (
       <main className="onboarding onboarding-agent-select signed-out-welcome">
         <WelcomeStory agentName={desktopAgentName()} />
