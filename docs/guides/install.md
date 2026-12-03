@@ -30,6 +30,16 @@ Open **Settings → Storage Space → Storage instances** in the desktop app tha
 
 The Runtime checks the new SQLite database before activating it. **Verify data against the source** also compares dataset row counts and content fingerprints and is off by default. **Make the new instance primary** is a separate option. Once the desktop receives migration status from its worker, it waits up to 600 seconds from the start of that worker's launch. If initialization fails before activation, the published primary returns to service. Use **Retry initialization** on the instance row to retry with the same options.
 
+### Upgrade to split SQLite storage
+
+If SQLite v1 is the only active standard storage and no replication is configured, choose the SQLite v2 format. Confirm that the new instance becomes primary and choose **Restart and initialize**. The Runtime logically copies and verifies the data before activating v2. The retired v1 file is retained for at least 72 hours. When cleanup is available, the Runtime verifies its ownership before deleting it.
+
+SQLite v2 stores account data in a shared database and gives each assistant separate databases for core records, events, conversations, statistics, and memory. Create another SQLite v2 instance if you want synchronous writes to multiple stores. Initialization runs at restart and leaves reads on the current primary unless you choose **Make the new instance primary**.
+
+Failed v2 initialization attempts can leave private target directories for diagnosis. A retry uses a fresh directory and can require additional disk space.
+
+### Switch or retire storage
+
 Reads use the primary. The Runtime acknowledges writes after they commit on all enabled instances. An interruption between database commits can leave the instances with different data.
 
 To change the read route, choose **Set as primary**, then **Restart and switch**. On supported instances, select **Switch online** to switch after a brief write pause without restarting the Runtime. Refresh any paginated results after an online switch. Check the **Primary** label to confirm the active read route.
