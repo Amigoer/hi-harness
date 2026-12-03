@@ -7,7 +7,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { waitForReady } from '../dev/windows-ready.mjs';
 
-export async function runInstalledService(data, resources, pipe) {
+export async function runInstalledService(data, resources, pipe, edition) {
   const key = takePipeKey(pipe);
   let worker,
     transport,
@@ -55,7 +55,11 @@ export async function runInstalledService(data, resources, pipe) {
         return;
       }
       if (!stopping) {
-        transport = accountPipe(ready, data, key, true, true);
+        transport = accountPipe(ready, data, key, {
+          requiresLogin: true,
+          allowLocal: edition === 'public',
+          ownsManagementTarget: true,
+        });
         if (originalServiceId && originalServiceId !== transport.serviceId)
           throw new Error('runtime_workspace_changed');
         await listenAccountPipe(transport, pipe, readyLabel);
