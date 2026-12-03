@@ -1,0 +1,1 @@
+Help me create a goal to draft my weekly or periodic reports. Confirm the delivery schedule (defaulting to Fridays at 4:00 PM, or biweekly/monthly), which work sources or chats to include, and any preferred format before creating the goal. Quietly log my progress, outcomes, and open blockers along the way, then deliver a clean draft on time for me to review and send.

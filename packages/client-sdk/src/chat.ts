@@ -15,6 +15,7 @@ import type {
   FollowGoalInput,
   GoalProgress,
   GoalSummary,
+  IdeaLocale,
   Page,
   Schedule,
   Task,
@@ -395,11 +396,12 @@ export function createChatClient(transport: ChatTransport) {
       idea: Pick<import('@hh/contracts').IdeaView, 'pluginId' | 'id' | 'activationId'>,
       requestId: string,
       selection: JsonValue,
+      locale?: IdeaLocale,
     ) =>
       request<import('@hh/contracts').IdeaStartResult>(
         `/v1/plugins/${encodeURIComponent(idea.pluginId)}/ideas/${encodeURIComponent(idea.id)}/start`,
         'POST',
-        { activationId: idea.activationId, requestId, selection },
+        { activationId: idea.activationId, requestId, selection, ...(locale && { locale }) },
       ),
     ideaStatus: (
       idea: Pick<import('@hh/contracts').IdeaView, 'pluginId' | 'id' | 'activationId'>,

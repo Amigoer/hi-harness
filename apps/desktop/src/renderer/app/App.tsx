@@ -49,7 +49,16 @@ import { appendDraftText, ConversationDrafts } from '../pages/chat/composer-draf
 import { ChatView, type AttentionNavigation, type MainDraftRequest } from '../pages/chat/chat.js';
 import { SchedulesPanel } from '../pages/schedules/schedules.js';
 import type { IdeaView } from '@hh/contracts';
-import { IdeaChoice, IdeaDialog, IdeasPanel, InspirationMenu } from '../pages/ideas/ideas.js';
+import {
+  IdeaChoice,
+  IdeaDialog,
+  IdeasPanel,
+  InspirationMenu,
+  ideaGroupFor,
+  ideaGroupOrder,
+  ideaGroupTitle,
+  ideaOpensDialog,
+} from '../pages/ideas/ideas.js';
 import { GoalUpdatesPanel, useGoalUpdates } from '../pages/goals/goal-updates.js';
 import { dataScopeKey } from '@hh/contracts';
 import { GoalRules, GoalTasks } from '../pages/goals/goal-detail.js';
@@ -68,7 +77,7 @@ import type {
   AccountSessionView,
   ChatSnapshot,
 } from '@hh/contracts';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Drawer, Icon, SettingsDetailContext } from '../ui/components.js';
 import { IngestionPanel } from '../pages/connections/ingestion.js';
@@ -830,6 +839,9 @@ function PersonalAgentApp({
   const [selectedId, setSelectedId] = useState('');
   const [goalManaging, setGoalManaging] = useState(false);
   const [selection, setSelectedIdea] = useState<IdeaView>();
+  const [pendingIdeaKey, setPendingIdeaKey] = useState('');
+  const [ideaStartError, setIdeaStartError] = useState('');
+  const ideaStartSeq = useRef(0);
   const selectedIdea = ui.ideas.find(
     (idea) =>
       idea.pluginId === selection?.pluginId &&
@@ -1042,61 +1054,128 @@ function PersonalAgentApp({
       </>
     );
   }
-  function ideaChoices(placement: 'ideas' | 'inspiration' | 'starters', close?: () => void) {
-    const selectors = composePluginUi(
-      'ideas.selector',
-      'slot',
-      [],
-      ui.items,
-      desktopLanguage(),
-    ).items;
-    const options = ui.ideas
+  async function activateIdea(idea: IdeaView, close?: () => void) {
+    setIdeaStartError('');
+    if (idea.action?.kind === 'navigate') {
+      close?.();
+      navigate(idea.action.target);
+      return;
+    }
+    if (ideaOpensDialog(idea)) {
+      close?.();
+      setSelectedIdea(idea);
+      return;
+    }
+    const key = idea.pluginId + ':' + idea.id + ':' + idea.activationId;
+    if (pendingIdeaKey) return;
+    const seq = ++ideaStartSeq.current;
+    setPendingIdeaKey(key);
+    try {
+      const result = await client.startIdea(idea, crypto.randomUUID(), {}, desktopLanguage());
+      if (seq !== ideaStartSeq.current) return;
+      if (!('draft' in result)) throw new Error('Expected editable draft');
+      close?.();
+      composeMainDraft(result.draft);
+    } catch {
+      if (seq === ideaStartSeq.current) setIdeaStartError(t('desktop.ideas.draftUnavailable'));
+    } finally {
+      if (seq === ideaStartSeq.current) setPendingIdeaKey('');
+    }
+  }
+  function sortedIdeas(placement: 'ideas' | 'inspiration' | 'starters') {
+    return ui.ideas
       .filter((idea) => idea.placements.includes(placement))
       .sort(
         (a, b) =>
           a.order - b.order || a.pluginId.localeCompare(b.pluginId) || a.id.localeCompare(b.id),
       );
+  }
+  function renderIdeaItem(
+    idea: IdeaView,
+    placement: 'ideas' | 'inspiration' | 'starters',
+    selectors: ReturnType<typeof composePluginUi>['items'],
+    close?: () => void,
+  ) {
+    const key = idea.pluginId + ':' + idea.id + ':' + idea.activationId;
+    if (idea.selector) {
+      const item = selectors.find(
+        (s) => s.plugin?.pluginId === idea.pluginId && s.contributionId === idea.selector,
+      );
+      return (
+        item && (
+          <PluginSurface
+            key={key}
+            item={item}
+            idea={idea}
+            placement={placement}
+            session={{ account, agent }}
+            navigate={navigate}
+            onOpenGoal={(goalId, title) => openGoalChat({ goalId, title })}
+          />
+        )
+      );
+    }
+    return (
+      <IdeaChoice
+        key={key}
+        idea={idea}
+        placement={placement}
+        agentName={agentName}
+        busy={pendingIdeaKey === key}
+        onChoose={() => void activateIdea(idea, close)}
+      />
+    );
+  }
+  function groupedIdeaSections(placement: 'ideas' | 'inspiration', close?: () => void) {
+    const locale = desktopLanguage();
+    const selectors = composePluginUi('ideas.selector', 'slot', [], ui.items, locale).items;
+    const options = sortedIdeas(placement);
+    return ideaGroupOrder
+      .map((groupId) => {
+        const items = options.filter((idea) => ideaGroupFor(idea) === groupId);
+        return {
+          id: groupId,
+          count: items.length,
+          content: (
+            <Fragment key={`${locale}:${groupId}`}>
+              {items.map((idea) => renderIdeaItem(idea, placement, selectors, close))}
+            </Fragment>
+          ),
+        };
+      })
+      .filter((group) => group.count > 0);
+  }
+  function ideaChoices(placement: 'ideas' | 'inspiration' | 'starters', close?: () => void) {
+    const locale = desktopLanguage();
+    const selectors = composePluginUi('ideas.selector', 'slot', [], ui.items, locale).items;
     const oldSlot = {
       ideas: 'ideas.options',
       inspiration: 'chat.inspiration',
       starters: 'goals.starters',
     }[placement];
+    if (placement === 'inspiration') {
+      const groups = groupedIdeaSections('inspiration', close);
+      const showHeaders = groups.length > 1;
+      return (
+        <Fragment key={locale}>
+          {featureOptions(oldSlot)}
+          {groups.map((group) => (
+            <div key={group.id} className="idea-menu-group">
+              {showHeaders && (
+                <div className="idea-menu-group-label">{ideaGroupTitle(group.id)}</div>
+              )}
+              {group.content}
+            </div>
+          ))}
+        </Fragment>
+      );
+    }
+    const options = sortedIdeas(placement);
     return (
-      <>
+      <Fragment key={locale}>
         {featureOptions(oldSlot)}
-        {options.map((idea) => {
-          const key = idea.pluginId + ':' + idea.id + ':' + idea.activationId;
-          if (idea.selector) {
-            const item = selectors.find(
-              (s) => s.plugin?.pluginId === idea.pluginId && s.contributionId === idea.selector,
-            );
-            return (
-              item && (
-                <PluginSurface
-                  key={key}
-                  item={item}
-                  idea={idea}
-                  placement={placement}
-                  session={{ account, agent }}
-                  navigate={navigate}
-                  onOpenGoal={(goalId, title) => openGoalChat({ goalId, title })}
-                />
-              )
-            );
-          }
-          return (
-            <IdeaChoice
-              key={key}
-              idea={idea}
-              placement={placement}
-              onChoose={() => {
-                close?.();
-                setSelectedIdea(idea);
-              }}
-            />
-          );
-        })}
-      </>
+        {options.map((idea) => renderIdeaItem(idea, placement, selectors, close))}
+      </Fragment>
     );
   }
   function goalActions(goal: GoalSummary, inDetail = false) {
@@ -1469,7 +1548,9 @@ function PersonalAgentApp({
           goals={goals}
           onMore={goalPage.cursor ? goalPage.more : undefined}
           loaded={goalsLoaded}
-          error={goalsError || (!endingGoalId && !selectedId ? goalActionError : '')}
+          error={
+            goalsError || ideaStartError || (!endingGoalId && !selectedId ? goalActionError : '')
+          }
           onCreate={manualGoal ? () => setSelectedIdea(manualGoal) : undefined}
           onOpen={setSelectedId}
           actions={goalActions}
@@ -1477,7 +1558,14 @@ function PersonalAgentApp({
           starters={ideaChoices('starters')}
         />
       )}
-      {page === 'ideas' && <IdeasPanel>{ideaChoices('ideas')}</IdeasPanel>}
+      {page === 'ideas' && (
+        <IdeasPanel
+          agentName={agentName}
+          groups={groupedIdeaSections('ideas')}
+          extra={featureOptions('ideas.options')}
+          error={ideaStartError}
+        />
+      )}
     </>
   );
 
@@ -1891,6 +1979,7 @@ function PersonalAgentApp({
           <IdeaDialog
             key={selectedIdea.activationId + selectedIdea.id}
             idea={selectedIdea}
+            agentName={agentName}
             onClose={() => setSelectedIdea(undefined)}
             onCompose={(text) => {
               setSelectedIdea(undefined);

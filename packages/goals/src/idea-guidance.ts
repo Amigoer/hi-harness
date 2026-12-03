@@ -11,6 +11,7 @@ import type { ConversationService } from '@hh/conversations';
 import type { SchedulerService } from '@hh/scheduler';
 import type { SqliteStorageHandle } from '@hh/storage';
 import { createGoalFollowups, activeGoalFollowups, ownedGoalFollowup } from './followups.js';
+import { followupCopy } from './followup-copy.js';
 import { createPromptService } from '@hh/prompts';
 import type { GoalTaskService } from './operations.js';
 type FollowupDraft = GoalFollowupDraft<JsonValue>;
@@ -65,6 +66,7 @@ export function createIdeaGuidance(ports: {
           }
         : {}),
       async activate(request, goal, draft) {
+        const copy = followupCopy(draft.locale);
         const conversations = ports.conversations();
         const conversation = await conversations.goal(request, {
           goalId: goal.goalId,
@@ -77,7 +79,7 @@ export function createIdeaGuidance(ports: {
             .selectProfile(request, conversation.conversationId, main.runtimeProfileId);
         if (draft.plan!.schedule) {
           const scheduler = ports.scheduler();
-          if (!scheduler) throw new ApplicationError('unavailable', '定时跟进暂不可用，请稍后核对');
+          if (!scheduler) throw new ApplicationError('unavailable', copy.scheduleUnavailable);
           const schedule = draft.plan!.schedule;
           await scheduler.create(request, {
             operationId: `followup:${draft.draftId}`,
@@ -85,17 +87,17 @@ export function createIdeaGuidance(ports: {
             rule: schedule.rule,
             timezone: schedule.timezone,
             missedFirePolicy: 'once',
-            instruction: `按目标「${goal.title}」的最新跟进约定检查资料和进展；有结果或需要决定的事项时编写动态。${constraints(draft)?.scheduleSuffix ?? ''}`,
+            instruction: copy.schedule(goal.title, constraints(draft)?.scheduleSuffix ?? ''),
           });
         }
         await conversations.send(request, {
           conversationId: conversation.conversationId,
           clientMessageId: `followup:${draft.draftId}:confirmed`,
-          text: `已确认跟进。请沿已确认的目标、口径和资料继续核对，记录初始进展并视情况编写动态。\n${draft.plan!.summary}`,
+          text: `${copy.confirmed}\n${draft.plan!.summary}`,
           trigger: {
             kind: 'session',
             conversationId: main.conversationId,
-            summary: '开始按已确认的口径跟进目标',
+            summary: copy.trigger,
           },
         });
       },

@@ -1,0 +1,1 @@
+We’re just getting started, and I’d like to quickly walk you through how I work. If you already remember anything about me, share a brief summary for me to verify; otherwise ask 2 to 3 short questions—such as what I’m focused on, what I most want to avoid missing, and when I prefer reminders. Once we’re done, summarize it concisely and save it after I confirm.

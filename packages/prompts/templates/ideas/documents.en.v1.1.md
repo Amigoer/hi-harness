@@ -1,0 +1,1 @@
+Help me follow mentions, comments, and replies across my connected document sources. For each document, summarize open questions, decisions, and anything I need to do. Keep the original links and update the summary when a discussion gets a new reply. Let me know when I need to respond or decide. Leave replies and document edits to me.

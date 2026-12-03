@@ -2,6 +2,16 @@ import { z } from 'zod';
 import type { JsonValue } from './common.js';
 
 const text = z.string().trim().min(1).max(2000);
+const ideaLocale = z.enum(['zh-CN', 'en']);
+export type IdeaLocale = z.infer<typeof ideaLocale>;
+export const ideaGroups = ['getting-started', 'projects', 'daily'] as const;
+export const ideaGroupSchema = z.enum(ideaGroups);
+export type IdeaGroup = z.infer<typeof ideaGroupSchema>;
+export const ideaActionSchema = z.strictObject({
+  kind: z.literal('navigate'),
+  target: z.enum(['connections']),
+});
+export type IdeaAction = z.infer<typeof ideaActionSchema>;
 const copy = z.object({
   title: text,
   description: text,
@@ -15,7 +25,27 @@ const copy = z.object({
 export const ideaDefinitionSchema = z.strictObject({
   id: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
   placements: z.array(z.enum(['ideas', 'inspiration', 'starters', 'create'])).min(1),
-  icon: z.enum(['calendar', 'chat', 'file', 'check', 'shield', 'clock', 'ideas', 'globe', 'plus']),
+  group: ideaGroupSchema.optional(),
+  icon: z.enum([
+    'calendar',
+    'chat',
+    'file',
+    'check',
+    'shield',
+    'clock',
+    'ideas',
+    'globe',
+    'plus',
+    'plug-connection',
+    'memory',
+    'robot-companion',
+    'goals',
+    'binoculars',
+    'bell',
+    'checklist',
+    'progress-feed',
+    'folder',
+  ]),
   order: z.number().int(),
   defaultLocale: text,
   copy,
@@ -34,6 +64,7 @@ export const ideaDefinitionSchema = z.strictObject({
       }),
     )
     .optional(),
+  action: ideaActionSchema.optional(),
   selector: z
     .string()
     .regex(/^[a-z][a-z0-9-]{0,63}$/)
@@ -48,6 +79,7 @@ export const sourceKeysSchema = z
 export const startIdeaSchema = z.strictObject({
   requestId: z.string().min(1).max(200),
   activationId: z.string().min(1).max(128),
+  locale: ideaLocale.optional(),
   selection: z.json(),
 });
 export const ideaStatusSchema = z.strictObject({

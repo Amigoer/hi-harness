@@ -722,7 +722,14 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       const { entry, prepare } = enabledIdea(context, pluginId, ideaId, input.data.activationId);
       return invoke(context, () =>
         tracked(entry, async () => {
-          const prepared = await prepare(caller(entry), input.data.selection, entry.abort.signal);
+          const locale = input.data.locale ?? (await deps.displayLanguage?.()) ?? 'en';
+          entry.abort.signal.throwIfAborted();
+          const prepared = await prepare(
+            caller(entry),
+            input.data.selection,
+            entry.abort.signal,
+            locale,
+          );
           entry.abort.signal.throwIfAborted();
           const parsed = ideaPreparationSchema.safeParse(json(prepared));
           if (!parsed.success)
@@ -733,6 +740,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
             context,
             input.data.requestId,
             result.items,
+            locale,
           );
           return {
             conversationId: saved.conversationId,

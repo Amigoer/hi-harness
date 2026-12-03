@@ -1,0 +1,1 @@
+Help me set up a goal to follow my messaging to-dos. Confirm the source and items with me, then identify the owners, deadlines, and related materials. Create the goal once we agree on the scope. Track completion, feedback, and blockers, and remind me when I need to move something forward.

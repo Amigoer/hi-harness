@@ -1,5 +1,6 @@
 import continueTemplate from '../templates/goal/draft-continue.v1.md?raw';
 import createTemplate from '../templates/goal/draft-create.v1.md?raw';
+import createTemplateEn from '../templates/goal/draft-create.en.v1.md?raw';
 import editTemplate from '../templates/goal/draft-edit.v1.md?raw';
 import attentionTemplate from '../templates/goal/draft-attention.v1.2.md?raw';
 
@@ -12,8 +13,12 @@ function renderDraft(template: string, fields: Record<string, string>): string {
     );
 }
 
-export function createGoalDraft(title: string, description: string): string {
-  return renderDraft(createTemplate, { title, description });
+export function createGoalDraft(
+  title: string,
+  description: string,
+  locale: 'zh-CN' | 'en' = 'zh-CN',
+): string {
+  return renderDraft(locale === 'en' ? createTemplateEn : createTemplate, { title, description });
 }
 
 export function editGoalDraft(goal: {
