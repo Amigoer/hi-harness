@@ -20,6 +20,8 @@ import { createGoalStore } from '../sqlite/goals.js';
 import { createTaskStore } from '../sqlite/tasks.js';
 import { createAccountAdmission } from './account-admission.js';
 import type { SqliteV2AgentDomain } from './collection-route.js';
+import { stopFile } from './file-execution.js';
+import { createV2HistoryReader } from './history.js';
 import type { SqliteV2File, SqliteV2Layout } from './layout.js';
 import {
   createSqliteV2Execution,
@@ -31,12 +33,37 @@ import { createSqliteV2Intelligence } from './intelligence.js';
 
 export interface SqliteV2StorageOptions {
   readonly execution?: SqliteV2Execution;
-  readonly readHistory: SqliteStorageHandle['readHistory'];
+  readonly readHistory?: SqliteStorageHandle['readHistory'];
   readonly beforeClose?: () => Promise<void>;
 }
 
-export function createSqliteV2Storage(layout: SqliteV2Layout, options: SqliteV2StorageOptions) {
+export function createSqliteV2Storage(
+  layout: SqliteV2Layout,
+  options: SqliteV2StorageOptions = {},
+) {
   const execution = options.execution ?? createSqliteV2Execution();
+  const readHistory = createV2HistoryReader(layout, options.readHistory);
+  let closing: Promise<void> | undefined;
+  let closed = false;
+  function assertOpen() {
+    if (closed) throw new Error('storage_closed');
+  }
+  const stopAgentFiles = () =>
+    Promise.all(layout.listAgents().flatMap(({ files }) => Object.values(files).map(stopFile)));
+  function close() {
+    closed = true;
+    return (closing ??= (async () => {
+      const histories = readHistory.close();
+      await options.beforeClose?.();
+      await Promise.all([histories, stopFile(layout.shared), stopAgentFiles()]);
+      // Agent reservations already queued on the shared file can open additional files.
+      await stopAgentFiles();
+      await layout.close();
+    })().catch((error: unknown) => {
+      closing = undefined;
+      throw error;
+    }));
+  }
   const admission = createAccountAdmission();
   const accountTransactions = new Map<string, Promise<unknown>>();
   function serialAccount<T>(context: AccountRequestContext, operation: () => Promise<T>) {
@@ -64,8 +91,14 @@ export function createSqliteV2Storage(layout: SqliteV2Layout, options: SqliteV2S
     ].some((file) => hasLocalData(file.database, owner, file.recordTable)),
   );
 
-  const accountRead = <T>(read: () => Promise<T>) => execution.run(layout.shared, read);
-  const accountWrite = <T>(write: () => Promise<T>) => execution.write(layout.shared, write);
+  const accountRead = async <T>(read: () => Promise<T>) => {
+    assertOpen();
+    return execution.run(layout.shared, read);
+  };
+  const accountWrite = async <T>(write: () => Promise<T>) => {
+    assertOpen();
+    return execution.write(layout.shared, write);
+  };
   const accounts: AccountStore = {
     currentGuestId: (tenantId) => accountRead(() => accountImplementation.currentGuestId(tenantId)),
     claimGuest: (account, guest, registration) =>
@@ -96,6 +129,7 @@ export function createSqliteV2Storage(layout: SqliteV2Layout, options: SqliteV2S
     write: boolean,
     action: (file: SqliteV2File) => T | Promise<T>,
   ): Promise<T> => {
+    assertOpen();
     assertDataScope(scope);
     return admission.run(scope, async () => {
       const file = (await ensure(scope)).files[domain];
@@ -194,6 +228,7 @@ export function createSqliteV2Storage(layout: SqliteV2Layout, options: SqliteV2S
       context: AccountRequestContext,
       operation: (tx: StorageTransaction) => Promise<T>,
     ) {
+      assertOpen();
       assertAccountScope(context.scope);
       return serialAccount(context, () =>
         admission.run(context.scope, () =>
@@ -212,6 +247,7 @@ export function createSqliteV2Storage(layout: SqliteV2Layout, options: SqliteV2S
       context: RequestContext,
       operation: (tx: StorageTransaction) => Promise<T>,
     ) {
+      assertOpen();
       assertDataScope(context.scope);
       return admission.run(context.scope, async () => {
         const agent = await ensure(context.scope);
@@ -228,6 +264,7 @@ export function createSqliteV2Storage(layout: SqliteV2Layout, options: SqliteV2S
       context: RequestContext,
       operation: (tx: StorageTransaction) => Promise<T>,
     ) {
+      assertOpen();
       assertDataScope(context.scope);
       const agent = await ensure(context.scope);
       const pinned = await admission.exclusive([context.scope], async () =>
@@ -247,11 +284,8 @@ export function createSqliteV2Storage(layout: SqliteV2Layout, options: SqliteV2S
         pinned,
       );
     },
-    readHistory: options.readHistory,
-    async close() {
-      await options.beforeClose?.();
-      await layout.close();
-    },
+    readHistory,
+    close,
   } satisfies SqliteStorageHandle & { intelligence: ReturnType<typeof createSqliteV2Intelligence> };
   return {
     storage,

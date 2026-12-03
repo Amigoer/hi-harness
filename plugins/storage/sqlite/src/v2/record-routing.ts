@@ -8,8 +8,8 @@ import {
 } from '@hh/contracts';
 import type { StorageTransaction, StoredRecord } from '@hh/storage';
 import { createRecordCache, sqliteRecordOperations } from '../sqlite/records.js';
-import { queuedTransaction } from '../sqlite/transaction.js';
 import { collectionDomains, recordDomain, type SqliteV2Domain } from './collection-route.js';
+import { runFile, writeFile } from './file-execution.js';
 import type { SqliteV2File } from './layout.js';
 
 export interface SqliteV2Execution {
@@ -18,18 +18,9 @@ export interface SqliteV2Execution {
 }
 
 export function createSqliteV2Execution(): SqliteV2Execution {
-  const pending = new WeakMap<SqliteV2File, Promise<unknown>>();
-  function run<T>(file: SqliteV2File, operation: () => T | Promise<T>): Promise<T> {
-    const work = (pending.get(file) ?? Promise.resolve()).then(operation);
-    pending.set(
-      file,
-      work.catch(() => {}),
-    );
-    return work;
-  }
   return {
-    run,
-    write: (file, operation) => run(file, () => queuedTransaction(file.database, operation)),
+    run: runFile,
+    write: writeFile,
   };
 }
 
