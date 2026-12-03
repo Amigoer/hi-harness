@@ -2,7 +2,7 @@ import { Input } from '@heroui/react/input';
 import { OverlayPresence } from '../../../ui/overlay-presence.js';
 import { windowsHost } from '../../../host/desktop-bridge.js';
 import { hasChatGptLogin } from '../../../host/account-client.js';
-import { SetupModelCheck } from '../../onboarding/setup-model-card.js';
+import { SetupModelStatus } from '../../onboarding/setup-model-card.js';
 import { OllamaDecisionFields } from './ollama-decision-fields.js';
 import { hasSetup } from '../../../app/desktop-presentation.js';
 import { desktopLanguage, t } from '../../../i18n/locale.js';
@@ -218,11 +218,11 @@ export function DecisionSettingsPanel({
     </>
   );
   return onboarding ? (
-    <section className="setup-suite setup-main-picker" aria-label={title}>
+    <section className="setup-suite setup-main-picker setup-enter-2" aria-label={title}>
       <header>
         <strong>{title}</strong>
         {configure}
-        <SetupModelCheck ready={Boolean(saved && (mode !== 'main' || !saved.mainUnavailable))} />
+        <SetupModelStatus ready={Boolean(saved && (mode !== 'main' || !saved.mainUnavailable))} />
       </header>
       {content}
     </section>

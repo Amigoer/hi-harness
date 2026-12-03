@@ -1,10 +1,12 @@
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { useState, useRef, useEffect } from 'react';
+import { Button } from '@heroui/react/button';
 import { desktopIdentity } from '../../host/account-client.js';
 import { t } from '../../i18n/locale.js';
-import { IconButton } from '../../ui/components.js';
+import { Icon } from '../../ui/components.js';
 import type { CodexCliStatus } from './harness-settings.js';
 import './codex-account.css';
+import '../onboarding/setup-cli.css';
 
 export function CodexAccountButtons({
   local,
@@ -13,6 +15,7 @@ export function CodexAccountButtons({
   disabled,
   onLocal,
   onBrowser,
+  onLogout,
 }: {
   local: boolean;
   signedIn: boolean;
@@ -20,23 +23,48 @@ export function CodexAccountButtons({
   disabled: boolean;
   onLocal(key: string): void;
   onBrowser(): void;
+  onLogout?(): void;
 }) {
   return (
-    <div className="cr-actions">
-      <button
+    <div className="cr-actions cr-login-actions">
+      <Button
+        type="button"
+        variant="secondary"
+        size="sm"
         className="cr-button"
-        disabled={disabled || local || !localKey}
-        onClick={() => localKey && onLocal(localKey)}
+        isDisabled={disabled || local || !localKey}
+        onPress={() => {
+          if (localKey) onLocal(localKey);
+        }}
       >
         {t(local ? 'settings.onboarding.usingLocalAccount' : 'settings.codexAccount.useLocal')}
-      </button>
-      <button className="cr-button" disabled={disabled || (signedIn && !local)} onClick={onBrowser}>
+      </Button>
+      <Button
+        type="button"
+        variant="secondary"
+        size="sm"
+        className="cr-button"
+        isDisabled={disabled || (signedIn && !local)}
+        onPress={onBrowser}
+      >
         {t(
           signedIn && !local
             ? 'settings.onboarding.otherAccountSignedIn'
             : 'settings.onboarding.signInOtherAccount',
         )}
-      </button>
+      </Button>
+      {signedIn && onLogout && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="cr-link cr-sign-out"
+          isDisabled={disabled}
+          onPress={onLogout}
+        >
+          {t('settings.codexAccount.signOut')}
+        </Button>
+      )}
     </div>
   );
 }
@@ -137,25 +165,19 @@ export function CodexAccount({
         </div>
         {idle && (
           <div className="cr-row-actions">
-            <IconButton
-              icon="refresh"
-              label={t('settings.codexAccount.recheck')}
-              disabled={checking || busy}
-              onClick={refresh}
-            />
-            {signedIn && (
-              <button
-                type="button"
-                className="settings-row-action"
-                disabled={locked}
-                onClick={() => {
-                  setError(false);
-                  setStep('logout');
-                }}
-              >
-                {t('settings.codexAccount.signOut')}
-              </button>
-            )}
+            <Button
+              type="button"
+              isIconOnly
+              variant="ghost"
+              size="sm"
+              className="cr-recheck"
+              aria-label={t('settings.codexAccount.recheck')}
+              data-ui-tooltip={t('settings.codexAccount.recheck')}
+              isDisabled={checking || busy}
+              onPress={refresh}
+            >
+              <Icon name="refresh" />
+            </Button>
           </div>
         )}
       </div>
@@ -171,9 +193,12 @@ export function CodexAccount({
         <div className="cr-prompt">
           <strong role="status">{t('settings.codexAccount.waitBrowser')}</strong>
           <p>{t('settings.codexAccount.waitNote')}</p>
-          <button
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
             className="cr-link"
-            onClick={async () => {
+            onPress={async () => {
               cancelled.current = true;
               try {
                 await bridge.postMessage({
@@ -187,19 +212,32 @@ export function CodexAccount({
             }}
           >
             {t('settings.codexAccount.cancel')}
-          </button>
+          </Button>
         </div>
       ) : step === 'logout' ? (
         <div className="cr-prompt">
           <strong>{t('settings.codexAccount.exitQuestion')}</strong>
           <p>{t('settings.codexAccount.exitNote')}</p>
           <div className="cr-actions">
-            <button className="cr-button" disabled={locked} onClick={() => void change('logout')}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="cr-button"
+              isDisabled={locked}
+              onPress={() => void change('logout')}
+            >
               {t('settings.codexAccount.signOut')}
-            </button>
-            <button className="cr-link" onClick={() => setStep('idle')}>
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="cr-link"
+              onPress={() => setStep('idle')}
+            >
               {t('settings.codexAccount.cancel')}
-            </button>
+            </Button>
           </div>
         </div>
       ) : (
@@ -210,6 +248,10 @@ export function CodexAccount({
           disabled={locked}
           onLocal={() => void change('local')}
           onBrowser={() => void change('browser')}
+          onLogout={() => {
+            setError(false);
+            setStep('logout');
+          }}
         />
       )}
       {error && <FeedbackToast tone="danger">{t('settings.codexAccount.failed')}</FeedbackToast>}

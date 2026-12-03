@@ -12,8 +12,10 @@ import {
 import { useDesktopLanguage } from '../i18n/locale.js';
 
 type Tone = 'default' | 'danger';
+type Placement = 'top' | 'bottom';
 type Region = {
   host: HTMLElement;
+  placement: Placement;
   queue: InstanceType<typeof Toast.Queue>;
   id: number;
   owners: number;
@@ -31,10 +33,10 @@ function setRegions(next: Region[]) {
   regions = next;
   for (const notify of subscribers) notify();
 }
-function acquire(host: HTMLElement) {
-  let region = regions.find((item) => item.host === host);
+function acquire(host: HTMLElement, placement: Placement) {
+  let region = regions.find((item) => item.host === host && item.placement === placement);
   if (!region) {
-    region = { host, queue: new Toast.Queue(), id: ++sequence, owners: 0 };
+    region = { host, placement, queue: new Toast.Queue(), id: ++sequence, owners: 0 };
     setRegions([...regions, region]);
   }
   region.owners++;
@@ -52,16 +54,20 @@ export function DesktopToastLayer() {
   const locale = useDesktopLanguage();
   return (
     <I18nProvider locale={locale}>
-      {active.map(({ host, queue, id }) => (
+      {active.map(({ host, queue, id, placement }) => (
         <PortalProvider key={id} getContainer={() => host}>
-          <Toast.Provider queue={queue} placement="bottom" />
+          <Toast.Provider queue={queue} placement={placement} />
         </PortalProvider>
       ))}
     </I18nProvider>
   );
 }
 
-type FeedbackProps = {
+type ToastPresentation = {
+  indicator?: ToastContentValue['indicator'];
+  placement?: Placement | undefined;
+};
+type FeedbackProps = ToastPresentation & {
   children: ReactNode;
   blocking?: boolean;
   tone?: Tone;
@@ -81,12 +87,15 @@ export function FeedbackToast({
   timeout = 5000,
   onDismiss,
   id,
+  indicator,
+  placement = 'bottom',
 }: FeedbackProps) {
   const marker = useRef<HTMLSpanElement>(null);
   const entry = useRef<{ region: Region; key: string } | undefined>(undefined);
   const content: ToastContentValue = {
     title: children,
     variant: blocking ? 'danger' : tone,
+    indicator,
     description,
     actionProps: action && { variant: 'tertiary', size: 'sm', ...action },
   };
@@ -94,7 +103,7 @@ export function FeedbackToast({
   useLayoutEffect(() => {
     latest.current = { content, onDismiss };
     if (entry.current) entry.current.region.queue.update(entry.current.key, content);
-  }, [children, blocking, tone, description, action, onDismiss]);
+  }, [children, blocking, tone, description, action, onDismiss, indicator]);
   // New text is a new notification. Renders of the same notice only refresh its actions.
   const message = typeof children === 'string' ? children : Boolean(children);
   useLayoutEffect(() => {
@@ -106,7 +115,7 @@ export function FeedbackToast({
     function sync() {
       const visible = !node!.closest('[hidden], [inert]');
       if (visible && !entry.current) {
-        const region = acquire(host);
+        const region = acquire(host, placement);
         const key = region.queue.add(latest.current.content, {
           timeout: blocking ? 0 : timeout,
           onClose: () => {
@@ -134,7 +143,7 @@ export function FeedbackToast({
       observer.disconnect();
       remove();
     };
-  }, [message, blocking, tone, timeout]);
+  }, [message, blocking, tone, timeout, placement]);
   return (
     <span ref={marker} hidden id={id}>
       {id ? children : null}
@@ -142,7 +151,11 @@ export function FeedbackToast({
   );
 }
 
-export function useResultToast(defaultTone: Tone = 'default', timeout = 5000) {
+export function useResultToast(
+  defaultTone: Tone = 'default',
+  timeout = 5000,
+  presentation?: ToastPresentation,
+) {
   const [receipt, setReceipt] = useState<{ text: string; tone: Tone; id: number }>();
   const nextId = useRef(0);
   const dismissToast = useCallback(() => setReceipt(undefined), []);
@@ -152,7 +165,7 @@ export function useResultToast(defaultTone: Tone = 'default', timeout = 5000) {
     },
     dismissToast,
     toast: receipt && (
-      <FeedbackToast key={receipt.id} tone={receipt.tone} timeout={timeout}>
+      <FeedbackToast key={receipt.id} tone={receipt.tone} timeout={timeout} {...presentation}>
         {receipt.text}
       </FeedbackToast>
     ),

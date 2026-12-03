@@ -2,6 +2,7 @@ import { FeedbackToast } from '../../ui/result-toast.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { desktopBridge, windowsHost, windowsCodexBridge } from '../../host/desktop-bridge.js';
 import { CodexAccount } from './codex-account.js';
+import { CliCode } from '../../ui/cli-code.js';
 import { ModelSettingsPanel } from '../models/model-settings.js';
 import { t } from '../../i18n/locale.js';
 import {
@@ -291,6 +292,7 @@ export function HarnessSettingsPanel({
     setCodexCheck((value) => value + 1);
   }
   const lastKnownVersion = codex === null ? cache.codex.value?.currentVersion : undefined;
+  const currentCodexVersion = lastKnownVersion ?? codex?.currentVersion;
   const codexDescription = !localHarnesses?.canManage
     ? t(windows ? 'settings.codex.windowsDevStatus' : 'settings.codex.desktopStatus')
     : codex === undefined
@@ -954,21 +956,21 @@ export function HarnessSettingsPanel({
                                         ? 'settings.codex.installedVersion'
                                         : 'settings.harnessSettings.currentVersion',
                                   )}{' '}
-                                  {lastKnownVersion ??
-                                    codex?.currentVersion ??
-                                    (codex?.currentVersion === null ? (
-                                      t(
-                                        codex.pendingPath
-                                          ? 'settings.codexAccount.pendingRestart'
-                                          : 'settings.harnessSettings.notInstalled',
-                                      )
-                                    ) : codex === undefined ? (
-                                      <LoadingLabel>
-                                        {t('settings.harnessSettings.loading2')}
-                                      </LoadingLabel>
-                                    ) : (
-                                      t('settings.harnessSettings.unavailable2')
-                                    ))}
+                                  {currentCodexVersion != null ? (
+                                    <CliCode inline>{currentCodexVersion}</CliCode>
+                                  ) : codex?.currentVersion === null ? (
+                                    t(
+                                      codex.pendingPath
+                                        ? 'settings.codexAccount.pendingRestart'
+                                        : 'settings.harnessSettings.notInstalled',
+                                    )
+                                  ) : codex === undefined ? (
+                                    <LoadingLabel>
+                                      {t('settings.harnessSettings.loading2')}
+                                    </LoadingLabel>
+                                  ) : (
+                                    t('settings.harnessSettings.unavailable2')
+                                  )}
                                   {codex?.recommendedVersion && <> · {codexReleaseLabel(codex)}</>}
                                 </p>
                               </div>
@@ -1104,14 +1106,14 @@ export function HarnessSettingsPanel({
                             <div className="cr-row cr-path">
                               <div className="cr-copy">
                                 <span>{t('settings.codexAccount.cliPath')}</span>
-                                <code>{codex?.runningPath || '—'}</code>
+                                <CliCode>{codex?.runningPath || '—'}</CliCode>
                               </div>
                             </div>
                             {codex?.pendingPath && (
                               <div className="cr-row cr-path">
                                 <div className="cr-copy">
                                   <span>{t('settings.codexAccount.nextCliPath')}</span>
-                                  <code>{codex.pendingPath}</code>
+                                  <CliCode>{codex.pendingPath}</CliCode>
                                 </div>
                               </div>
                             )}

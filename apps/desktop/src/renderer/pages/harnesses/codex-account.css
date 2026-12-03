@@ -147,7 +147,7 @@
   color: var(--blue);
   background: transparent;
 }
-.cr-groups .cr-prompt :is(.cr-button, .cr-link):enabled:is(:hover, :focus-visible) {
+.cr-groups .cr-prompt :is(.cr-button, .cr-link):enabled:focus-visible {
   background: var(--list-row-hover);
   filter: none;
 }
