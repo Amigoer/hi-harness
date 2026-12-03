@@ -17,7 +17,7 @@ export function TaskConfirmationPanel({
 }) {
   const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<{ dismissed?: boolean }>();
   const attempt = useRef<TaskConfirmationReply | undefined>(undefined);
   const request = task.confirmation;
   if (task.state !== 'awaiting_confirmation' || !request) return null;
@@ -25,7 +25,7 @@ export function TaskConfirmationPanel({
     if (busy || !request) return;
     if (request.inputPrompt && !feedback.trim()) return;
     setBusy(true);
-    setError(false);
+    setError(undefined);
     const reply = attempt.current ?? {
       confirmationId: request.confirmationId,
       expectedRevision: task.revision,
@@ -39,7 +39,7 @@ export function TaskConfirmationPanel({
         receipt.delivery === 'delivered' ? 'desktop.task.replySaved' : 'desktop.task.replyQueued',
       );
     } catch {
-      setError(true);
+      setError({});
     } finally {
       setBusy(false);
     }
@@ -66,7 +66,17 @@ export function TaskConfirmationPanel({
           onChange={(event) => setFeedback(event.target.value)}
         />
       </label>
-      {error && <FeedbackToast tone="danger">{t('desktop.task.replyUnconfirmed')}</FeedbackToast>}
+      {error && !error.dismissed && (
+        <FeedbackToast
+          event={error}
+          tone="danger"
+          onDismiss={() =>
+            setError((current) => (current === error ? { dismissed: true } : current))
+          }
+        >
+          {t('desktop.task.replyUnconfirmed')}
+        </FeedbackToast>
+      )}
       <div className="detail-actions item-actions">
         {attempt.current && error ? (
           <button

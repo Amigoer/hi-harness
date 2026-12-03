@@ -29,6 +29,14 @@ const tasks = [
   doneWhen: [],
   revision: 1,
 }));
+const confirmationId = '636e3b59-f3ae-4eeb-aec3-7d32b9917889';
+tasks[2].confirmation = {
+  confirmationId,
+  question: '批准发布说明？',
+  context: '这是用户原文。',
+  recommendation: '保留现有内容。',
+  nextAction: '交给原任务继续处理。',
+};
 const mode = new URLSearchParams(location.search).get('case');
 const taskRows = mode === 'empty' ? [] : tasks;
 const taskGroups = {
@@ -38,6 +46,7 @@ const taskGroups = {
   all: { open: [0, 1, 2, 3], done: [4], closed: [5] },
 };
 const taskRequests = [];
+const confirmationRequests = [];
 let failedOperations = 0;
 const profile = (kind, availability) => ({ kind, profileId: kind, availability });
 Object.assign(client, {
@@ -63,6 +72,11 @@ Object.assign(client, {
     };
   },
   setTaskState: async () => {
+    failedOperations += 1;
+    throw Error('fixture');
+  },
+  confirmTask: async (taskId, reply) => {
+    confirmationRequests.push([taskId, reply]);
     failedOperations += 1;
     throw Error('fixture');
   },
@@ -195,6 +209,14 @@ async function failTask() {
   button.click();
 }
 
+async function failConfirmation() {
+  if (!root.querySelector('dialog[open]')) item('button', 'Approval task').click();
+  const button = await waitFor(() =>
+    root.querySelector('dialog[open] .task-confirmation .item-actions button:not([disabled])'),
+  );
+  button.click();
+}
+
 async function failInstall() {
   const install = await waitFor(
     () =>
@@ -254,6 +276,26 @@ async function verify() {
         failTask,
         /Updates to 1 tasks are unconfirmed/,
         /有 1 项任务未确认更新结果/,
+      );
+      return;
+    }
+    if (mode === 'confirmation') {
+      await verifyToast(failConfirmation, /Submission is unconfirmed/, /未确认提交结果/);
+      assert(
+        item('dialog[open] button', '重试同一答复'),
+        'Dismissing a toast changed the retry action',
+      );
+      assert(
+        confirmationRequests.length === 4 &&
+          confirmationRequests.every(
+            ([id, reply]) =>
+              id === '2' &&
+              reply.confirmationId === confirmationId &&
+              reply.expectedRevision === 1 &&
+              reply.decision === 'approve' &&
+              reply.feedback === '',
+          ),
+        'Dismissing a toast or changing language changed the confirmation reply',
       );
       return;
     }
