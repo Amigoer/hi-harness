@@ -1,7 +1,7 @@
 import { Input } from '@heroui/react/input';
 import { SetupProgress, WelcomeStory } from '../onboarding/setup-frame.js';
 import { transitionSetup } from '../onboarding/setup-transition.js';
-import { desktopBridge } from '../../host/desktop-bridge.js';
+import { desktopBridge, installedWindows } from '../../host/desktop-bridge.js';
 import { FeedbackToast, useResultToast } from '../../ui/result-toast.js';
 import { hasSetup, presentation } from '../../app/desktop-presentation.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
@@ -34,7 +34,7 @@ import {
   type AccountLoginProvider,
 } from './account-form.js';
 
-async function changeIdentity(
+export async function changeIdentity(
   action:
     | 'local'
     | 'login'
@@ -47,91 +47,98 @@ async function changeIdentity(
   restartOnboarding = false,
 ) {
   await accountRequest(action, input);
-  if (
-    restartOnboarding ||
-    action === 'local' ||
-    action === 'externalLogin' ||
-    action === 'register'
-  ) {
-    const { session } = await accountRequest('session');
+  try {
     if (
-      session &&
-      (restartOnboarding ||
-        action === 'local' ||
-        action === 'register' ||
-        hasSetup(session.account.providerId))
+      restartOnboarding ||
+      action === 'local' ||
+      action === 'externalLogin' ||
+      action === 'register'
     ) {
-      const key = onboardingKey(session);
-      if (restartOnboarding) {
-        localStorage.removeItem(key + ':kind');
-        localStorage.removeItem(key + ':profile');
-        localStorage.setItem(key, 'agent');
-      } else if (!readOnboarding(localStorage, key))
-        localStorage.setItem(key, hasSetup(session.account.providerId) ? 'connectors' : 'agent');
+      const { session } = await accountRequest('session');
+      if (
+        session &&
+        (restartOnboarding ||
+          action === 'local' ||
+          action === 'register' ||
+          hasSetup(session.account.providerId))
+      ) {
+        const key = onboardingKey(session);
+        const stage = readOnboarding(localStorage, key);
+        if (restartOnboarding) {
+          localStorage.removeItem(key + ':kind');
+          localStorage.removeItem(key + ':profile');
+        }
+        if (restartOnboarding || !stage || (action === 'register' && stage === 'welcome'))
+          localStorage.setItem(key, hasSetup(session.account.providerId) ? 'connectors' : 'agent');
+      }
     }
+  } finally {
+    client.close();
+    reloadIdentity();
   }
-  client.close();
-  reloadIdentity();
 }
 
-function SignInPage() {
-  const [restartOnboarding, setRestartOnboarding] = useState(false);
-  const [transferGuest, setTransferGuest] = useState<string>();
-  const [providers, setProviders] = useState<AccountLoginProvider[]>();
-  const [busy, setBusy] = useState(false);
+export function useAccountLoginOptions() {
+  const [options, setOptions] = useState<{
+    items: AccountLoginProvider[];
+    transferGuest?: string;
+  }>();
   const [error, setError] = useState('');
   useEffect(() => {
     let active = true;
     void accountRequest('providers')
       .then((value) => {
-        if (active) {
-          setProviders(value.items);
-          setTransferGuest(value.transferGuest);
-        }
+        if (active) setOptions(value);
       })
       .catch((failure) => {
-        if (active) {
-          setError(errorText(failure));
-          setProviders([]);
-        }
+        if (active) setError(errorText(failure));
       });
     return () => {
       active = false;
     };
   }, []);
-  if (!providers) return <p role="status">{t('settings.accounts.preparingSignIn')}</p>;
-  const form =
-    desktopBridge() && !presentation ? (
-      <LocalNameForm
-        transferGuest={transferGuest}
-        submitEmail={
-          providers.some((provider) => provider.exclusive)
-            ? undefined
-            : ({ action, input }) => changeIdentity(action, input, restartOnboarding)
-        }
-        submit={(displayName) => changeIdentity('local', { displayName }, restartOnboarding)}
-        onBusyChange={setBusy}
-      />
-    ) : (
-      <AccountForm
-        transferGuest={transferGuest}
-        providers={providers}
-        onExternalLogin={(providerId) => changeIdentity('externalLogin', { providerId })}
-        onBusyChange={setBusy}
-        onSubmit={({ action, input }) => changeIdentity(action, input, restartOnboarding)}
-      >
-        {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
-      </AccountForm>
-    );
+  return { options, error };
+}
+
+function SignInPage() {
+  const [restartOnboarding, setRestartOnboarding] = useState(false);
+  const { options, error } = useAccountLoginOptions();
+  const [busy, setBusy] = useState(false);
+  if (!options && !error) return <p role="status">{t('settings.accounts.preparingSignIn')}</p>;
+  const { items: providers = [], transferGuest } = options ?? {};
+  const localFirstRun = !presentation && (desktopBridge() || installedWindows());
+  const form = localFirstRun ? (
+    <LocalNameForm
+      transferGuest={transferGuest}
+      emailError={error}
+      submitEmail={
+        providers.some((provider) => provider.exclusive)
+          ? undefined
+          : ({ action, input }) => changeIdentity(action, input, restartOnboarding)
+      }
+      submit={(displayName) => changeIdentity('local', { displayName }, restartOnboarding)}
+      onBusyChange={setBusy}
+    />
+  ) : (
+    <AccountForm
+      transferGuest={transferGuest}
+      providers={providers}
+      onExternalLogin={(providerId) => changeIdentity('externalLogin', { providerId })}
+      onBusyChange={setBusy}
+      onSubmit={({ action, input }) => changeIdentity(action, input, restartOnboarding)}
+    >
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+    </AccountForm>
+  );
   const language = <LanguageSettings login disabled={busy} />;
-  if (desktopBridge() && !presentation)
+  if (localFirstRun)
     return (
-      <main className="onboarding onboarding-agent-select signed-out-welcome">
-        <WelcomeStory agentName={desktopAgentName()} />
+      <main className="onboarding setup-layout signed-out-welcome">
+        <WelcomeStory agentName={desktopAgentName()} intro />
         {language}
-        <section className="onboarding-panel">
+        <section className="onboarding-panel setup-stage-panel">
           {restartOnboarding && <SetupProgress step={1} languageInShell />}
-          {form}
+          <div className="setup-step-body">{form}</div>
           {!restartOnboarding && (
             <button
               type="button"
@@ -231,8 +238,22 @@ export function AccountGate({
     };
   }, [retry]);
   useLaunchContent(Boolean(error || (status && !status.session)));
-  if (status?.session)
-    return children(status.session, (session) => setStatus({ ...status, session }));
+  if (status?.session) {
+    const identity = status.revision;
+    return children(status.session, (session) => {
+      setStatus((current) => {
+        if (
+          !current?.session ||
+          current.revision !== identity ||
+          desktopIdentity() !== identity ||
+          current.session.account.tenantId !== session.account.tenantId ||
+          current.session.account.accountId !== session.account.accountId
+        )
+          return current;
+        return { ...current, session };
+      });
+    });
+  }
   if (status && !error) return <SignInPage />;
   return (
     <main className="account-welcome">

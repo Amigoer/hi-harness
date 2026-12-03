@@ -805,6 +805,8 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         Task {
             do {
                 try await prepareToQuit()
+                // AppKit can ask the delegate again when acting on this reply.
+                readyToQuit = true
                 sender.reply(toApplicationShouldTerminate: true)
             } catch {
                 quitting = false

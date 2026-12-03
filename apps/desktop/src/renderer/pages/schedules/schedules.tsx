@@ -14,10 +14,18 @@ import { client } from '../../host/chat-client.js';
 import { Drawer, Icon } from '../../ui/components.js';
 
 const stateLabels = {
-  active: t('settings.schedules.enabled'),
-  paused: t('settings.schedules.paused'),
-  completed: t('settings.schedules.triggered'),
-  cancelled: t('settings.schedules.canceled'),
+  get active() {
+    return t('settings.schedules.enabled');
+  },
+  get paused() {
+    return t('settings.schedules.paused');
+  },
+  get completed() {
+    return t('settings.schedules.triggered');
+  },
+  get cancelled() {
+    return t('settings.schedules.canceled');
+  },
 };
 
 function scheduleTime(value: string, timeZone: string) {
@@ -392,12 +400,16 @@ export function SchedulesPanel({
         <Tabs.ListContainer>
           <Tabs.List aria-label={t('settings.schedules.schedules')}>
             <Tabs.Tab id="current" data-ui-tooltip={currentScopeHint}>
-              {t('settings.refinement.currentChat')}
-              <Tabs.Indicator />
+              <span className="assistant-scope-label">
+                {t('settings.refinement.currentChat')}
+                <Tabs.Indicator />
+              </span>
             </Tabs.Tab>
             <Tabs.Tab id="all">
-              {t('settings.refinement.allSchedules')}
-              <Tabs.Indicator />
+              <span className="assistant-scope-label">
+                {t('settings.refinement.allSchedules')}
+                <Tabs.Indicator />
+              </span>
             </Tabs.Tab>
           </Tabs.List>
         </Tabs.ListContainer>

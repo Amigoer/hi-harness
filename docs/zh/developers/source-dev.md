@@ -38,6 +38,8 @@ pnpm runtime:dev
 
 桌面开发脚本会检查本地运行时是否可用。若端口被占用，先辨认已有进程。
 
+验证桌面外观时，在「设置 → 通用 → 暗黑模式」下方选择蓝色，切换明暗模式并重新打开应用，确认色块和主按钮均显示蓝色。在中英文目标页检查标题上方与最后一张示例卡片下方的留白，缩短窗口后滚动到最后一张卡片。进入伙伴面板，检查图标页签，以及执行记录和定时任务筛选项与文字等宽的选中线。选择支持视线动作的宠物，移出后在 250 毫秒内移回，检查悬停姿态是否连贯。切换注视和待机动作时，检查宠物周围是否露出相邻帧。在「输出规则」修改起止时间并恢复默认时段，在「模型设置」检查对话、事件处理、图像生成各组的选择器和配置入口。打开「创建目标」，确认初始焦点位于标题，按 Tab 可进入关闭按钮和表单。
+
 ### 验证打包版存储迁移
 
 在 macOS 构建工作区后，从仓库根目录运行以下打包版 Runtime 测试。它覆盖受控启动迁移、切换主存储、同步写入和文件清理，默认使用合成数据。
@@ -51,6 +53,8 @@ node --test --test-name-pattern='the packaged host copies SQLite' tests/runtime/
 ## 构建独立桌面端
 
 在目标平台运行 `pnpm build:desktop`。macOS 产物是 `.runtime/products/hi harness Desktop.app`，独立客户端无需安装系统 Node.js。Windows x64 需要 .NET 10 SDK 构建 WPF 客户端，产物位于 `.runtime/products/windows-desktop/`，内含供 WebView 通信和桌宠使用的 Node.js。启动 `HH.Desktop.Windows.exe` 后选择连接文件，也可以用 `--connection <file>` 指定。文件字段见[配置与数据](../reference/config.md)。
+
+公开版 Windows 安装包启动本机 Runtime Service。首次启动时，填写称呼即可使用本地账号继续。桌面账号登录是可选的。
 
 ## 构建并启动运行服务
 

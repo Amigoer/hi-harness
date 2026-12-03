@@ -8,12 +8,10 @@ export function accountPipe(
   connection,
   data,
   key,
-  requiresLogin = true,
-  ownsManagementTarget = false,
-  storageControlToken,
+  { storageControlToken, ...accountOptions } = {},
 ) {
   const origin = 'http://hh-desktop.invalid';
-  const accounts = desktopAccounts(connection, data, { requiresLogin, ownsManagementTarget });
+  const accounts = desktopAccounts(connection, data, accountOptions);
   const sync = desktopSyncProxy(connection, accounts.resolve);
   const handle = accounts.handler(
     () => origin,
@@ -26,7 +24,7 @@ export function accountPipe(
     request.url.startsWith('/') &&
     !request.url.startsWith('//');
   async function storageRequest(request, response) {
-    if (!ownsManagementTarget || !storageControlToken || request.method !== 'POST') {
+    if (!accountOptions.ownsManagementTarget || !storageControlToken || request.method !== 'POST') {
       response.writeHead(404).end();
       return;
     }

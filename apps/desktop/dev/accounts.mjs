@@ -11,7 +11,12 @@ const error = (code, status = 400) => Object.assign(new Error(code), { status })
 export function desktopAccounts(
   connection,
   connectionFile,
-  { requiresLogin = false, persistentGateway = requiresLogin, ownsManagementTarget = false } = {},
+  {
+    requiresLogin = false,
+    allowLocal = !requiresLogin,
+    persistentGateway = requiresLogin,
+    ownsManagementTarget = false,
+  } = {},
 ) {
   // A native managed Gateway binds an ephemeral port on every boot. Scope its saved session
   // and notification ledger to the installed workspace and its persistent service key.
@@ -39,7 +44,7 @@ export function desktopAccounts(
       );
       if (value === null) return null;
       if (
-        !requiresLogin &&
+        allowLocal &&
         value.local === true &&
         typeof value.agentId === 'string' &&
         /^[A-Za-z0-9_.:-]{1,160}$/.test(value.agentId)
@@ -510,8 +515,13 @@ export function desktopAccounts(
           thisIdentity();
           if (!identity.local) await upstream(identity, '/v1/auth/logout', 'POST', {});
           nextIdentity = null;
-        } else if (action === 'local' && !requiresLogin) nextIdentity = initial;
-        else if (action === 'selectAgent') {
+        } else if (action === 'local' && allowLocal) {
+          if (typeof body?.displayName === 'string') {
+            await upstream(initial, '/v1/auth/profile', 'POST', { displayName: body.displayName });
+            if (!active || generation !== requestedGeneration) throw error('identity_changed', 409);
+          }
+          nextIdentity = initial;
+        } else if (action === 'selectAgent') {
           thisIdentity();
           if (typeof body?.agentId !== 'string' || !/^[A-Za-z0-9_.:-]{1,160}$/.test(body.agentId))
             throw error('invalid_request');

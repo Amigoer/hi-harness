@@ -1,5 +1,6 @@
 export const zhCN = {
   'setup.askName': '小嗨怎么称呼你？',
+  'setup.back': '上一步',
   'setup.skip': '跳过',
   'setup.permissionTitle': 'macOS 权限',
   'setup.disk': '完全磁盘访问',
@@ -11,6 +12,7 @@ export const zhCN = {
   'setup.unknown': '状态未知',
   'setup.settings': '打开设置',
   'setup.permissionError': '未能打开系统授权，请重试。',
+  'setup.connect': '去连接',
   'setup.browseComposio': '连接 Gmail、GitHub 等应用',
   'setup.moreApps': '更多应用 · Composio',
   'setup.permissions': 'macOS 系统通知',
@@ -371,6 +373,13 @@ export const zhCN = {
   'settings.detail.back': '返回上一级',
   'settings.extension': '扩展页面',
   'settings.nav.general': '通用',
+  'settings.output.scheduleGroup': '发送时间',
+  'settings.output.remindersGroup': '主动提醒',
+  'settings.models.conversationGroup': '对话',
+  'settings.models.conversationHelp': '用于日常对话与任务执行。',
+  'settings.models.manage': '管理',
+  'settings.models.eventGroup': '事件处理',
+  'settings.models.eventMode': '处理模型',
   'settings.output.reviewModel': '门控模型',
   'settings.output.autoModel': '自动选择',
   'settings.output.reviewModelHint': '自动优先使用可用的低成本模型，没有匹配时跟随主聊。',
@@ -414,6 +423,12 @@ export const zhCN = {
   'settings.general.account': '账号与个人助理',
   'settings.general.feedback': '问题反馈',
   'settings.appearance.darkMode': '暗黑模式',
+  'settings.appearance.accent': '主题色',
+  'settings.appearance.accent.default': '默认',
+  'settings.appearance.accent.blue': '蓝色',
+  'settings.appearance.accent.green': '绿色',
+  'settings.appearance.accent.amber': '琥珀色',
+  'settings.appearance.accent.red': '红色',
   'settings.appearance.chatCard': '主聊卡片配色',
   'settings.appearance.description': '选择喜欢的底色，即时生效并保存在本机。',
   'settings.appearance.presets': '预设配色',
@@ -749,12 +764,11 @@ export const zhCN = {
     '未能确认更新结果，请重新打开 Runtime 设置核对版本。',
   'settings.harnessSettings.settingUp': '正在接入',
   'settings.harnessSettings.connectedYouCanNowSelect': '已接入，可选择执行器。',
-  'settings.harnessSettings.couldNotFindAUsable': '未找到可用的',
-  'settings.harnessSettings.cliInstallItThenSelect': 'CLI。请先安装，再点击连接。',
+  'settings.harnessSettings.cliUnavailable': '未找到可用的 {runtime} CLI。请先安装，再点击连接。',
   'settings.harnessSettings.setupIsStillInProgress':
     '接入仍在处理，请稍后重新打开 Runtime 设置查看结果。',
-  'settings.harnessSettings.couldNotConnectTo': '暂时无法接入',
-  'settings.harnessSettings.reopenRuntimeSettingsAndTry': '，请重新打开 Runtime 设置核对后再试。',
+  'settings.harnessSettings.connectionFailed':
+    '暂时无法接入 {runtime}，请重新打开 Runtime 设置核对后再试。',
   'settings.harnessSettings.runtimeConnections': 'Runtime 连接',
   'settings.harnessSettings.platformSetupUnavailable':
     '当前 {platform} 环境暂不支持一键接入外部 Runtime。',
@@ -816,6 +830,8 @@ export const zhCN = {
   'settings.modelSettings.checkTheModelNameProtocol': '请检查模型名称、协议和服务地址。',
   'settings.modelSettings.theActionIsUnconfirmedReopen': '操作结果未确认，请重新打开模型设置核对。',
   'settings.modelSettings.customModels': '自定义模型',
+  'settings.modelSettings.setupDescription': '添加模型或导入 GPT 模型，供主聊使用。',
+  'settings.modelSettings.manageModels': '管理模型',
   'settings.modelSettings.addModel': '添加模型',
   'settings.modelSettings.provider': '供应商',
   'settings.modelSettings.customCompatibleService': '自定义兼容服务',
@@ -1231,6 +1247,8 @@ export const zhCN = {
   'settings.skills.skillFilesMustTotal1': '技能文件总大小不能超过 1 MiB。',
   'settings.skills.theFolderIsMissingSkill': '技能目录中缺少 SKILL.md。',
   'settings.skills.builtIn': '内置',
+  'settings.skills.goalSkillDescription':
+    '创建、推进、调整和汇报目标。处理持续托付、工作事件、协作请求及本人待办时，按当前场景加载相关指南。查询和临时协作不要求创建目标。',
   'settings.skills.mine': '我的',
   'settings.skills.delete': '删除',
   'settings.skills.close': '关闭',
@@ -1654,6 +1672,7 @@ export const zhCN = {
   'settings.onboarding.unverified': '待核实',
   'settings.onboarding.needsConfiguration': '需配置',
   'settings.onboarding.notInstalled': '未安装',
+  'settings.onboarding.installFirst': '请先安装 {name}',
   'settings.onboarding.disconnected': '未接入',
   'settings.onboarding.activatingCodex': '正在启用 Codex…',
   'settings.onboarding.codexSignInFailed': 'ChatGPT 登录未完成，请重试。',
@@ -2781,6 +2800,7 @@ export type MessageKey = keyof typeof zhCN;
 
 export const en = {
   'setup.askName': 'What should I call you?',
+  'setup.back': 'Back',
   'setup.skip': 'Skip',
   'setup.permissionTitle': 'macOS permissions',
   'setup.disk': 'Full Disk Access',
@@ -2792,6 +2812,7 @@ export const en = {
   'setup.unknown': 'Unknown',
   'setup.settings': 'Open settings',
   'setup.permissionError': 'Could not open system authorization. Try again.',
+  'setup.connect': 'Connect',
   'setup.browseComposio': 'Connect apps such as Gmail and GitHub',
   'setup.moreApps': 'More apps · Composio',
   'setup.permissions': 'macOS notification access',
@@ -3170,6 +3191,13 @@ export const en = {
   'settings.detail.back': 'Back to previous page',
   'settings.extension': 'Extension page',
   'settings.nav.general': 'General',
+  'settings.output.scheduleGroup': 'Delivery schedule',
+  'settings.output.remindersGroup': 'Proactive reminders',
+  'settings.models.conversationGroup': 'Conversation',
+  'settings.models.conversationHelp': 'Used for conversations and tasks.',
+  'settings.models.manage': 'Manage',
+  'settings.models.eventGroup': 'Event handling',
+  'settings.models.eventMode': 'Processing model',
   'settings.output.reviewModel': 'Output review model',
   'settings.output.autoModel': 'Automatic',
   'settings.output.reviewModelHint':
@@ -3218,6 +3246,12 @@ export const en = {
   'settings.general.account': 'Account and personal agents',
   'settings.general.feedback': 'Send feedback',
   'settings.appearance.darkMode': 'Dark mode',
+  'settings.appearance.accent': 'Accent color',
+  'settings.appearance.accent.default': 'Default',
+  'settings.appearance.accent.blue': 'Blue',
+  'settings.appearance.accent.green': 'Green',
+  'settings.appearance.accent.amber': 'Amber',
+  'settings.appearance.accent.red': 'Red',
   'settings.appearance.chatCard': 'Chat card color',
   'settings.appearance.description':
     'Choose a background. Changes apply instantly and stay on this device.',
@@ -3594,13 +3628,12 @@ export const en = {
   'settings.harnessSettings.settingUp': 'Setting up',
   'settings.harnessSettings.connectedYouCanNowSelect':
     'Connected. You can now select this runtime.',
-  'settings.harnessSettings.couldNotFindAUsable': 'Could not find a usable',
-  'settings.harnessSettings.cliInstallItThenSelect': 'CLI. Install it, then select Connect.',
+  'settings.harnessSettings.cliUnavailable':
+    'Could not find a usable {runtime} CLI. Install it, then select Connect.',
   'settings.harnessSettings.setupIsStillInProgress':
     'Setup is still in progress. Reopen Runtime settings to check the result.',
-  'settings.harnessSettings.couldNotConnectTo': 'Could not connect to',
-  'settings.harnessSettings.reopenRuntimeSettingsAndTry':
-    '. Reopen Runtime settings and try again.',
+  'settings.harnessSettings.connectionFailed':
+    'Could not connect to {runtime}. Reopen Runtime settings and try again.',
   'settings.harnessSettings.runtimeConnections': 'Runtime connections',
   'settings.harnessSettings.platformSetupUnavailable':
     'One-click setup for external runtimes is unavailable in this {platform} environment.',
@@ -3670,6 +3703,9 @@ export const en = {
   'settings.modelSettings.theActionIsUnconfirmedReopen':
     'The action is unconfirmed. Reopen Models to check.',
   'settings.modelSettings.customModels': 'Custom models',
+  'settings.modelSettings.setupDescription':
+    'Add a model or import GPT models to use in Main Chat.',
+  'settings.modelSettings.manageModels': 'Manage models',
   'settings.modelSettings.addModel': 'Add model',
   'settings.modelSettings.provider': 'Provider',
   'settings.modelSettings.customCompatibleService': 'Custom compatible service',
@@ -4122,6 +4158,8 @@ export const en = {
   'settings.skills.skillFilesMustTotal1': 'Skill files must total 1 MiB or less.',
   'settings.skills.theFolderIsMissingSkill': 'The folder is missing SKILL.md.',
   'settings.skills.builtIn': 'Built-in',
+  'settings.skills.goalSkillDescription':
+    'Queries and one-off collaboration do not require creating a goal. Create, advance, update, and report on goals. Use the relevant guide for ongoing delegations, work events, collaboration requests, and your own to-dos.',
   'settings.skills.mine': 'Mine',
   'settings.skills.delete': 'Delete',
   'settings.skills.close': 'Close',
@@ -4579,7 +4617,7 @@ export const en = {
     'Talk through what’s happening and keep track of what matters.',
   'settings.onboarding.workWithYourAgentTo': 'Work with your agent to make progress on your goals.',
   'settings.onboarding.selectAnAgent': 'Select an agent',
-  'settings.onboarding.01GetToKnowEach': '01 Get started',
+  'settings.onboarding.01GetToKnowEach': '01 Welcome',
   'settings.onboarding.02ChooseARuntime': '02 Agent',
   'settings.onboarding.chooseYourMainChatAgent': 'Choose your Main Chat agent',
   'settings.onboarding.checkingAvailableAgents': 'Checking available agents…',
@@ -4598,6 +4636,7 @@ export const en = {
   'settings.onboarding.unverified': 'Unverified',
   'settings.onboarding.needsConfiguration': 'Needs configuration',
   'settings.onboarding.notInstalled': 'Not installed',
+  'settings.onboarding.installFirst': 'Please install {name} first',
   'settings.onboarding.disconnected': 'Disconnected',
   'settings.onboarding.activatingCodex': 'Enabling Codex…',
   'settings.onboarding.codexSignInFailed': 'Could not sign in to ChatGPT. Try again.',
@@ -5420,8 +5459,8 @@ export const en = {
   'settings.runtimeModels.showingSavedConfigurations':
     'The runtime model list is temporarily unavailable. Saved model configurations are shown below.',
   'settings.runtimeModels.noSelection': 'No model specified for the current chat.',
-  'settings.harnessSettings.currentRuntime': 'Current Runtime',
-  'settings.harnessSettings.setRuntime': 'Set as Runtime',
+  'settings.harnessSettings.currentRuntime': 'Current runtime',
+  'settings.harnessSettings.setRuntime': 'Set as runtime',
   'settings.harnessSettings.switchingRuntime': 'Switching…',
   'desktop.chat.runtimeAppliesNext':
     'Applies to future messages. Active tasks keep their current runtime.',

@@ -25,7 +25,7 @@ async function stopExpiredWorker(worker, closed) {
   await closed;
 }
 
-export async function runInstalledService(data, resources, pipe) {
+export async function runInstalledService(data, resources, pipe, edition) {
   const key = takePipeKey(pipe);
   let worker,
     transport,
@@ -131,7 +131,12 @@ export async function runInstalledService(data, resources, pipe) {
         return;
       }
       if (!stopping) {
-        transport = accountPipe(ready.connection, data, key, true, true, ready.storageControlToken);
+        transport = accountPipe(ready.connection, data, key, {
+          requiresLogin: true,
+          allowLocal: edition === 'public',
+          ownsManagementTarget: true,
+          storageControlToken: ready.storageControlToken,
+        });
         if (originalServiceId && originalServiceId !== transport.serviceId)
           throw new Error('runtime_workspace_changed');
         await listenAccountPipe(transport, pipe, readyLabel);
