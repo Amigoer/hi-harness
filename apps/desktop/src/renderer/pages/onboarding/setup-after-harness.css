@@ -111,10 +111,11 @@ html:has(.onboarding .setup-progress) {
   min-height: 100dvh;
   background:
     radial-gradient(
-      ellipse min(17vw, 165px) min(21vh, 150px) at 48% 72%,
-      var(--setup-green-glow),
-      transparent 100%
-    ) fixed,
+        ellipse min(17vw, 165px) min(21vh, 150px) at 48% 72%,
+        var(--setup-green-glow),
+        transparent 100%
+      )
+      fixed,
     var(--app);
 }
 html:is(.dark, [data-theme='dark']):has(.onboarding .setup-progress) {

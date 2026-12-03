@@ -10,7 +10,10 @@ export function useSetupScrollFade() {
       const maxScroll = Math.max(0, element.scrollHeight - element.clientHeight);
       const offset = Math.min(maxScroll, Math.max(0, element.scrollTop));
       element.toggleAttribute('data-fade-top', element.clientHeight > 0 && offset > 1);
-      element.toggleAttribute('data-fade-bottom', element.clientHeight > 0 && maxScroll - offset > 1);
+      element.toggleAttribute(
+        'data-fade-bottom',
+        element.clientHeight > 0 && maxScroll - offset > 1,
+      );
     };
     const schedule = () => {
       if (frame) return;

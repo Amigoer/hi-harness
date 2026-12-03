@@ -338,7 +338,10 @@ function AgentSelection({
   onEnter(profileId?: string, kind?: RuntimeKind): void;
 }) {
   const bridge = useRef(desktopBridge()).current;
-  const { showToast, toast } = useResultToast('default', 5000, { indicator: null, placement: 'top' });
+  const { showToast, toast } = useResultToast('default', 5000, {
+    indicator: null,
+    placement: 'top',
+  });
   const list = useSetupScrollFade();
   const { reconnecting } = useSyncExternalStore(
     runtimeConnection.subscribe,
@@ -658,7 +661,8 @@ function AgentSelection({
             const installedCli = installed[kind];
             const checking = checkingKind(kind);
             const statusUnverified =
-              failedKinds.includes(kind) || (unverified.includes(kind) && installedCli === undefined);
+              failedKinds.includes(kind) ||
+              (unverified.includes(kind) && installedCli === undefined);
             const unavailableLabel = checking
               ? 'settings.onboarding.checking'
               : statusUnverified
@@ -759,7 +763,8 @@ function AgentSelection({
                             !item &&
                             event.target instanceof Element &&
                             event.target.closest('.harness-pick-choice')
-                          ) return;
+                          )
+                            return;
                           setSelected(item?.profileId ?? codexInstallSelection);
                         }
                       : undefined
@@ -781,11 +786,17 @@ function AgentSelection({
                             : undefined
                         }
                         aria-expanded={canSelect || requiresInstall ? undefined : expanded}
-                        aria-controls={canSelect || requiresInstall ? undefined : 'onboarding-codex'}
-                        disabled={!!busy || checking || applyingLocal || (canSelect && !item && !expanded)}
+                        aria-controls={
+                          canSelect || requiresInstall ? undefined : 'onboarding-codex'
+                        }
+                        disabled={
+                          !!busy || checking || applyingLocal || (canSelect && !item && !expanded)
+                        }
                         onClick={() => {
                           if (requiresInstall) {
-                            showToast(t('settings.onboarding.installFirst', { name: harnessLabels[kind] }));
+                            showToast(
+                              t('settings.onboarding.installFirst', { name: harnessLabels[kind] }),
+                            );
                             return;
                           }
                           if (expanded || !canSelect) setCodexOpen(!expanded);
@@ -970,9 +981,7 @@ function AgentSelection({
           </Button>
         </p>
         {!reconnecting && unverified.length > 0 && (
-          <FeedbackToast blocking>
-            {t('settings.onboarding.someLocalAgentsCouldNot')}
-          </FeedbackToast>
+          <FeedbackToast blocking>{t('settings.onboarding.someLocalAgentsCouldNot')}</FeedbackToast>
         )}
         {!reconnecting && (error || (!loading && failedKinds.length === runtimeKinds.length)) && (
           <FeedbackToast tone="danger">

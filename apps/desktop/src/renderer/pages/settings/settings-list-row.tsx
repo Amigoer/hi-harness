@@ -28,20 +28,19 @@ export function SettingsListRow({
   onOpen(): void;
 }) {
   const logoContent = typeof logo === 'string' && logo ? <img src={logo} alt="" /> : logo;
-  const trailingLabel = rowActionLabel === undefined ? (
-    <span className={'settings-list-status' + (current ? ' current' : ready ? ' ready' : '')}>
-      {status}
-    </span>
-  ) : (
-    <span className="settings-list-action-label">{rowActionLabel}</span>
-  );
+  const trailingLabel =
+    rowActionLabel === undefined ? (
+      <span className={'settings-list-status' + (current ? ' current' : ready ? ' ready' : '')}>
+        {status}
+      </span>
+    ) : (
+      <span className="settings-list-action-label">{rowActionLabel}</span>
+    );
   return (
     <div className="settings-list-entry" data-arrow-on-hover={arrowOnHover || undefined}>
       <button type="button" className="settings-list-row" aria-haspopup="dialog" onClick={onOpen}>
         {logo !== null && (
-          <span className="channel-logo">
-            {logoContent || <Icon name="apps" />}
-          </span>
+          <span className="channel-logo">{logoContent || <Icon name="apps" />}</span>
         )}
         <SettingsFormCopy label={name} description={description} className="settings-list-copy" />
         {!action && trailingLabel}

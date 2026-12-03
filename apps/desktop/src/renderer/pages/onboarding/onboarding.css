@@ -208,7 +208,9 @@
   background: var(--surface);
   color: var(--ink);
   text-align: start;
-  transition: transform 160ms ease, box-shadow 160ms ease;
+  transition:
+    transform 160ms ease,
+    box-shadow 160ms ease;
 }
 .welcome-dismiss:is(:hover, :focus-visible) {
   background: var(--list-row-hover);

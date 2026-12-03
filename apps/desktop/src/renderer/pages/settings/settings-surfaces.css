@@ -1,15 +1,26 @@
 /* 统一设置分组底板，深色以弹窗表面为基准略微提亮。 */
 :is(
-  .settings-dialog, .settings-form-dialog, .settings-form-group, .partner-archive,
-  .notification-subscriptions, .notification-permission, .notification-info
+  .settings-dialog,
+  .settings-form-dialog,
+  .settings-form-group,
+  .partner-archive,
+  .notification-subscriptions,
+  .notification-permission,
+  .notification-info
 ) {
   --hh-settings-surface: var(--white);
   --hh-settings-field-surface: var(--hh-settings-surface);
 }
-:root:is(.dark, [data-theme='dark']) :is(
-  .settings-dialog, .settings-form-dialog, .settings-form-group, .partner-archive,
-  .notification-subscriptions, .notification-permission, .notification-info
-) {
+:root:is(.dark, [data-theme='dark'])
+  :is(
+    .settings-dialog,
+    .settings-form-dialog,
+    .settings-form-group,
+    .partner-archive,
+    .notification-subscriptions,
+    .notification-permission,
+    .notification-info
+  ) {
   --hh-settings-surface: color-mix(in srgb, var(--overlay) 94%, var(--white));
   --hh-settings-field-surface: color-mix(in srgb, var(--hh-settings-surface) 90%, var(--ink));
   --hh-settings-secondary-action-background: var(--hh-settings-field-surface);
@@ -21,10 +32,13 @@
 .notification-subscriptions,
 .notification-permission,
 .notification-info,
-.settings-dialog :is(
-  .settings-general-group, .settings-group, .background-budget-card,
-  :is(.settings-body, .settings-subpage-body) .surface
-) {
+.settings-dialog
+  :is(
+    .settings-general-group,
+    .settings-group,
+    .background-budget-card,
+    :is(.settings-body, .settings-subpage-body) .surface
+  ) {
   border: var(--hh-card-border-width) solid var(--border);
   border-radius: 12px;
   background: var(--hh-settings-surface);
@@ -93,18 +107,33 @@ dialog.settings-form-dialog {
 
 /* 独立动作共享内距、描边和键盘焦点，完整列表行仍作为导航入口。 */
 :is(
-  .settings-dialog, .settings-form-dialog, .settings-form-group,
-  .notification-subscriptions, .notification-permission
-) :is(
-  .settings-list-entry > .channel-connect, .settings-row-action, .runtime-profile-action,
-  .codex-isolation-archive .runtime-settings-action, .model-settings.embedded .model-settings-header button,
-  .settings-field-group-heading .settings-field-group-actions .pill,
-  .main-chat-appearance .appearance-reset, .general-local-list > .setup-channel-row > a,
-  .runtime-local-configuration > .configuration-link, .notification-add, .notification-permission-action,
-  .cap-show-all, .market-another-account, .desktop-update-actions .pill:not(.primary),
-  .channel-detail-footer > button:not(.channel-disconnect, .danger)
-) {
-  --hh-hover-base: var(--hh-settings-action-background, var(--hh-settings-secondary-action-background, transparent));
+    .settings-dialog,
+    .settings-form-dialog,
+    .settings-form-group,
+    .notification-subscriptions,
+    .notification-permission
+  )
+  :is(
+    .settings-list-entry > .channel-connect,
+    .settings-row-action,
+    .runtime-profile-action,
+    .codex-isolation-archive .runtime-settings-action,
+    .model-settings.embedded .model-settings-header button,
+    .settings-field-group-heading .settings-field-group-actions .pill,
+    .main-chat-appearance .appearance-reset,
+    .general-local-list > .setup-channel-row > a,
+    .runtime-local-configuration > .configuration-link,
+    .notification-add,
+    .notification-permission-action,
+    .cap-show-all,
+    .market-another-account,
+    .desktop-update-actions .pill:not(.primary),
+    .channel-detail-footer > button:not(.channel-disconnect, .danger)
+  ) {
+  --hh-hover-base: var(
+    --hh-settings-action-background,
+    var(--hh-settings-secondary-action-background, transparent)
+  );
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -152,15 +181,15 @@ dialog.settings-form-dialog {
     opacity: var(--hh-disabled-opacity);
   }
 }
-:is(
-  .settings-dialog, .settings-form-group, .notification-subscriptions, .notification-permission
-) :is(
-  .settings-list-entry > .channel-connect,
-  :where(.settings-field-group-heading .settings-field-group-actions) .pill.primary,
-  .general-local-list > .setup-channel-row > a,
-  .notification-add, .notification-permission-action,
-  .channel-detail-footer > :is(.channel-connect, .ego-lite-action)
-) {
+:is(.settings-dialog, .settings-form-group, .notification-subscriptions, .notification-permission)
+  :is(
+    .settings-list-entry > .channel-connect,
+    :where(.settings-field-group-heading .settings-field-group-actions) .pill.primary,
+    .general-local-list > .setup-channel-row > a,
+    .notification-add,
+    .notification-permission-action,
+    .channel-detail-footer > :is(.channel-connect, .ego-lite-action)
+  ) {
   --hh-settings-action-background: var(--hh-primary-background);
   --hh-settings-action-color: var(--hh-primary-foreground);
   --hh-settings-action-border: var(--hh-primary-border);

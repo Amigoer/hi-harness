@@ -16,8 +16,20 @@
 }
 
 .setup-layout .harness-pick-list:is([data-fade-top], [data-fade-bottom]) {
-  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--harness-list-fade-top), #000 calc(100% - var(--harness-list-fade-bottom)), transparent);
-  mask-image: linear-gradient(to bottom, transparent, #000 var(--harness-list-fade-top), #000 calc(100% - var(--harness-list-fade-bottom)), transparent);
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--harness-list-fade-top),
+    #000 calc(100% - var(--harness-list-fade-bottom)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--harness-list-fade-top),
+    #000 calc(100% - var(--harness-list-fade-bottom)),
+    transparent
+  );
 }
 
 .setup-layout .harness-pick-radio {
@@ -52,18 +64,27 @@
   border-width: var(--hh-card-border-width);
 }
 
-.setup-layout :where(
-  .harness-pick-row, .harness-pick-expanded, .settings-form-group.setup-suite,
-  .setup-models-scroll > .setup-main-picker
-) {
+.setup-layout
+  :where(
+    .harness-pick-row,
+    .harness-pick-expanded,
+    .settings-form-group.setup-suite,
+    .setup-models-scroll > .setup-main-picker
+  ) {
   --setup-card-hover-lift: -2px;
   box-shadow: none;
   transform: translateY(0);
-  transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
+  transition:
+    transform 160ms ease,
+    box-shadow 160ms ease,
+    border-color 160ms ease;
 }
 
 .setup-layout .harness-pick-row[aria-checked='true'],
-.setup-layout .harness-pick-list > [data-selected='true']:not(.harness-pick-expanded) > .harness-pick-row,
+.setup-layout
+  .harness-pick-list
+  > [data-selected='true']:not(.harness-pick-expanded)
+  > .harness-pick-row,
 .setup-layout .harness-pick-expanded[data-selected='true'] {
   border-color: var(--ink-selected);
   box-shadow:
@@ -71,11 +92,23 @@
     var(--harness-card-selected-shadow);
 }
 
-.setup-layout :where(
-  .harness-pick-row[aria-checked='true']:not(:disabled, [aria-disabled='true'], [data-disabled='true']),
-  .harness-pick-list > [data-selected='true']:not(.harness-pick-expanded) > .harness-pick-row:has(> .harness-pick-choice:not(:disabled, [aria-disabled='true'], [data-disabled='true'])),
-  .harness-pick-expanded[data-selected='true']:has(> .harness-pick-row > .harness-pick-choice:not(:disabled, [aria-disabled='true'], [data-disabled='true']))
-) {
+.setup-layout
+  :where(
+    .harness-pick-row[aria-checked='true']:not(
+        :disabled,
+        [aria-disabled='true'],
+        [data-disabled='true']
+      ),
+    .harness-pick-list
+      > [data-selected='true']:not(.harness-pick-expanded)
+      > .harness-pick-row:has(
+        > .harness-pick-choice:not(:disabled, [aria-disabled='true'], [data-disabled='true'])
+      ),
+    .harness-pick-expanded[data-selected='true']:has(
+        > .harness-pick-row
+          > .harness-pick-choice:not(:disabled, [aria-disabled='true'], [data-disabled='true'])
+      )
+  ) {
   transform: translateY(var(--harness-card-selected-lift));
 }
 
@@ -90,7 +123,8 @@
   }
 
   .setup-layout :where(.harness-pick-row, .harness-pick-expanded):hover,
-  .setup-layout :is(.settings-form-group.setup-suite, .setup-models-scroll > .setup-main-picker):hover {
+  .setup-layout
+    :is(.settings-form-group.setup-suite, .setup-models-scroll > .setup-main-picker):hover {
     box-shadow: 0 6px 12px -8px rgb(6 25 50 / 24%);
     transform: translateY(var(--setup-card-hover-lift));
   }
@@ -124,10 +158,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .setup-layout :is(
-    .harness-pick-row, .harness-pick-expanded, .settings-form-group.setup-suite,
-    .setup-models-scroll > .setup-main-picker
-  ) {
+  .setup-layout
+    :is(
+      .harness-pick-row,
+      .harness-pick-expanded,
+      .settings-form-group.setup-suite,
+      .setup-models-scroll > .setup-main-picker
+    ) {
     --harness-card-selected-lift: 0px;
     --setup-card-hover-lift: 0px;
     transition: none;

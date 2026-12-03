@@ -105,7 +105,13 @@ function NotificationAccess() {
   );
 }
 
-function AccessStep({ session, pendingRuntime }: { session: AccountSessionView; pendingRuntime?: boolean }) {
+function AccessStep({
+  session,
+  pendingRuntime,
+}: {
+  session: AccountSessionView;
+  pendingRuntime?: boolean;
+}) {
   const scroll = useSetupScrollFade();
   return (
     <div ref={scroll} className="setup-followup-scroll setup-access-scroll">
@@ -455,7 +461,8 @@ export function SetupAfterHarness({
         <SetupProgress
           step={step}
           {...(!modelsBusy && {
-            back: (previous) => advance(previous === 1 ? 'welcome' : previous === 2 ? 'agent' : 'access'),
+            back: (previous) =>
+              advance(previous === 1 ? 'welcome' : previous === 2 ? 'agent' : 'access'),
           })}
         />
         <div className="setup-step-body">

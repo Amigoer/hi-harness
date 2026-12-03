@@ -79,7 +79,10 @@ export async function changeIdentity(
 }
 
 export function useAccountLoginOptions() {
-  const [options, setOptions] = useState<{ items: AccountLoginProvider[]; transferGuest?: string }>();
+  const [options, setOptions] = useState<{
+    items: AccountLoginProvider[];
+    transferGuest?: string;
+  }>();
   const [error, setError] = useState('');
   useEffect(() => {
     let active = true;
@@ -105,28 +108,28 @@ function SignInPage() {
   const { items: providers = [], transferGuest } = options ?? {};
   const localFirstRun = !presentation && (desktopBridge() || installedWindows());
   const form = localFirstRun ? (
-      <LocalNameForm
-        transferGuest={transferGuest}
-        emailError={error}
-        submitEmail={
-          providers.some((provider) => provider.exclusive)
-            ? undefined
-            : ({ action, input }) => changeIdentity(action, input, restartOnboarding)
-        }
-        submit={(displayName) => changeIdentity('local', { displayName }, restartOnboarding)}
-        onBusyChange={setBusy}
-      />
-    ) : (
-      <AccountForm
-        transferGuest={transferGuest}
-        providers={providers}
-        onExternalLogin={(providerId) => changeIdentity('externalLogin', { providerId })}
-        onBusyChange={setBusy}
-        onSubmit={({ action, input }) => changeIdentity(action, input, restartOnboarding)}
-      >
-        {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
-      </AccountForm>
-    );
+    <LocalNameForm
+      transferGuest={transferGuest}
+      emailError={error}
+      submitEmail={
+        providers.some((provider) => provider.exclusive)
+          ? undefined
+          : ({ action, input }) => changeIdentity(action, input, restartOnboarding)
+      }
+      submit={(displayName) => changeIdentity('local', { displayName }, restartOnboarding)}
+      onBusyChange={setBusy}
+    />
+  ) : (
+    <AccountForm
+      transferGuest={transferGuest}
+      providers={providers}
+      onExternalLogin={(providerId) => changeIdentity('externalLogin', { providerId })}
+      onBusyChange={setBusy}
+      onSubmit={({ action, input }) => changeIdentity(action, input, restartOnboarding)}
+    >
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+    </AccountForm>
+  );
   const language = <LanguageSettings login disabled={busy} />;
   if (localFirstRun)
     return (

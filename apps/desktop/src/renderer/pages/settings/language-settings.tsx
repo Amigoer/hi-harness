@@ -48,7 +48,9 @@ export function LanguageSettings({ login = false, disabled = false } = {}) {
           login ? (
             <Icon name="globe" />
           ) : (
-            <span aria-hidden="true">{options.find((item) => item.value === preferred)?.prefix}</span>
+            <span aria-hidden="true">
+              {options.find((item) => item.value === preferred)?.prefix}
+            </span>
           )
         }
         value={preferred}

@@ -429,7 +429,10 @@ export function InstalledSetupView() {
             </div>
           )
         ) : !settingsOnly ? (
-          <div className="setup-form harness-pick setup-step-body" aria-busy={detecting || Boolean(busy)}>
+          <div
+            className="setup-form harness-pick setup-step-body"
+            aria-busy={detecting || Boolean(busy)}
+          >
             <div className="auth-title setup-enter-0">
               <h2>
                 {agentName}

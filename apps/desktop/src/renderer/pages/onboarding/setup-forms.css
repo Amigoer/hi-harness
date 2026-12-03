@@ -45,7 +45,10 @@
 }
 
 /* 分组标题和整块列表不是表单行，避免共用容器为它们补出分割线。 */
-.setup-layout .settings-form-group.setup-suite > :where(:not([hidden], .overlay-presence)) ~ :where(:not([hidden], .overlay-presence))::before {
+.setup-layout
+  .settings-form-group.setup-suite
+  > :where(:not([hidden], .overlay-presence))
+  ~ :where(:not([hidden], .overlay-presence))::before {
   content: none;
 }
 
@@ -169,7 +172,11 @@
   white-space: nowrap;
 }
 
-.setup-layout .setup-suite .channel-account-list .settings-list-entry > .channel-connect:is(:disabled, [aria-disabled='true'], [data-disabled='true']) {
+.setup-layout
+  .setup-suite
+  .channel-account-list
+  .settings-list-entry
+  > .channel-connect:is(:disabled, [aria-disabled='true'], [data-disabled='true']) {
   color: var(--muted);
 }
 
@@ -216,15 +223,25 @@
   transition: opacity 120ms ease;
 }
 
-.setup-layout .channel-account-list .settings-list-entry[data-arrow-on-hover]:is(:hover, :focus-within) {
-  padding-inline-end: calc(var(--setup-connection-row-inset) + var(--setup-connection-arrow-size) + 4px);
+.setup-layout
+  .channel-account-list
+  .settings-list-entry[data-arrow-on-hover]:is(:hover, :focus-within) {
+  padding-inline-end: calc(
+    var(--setup-connection-row-inset) + var(--setup-connection-arrow-size) + 4px
+  );
 }
 
-.setup-layout .channel-account-list .settings-list-entry[data-arrow-on-hover]:is(:hover, :focus-within) > svg {
+.setup-layout
+  .channel-account-list
+  .settings-list-entry[data-arrow-on-hover]:is(:hover, :focus-within)
+  > svg {
   opacity: 1;
 }
 
-.setup-layout .settings-form-group.setup-suite .channel-account-list .settings-list-entry:has(> button.channel-connect:enabled:is(:hover, :focus-visible)) {
+.setup-layout
+  .settings-form-group.setup-suite
+  .channel-account-list
+  .settings-list-entry:has(> button.channel-connect:enabled:is(:hover, :focus-visible)) {
   background: var(--list-row-hover);
 }
 
@@ -235,11 +252,18 @@
   padding: 6px 0;
 }
 
-.setup-layout .channel-account-list .settings-list-row:has(> .settings-list-action-label) > .channel-logo {
+.setup-layout
+  .channel-account-list
+  .settings-list-row:has(> .settings-list-action-label)
+  > .channel-logo {
   grid-row: 1;
 }
 
-.setup-layout .setup-suite .channel-account-list > .settings-list-entry + .settings-list-entry::before {
+.setup-layout
+  .setup-suite
+  .channel-account-list
+  > .settings-list-entry
+  + .settings-list-entry::before {
   position: absolute;
   inset: 0 var(--setup-connection-row-inset) auto;
   block-size: var(--hh-divider-width);

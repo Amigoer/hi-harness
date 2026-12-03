@@ -11,14 +11,19 @@
   --setup-layout-max-width: 1120px;
   --setup-page-inset: 56px;
   --setup-column-gap: 64px;
-  --setup-content-inset: calc(var(--setup-page-inset) + max(0px, (100vw - var(--setup-layout-max-width)) / 2));
+  --setup-content-inset: calc(
+    var(--setup-page-inset) + max(0px, (100vw - var(--setup-layout-max-width)) / 2)
+  );
   --setup-story-track: minmax(220px, 0.7fr);
   --setup-panel-track: minmax(0, 1.32fr);
   --setup-header-top: 20px;
   --setup-header-height: 36px;
   --setup-header-gap: 16px;
   --setup-header-notice: 0px;
-  --setup-safe-block: calc(var(--setup-header-top) + var(--setup-header-height) + var(--setup-header-gap) + var(--setup-header-notice));
+  --setup-safe-block: calc(
+    var(--setup-header-top) + var(--setup-header-height) + var(--setup-header-gap) +
+      var(--setup-header-notice)
+  );
   --setup-panel-viewport-inset: calc(var(--setup-safe-block) * 2);
   /* 以第二步收起时的五个 Agent 和页脚为共用高度基准。 */
   --setup-panel-height: min(608px, calc(100dvh - var(--setup-panel-viewport-inset)));
@@ -40,8 +45,11 @@
   min-height: 0;
   padding: var(--setup-safe-block) 0;
   /* 左栏从窗口边缘起排，表单沿用居中内容区的列宽和留白。 */
-  grid-template-columns: [story-start] var(--setup-content-inset) var(--setup-story-track)
-    var(--setup-column-gap) [panel-start] var(--setup-panel-track) [panel-end] var(--setup-content-inset);
+  grid-template-columns:
+    [story-start] var(--setup-content-inset) var(--setup-story-track)
+    var(--setup-column-gap) [panel-start] var(--setup-panel-track) [panel-end] var(
+      --setup-content-inset
+    );
   grid-template-rows: minmax(0, 1fr);
   gap: 0;
   align-items: center;
@@ -143,7 +151,12 @@
   display: block;
   flex: none;
   color: var(--ink-selected);
-  font-family: Inter, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  font-family:
+    Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    system-ui,
+    sans-serif;
   font-size: clamp(36px, 4.8vw, 52px);
   font-style: normal;
   font-weight: 900;
@@ -239,7 +252,15 @@
   box-shadow: none;
 }
 
-.setup-layout .setup-progress .setup-step-link:is(:hover, :active, :focus-visible, [data-hovered='true'], [data-pressed='true']) {
+.setup-layout
+  .setup-progress
+  .setup-step-link:is(
+    :hover,
+    :active,
+    :focus-visible,
+    [data-hovered='true'],
+    [data-pressed='true']
+  ) {
   color: var(--ink-selected);
   font-weight: 600;
   background: transparent;
@@ -400,8 +421,18 @@
 }
 
 @media (hover: hover) {
-  .setup-layout button:not(:disabled, [aria-disabled='true'], [data-disabled='true']):is(:hover, [data-hovered='true']) > .setup-primary-label {
-    transform: translateX(calc((var(--setup-primary-arrow-size) + var(--hh-button-gap)) / 2 * var(--setup-primary-label-shift-sign)));
+  .setup-layout
+    button:not(:disabled, [aria-disabled='true'], [data-disabled='true']):is(
+      :hover,
+      [data-hovered='true']
+    )
+    > .setup-primary-label {
+    transform: translateX(
+      calc(
+        (var(--setup-primary-arrow-size) + var(--hh-button-gap)) / 2 *
+          var(--setup-primary-label-shift-sign)
+      )
+    );
 
     & > svg {
       opacity: 1;
@@ -427,23 +458,40 @@
       z-index: -1;
       inset: var(--hh-card-border-width);
       border-radius: inherit;
-      background: linear-gradient(to right, var(--hh-primary-hover-overlay) 44%, transparent 56%) right center / 250% 100% no-repeat;
+      background: linear-gradient(to right, var(--hh-primary-hover-overlay) 44%, transparent 56%)
+        right center / 250% 100% no-repeat;
       transition: background-position 260ms var(--ease-smooth, ease-in-out);
       pointer-events: none;
       content: '';
     }
 
-    &:not(:disabled, [aria-disabled='true'], [data-disabled='true'], :active, [data-pressed='true']):is(:hover, [data-hovered='true'])::before {
+    &:not(
+        :disabled,
+        [aria-disabled='true'],
+        [data-disabled='true'],
+        :active,
+        [data-pressed='true']
+      ):is(:hover, [data-hovered='true'])::before {
       background-position: left center;
     }
 
-    &:is(:disabled, [aria-disabled='true'], [data-disabled='true'], :active, [data-pressed='true'])::before {
+    &:is(
+        :disabled,
+        [aria-disabled='true'],
+        [data-disabled='true'],
+        :active,
+        [data-pressed='true']
+      )::before {
       visibility: hidden;
     }
   }
 }
 
-.setup-layout .button.button--secondary:not(:disabled, [aria-disabled='true']):is(:hover, [data-hovered='true']) {
+.setup-layout
+  .button.button--secondary:not(:disabled, [aria-disabled='true']):is(
+    :hover,
+    [data-hovered='true']
+  ) {
   background-image: linear-gradient(var(--hover-pressed), var(--hover-pressed));
 }
 
@@ -504,7 +552,10 @@ html:is(.dark, [data-theme='dark']) .setup-layout {
     --setup-column-gap: calc(24px + var(--setup-width-offset) * (64 - 24) / 160);
     --setup-story-track: minmax(160px, 1fr);
     /* 面板端点分别为 (800 - 64 - 24) × 1.35 / 2 和 (960 - 112 - 64) × 1.32 / 2.02。 */
-    --setup-panel-track: minmax(0, calc(480.6px + var(--setup-width-offset) * (512.32 - 480.6) / 160));
+    --setup-panel-track: minmax(
+      0,
+      calc(480.6px + var(--setup-width-offset) * (512.32 - 480.6) / 160)
+    );
     --setup-panel-padding: calc(20px + var(--setup-width-offset) * (24 - 20) / 160);
   }
 

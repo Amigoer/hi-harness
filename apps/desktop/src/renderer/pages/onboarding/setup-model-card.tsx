@@ -40,8 +40,15 @@ export function SetupModelCard({
 
 export function SetupModelStatus({ ready }: { ready: boolean }) {
   return (
-    <Chip className="setup-model-status" size="sm" variant="soft" color={ready ? 'success' : 'default'}>
-      <Chip.Label>{t(ready ? 'settings.onboarding.ready' : 'settings.onboarding.notReady')}</Chip.Label>
+    <Chip
+      className="setup-model-status"
+      size="sm"
+      variant="soft"
+      color={ready ? 'success' : 'default'}
+    >
+      <Chip.Label>
+        {t(ready ? 'settings.onboarding.ready' : 'settings.onboarding.notReady')}
+      </Chip.Label>
     </Chip>
   );
 }

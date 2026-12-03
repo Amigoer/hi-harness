@@ -3641,7 +3641,8 @@ export const en = {
   'settings.modelSettings.theActionIsUnconfirmedReopen':
     'The action is unconfirmed. Reopen Models to check.',
   'settings.modelSettings.customModels': 'Custom models',
-  'settings.modelSettings.setupDescription': 'Add a model or import GPT models to use in Main Chat.',
+  'settings.modelSettings.setupDescription':
+    'Add a model or import GPT models to use in Main Chat.',
   'settings.modelSettings.manageModels': 'Manage models',
   'settings.modelSettings.addModel': 'Add model',
   'settings.modelSettings.provider': 'Provider',

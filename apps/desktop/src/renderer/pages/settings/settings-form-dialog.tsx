@@ -129,7 +129,9 @@ export function SettingsFormDialog({
         </header>
         <div className="settings-form-body">
           {description && (
-            <p className="settings-form-description" id={descriptionId}>{description}</p>
+            <p className="settings-form-description" id={descriptionId}>
+              {description}
+            </p>
           )}
           {children}
         </div>

@@ -31,7 +31,9 @@
   max-width: 100%;
 }
 
-.channel-drawer :is(.notification-subscriptions, .notification-permission) .notification-detail-state {
+.channel-drawer
+  :is(.notification-subscriptions, .notification-permission)
+  .notification-detail-state {
   display: flex;
   align-items: center;
   justify-content: center;

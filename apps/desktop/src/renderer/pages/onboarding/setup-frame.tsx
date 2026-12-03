@@ -1,4 +1,11 @@
-import { Fragment, createContext, useContext, useLayoutEffect, useRef, type ReactNode } from 'react';
+import {
+  Fragment,
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+} from 'react';
 import { Button } from '@heroui/react/button';
 import { Icon } from '../../ui/components.js';
 import { PetAvatar as Avatar } from '../pets/pet-avatar.js';
@@ -94,7 +101,11 @@ export function SetupProgress({
   return (
     <>
       {!fixedShell && !languageInShell && <LanguageSettings login />}
-      <nav ref={progress} className="onboarding-steps setup-progress" aria-label={t('setup.progress')}>
+      <nav
+        ref={progress}
+        className="onboarding-steps setup-progress"
+        aria-label={t('setup.progress')}
+      >
         <div className="setup-progress-track">
           {labels.map((label, i) => (
             <Fragment key={i}>
@@ -144,7 +155,9 @@ export function WelcomeStory({
           </div>
         )}
         <div className="welcome-copy">
-          <span className="welcome-title-mark" lang="en">hi harness</span>
+          <span className="welcome-title-mark" lang="en">
+            hi harness
+          </span>
           <h1>
             {intro ? (
               <>

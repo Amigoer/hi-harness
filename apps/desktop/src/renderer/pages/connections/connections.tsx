@@ -461,9 +461,11 @@ export function ConnectionsPanel({
           </>
         }
         logo={
-          onboarding && item.presentation.deviceCapability === 'system-notifications'
-            ? <Icon name="computer" />
-            : item.presentation.logo
+          onboarding && item.presentation.deviceCapability === 'system-notifications' ? (
+            <Icon name="computer" />
+          ) : (
+            item.presentation.logo
+          )
         }
         description={
           onboarding ? [account, label(item)].filter(Boolean).join(' · ') : (account ?? '')
@@ -960,13 +962,17 @@ export function ConnectionsPanel({
                           color={
                             needsPermission(selected)
                               ? 'warning'
-                              : connected(selected) ? 'success' : 'default'
+                              : connected(selected)
+                                ? 'success'
+                                : 'default'
                           }
                         >
                           <Chip.Label>{label(selected)}</Chip.Label>
                         </Chip>
                       ) : !isFeishuDetail ? (
-                        <span className={`channel-status ${connected(selected) ? 'connected' : ''}`}>
+                        <span
+                          className={`channel-status ${connected(selected) ? 'connected' : ''}`}
+                        >
                           <i />
                           {label(selected)}
                         </span>
@@ -1123,9 +1129,7 @@ export function ConnectionsPanel({
                       {selected.presentation.sources.length > 0 && (
                         <details
                           className={
-                            macNotifications
-                              ? 'notification-info'
-                              : feishuGroup ?? 'cap-sources'
+                            macNotifications ? 'notification-info' : (feishuGroup ?? 'cap-sources')
                           }
                           open={!connectedApp || !selected.subscriptionsSupported}
                         >

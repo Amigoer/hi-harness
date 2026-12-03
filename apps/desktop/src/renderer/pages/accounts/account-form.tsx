@@ -329,7 +329,12 @@ export function AccountForm({
               </Checkbox.Content>
             </Checkbox>
           )}
-          <Button className="pill primary auth-submit" type="submit" variant="primary" isDisabled={busy}>
+          <Button
+            className="pill primary auth-submit"
+            type="submit"
+            variant="primary"
+            isDisabled={busy}
+          >
             {busy ? (
               <LoadingLabel>{t('settings.accountForm.working')}</LoadingLabel>
             ) : nextStep ? (
