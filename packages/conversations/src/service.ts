@@ -353,9 +353,12 @@ export function createConversationService(deps: ConversationDependencies): Conve
       if (!pending.has(scope)) {
         const state = new ConversationRows(tx, control, true);
         initialQueue = await state.work({ unfinished: true });
-        for (const work of initialQueue)
+        for (const work of initialQueue) {
           if (work.phase === 'blocked' && work.view.state === 'unknown_outcome')
             await settleUnconfirmed(state, work);
+          else if (work.requestRef && (work.phase === 'submitted' || work.phase === 'dispatching'))
+            work.recoveringAfterRestart = true;
+        }
         state.control.revision = await state.flush();
       }
       const state = new ConversationRows(tx, control, writable);
@@ -531,16 +534,25 @@ export function createConversationService(deps: ConversationDependencies): Conve
         });
       if (result.state === 'unknown_outcome') {
         await settleUnconfirmed(state, work, result.reason || unconfirmedExecution, result.runId);
-        return;
+        if (!work.recoveringAfterRestart) return;
+      } else {
+        work.phase = terminal(result.state) ? 'settled' : 'submitted';
+        await update(state, work, {
+          runId: result.runId,
+          state: result.state,
+          reason: result.reason ?? '',
+        });
       }
-      work.phase = terminal(result.state) ? 'settled' : 'submitted';
-      await update(state, work, {
-        runId: result.runId,
-        state: result.state,
-        reason: result.reason ?? '',
-      });
       const conversation = await requireConversation(state, work.view.conversationId);
       const trigger = (await state.message(work.view.conversationId, work.view.messageId))!;
+      const spoken =
+        (
+          await state.messages({
+            conversationId: conversation.conversationId,
+            sourceRef: `speak:${conversation.conversationId}:${result.runId}`,
+            limit: 1,
+          })
+        ).length > 0;
       const continuedRunId =
         work.trigger?.kind === 'platform' &&
         work.trigger.sourceId === 'hh.wake-continue' &&
@@ -548,16 +560,33 @@ export function createConversationService(deps: ConversationDependencies): Conve
         trigger.sourceRef?.startsWith('wake-continue:')
           ? trigger.sourceRef.slice('wake-continue:'.length)
           : undefined;
-      if (
-        result.state === 'failed' &&
-        result.reason === 'runtime_wake_interrupted' &&
-        !work.cancelRequested &&
+      const human = (!work.trigger || work.trigger.kind === 'human') && humanMessage(trigger);
+      const outputAttempted = result.detail?.events.some(
+        (event) => event.type === 'tool_started' && event.name === 'request_output',
+      );
+      const recoverUserReply =
+        work.recoveringAfterRestart &&
+        human &&
         !work.background &&
-        (continuedRunId ||
-          ((!work.trigger || work.trigger.kind === 'human') && humanMessage(trigger))) &&
-        !(await state.work({ conversationId: conversation.conversationId, unfinished: true })).some(
-          (item) => item.view.turnId !== turnId && !item.background,
-        )
+        !work.cancelRequested &&
+        !spoken &&
+        !outputAttempted;
+      const restartInterrupted =
+        recoverUserReply &&
+        (result.state === 'unknown_outcome' ||
+          result.state === 'cancelled' ||
+          (result.state === 'succeeded' && !resultText(result).trim()));
+      const wakeInterrupted =
+        result.state === 'failed' && result.reason === 'runtime_wake_interrupted';
+      if (
+        restartInterrupted ||
+        (wakeInterrupted &&
+          !work.cancelRequested &&
+          !work.background &&
+          (continuedRunId || human) &&
+          !(
+            await state.work({ conversationId: conversation.conversationId, unfinished: true })
+          ).some((item) => item.view.turnId !== turnId && !item.background))
       ) {
         const sourceRef = 'wake-continue:' + result.runId;
         const message = await append(state, {
@@ -565,7 +594,15 @@ export function createConversationService(deps: ConversationDependencies): Conve
           role: 'system',
           origin: 'platform',
           sourceRef,
-          text: 'The system pause interrupted the previous run. Resume the last user request. Verify completed steps and tool outcomes first, then do only the remaining work.',
+          text: restartInterrupted
+            ? (
+                await createPromptService().render({
+                  id: 'conversation.restart-reply',
+                  version: '1.0.0',
+                  variables: { user_message: trigger.text },
+                })
+              ).text
+            : 'The system pause interrupted the previous run. Resume the last user request. Verify completed steps and tool outcomes first, then do only the remaining work.',
           displayText: '',
         });
         await enqueue(
@@ -583,16 +620,13 @@ export function createConversationService(deps: ConversationDependencies): Conve
           message,
         );
       }
-      const spoken =
-        (
-          await state.messages({
-            conversationId: conversation.conversationId,
-            sourceRef: `speak:${conversation.conversationId}:${result.runId}`,
-            limit: 1,
-          })
-        ).length > 0;
+      if (restartInterrupted || result.state === 'unknown_outcome') return;
+      const recoveredReply =
+        recoverUserReply && conversation.purpose !== 'history' && result.state === 'succeeded';
       const replyToRunId =
-        trigger.replyToRunId ?? (conversation.purpose !== 'history' ? continuedRunId : undefined);
+        trigger.replyToRunId ??
+        (recoveredReply ? result.runId : undefined) ??
+        (conversation.purpose !== 'history' ? continuedRunId : undefined);
       const fallback = replyToRunId && !spoken ? resultText(result) : '';
       if (
         fallback &&
@@ -652,7 +686,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
       if (result.state !== 'succeeded' || work.cancelRequested || !work.requestRef) return;
       if (work.background || conversation.purpose === 'history' || trigger.replyToRunId) return;
       const humanMessages = await humanInputsForTurn(state, work, trigger, result.runId);
-      if (!humanMessages.length || spoken) return;
+      if (!humanMessages.length || spoken || (recoveredReply && fallback)) return;
       const request = await getWorkRequest(state.tx, work.view.turnId, work.requestRef);
       if (!request.context.runtime?.toolNames?.includes('request_output')) return;
       // A dispatched output request without a committed message may have an unknown side effect.

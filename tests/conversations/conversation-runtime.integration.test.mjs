@@ -30,7 +30,13 @@ async function eventually(check, timeoutMs = 5000) {
   }
   throw new Error('integration condition timed out');
 }
-function fakeRuntimes({ approvals = false, unknown = false, wakeFailure = false } = {}) {
+function fakeRuntimes({
+  approvals = false,
+  unknown = false,
+  wakeFailure = false,
+  shutdown,
+  persisted,
+} = {}) {
   const approval = Promise.withResolvers();
   const calls = [];
   const sessions = [];
@@ -71,6 +77,11 @@ function fakeRuntimes({ approvals = false, unknown = false, wakeFailure = false 
         ...value,
       });
       yield event({ type: 'started' });
+      if (shutdown) {
+        await approval.promise;
+        yield event({ type: 'terminal', state: shutdown });
+        return;
+      }
       yield event({ type: 'tool_started', callId: 'tool', name: 'goals_list' });
       if (approvals && calls.length === 1) {
         yield event({
@@ -107,6 +118,7 @@ function fakeRuntimes({ approvals = false, unknown = false, wakeFailure = false 
       assert.equal(decision, 'allow');
       approval.resolve();
     },
+    ...(persisted && { reconcilePersisted: async () => persisted }),
     reconcile: async () => ({
       state: unknown && calls.length === 1 ? 'unknown_outcome' : 'succeeded',
     }),
@@ -355,3 +367,63 @@ test('a wake-interrupted user task continues automatically and delivers the fina
   const snapshot = await bundle.chat.get(owner, conversationId);
   assert.equal(snapshot.messages.filter((m) => m.role === 'user').length, 1);
 });
+
+for (const [shutdown, persisted] of [
+  ['unknown_outcome', { state: 'succeeded', text: 'original reply' }],
+  ['unknown_outcome', { state: 'succeeded', text: '' }],
+  ['unknown_outcome', { state: 'unknown_outcome' }],
+  ['cancelled', undefined],
+]) {
+  test(
+    'restart recovers a user reply once: ' + (persisted?.text || persisted?.state || shutdown),
+    async (t) => {
+      const dataRoot = await directory(t);
+      const storage = await openSqliteStorage({ dataRoot });
+      const before = fakeRuntimes({ shutdown });
+      const original = createRuntimeConversationService({
+        storage,
+        runtimes: before,
+        runtimeProfileId: 'codex',
+        pollIntervalMs: 10,
+      });
+      const { conversationId } = await original.chat.main(owner, 'codex');
+      try {
+        await original.chat.append(owner, {
+          conversationId,
+          clientMessageId: 'original',
+          text: 'finish the task',
+        });
+        await eventually(
+          async () => (await original.chat.get(owner, conversationId)).status === 'running',
+        );
+      } finally {
+        await original.close();
+        await storage.close();
+      }
+      const after = fakeRuntimes({ persisted });
+      const db = await openSqliteStorage({ dataRoot });
+      const restored = createRuntimeConversationService({
+        storage: db,
+        runtimes: after,
+        runtimeProfileId: 'codex',
+        pollIntervalMs: 10,
+      });
+      t.after(async () => {
+        await restored.close();
+        await db.close();
+      });
+      await restored.conversations.resume(owner);
+      await eventually(
+        async () => (await restored.chat.get(owner, conversationId)).status === 'succeeded',
+      );
+      await restored.conversations.resume(owner);
+      const snapshot = await restored.chat.get(owner, conversationId);
+      assert.deepEqual(
+        snapshot.messages.filter((m) => m.role === 'assistant').map((m) => m.text),
+        [persisted?.text || 'answer'],
+      );
+      assert.equal(after.calls.length, persisted?.text ? 0 : 1);
+      assert.equal(snapshot.messages.filter((m) => m.role === 'user').length, 1);
+    },
+  );
+}
