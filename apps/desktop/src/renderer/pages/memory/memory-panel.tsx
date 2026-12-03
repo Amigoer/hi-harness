@@ -32,65 +32,158 @@ import { UiTooltip } from '../../ui/ui-tooltip.js';
 import './memory-panel.css';
 
 const types = {
-  ACTOR: t('desktop.graph.people'),
-  CONCEPT: t('desktop.graph.concepts'),
-  RESOURCE: t('desktop.graph.resources'),
-  FACT: t('desktop.memory.fact'),
+  get ACTOR() {
+    return t('desktop.graph.people');
+  },
+  get CONCEPT() {
+    return t('desktop.graph.concepts');
+  },
+  get RESOURCE() {
+    return t('desktop.graph.resources');
+  },
+  get FACT() {
+    return t('desktop.memory.fact');
+  },
 };
 const statuses = {
-  current: t('desktop.graph.confirmed'),
-  proposed: t('desktop.graph.unconfirmed'),
-  superseded: t('desktop.graph.superseded'),
-  cancelled: t('desktop.graph.cancelled'),
-  unknown: t('desktop.graph.unknown'),
+  get current() {
+    return t('desktop.graph.confirmed');
+  },
+  get proposed() {
+    return t('desktop.graph.unconfirmed');
+  },
+  get superseded() {
+    return t('desktop.graph.superseded');
+  },
+  get cancelled() {
+    return t('desktop.graph.cancelled');
+  },
+  get unknown() {
+    return t('desktop.graph.unknown');
+  },
 };
 const predicates: Record<string, string> = {
-  mentions: t('desktop.graph.mentions'),
-  responsible_for: t('desktop.graph.responsible'),
-  member_of: t('desktop.graph.memberOf'),
-  participates_in: t('desktop.graph.participates'),
-  commits_to: t('desktop.graph.commits'),
-  decides: t('desktop.graph.decides'),
-  depends_on: t('desktop.graph.depends'),
-  defines: t('desktop.graph.defines'),
-  uses: t('desktop.graph.uses'),
-  part_of: t('desktop.graph.partOf'),
-  prefers: t('desktop.memory.preference'),
-  has_property: t('desktop.graph.property'),
-  occurred: t('desktop.graph.occurs'),
-  related_to: t('desktop.graph.related'),
+  get mentions() {
+    return t('desktop.graph.mentions');
+  },
+  get responsible_for() {
+    return t('desktop.graph.responsible');
+  },
+  get member_of() {
+    return t('desktop.graph.memberOf');
+  },
+  get participates_in() {
+    return t('desktop.graph.participates');
+  },
+  get commits_to() {
+    return t('desktop.graph.commits');
+  },
+  get decides() {
+    return t('desktop.graph.decides');
+  },
+  get depends_on() {
+    return t('desktop.graph.depends');
+  },
+  get defines() {
+    return t('desktop.graph.defines');
+  },
+  get uses() {
+    return t('desktop.graph.uses');
+  },
+  get part_of() {
+    return t('desktop.graph.partOf');
+  },
+  get prefers() {
+    return t('desktop.memory.preference');
+  },
+  get has_property() {
+    return t('desktop.graph.property');
+  },
+  get occurred() {
+    return t('desktop.graph.occurs');
+  },
+  get related_to() {
+    return t('desktop.graph.related');
+  },
 };
 const indexNames: Record<string, string> = {
-  ready: t('desktop.graph.ready'),
-  rebuilding: t('desktop.graph.building'),
-  pending: t('desktop.graph.pending'),
-  processing: t('desktop.graph.processing'),
-  failed: t('desktop.graph.failed'),
-  disabled: t('desktop.graph.disabled'),
-  unavailable: t('desktop.graph.unavailable'),
+  get ready() {
+    return t('desktop.graph.ready');
+  },
+  get rebuilding() {
+    return t('desktop.graph.building');
+  },
+  get pending() {
+    return t('desktop.graph.pending');
+  },
+  get processing() {
+    return t('desktop.graph.processing');
+  },
+  get failed() {
+    return t('desktop.graph.failed');
+  },
+  get disabled() {
+    return t('desktop.graph.disabled');
+  },
+  get unavailable() {
+    return t('desktop.graph.unavailable');
+  },
 };
 const emptyGraphMessages: Partial<
   Record<MemoryServiceStatus['graph']['state'], { title: string; description: string }>
 > = {
-  failed: { title: t('desktop.graph.buildFailed'), description: t('desktop.graph.viewJobLog') },
+  failed: {
+    get title() {
+      return t('desktop.graph.buildFailed');
+    },
+    get description() {
+      return t('desktop.graph.viewJobLog');
+    },
+  },
   rebuilding: {
-    title: t('desktop.graph.buildingTitle'),
-    description: t('desktop.graph.buildingHint'),
+    get title() {
+      return t('desktop.graph.buildingTitle');
+    },
+    get description() {
+      return t('desktop.graph.buildingHint');
+    },
   },
 };
 export const graphSettingsChanged = 'hh-memory-graph-settings-changed';
 export const graphReasonHelp: Record<string, string> = {
-  background_budget_exhausted: t('budget.paused'),
-  background_budget_unavailable: t('budget.unavailable'),
-  graph_model_not_selected: t('settings.memoryGraph.graphModelNotSelected'),
-  graph_native_inference_unsupported: t('settings.memoryGraph.graphNativeInferenceUnsupported'),
-  graph_native_cli_missing: t('settings.memoryGraph.graphNativeCliMissing'),
-  graph_model_login_required: t('settings.memoryGraph.graphModelLoginRequired'),
-  graph_model_access_denied: t('settings.memoryGraph.graphModelAccessDenied'),
-  graph_model_configuration_missing: t('settings.memoryGraph.graphModelConfigurationMissing'),
-  model_configuration_changed: t('settings.memoryGraph.modelConfigurationChanged'),
-  model_credential_missing: t('settings.memoryGraph.modelCredentialMissing'),
-  model_protocol_unavailable: t('settings.memoryGraph.modelProtocolUnavailable'),
+  get background_budget_exhausted() {
+    return t('budget.paused');
+  },
+  get background_budget_unavailable() {
+    return t('budget.unavailable');
+  },
+  get graph_model_not_selected() {
+    return t('settings.memoryGraph.graphModelNotSelected');
+  },
+  get graph_native_inference_unsupported() {
+    return t('settings.memoryGraph.graphNativeInferenceUnsupported');
+  },
+  get graph_native_cli_missing() {
+    return t('settings.memoryGraph.graphNativeCliMissing');
+  },
+  get graph_model_login_required() {
+    return t('settings.memoryGraph.graphModelLoginRequired');
+  },
+  get graph_model_access_denied() {
+    return t('settings.memoryGraph.graphModelAccessDenied');
+  },
+  get graph_model_configuration_missing() {
+    return t('settings.memoryGraph.graphModelConfigurationMissing');
+  },
+  get model_configuration_changed() {
+    return t('settings.memoryGraph.modelConfigurationChanged');
+  },
+  get model_credential_missing() {
+    return t('settings.memoryGraph.modelCredentialMissing');
+  },
+  get model_protocol_unavailable() {
+    return t('settings.memoryGraph.modelProtocolUnavailable');
+  },
 };
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : t('desktop.graph.readFailed');
@@ -1036,7 +1129,7 @@ export function MemoryPanel({
             label={t('desktop.memory.filter')}
             appearance="compact"
             value={type}
-            options={memoryTypeFilterOptions}
+            options={memoryTypeFilterOptions()}
             onChange={(value) => setType(value as MemoryTypeFilter)}
           />
           <IconButton

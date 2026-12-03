@@ -106,3 +106,54 @@ test('Desktop renderer uses locale messages for Chinese interface strings', () =
   }
   assert.deepEqual(missed, [], 'Move desktop interface strings into the locale messages');
 });
+
+test('desktop renderer resolves localized copy when it is used', () => {
+  const eager = [];
+  for (const entry of readdirSync(renderer, { recursive: true, withFileTypes: true })) {
+    if (
+      !entry.isFile() ||
+      !/\.[jt]sx?$/.test(entry.name) ||
+      /\.(test|d)\.[jt]sx?$/.test(entry.name)
+    )
+      continue;
+    const source = ts.createSourceFile(
+      entry.name,
+      readFileSync(join(entry.parentPath, entry.name), 'utf8'),
+      ts.ScriptTarget.Latest,
+      true,
+    );
+    const translators = new Set(
+      source.statements.flatMap((statement) => {
+        if (
+          !ts.isImportDeclaration(statement) ||
+          !statement.moduleSpecifier.text.endsWith('/locale.js')
+        )
+          return [];
+        const bindings = statement.importClause?.namedBindings;
+        if (!bindings || !ts.isNamedImports(bindings)) return [];
+        return bindings.elements
+          .filter(({ propertyName, name }) => (propertyName ?? name).text === 't')
+          .map(({ name }) => name.text);
+      }),
+    );
+    if (!translators.size) continue;
+    function visit(node) {
+      if (ts.isFunctionLike(node)) return;
+      if (
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        translators.has(node.expression.text)
+      ) {
+        const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+        eager.push(entry.name + ':' + (line + 1) + ' ' + node.getText(source));
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+  }
+  assert.deepEqual(
+    eager,
+    [],
+    'Resolve locale keys at render or interaction time so they follow app language changes',
+  );
+});

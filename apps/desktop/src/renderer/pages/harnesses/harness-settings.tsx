@@ -4,6 +4,7 @@ import { desktopBridge, windowsHost, windowsCodexBridge } from '../../host/deskt
 import { CodexAccount } from './codex-account.js';
 import { ModelSettingsPanel } from '../models/model-settings.js';
 import { t } from '../../i18n/locale.js';
+import type { MessageKey } from '../../i18n/locale-messages.js';
 import {
   HarnessSetupProgress,
   setupHarness,
@@ -55,11 +56,11 @@ export const runtimeIcons = {
 };
 
 const descriptions = {
-  pi: t('settings.harnessSettings.hhIncludesThisRuntimeSelect'),
-  'claude-code': t('settings.harnessSettings.usesYourConfiguredClaudeCode'),
-  openclaw: t('settings.harnessSettings.startsADedicatedGatewayWith'),
-  opencode: t('settings.harnessSettings.startsADedicatedServiceWith'),
-};
+  pi: 'settings.harnessSettings.hhIncludesThisRuntimeSelect',
+  'claude-code': 'settings.harnessSettings.usesYourConfiguredClaudeCode',
+  openclaw: 'settings.harnessSettings.startsADedicatedGatewayWith',
+  opencode: 'settings.harnessSettings.startsADedicatedServiceWith',
+} as const;
 type LocalHarness = 'openclaw' | 'opencode' | 'pi' | 'codex';
 export type CodexCliStatus = {
   accountManageable?: boolean;
@@ -87,13 +88,13 @@ export type CodexCliProgress =
   | { phase: 'downloading'; receivedBytes: number; totalBytes: number };
 
 const codexUpdateLabel = {
-  checking: t('settings.harnessSettings.checkingForCodexUpdates'),
-  downloading: t('settings.harnessSettings.downloadingCodexCli'),
-  verifying: t('settings.harnessSettings.verifyingDownload'),
-  installing: t('settings.harnessSettings.installingAndCheckingCodexCli'),
-  activating: t('settings.onboarding.activatingCodex'),
-};
-type Feedback = { state: 'success' | 'error'; message: string };
+  checking: 'settings.harnessSettings.checkingForCodexUpdates',
+  downloading: 'settings.harnessSettings.downloadingCodexCli',
+  verifying: 'settings.harnessSettings.verifyingDownload',
+  installing: 'settings.harnessSettings.installingAndCheckingCodexCli',
+  activating: 'settings.onboarding.activatingCodex',
+} as const;
+type Feedback = { state: 'success' | 'error'; message: MessageKey };
 
 // Keep only the current identity's settings snapshot, including reads still in flight.
 type SettingsRead<T> = { value?: T | undefined; pending?: Promise<T>; failed?: boolean };
@@ -256,9 +257,7 @@ export function HarnessSettingsPanel({
   const [settingsAvailable, setSettingsAvailable] = useState(
     cache.installed.value?.settingsAvailable === true,
   );
-  const [configError, setConfigError] = useState(
-    cache.installed.failed ? t('settings.harnessSettings.couldNotLoadLocalConfiguration') : '',
-  );
+  const [configError, setConfigError] = useState(cache.installed.failed === true);
   const [revision, setRevision] = useState(0);
   const setup = useHarnessSetup();
   const [feedback, setFeedback] = useState<Partial<Record<LocalHarness, Feedback>>>({});
@@ -279,7 +278,7 @@ export function HarnessSettingsPanel({
   const [codexCheck, setCodexCheck] = useState(0);
   const [readingCodex, setReadingCodex] = useState(false);
   const [updatingCodex, setUpdatingCodex] = useState(false);
-  const [codexUpdateError, setCodexUpdateError] = useState('');
+  const [codexUpdateError, setCodexUpdateError] = useState<MessageKey>();
   const [retryingDefault, setRetryingDefault] = useState(false);
   const { tenantId, accountId, agentId } = scope;
   const codexBusy =
@@ -287,7 +286,7 @@ export function HarnessSettingsPanel({
     Boolean(codexProgress || codex?.accountChangePending || codex?.browserLoginPending);
   function recheckCodex() {
     setReadingCodex(true);
-    setCodexUpdateError('');
+    setCodexUpdateError(undefined);
     setCodexCheck((value) => value + 1);
   }
   const lastKnownVersion = codex === null ? cache.codex.value?.currentVersion : undefined;
@@ -376,10 +375,10 @@ export function HarnessSettingsPanel({
         if (!active) return;
 
         setSettingsAvailable(status.settingsAvailable === true);
-        setConfigError('');
+        setConfigError(false);
       })
       .catch(() => {
-        if (active) setConfigError(t('settings.harnessSettings.couldNotLoadLocalConfiguration'));
+        if (active) setConfigError(true);
       });
     return () => {
       active = false;
@@ -463,7 +462,7 @@ export function HarnessSettingsPanel({
     const repair = codex.canRepair;
     if (!repair && (!codex.canUpdate || !codex.recommendedVersion)) return;
     setUpdatingCodex(true);
-    setCodexUpdateError('');
+    setCodexUpdateError(undefined);
     try {
       if (repair) await client.installHarness('codex');
       else await client.updateCodex(codex.recommendedVersion!);
@@ -478,26 +477,26 @@ export function HarnessSettingsPanel({
         return;
       }
       if (code.includes('codex_release_changed')) {
-        setCodexUpdateError(t('settings.harnessSettings.theLatestStableVersionChanged'));
+        setCodexUpdateError('settings.harnessSettings.theLatestStableVersionChanged');
         setCodex({ ...codex, canUpdate: false });
         setRevision((value) => value + 1);
         return;
       }
       if (code.includes('codex_release_unavailable'))
-        setCodexUpdateError(t('settings.harnessSettings.couldNotCheckTheLatest'));
+        setCodexUpdateError('settings.harnessSettings.couldNotCheckTheLatest');
       else if (code.includes('codex_download_failed'))
-        setCodexUpdateError(t('settings.harnessSettings.couldNotDownloadCodexCli'));
+        setCodexUpdateError('settings.harnessSettings.couldNotDownloadCodexCli');
       else if (code.includes('codex_update_integrity'))
-        setCodexUpdateError(t('settings.harnessSettings.theDownloadCouldNotBe'));
+        setCodexUpdateError('settings.harnessSettings.theDownloadCouldNotBe');
       else if (code.includes('codex_update_configuration_changed'))
-        setCodexUpdateError(t('settings.harnessSettings.codexConfigurationChangedDuringThe'));
+        setCodexUpdateError('settings.harnessSettings.codexConfigurationChangedDuringThe');
       else if (code.includes('conflict'))
-        setCodexUpdateError(t('settings.harnessSettings.codexSetupIsInProgress'));
+        setCodexUpdateError('settings.harnessSettings.codexSetupIsInProgress');
       else
         setCodexUpdateError(
           repair
-            ? t('settings.harnessSettings.couldNotRepairCodexCheck')
-            : t('settings.harnessSettings.theUpdateResultIsUnconfirmed'),
+            ? 'settings.harnessSettings.couldNotRepairCodexCheck'
+            : 'settings.harnessSettings.theUpdateResultIsUnconfirmed',
         );
     } finally {
       setUpdatingCodex(false);
@@ -564,7 +563,7 @@ export function HarnessSettingsPanel({
 
   async function connect(kind: LocalHarness) {
     if (setup.active[kind]) return;
-    const report = (state: 'success' | 'error', message: string) =>
+    const report = (state: 'success' | 'error', message: MessageKey) =>
       setFeedback((current) => ({ ...current, [kind]: { state, message } }));
     setFeedback((current) => ({ ...current, [kind]: undefined }));
     try {
@@ -578,22 +577,18 @@ export function HarnessSettingsPanel({
         !items.some((item) => item.profileId === result.profileId && item.availability === 'ready')
       )
         throw new Error('harness_start_failed');
-      report('success', t('settings.harnessSettings.connectedYouCanNowSelect'));
+      report('success', 'settings.harnessSettings.connectedYouCanNowSelect');
     } catch (failure) {
       const code = failure instanceof Error ? failure.message : String(failure);
       report(
         'error',
         code === 'harness_install_failed'
-          ? t('settings.harnessSettings.installFailed')
+          ? 'settings.harnessSettings.installFailed'
           : code.includes('harness_cli_missing')
-            ? t('settings.harnessSettings.couldNotFindAUsable') +
-              harnessLabels[kind] +
-              t('settings.harnessSettings.cliInstallItThenSelect')
+            ? 'settings.harnessSettings.cliUnavailable'
             : code.includes('harness_connect_timeout')
-              ? t('settings.harnessSettings.setupIsStillInProgress')
-              : t('settings.harnessSettings.couldNotConnectTo') +
-                harnessLabels[kind] +
-                t('settings.harnessSettings.reopenRuntimeSettingsAndTry'),
+              ? 'settings.harnessSettings.setupIsStillInProgress'
+              : 'settings.harnessSettings.connectionFailed',
       );
     } finally {
       cache.profiles[kind] = { value: cache.profiles[kind]?.value };
@@ -674,7 +669,7 @@ export function HarnessSettingsPanel({
             );
           const needsAttention =
             kind === 'codex' && (Boolean(codexWarning) || codex?.cliAvailability === 'unavailable');
-          const description = kind === 'codex' ? codexDescription : descriptions[kind];
+          const description = kind === 'codex' ? codexDescription : t(descriptions[kind]);
           const statusText = needsAttention
             ? t('settings.harnessSettings.actionNeeded')
             : progress
@@ -906,7 +901,7 @@ export function HarnessSettingsPanel({
                                       identity: desktopIdentity(),
                                     })
                                     .catch(() =>
-                                      setCodexUpdateError(t('settings.codex.windowsLoginFailed')),
+                                      setCodexUpdateError('settings.codex.windowsLoginFailed'),
                                     );
                                 }}
                               >
@@ -923,7 +918,7 @@ export function HarnessSettingsPanel({
                                   onClick={async () => {
                                     setLoggingIn(true);
                                     cancelledWindowsLogin.current = false;
-                                    setCodexUpdateError('');
+                                    setCodexUpdateError(undefined);
                                     try {
                                       await windowsCodexBridge.postMessage({
                                         method: 'loginCodex',
@@ -931,7 +926,7 @@ export function HarnessSettingsPanel({
                                       });
                                     } catch {
                                       if (!cancelledWindowsLogin.current)
-                                        setCodexUpdateError(t('settings.codex.windowsLoginFailed'));
+                                        setCodexUpdateError('settings.codex.windowsLoginFailed');
                                     } finally {
                                       setLoggingIn(false);
                                       setCodexCheck((v) => v + 1);
@@ -1015,7 +1010,7 @@ export function HarnessSettingsPanel({
                                       cache.codex = {};
                                       recheckCodex();
                                     } catch {
-                                      setCodexUpdateError(t('settings.codexAccount.chooseFailed'));
+                                      setCodexUpdateError('settings.codexAccount.chooseFailed');
                                     }
                                   }}
                                 >
@@ -1061,7 +1056,7 @@ export function HarnessSettingsPanel({
                             {codexBusy && (
                               <div className="codex-update-progress">
                                 <p role="status">
-                                  {codexUpdateLabel[codexProgress?.phase ?? 'checking']}
+                                  {t(codexUpdateLabel[codexProgress?.phase ?? 'checking'])}
                                 </p>
                                 {codexProgress?.phase === 'downloading' && (
                                   <div>
@@ -1089,7 +1084,7 @@ export function HarnessSettingsPanel({
                               </FeedbackToast>
                             )}
                             {codexUpdateError && (
-                              <FeedbackToast tone="danger">{codexUpdateError}</FeedbackToast>
+                              <FeedbackToast tone="danger">{t(codexUpdateError)}</FeedbackToast>
                             )}
                           </section>
                           <details
@@ -1139,7 +1134,7 @@ export function HarnessSettingsPanel({
                       )}
                       {activity && !progress && (
                         <FeedbackToast tone={activity.state === 'error' ? 'danger' : 'default'}>
-                          {activity.message}
+                          {t(activity.message, { runtime: harnessLabels[kind] })}
                         </FeedbackToast>
                       )}
                       {kind === 'pi' && (
@@ -1188,7 +1183,11 @@ export function HarnessSettingsPanel({
           )}
         </p>
       )}
-      {configError && <FeedbackToast tone="danger">{configError}</FeedbackToast>}
+      {configError && (
+        <FeedbackToast tone="danger">
+          {t('settings.harnessSettings.couldNotLoadLocalConfiguration')}
+        </FeedbackToast>
+      )}
     </section>
   );
 }

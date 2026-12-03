@@ -749,12 +749,11 @@ export const zhCN = {
     '未能确认更新结果，请重新打开 Runtime 设置核对版本。',
   'settings.harnessSettings.settingUp': '正在接入',
   'settings.harnessSettings.connectedYouCanNowSelect': '已接入，可选择执行器。',
-  'settings.harnessSettings.couldNotFindAUsable': '未找到可用的',
-  'settings.harnessSettings.cliInstallItThenSelect': 'CLI。请先安装，再点击连接。',
+  'settings.harnessSettings.cliUnavailable': '未找到可用的 {runtime} CLI。请先安装，再点击连接。',
   'settings.harnessSettings.setupIsStillInProgress':
     '接入仍在处理，请稍后重新打开 Runtime 设置查看结果。',
-  'settings.harnessSettings.couldNotConnectTo': '暂时无法接入',
-  'settings.harnessSettings.reopenRuntimeSettingsAndTry': '，请重新打开 Runtime 设置核对后再试。',
+  'settings.harnessSettings.connectionFailed':
+    '暂时无法接入 {runtime}，请重新打开 Runtime 设置核对后再试。',
   'settings.harnessSettings.runtimeConnections': 'Runtime 连接',
   'settings.harnessSettings.platformSetupUnavailable':
     '当前 {platform} 环境暂不支持一键接入外部 Runtime。',
@@ -1231,6 +1230,7 @@ export const zhCN = {
   'settings.skills.skillFilesMustTotal1': '技能文件总大小不能超过 1 MiB。',
   'settings.skills.theFolderIsMissingSkill': '技能目录中缺少 SKILL.md。',
   'settings.skills.builtIn': '内置',
+  'settings.skills.goalSkillDescription': '管理目标与任务，跟进工作事件和协作请求，汇报进展。',
   'settings.skills.mine': '我的',
   'settings.skills.delete': '删除',
   'settings.skills.close': '关闭',
@@ -3532,13 +3532,12 @@ export const en = {
   'settings.harnessSettings.settingUp': 'Setting up',
   'settings.harnessSettings.connectedYouCanNowSelect':
     'Connected. You can now select this runtime.',
-  'settings.harnessSettings.couldNotFindAUsable': 'Could not find a usable',
-  'settings.harnessSettings.cliInstallItThenSelect': 'CLI. Install it, then select Connect.',
+  'settings.harnessSettings.cliUnavailable':
+    'Could not find a usable {runtime} CLI. Install it, then select Connect.',
   'settings.harnessSettings.setupIsStillInProgress':
     'Setup is still in progress. Reopen Runtime settings to check the result.',
-  'settings.harnessSettings.couldNotConnectTo': 'Could not connect to',
-  'settings.harnessSettings.reopenRuntimeSettingsAndTry':
-    '. Reopen Runtime settings and try again.',
+  'settings.harnessSettings.connectionFailed':
+    'Could not connect to {runtime}. Reopen Runtime settings and try again.',
   'settings.harnessSettings.runtimeConnections': 'Runtime connections',
   'settings.harnessSettings.platformSetupUnavailable':
     'One-click setup for external runtimes is unavailable in this {platform} environment.',
@@ -4060,6 +4059,8 @@ export const en = {
   'settings.skills.skillFilesMustTotal1': 'Skill files must total 1 MiB or less.',
   'settings.skills.theFolderIsMissingSkill': 'The folder is missing SKILL.md.',
   'settings.skills.builtIn': 'Built-in',
+  'settings.skills.goalSkillDescription':
+    'Manage goals and tasks, follow up on work events and requests, and report progress.',
   'settings.skills.mine': 'Mine',
   'settings.skills.delete': 'Delete',
   'settings.skills.close': 'Close',
@@ -5288,8 +5289,8 @@ export const en = {
   'settings.runtimeModels.showingSavedConfigurations':
     'The runtime model list is temporarily unavailable. Saved model configurations are shown below.',
   'settings.runtimeModels.noSelection': 'No model specified for the current chat.',
-  'settings.harnessSettings.currentRuntime': 'Current Runtime',
-  'settings.harnessSettings.setRuntime': 'Set as Runtime',
+  'settings.harnessSettings.currentRuntime': 'Current runtime',
+  'settings.harnessSettings.setRuntime': 'Set as runtime',
   'settings.harnessSettings.switchingRuntime': 'Switching…',
   'desktop.chat.runtimeAppliesNext':
     'Applies to future messages. Active tasks keep their current runtime.',

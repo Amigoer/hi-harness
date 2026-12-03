@@ -8,47 +8,87 @@ import './user-question-preview.css';
 const sessions = [
   {
     id: 'project',
-    title: t('desktop.questionPreview.projectProgress'),
-    message: t('desktop.questionPreview.followProject'),
-    reply: t('desktop.questionPreview.projectResponse'),
+    get title() {
+      return t('desktop.questionPreview.projectProgress');
+    },
+    get message() {
+      return t('desktop.questionPreview.followProject');
+    },
+    get reply() {
+      return t('desktop.questionPreview.projectResponse');
+    },
     question: {
-      question: t('desktop.questionPreview.frequencyQuestion'),
+      get question() {
+        return t('desktop.questionPreview.frequencyQuestion');
+      },
       options: [
         {
-          label: t('desktop.questionPreview.importantChanges'),
-          description: t('desktop.questionPreview.importantChangesHint'),
+          get label() {
+            return t('desktop.questionPreview.importantChanges');
+          },
+          get description() {
+            return t('desktop.questionPreview.importantChangesHint');
+          },
           recommended: true,
         },
         {
-          label: t('desktop.questionPreview.daily'),
-          description: t('desktop.questionPreview.dailyHint'),
+          get label() {
+            return t('desktop.questionPreview.daily');
+          },
+          get description() {
+            return t('desktop.questionPreview.dailyHint');
+          },
         },
         {
-          label: t('desktop.questionPreview.weekly'),
-          description: t('desktop.questionPreview.weeklyHint'),
+          get label() {
+            return t('desktop.questionPreview.weekly');
+          },
+          get description() {
+            return t('desktop.questionPreview.weeklyHint');
+          },
         },
       ],
     },
   },
   {
     id: 'reading',
-    title: t('desktop.questionPreview.reading'),
-    message: t('desktop.questionPreview.readingRequest'),
-    reply: t('desktop.questionPreview.readingResponse'),
+    get title() {
+      return t('desktop.questionPreview.reading');
+    },
+    get message() {
+      return t('desktop.questionPreview.readingRequest');
+    },
+    get reply() {
+      return t('desktop.questionPreview.readingResponse');
+    },
     question: {
-      question: t('desktop.questionPreview.readingQuestion'),
+      get question() {
+        return t('desktop.questionPreview.readingQuestion');
+      },
       options: [
         {
-          label: t('desktop.questionPreview.product'),
-          description: t('desktop.questionPreview.productHint'),
+          get label() {
+            return t('desktop.questionPreview.product');
+          },
+          get description() {
+            return t('desktop.questionPreview.productHint');
+          },
         },
         {
-          label: t('desktop.questionPreview.engineering'),
-          description: t('desktop.questionPreview.engineeringHint'),
+          get label() {
+            return t('desktop.questionPreview.engineering');
+          },
+          get description() {
+            return t('desktop.questionPreview.engineeringHint');
+          },
         },
         {
-          label: t('desktop.questionPreview.both'),
-          description: t('desktop.questionPreview.bothHint'),
+          get label() {
+            return t('desktop.questionPreview.both');
+          },
+          get description() {
+            return t('desktop.questionPreview.bothHint');
+          },
         },
       ],
     },

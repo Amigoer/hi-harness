@@ -1,3 +1,4 @@
+import type { MessageKey } from '../../i18n/locale-messages.js';
 import {
   appendDraftText,
   applyPrefill,
@@ -162,59 +163,137 @@ function ApprovalDetails({ kind, details }: { kind: string; details: unknown }) 
 }
 const permissionLabels = {
   ask: {
-    name: t('desktop.chat.requestApproval'),
+    get name() {
+      return t('desktop.chat.requestApproval');
+    },
     icon: 'shield',
-    hint: t('desktop.chat.requestApprovalHint'),
+    get hint() {
+      return t('desktop.chat.requestApprovalHint');
+    },
   },
   auto: {
-    name: t('desktop.chat.approveForMe'),
+    get name() {
+      return t('desktop.chat.approveForMe');
+    },
     icon: 'shield-check',
-    hint: t('desktop.chat.approveForMeHint'),
+    get hint() {
+      return t('desktop.chat.approveForMeHint');
+    },
   },
   full: {
-    name: t('desktop.chat.fullAccess'),
+    get name() {
+      return t('desktop.chat.fullAccess');
+    },
     icon: 'shield-alert',
-    hint: t('desktop.chat.fullAccessHint'),
+    get hint() {
+      return t('desktop.chat.fullAccessHint');
+    },
   },
 } as const;
 const labels = {
-  queued: t('desktop.chat.waiting'),
-  starting: t('desktop.chat.preparing'),
-  running: t('desktop.chat.processing'),
-  awaiting_approval: t('desktop.chat.waitingApproval'),
-  succeeded: t('desktop.chat.finished'),
-  failed: t('desktop.chat.runFailed'),
-  cancelled: t('desktop.chat.stopped'),
-  unknown_outcome: t('desktop.chat.incompleteOutcome'),
+  get queued() {
+    return t('desktop.chat.waiting');
+  },
+  get starting() {
+    return t('desktop.chat.preparing');
+  },
+  get running() {
+    return t('desktop.chat.processing');
+  },
+  get awaiting_approval() {
+    return t('desktop.chat.waitingApproval');
+  },
+  get succeeded() {
+    return t('desktop.chat.finished');
+  },
+  get failed() {
+    return t('desktop.chat.runFailed');
+  },
+  get cancelled() {
+    return t('desktop.chat.stopped');
+  },
+  get unknown_outcome() {
+    return t('desktop.chat.incompleteOutcome');
+  },
 };
 const failureMessages: Record<RuntimeFailureReason, string> = {
-  model_quota_exhausted: t('desktop.chat.quota'),
-  model_authorization_failed: t('desktop.chat.authorization'),
-  model_rate_limited: t('desktop.chat.rateLimit'),
-  model_tools_require_responses: t('desktop.chat.modelToolsRequireResponses'),
-  model_tool_regex_unsupported: t('desktop.chat.modelToolRegexUnsupported'),
-  model_tool_schema_invalid: t('desktop.chat.modelToolSchemaInvalid'),
-  model_request_rejected: t('desktop.chat.modelRequestRejected'),
-  model_context_exceeded: t('desktop.chat.contextLength'),
-  model_service_unavailable: t('desktop.chat.modelUnavailable'),
-  runtime_preparation_failed: t('desktop.chat.preparationFailed'),
-  background_start_expired: t('desktop.chat.deadlineMissed'),
-  runtime_session_busy: t('desktop.chat.codexBusy'),
-  runtime_rejected: t('desktop.chat.runtimeRejected'),
-  runtime_session_validation_unavailable: t('desktop.chat.sessionScopeUnconfirmed'),
-  runtime_failed: t('desktop.chat.runtimeFailed'),
-  runtime_timeout: t('desktop.chat.runtimeTimeout'),
-  runtime_wake_interrupted: t('desktop.chat.incompleteOutcome'),
-  runtime_connection_lost: t('desktop.chat.incompleteOutcome'),
+  get model_quota_exhausted() {
+    return t('desktop.chat.quota');
+  },
+  get model_authorization_failed() {
+    return t('desktop.chat.authorization');
+  },
+  get model_rate_limited() {
+    return t('desktop.chat.rateLimit');
+  },
+  get model_tools_require_responses() {
+    return t('desktop.chat.modelToolsRequireResponses');
+  },
+  get model_tool_regex_unsupported() {
+    return t('desktop.chat.modelToolRegexUnsupported');
+  },
+  get model_tool_schema_invalid() {
+    return t('desktop.chat.modelToolSchemaInvalid');
+  },
+  get model_request_rejected() {
+    return t('desktop.chat.modelRequestRejected');
+  },
+  get model_context_exceeded() {
+    return t('desktop.chat.contextLength');
+  },
+  get model_service_unavailable() {
+    return t('desktop.chat.modelUnavailable');
+  },
+  get runtime_preparation_failed() {
+    return t('desktop.chat.preparationFailed');
+  },
+  get background_start_expired() {
+    return t('desktop.chat.deadlineMissed');
+  },
+  get runtime_session_busy() {
+    return t('desktop.chat.codexBusy');
+  },
+  get runtime_rejected() {
+    return t('desktop.chat.runtimeRejected');
+  },
+  get runtime_session_validation_unavailable() {
+    return t('desktop.chat.sessionScopeUnconfirmed');
+  },
+  get runtime_failed() {
+    return t('desktop.chat.runtimeFailed');
+  },
+  get runtime_timeout() {
+    return t('desktop.chat.runtimeTimeout');
+  },
+  get runtime_wake_interrupted() {
+    return t('desktop.chat.incompleteOutcome');
+  },
+  get runtime_connection_lost() {
+    return t('desktop.chat.incompleteOutcome');
+  },
 };
 const deliveryErrors: Record<string, string> = {
-  invalid_request: t('desktop.chat.invalidMessage'),
-  too_large: t('desktop.chat.messageTooLarge'),
-  unauthenticated: t('desktop.chat.signInExpired'),
-  forbidden: t('desktop.chat.sendForbidden'),
-  not_found: t('desktop.chat.chatMissing'),
-  conflict: t('desktop.chat.sendConflict'),
-  rate_limited: t('desktop.chat.sendRateLimited'),
+  get invalid_request() {
+    return t('desktop.chat.invalidMessage');
+  },
+  get too_large() {
+    return t('desktop.chat.messageTooLarge');
+  },
+  get unauthenticated() {
+    return t('desktop.chat.signInExpired');
+  },
+  get forbidden() {
+    return t('desktop.chat.sendForbidden');
+  },
+  get not_found() {
+    return t('desktop.chat.chatMissing');
+  },
+  get conflict() {
+    return t('desktop.chat.sendConflict');
+  },
+  get rate_limited() {
+    return t('desktop.chat.sendRateLimited');
+  },
 };
 type SubmittedMessage = {
   conversationId: string;
@@ -227,13 +306,48 @@ const active = (
 ): chat is ChatSnapshot & { status: 'starting' | 'running' | 'awaiting_approval' } =>
   Boolean(chat && ['starting', 'running', 'awaiting_approval'].includes(chat.status));
 const runStatus: Record<ConversationRunStatus, { text: string; tone: string }> = {
-  starting: { text: t('desktop.chat.queued'), tone: 'blue' },
-  running: { text: t('desktop.chat.running'), tone: 'blue' },
-  awaiting_approval: { text: t('desktop.chat.waitingApproval'), tone: 'blue' },
-  succeeded: { text: t('desktop.chat.completed'), tone: 'green' },
-  failed: { text: t('desktop.chat.failed'), tone: 'red' },
-  cancelled: { text: t('desktop.chat.canceled'), tone: 'grey' },
-  unknown_outcome: { text: t('desktop.chat.unconfirmed'), tone: 'grey' },
+  starting: {
+    get text() {
+      return t('desktop.chat.queued');
+    },
+    tone: 'blue',
+  },
+  running: {
+    get text() {
+      return t('desktop.chat.running');
+    },
+    tone: 'blue',
+  },
+  awaiting_approval: {
+    get text() {
+      return t('desktop.chat.waitingApproval');
+    },
+    tone: 'blue',
+  },
+  succeeded: {
+    get text() {
+      return t('desktop.chat.completed');
+    },
+    tone: 'green',
+  },
+  failed: {
+    get text() {
+      return t('desktop.chat.failed');
+    },
+    tone: 'red',
+  },
+  cancelled: {
+    get text() {
+      return t('desktop.chat.canceled');
+    },
+    tone: 'grey',
+  },
+  unknown_outcome: {
+    get text() {
+      return t('desktop.chat.unconfirmed');
+    },
+    tone: 'grey',
+  },
 };
 
 const runChipColors: Readonly<Record<string, 'accent' | 'success' | 'warning' | 'danger'>> = {
@@ -259,53 +373,69 @@ function RunStatusChip({ tone, label }: { tone: string; label: string }) {
   );
 }
 
-const toolLabels = new Map<string, string>([
-  ['request_output', t('desktop.timeline.reply')],
-  ['goals_create', t('desktop.chat.createGoal')],
-  ['goals_prepare_followup', t('desktop.chat.planFollowup')],
-  ['goals_confirm_followup', t('desktop.chat.startFollowup')],
-  ['goals_publish_update', t('desktop.chat.publishActivity')],
-  ['goals_list', t('desktop.chat.viewGoals')],
-  ['goals_get', t('desktop.chat.viewGoalDetails')],
-  ['goals_edit', t('desktop.chat.updateGoal')],
-  ['goals_advance', t('desktop.chat.scheduleGoal')],
-  ['goals_notify', t('desktop.chat.notifyGoal')],
-  ['goals_append_progress', t('desktop.chat.recordProgress')],
-  ['goals_publish_progress', t('desktop.chat.publishReport')],
-  ['goals_list_progress', t('desktop.chat.viewProgress')],
-  ['tasks_create', t('desktop.chat.addTodo')],
-  ['tasks_list', t('desktop.chat.viewTodos')],
-  ['tasks_get', t('desktop.chat.todoDetail')],
-  ['tasks_edit', t('desktop.chat.updateTodo')],
-  ['tasks_delete', t('desktop.chat.deleteTodo')],
-  ['gmail_search', t('desktop.chat.searchEmail')],
-  ['gmail_read', t('desktop.chat.readEmail')],
-  ['gmail_send', t('desktop.chat.sendEmail')],
-  ['events_search', t('desktop.chat.findMessage')],
-  ['skill', t('desktop.chat.readSkill')],
-  ['read', t('desktop.chat.readFile')],
-  ['write', t('desktop.chat.saveFile')],
-  ['edit', t('desktop.chat.editFiles')],
-  ['fileChange', t('desktop.chat.editFiles')],
-  ['apply_patch', t('desktop.chat.editFiles')],
-  ['exec', t('desktop.chat.runCommand')],
-  ['exec_command', t('desktop.chat.runCommand')],
-  ['commandExecution', t('desktop.chat.runCommand')],
-  ['webSearch', t('desktop.chat.searchWeb')],
-  ['web_search', t('desktop.chat.searchMaterials')],
-  ['web_fetch', t('desktop.chat.readWebPage')],
+const toolLabels = new Map<string, MessageKey>([
+  ['request_output', 'desktop.timeline.reply'],
+  ['goals_create', 'desktop.chat.createGoal'],
+  ['goals_prepare_followup', 'desktop.chat.planFollowup'],
+  ['goals_confirm_followup', 'desktop.chat.startFollowup'],
+  ['goals_publish_update', 'desktop.chat.publishActivity'],
+  ['goals_list', 'desktop.chat.viewGoals'],
+  ['goals_get', 'desktop.chat.viewGoalDetails'],
+  ['goals_edit', 'desktop.chat.updateGoal'],
+  ['goals_advance', 'desktop.chat.scheduleGoal'],
+  ['goals_notify', 'desktop.chat.notifyGoal'],
+  ['goals_append_progress', 'desktop.chat.recordProgress'],
+  ['goals_publish_progress', 'desktop.chat.publishReport'],
+  ['goals_list_progress', 'desktop.chat.viewProgress'],
+  ['tasks_create', 'desktop.chat.addTodo'],
+  ['tasks_list', 'desktop.chat.viewTodos'],
+  ['tasks_get', 'desktop.chat.todoDetail'],
+  ['tasks_edit', 'desktop.chat.updateTodo'],
+  ['tasks_delete', 'desktop.chat.deleteTodo'],
+  ['gmail_search', 'desktop.chat.searchEmail'],
+  ['gmail_read', 'desktop.chat.readEmail'],
+  ['gmail_send', 'desktop.chat.sendEmail'],
+  ['events_search', 'desktop.chat.findMessage'],
+  ['skill', 'desktop.chat.readSkill'],
+  ['read', 'desktop.chat.readFile'],
+  ['write', 'desktop.chat.saveFile'],
+  ['edit', 'desktop.chat.editFiles'],
+  ['fileChange', 'desktop.chat.editFiles'],
+  ['apply_patch', 'desktop.chat.editFiles'],
+  ['exec', 'desktop.chat.runCommand'],
+  ['exec_command', 'desktop.chat.runCommand'],
+  ['commandExecution', 'desktop.chat.runCommand'],
+  ['webSearch', 'desktop.chat.searchWeb'],
+  ['web_search', 'desktop.chat.searchMaterials'],
+  ['web_fetch', 'desktop.chat.readWebPage'],
 ]);
 const triggerTitles = {
-  event: t('desktop.chat.relatedMessageReceived'),
-  session: t('desktop.chat.conversationDelegation'),
-  platform: t('desktop.chat.statusUpdate'),
+  get event() {
+    return t('desktop.chat.relatedMessageReceived');
+  },
+  get session() {
+    return t('desktop.chat.conversationDelegation');
+  },
+  get platform() {
+    return t('desktop.chat.statusUpdate');
+  },
 };
 const activitySources = {
-  human: t('desktop.activity.sourceHuman'),
-  event: t('desktop.activity.sourceEvent'),
-  session: t('desktop.activity.sourceSession'),
-  platform: t('desktop.activity.sourcePlatform'),
-  goal: t('desktop.activity.sourceGoal'),
+  get human() {
+    return t('desktop.activity.sourceHuman');
+  },
+  get event() {
+    return t('desktop.activity.sourceEvent');
+  },
+  get session() {
+    return t('desktop.activity.sourceSession');
+  },
+  get platform() {
+    return t('desktop.activity.sourcePlatform');
+  },
+  get goal() {
+    return t('desktop.activity.sourceGoal');
+  },
 };
 const hm = (iso: string) => {
   const d = new Date(iso);
@@ -356,12 +486,14 @@ function buildSteps(run: ConversationRun): Step[] {
       if (c.type === 'tool_call') {
         const result = results.get(c.callId);
         const skill = skillName(c.name, c.arguments);
+        const toolLabel = toolLabels.get(c.name);
         steps.push({
           key,
           label: skill
             ? t('desktop.chat.readNamedSkill', { skill: String(skill) })
-            : (toolLabels.get(c.name) ??
-              t('desktop.chat.runNamedAction', { action: String(c.name) })),
+            : toolLabel
+              ? t(toolLabel)
+              : t('desktop.chat.runNamedAction', { action: String(c.name) }),
           kind: 'tool',
           call: c,
           ...(result ? { result, failed: result.isError } : {}),
@@ -403,10 +535,18 @@ function RunStatusIcon({ status }: { status: ConversationRunStatus }) {
   );
 }
 const tagLabels = {
-  do: t('desktop.chat.needsAttention'),
-  wait: t('desktop.chat.awaitMoreInformation'),
-  record: t('desktop.chat.recordOnly'),
-  trash: t('desktop.chat.ignore'),
+  get do() {
+    return t('desktop.chat.needsAttention');
+  },
+  get wait() {
+    return t('desktop.chat.awaitMoreInformation');
+  },
+  get record() {
+    return t('desktop.chat.recordOnly');
+  },
+  get trash() {
+    return t('desktop.chat.ignore');
+  },
 };
 
 /** The original events behind an event-triggered Run, as decided by the event center. */
