@@ -4061,7 +4061,7 @@ export const en = {
   'settings.skills.theFolderIsMissingSkill': 'The folder is missing SKILL.md.',
   'settings.skills.builtIn': 'Built-in',
   'settings.skills.goalSkillDescription':
-    'Create, advance, update, and report on goals. Use the guide for the current situation when handling ongoing delegations, work events, collaboration requests, or your own to-dos. Queries and one-off collaboration do not require creating a goal.',
+    'Queries and one-off collaboration do not require creating a goal. Create, advance, update, and report on goals. Use the relevant guide for ongoing delegations, work events, collaboration requests, and your own to-dos.',
   'settings.skills.mine': 'Mine',
   'settings.skills.delete': 'Delete',
   'settings.skills.close': 'Close',

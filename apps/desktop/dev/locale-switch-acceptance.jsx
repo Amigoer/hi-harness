@@ -363,8 +363,8 @@ async function verify() {
     await waitFor(() => root.querySelector('.skill-row')?.textContent.includes('hh-goal'));
     if (mode !== 'search')
       match(
-        text(),
-        /Create, advance, update, and report on goals[\s\S]*Queries and one-off collaboration do not require creating a goal/,
+        root.querySelector('.skill-description').textContent,
+        /^Queries and one-off collaboration do not require creating a goal\. Create, advance, update, and report on goals\./,
       );
     async function findGoalSkill() {
       searchSkills('no-such-skill-description');
