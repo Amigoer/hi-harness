@@ -854,6 +854,13 @@ export const promptManifest = [
     variables: [],
   },
   {
+    id: 'conversation.restart-reply',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/conversation/restart-reply.v1.md',
+    variables: ['user_message'],
+  },
+  {
     id: 'conversation.reply-reminder',
     version: '1.2.0',
     status: 'draft',
