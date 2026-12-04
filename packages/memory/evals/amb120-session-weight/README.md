@@ -4,13 +4,19 @@
 
 This is a recorded retrieval and question-answering experiment, with an evaluation-only ranking hook. Runtime defaults and public APIs are unchanged.
 
+## Three-repeat follow-up
+
+Three new full runs per arm scored 102/101/99 with weighting and 104/101/100 without it (302 vs 305 of 360; −0.83 percentage points; paired question-bootstrap 95% interval −4.44 to +2.78). Replaying the same adaptive searches added 11 of 1,392 gold-turn observations (+0.79 pp; interval −0.69 to +2.35). Both arms exposed 459/696 full annotated turns. **Leave the bonus off by default for new evaluations.** Preserve the historical 105 configuration and keep the hook available for experiments. No change to the shipping Runtime.
+
+[Three-run report and judge audit (Chinese)](repeats.zh-CN.md) · [360 paired rows](repeats.csv) · [regrades of 60 fixed answers](repeat_judge.csv). Run `python3 summarize_repeats.py` to reproduce per-round scores, matched-query recall, paired intervals and verdict changes offline.
+
 ## Intervention and controls
 
 After BM25/vector rank fusion, group eligible chunks by their source session. Sum the five largest chunk scores per session (or all if fewer). Rank sessions by this sum descending, breaking ties by session ID. Each eligible chunk receives an additive bonus of `0.5 / (10 + sessionRank)`, where the first session has rank 1. The disabled arm skips the bonus. Both arms then run the same remaining ranking stages. No new candidate or model call is introduced. [The hook](session-weight.mjs) uses the original experiment's `hit.memoryId` as the session ID for these directly ingested conversations.
 
 Both arms used the same [Linger benchmark revision](https://github.com/simplexai-labs/linger/tree/d4dd925502d4540788a31a8f43ac97996a3c29c7/apps/node-services/scripts/memory-benchmark), amb120 case order, ten conversation histories, 272 directly indexed sessions and 940 chunks. The frozen index used `towing/gte-small-zh`. The HH adapter used English BM25 and vector retrieval, a fused pool of at most 50 chunks, Luna reranking and the original search/read tools. Reranking, answering and official judging used `gpt-5.6-luna`. No memories were regenerated. Each arm produced one fresh answer per question with adaptive tool calls. The earlier 105/120 score identifies the configuration; the contemporaneous enabled arm is the comparator.
 
-## Results
+## Historical single-run results
 
 | Metric                                                                |          Enabled |         Disabled |      Effect of enabling |
 | --------------------------------------------------------------------- | ---------------: | ---------------: | ----------------------: |
