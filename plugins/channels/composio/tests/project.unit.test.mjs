@@ -11,8 +11,10 @@ import { projectAccess, readProject, projectRequest } from '../dist/project.js';
 test(
   'a first connection reports the component download and can cancel it before authorization',
   {
-    skip:
-      !['darwin', 'linux'].includes(process.platform) || !['arm64', 'x64'].includes(process.arch),
+    skip: !(
+      (process.platform === 'win32' && process.arch === 'x64') ||
+      (['darwin', 'linux'].includes(process.platform) && ['arm64', 'x64'].includes(process.arch))
+    ),
   },
   async (t) => {
     const root = await mkdtemp(join(tmpdir(), 'hh-project-preparation-'));

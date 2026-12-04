@@ -20,11 +20,13 @@ import {
 
 const exec = promisify(execFile);
 const release = '0.6.4';
+const windows = process.platform === 'win32';
 const checksums: Record<string, string> = {
   'darwin-aarch64': 'fd8f52d1a7d3476ef896e954d0055cd0102c3ca9375e6f52b4508d6a91c6566c',
   'darwin-x64': '455bc38c945d858997a1a46ffc2228c17fd9f370091696bbf155189f86ef9b54',
   'linux-aarch64': 'e3fa85a16353843dc627adc9a7296819c650deb97cfd3d608a5ba5cb35f07691',
   'linux-x64': '722e5a6954f002177556afeea234715790b61c567f7165771673e0f1dca45b3b',
+  'win32-x64': '38bcefcde9e35afa2bf086683fd54a98a1ff0ed1a9d3a7db9b5011e9585b9d62',
 };
 const api = 'https://backend.composio.dev';
 const project = z.object({ id: z.string(), org_id: z.string(), name: z.string() });
@@ -40,7 +42,8 @@ async function binary(root: string, signal: AbortSignal, report?: ReportProgress
   const checksum = checksums[platform];
   if (!checksum) throw new ChannelError('unsupported');
   const folder = join(root, 'tools', 'composio', release, platform);
-  const path = join(folder, 'composio');
+  const executable = windows ? 'composio.exe' : 'composio';
+  const path = join(folder, executable);
   if (await isLocalExecutableFile(path)) return path;
   let installation = installations.get(path);
   if (!installation) {
@@ -51,7 +54,9 @@ async function binary(root: string, signal: AbortSignal, report?: ReportProgress
         installation!.progress = progress;
         for (const listener of listeners) listener(progress);
       }
-      const name = 'composio-' + platform;
+      if (windows && !process.env.SystemRoot) throw new ChannelError('cli_install_failed');
+      const systemBin = windows ? join(process.env.SystemRoot!, 'System32') : '';
+      const name = windows ? 'composio-windows-x64' : 'composio-' + platform;
       const archive = join(scratch, name + '.zip');
       const url =
         'https://github.com/ComposioHQ/composio/releases/download/%40composio%2Fcli%40' +
@@ -60,7 +65,7 @@ async function binary(root: string, signal: AbortSignal, report?: ReportProgress
         name +
         '.zip';
       const transfer = exec(
-        'curl',
+        windows ? join(systemBin, 'curl.exe') : 'curl',
         [
           '--fail',
           '--progress-bar',
@@ -76,7 +81,7 @@ async function binary(root: string, signal: AbortSignal, report?: ReportProgress
           archive,
           url,
         ],
-        { signal },
+        { signal, windowsHide: true },
       );
       createInterface({ input: transfer.child.stderr! }).on('line', (line) => {
         const match = line.match(/(\d+(?:\.\d+)?)%/);
@@ -86,7 +91,18 @@ async function binary(root: string, signal: AbortSignal, report?: ReportProgress
       update({ phase: 'installing' });
       if ((await hashLocalFile(archive, 'sha256', 'hex')) !== checksum)
         throw new ChannelError('cli_install_failed');
-      await exec('unzip', ['-q', '-j', archive, name + '/composio', '-d', target], { signal });
+      const member = name + '/' + executable;
+      if (windows) {
+        await exec(
+          join(systemBin, 'tar.exe'),
+          ['-xf', archive, '-C', target, '--strip-components', '1', member],
+          { signal, windowsHide: true },
+        );
+      } else {
+        await exec('unzip', ['-q', '-j', archive, member, '-d', target], { signal });
+      }
+      if (!(await isLocalExecutableFile(join(target, executable))))
+        throw new ChannelError('cli_install_failed');
     }).finally(() => installations.delete(path));
     installation = { done, progress: { phase: 'downloading' }, listeners };
     installations.set(path, installation);
@@ -211,6 +227,7 @@ export function projectAccess(root: string, directory: string, connectionId: str
     return exec(path, args, {
       env,
       cwd: dirname(path),
+      windowsHide: true,
       signal,
       timeout: 620000,
       maxBuffer: 262144,
