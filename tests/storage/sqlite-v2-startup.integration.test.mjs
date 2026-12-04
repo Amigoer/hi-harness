@@ -10,7 +10,8 @@ const legacyFormat = { type: 'standard', format: 'sqlite', formatVersion: 1 };
 const upgradedFormat = { type: 'standard', format: 'sqlite', formatVersion: 2 };
 const first = 'standard-sqlite-1-001';
 const second = 'standard-sqlite-2-001';
-const retirementPeriod = 72 * 60 * 60 * 1000;
+const writeWindow = 24 * 60 * 60 * 1000;
+const cleanupWindow = 72 * 60 * 60 * 1000;
 const context = {
   scope: { tenantId: 'tenant', accountId: 'account', agentId: 'default' },
   principalId: 'account',
@@ -45,7 +46,7 @@ const create = {
   verifyData: true,
 };
 
-test('publish a verified v2 as the sole standard instance and retain v1 before cleanup', async (t) => {
+test('mirror writes to v1 for 24 hours and clean it 72 hours after retirement', async (t) => {
   const { manager, open, original } = await setup(t);
   await manager.storage.transaction(context, (tx) =>
     tx.put('conversation-control', {
@@ -79,40 +80,81 @@ test('publish a verified v2 as the sole standard instance and retain v1 before c
   const unselected = await open();
   assert.equal(unselected.snapshot().primaryStorageId, first);
   await unselected.close();
-  const lowerBound = Date.now() + retirementPeriod;
+  const lowerBound = Date.now() + writeWindow;
   const upgraded = await open(command.operationId);
   const result = await upgraded.layout.read();
   assert.equal(result.primaryStorageId, second);
-  assert.deepEqual(
-    result.activeStorages.map(({ id }) => id),
-    [second],
+  assert.deepEqual(result.synchronousStorageIds, [first, second]);
+  assert.equal(result.retiredStorages, undefined);
+  const [schedule] = result.scheduledRetirements;
+  assert.equal(schedule.targetId, first);
+  assert.ok(schedule.retireAt >= lowerBound);
+  assert.ok(schedule.cleanupProof);
+  const get = (storage) =>
+    storage.transaction(context, (tx) => tx.get('conversation-control', 'thread'));
+  assert.deepEqual((await get(upgraded.storage)).value, { state: 'ok' });
+  await upgraded.storage.transaction(context, (tx) =>
+    tx.put('conversation-control', {
+      id: 'thread',
+      expectedRevision: 1,
+      value: { state: 'mirrored' },
+    }),
   );
-  assert.equal(result.synchronousStorageIds, undefined);
-  assert.equal(result.retiredStorages[0].id, first);
-  assert.ok(result.retiredStorages[0].cleanupNotBefore >= lowerBound);
-  assert.ok(result.retiredStorages[0].cleanupProof);
-  assert.equal(upgraded.getBackend(first), undefined);
-  assert.deepEqual(
-    (await upgraded.storage.transaction(context, (tx) => tx.get('conversation-control', 'thread')))
-      .value,
-    { state: 'ok' },
+  assert.deepEqual((await get(upgraded.getBackend(first).storage)).value, { state: 'mirrored' });
+  const list = async (manager) =>
+    (await manager.executeStorageCommand({ action: 'list' })).snapshot;
+  const instance = (snapshot) => snapshot.instances.find(({ id }) => id === first);
+  assert.deepEqual(instance(await list(upgraded)).lifecycle, {
+    state: 'scheduled',
+    retireAt: schedule.retireAt,
+    writing: true,
+  });
+  assert.deepEqual(instance(await list(upgraded)).actions, []);
+  await assert.rejects(
+    upgraded.executeStorageCommand({
+      action: 'requestPrimary',
+      targetId: first,
+      expectedRevision: result.configRevision,
+      operationId: 'try-promote-legacy',
+    }),
   );
-  const cleanup = {
-    action: 'cleanup',
-    targetId: first,
-    operationId: 'clean-old-v1',
-    expectedRevision: result.configRevision,
-  };
-  await assert.rejects(upgraded.executeStorageCommand(cleanup));
-  await stat(original);
   await upgraded.close();
 
-  const reopened = await open(command.operationId);
-  assert.equal(reopened.snapshot().primaryStorageId, second);
-  t.mock.method(Date, 'now', () => result.retiredStorages[0].cleanupNotBefore + 1);
-  await reopened.executeStorageCommand(cleanup);
+  const reopened = await open();
+  assert.deepEqual((await get(reopened.getBackend(first).storage)).value, { state: 'mirrored' });
+  await reopened.close();
+
+  const due = schedule.retireAt + 1;
+  const clock = t.mock.method(Date, 'now', () => due);
+  const afterRetirement = await open();
+  const layout = await afterRetirement.layout.read();
+  assert.deepEqual(layout.synchronousStorageIds, [second]);
+  assert.deepEqual(layout.scheduledRetirements, []);
+  assert.equal(afterRetirement.getBackend(first), undefined);
+  const retired = layout.retiredStorages.find(({ id }) => id === first);
+  const cleanupAt = due + cleanupWindow;
+  assert.equal(retired.cleanupNotBefore, cleanupAt);
+  assert.deepEqual(instance(await list(afterRetirement)).lifecycle, {
+    state: 'retained',
+    cleanupAt,
+  });
+  await assert.rejects(
+    afterRetirement.executeStorageCommand({
+      action: 'cleanup',
+      targetId: first,
+      expectedRevision: layout.configRevision,
+      operationId: 'try-early-cleanup',
+    }),
+  );
+  await stat(original);
+  await afterRetirement.close();
+
+  clock.mock.mockImplementation(() => cleanupAt + 1);
+  const cleaned = await open();
+  assert.deepEqual(instance(await list(cleaned)).lifecycle, { state: 'cleaned' });
+  assert.equal((await cleaned.layout.read()).cleanupOperations[0].state, 'done');
   await assert.rejects(stat(original), { code: 'ENOENT' });
-  assert.equal(reopened.snapshot().primaryStorageId, second);
+  assert.deepEqual((await get(cleaned.storage)).value, { state: 'mirrored' });
 });
 
 test('retain v1 after a failed split copy and retry into a fresh v2 attempt', async (t) => {

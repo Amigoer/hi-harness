@@ -1330,7 +1330,7 @@ export const zhCN = {
   'settings.storageInstances.initializeDescription':
     'Runtime 将重启，默认从当前主存储逻辑复制数据。',
   'settings.storageInstances.replacePrimaryDescription':
-    'Runtime 将重启，逻辑复制并校验数据。启用新存储后，旧主库会退出读写并至少保留 72 小时。',
+    'Runtime 将重启，逻辑复制并校验数据。启用新主存储后，旧实例继续参与双写 24 小时，下线 72 小时后自动清理可验证归属的文件。',
   'settings.storageInstances.physicalCopy': '使用物理复制',
   'settings.storageInstances.verifyData': '校验源库与目标库的数据一致性',
   'settings.storageInstances.makePrimary': '将新建存储设为主存储',
@@ -1339,6 +1339,15 @@ export const zhCN = {
   'settings.storageInstances.retryCreate': '重试初始化',
   'settings.storageInstances.confirmRetryCreate': 'Runtime 将重启并沿用原有选项初始化 {instance}。',
   'settings.storageInstances.retired': '已注销',
+  'settings.storageInstances.writingUntilRetirement': '双写中，计划下线时间 {date}',
+  'settings.storageInstances.scheduledRetirement': '计划下线时间 {date}',
+  'settings.storageInstances.retainedUntil': '待清理，计划清理时间 {date}',
+  'settings.storageInstances.pendingFileCleanup': '已到计划清理时间，等待删除文件',
+  'settings.storageInstances.blockedFileCleanup': '已到计划清理时间，暂无法安全删除文件',
+  'settings.storageInstances.filesCleaned': '文件已清理',
+  'settings.storageInstances.scheduleRetirement': '延迟 24 小时下线',
+  'settings.storageInstances.confirmDelayedRetirement':
+    '{instance} 将继续按当前方式运行 24 小时。下线后保留文件 72 小时，随后自动清理可验证归属的文件。',
   'settings.storageInstances.migrating': '迁移中',
   'settings.storageInstances.catchingUp': '追平中',
   'settings.storageInstances.caughtUp': '已追平',
@@ -4244,7 +4253,7 @@ export const en = {
   'settings.storageInstances.initializeDescription':
     'Runtime will restart and use a logical copy from the current primary by default.',
   'settings.storageInstances.replacePrimaryDescription':
-    'Runtime will restart to copy and verify the data. After the upgrade, the old primary will be kept for at least 72 hours.',
+    'Runtime will restart to copy and verify the data. The old primary continues to receive writes for 24 hours. Runtime retires it and cleans up files with verified ownership 72 hours later.',
   'settings.storageInstances.physicalCopy': 'Use a physical copy',
   'settings.storageInstances.verifyData': 'Verify data against the source',
   'settings.storageInstances.makePrimary': 'Make the new instance primary',
@@ -4254,6 +4263,17 @@ export const en = {
   'settings.storageInstances.confirmRetryCreate':
     'Runtime will restart and initialize {instance} with the original options.',
   'settings.storageInstances.retired': 'Retired',
+  'settings.storageInstances.writingUntilRetirement':
+    'Receiving writes until scheduled retirement on {date}',
+  'settings.storageInstances.scheduledRetirement': 'Scheduled to retire on {date}',
+  'settings.storageInstances.retainedUntil': 'Files scheduled for cleanup on {date}',
+  'settings.storageInstances.pendingFileCleanup': 'File cleanup is due and pending',
+  'settings.storageInstances.blockedFileCleanup':
+    'File cleanup is due and could not be performed safely',
+  'settings.storageInstances.filesCleaned': 'Files cleaned up',
+  'settings.storageInstances.scheduleRetirement': 'Retire in 24 hours',
+  'settings.storageInstances.confirmDelayedRetirement':
+    '{instance} will continue operating for 24 hours. Runtime will keep its files for 72 hours after retirement, then delete files with verified ownership.',
   'settings.storageInstances.migrating': 'Migrating',
   'settings.storageInstances.catchingUp': 'Catching up',
   'settings.storageInstances.caughtUp': 'Caught up',

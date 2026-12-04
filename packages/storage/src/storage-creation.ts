@@ -20,7 +20,7 @@ import {
   type StorageMigrationIdentity,
   type StorageMigrationMethod,
 } from './migration.js';
-import type { RetiredStorageRecord, StorageCleanupProof } from './retirement.js';
+import { storageRetirementDelayMs, type StorageCleanupProof } from './retirement.js';
 import { hasLegacyStandardTargets, isStorageOperationName } from './storage-control-state.js';
 
 const log = createLogger('storage-manager');
@@ -47,7 +47,6 @@ const failures = [
 ] as const;
 type CreationFailure = (typeof failures)[number];
 const identityLimit = 4096;
-const sourceRetentionMs = 72 * 60 * 60 * 1000;
 const cleanupProofLimit = 16_384;
 
 interface CreationSettings {
@@ -59,7 +58,7 @@ interface CreationSettings {
   readonly method: StorageMigrationMethod;
   readonly verifyData: boolean;
   readonly makePrimary: boolean;
-  /** The replaced source is retired in the same publication as the completed creation. */
+  /** The completed creation schedules the former primary for retirement. */
   readonly sourceRetirementId?: string;
 }
 
@@ -171,31 +170,27 @@ function publishCreation(
   const id = creation.target.id;
   const completed = replaceCreation(layout, { ...creation, state: 'completed' });
   if (creation.sourceRetirementId) {
-    const { config: _config, ...source } = replacementSource(layout, creation);
-    const { [source.id]: _managedSource, ...managedInstances } = layout.managedInstances ?? {};
-    const {
-      synchronousStorageIds: _oldWriteSet,
-      synchronousStorageIdentities: _oldWriteIdentities,
-      ...singleton
-    } = completed;
-    const retired: RetiredStorageRecord = {
-      ...source,
-      operationId: creation.sourceRetirementId,
-      expectedRevision: layout.configRevision,
-      retiredRevision: completed.configRevision,
-      cleanupNotBefore: Date.now() + sourceRetentionMs,
-      ...(cleanupProof ? { cleanupProof } : {}),
-    };
+    const source = replacementSource(layout, creation);
     return {
-      ...singleton,
-      activeStorages: [
-        ...layout.activeStorages.filter((item) => item.id !== source.id),
-        creation.target,
-      ],
+      ...completed,
+      activeStorages: [...layout.activeStorages, creation.target],
       primaryStorageId: id,
-      retiredStorages: [...(layout.retiredStorages ?? []), retired],
+      synchronousStorageIds: [source.id, id],
+      synchronousStorageIdentities: {
+        [source.id]: { ...creation.sourceIdentity, fileKey: creation.sourceIdentity.fileKey! },
+      },
+      scheduledRetirements: [
+        ...(layout.scheduledRetirements ?? []),
+        {
+          targetId: source.id,
+          operationId: creation.sourceRetirementId,
+          expectedRevision: layout.configRevision,
+          retireAt: Date.now() + storageRetirementDelayMs,
+          ...(cleanupProof ? { cleanupProof } : {}),
+        },
+      ],
       managedInstances: {
-        ...managedInstances,
+        ...layout.managedInstances,
         [id]: { operationId: creation.operationId, ready: true, identity },
       },
     };
@@ -212,7 +207,7 @@ function publishCreation(
   };
 }
 
-/** Only a completed, operation-bound source replacement may retire from a creation mutation. */
+/** A completed source replacement binds the preserved v1 peer and its retirement schedule. */
 export function completesStorageSourceReplacement(current: StorageLayout, next: StorageLayout) {
   const creation = current.storageCreations?.find(
     (entry) =>
@@ -224,30 +219,26 @@ export function completesStorageSourceReplacement(current: StorageLayout, next: 
   const completed = next.storageCreations?.find(
     ({ operationId }) => operationId === creation.operationId,
   );
-  const retired = next.retiredStorages?.at(-1);
+  const scheduled = next.scheduledRetirements?.at(-1);
   const source = current.activeStorages.find(({ id }) => id === creation.sourceId)!;
-  const { config: _config, ...sourceDescription } = source;
-  if (!retired || !retired.cleanupNotBefore) return false;
   return (
+    !!scheduled &&
     next.primaryStorageId === creation.target.id &&
-    !next.synchronousStorageIds &&
-    !next.synchronousStorageIdentities &&
-    isDeepStrictEqual(next.activeStorages, [
-      ...current.activeStorages.filter(({ id }) => id !== creation.sourceId),
-      creation.target,
-    ]) &&
-    isDeepStrictEqual(next.retiredStorages?.slice(0, -1), current.retiredStorages ?? []) &&
+    isDeepStrictEqual(next.synchronousStorageIds, [source.id, creation.target.id]) &&
+    isDeepStrictEqual(next.synchronousStorageIdentities, {
+      [source.id]: creation.sourceIdentity,
+    }) &&
+    isDeepStrictEqual(next.activeStorages, [...current.activeStorages, creation.target]) &&
+    isDeepStrictEqual(
+      next.scheduledRetirements?.slice(0, -1),
+      current.scheduledRetirements ?? [],
+    ) &&
     isDeepStrictEqual(completed, { ...settings, state: 'completed' }) &&
-    retired.id === source.id &&
-    retired.type === sourceDescription.type &&
-    retired.format === sourceDescription.format &&
-    retired.formatVersion === sourceDescription.formatVersion &&
-    retired.formatComment === sourceDescription.formatComment &&
-    retired.operationId === creation.sourceRetirementId &&
-    retired.retiredRevision === next.configRevision &&
-    (!retired.cleanupProof ||
-      (isDeepStrictEqual(retired.cleanupProof.config, source.config) &&
-        storageMigrationIdentityMatches(retired.cleanupProof.identity, creation.sourceIdentity)))
+    scheduled.targetId === source.id &&
+    scheduled.operationId === creation.sourceRetirementId &&
+    scheduled.expectedRevision === current.configRevision &&
+    (!scheduled.cleanupProof ||
+      storageMigrationIdentityMatches(scheduled.cleanupProof.identity, creation.sourceIdentity))
   );
 }
 

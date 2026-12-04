@@ -20,7 +20,12 @@ import {
   type PublicationResult,
   type StoragePublicationRecord,
 } from './publication.js';
-import { readRetiredStorage, type RetiredStorageRecord } from './retirement.js';
+import {
+  readRetiredStorage,
+  readScheduledStorageRetirement,
+  type RetiredStorageRecord,
+  type ScheduledStorageRetirement,
+} from './retirement.js';
 import {
   readManagedStorageInstances,
   readStorageControlCommands,
@@ -61,6 +66,7 @@ export interface StorageLayout {
   readonly storageCommands?: readonly StorageControlCommandRecord[];
   readonly replication?: StorageReplicationLayout;
   readonly retiredStorages?: readonly RetiredStorageRecord[];
+  readonly scheduledRetirements?: readonly ScheduledStorageRetirement[];
   readonly cleanupOperations?: readonly StorageCleanupRecord[];
   readonly storageCreations?: readonly StorageCreationRecord[];
   readonly synchronousStorageIds?: readonly string[];
@@ -236,7 +242,27 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
     Object.keys(synchronousStorageIdentities).some((id) => !synchronousStorageIds?.includes(id))
   )
     throw new Error('Invalid synchronous storage identity membership');
+  if (value.scheduledRetirements !== undefined && !Array.isArray(value.scheduledRetirements))
+    throw new Error('Invalid scheduled storage retirements');
+  const scheduledRetirements = value.scheduledRetirements?.map(readScheduledStorageRetirement);
+  if (
+    scheduledRetirements &&
+    (new Set(scheduledRetirements.map(({ targetId }) => targetId)).size !==
+      scheduledRetirements.length ||
+      scheduledRetirements.some(({ targetId, expectedRevision, cleanupProof }) => {
+        const instance = activeStorages.find(({ id }) => id === targetId);
+        return (
+          !instance ||
+          targetId === primary.id ||
+          targetId === pendingPublication?.targetId ||
+          expectedRevision >= configRevision ||
+          (cleanupProof && !isDeepStrictEqual(cleanupProof.config, instance.config))
+        );
+      }))
+  )
+    throw new Error('Invalid scheduled storage retirements');
   const operationIds = [
+    ...(scheduledRetirements?.map(({ operationId }) => operationId) ?? []),
     ...(publications?.map(({ request }) => request.operationId) ?? []),
     ...(pendingPublication ? [pendingPublication.operationId] : []),
     ...(storageCommands?.map(({ operationId }) => operationId) ?? []),
@@ -273,6 +299,7 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
     ...(storageCommands ? { storageCommands } : {}),
     ...(replication ? { replication } : {}),
     ...(retiredStorages ? { retiredStorages } : {}),
+    ...(scheduledRetirements ? { scheduledRetirements } : {}),
     ...(cleanupOperations ? { cleanupOperations } : {}),
     ...(storageCreations ? { storageCreations } : {}),
     ...(synchronousStorageIds ? { synchronousStorageIds } : {}),
@@ -479,9 +506,10 @@ async function transactLayout<Result>(
       if (
         current &&
         mutation !== 'retire' &&
-        !sourceReplacement &&
-        ((!isDeepStrictEqual(current.retiredStorages, next.retiredStorages) &&
-          (mutation !== 'cleanup' || !completesStorageCleanup(current, next))) ||
+        ((!sourceReplacement &&
+          !isDeepStrictEqual(current.scheduledRetirements, next.scheduledRetirements)) ||
+          (!isDeepStrictEqual(current.retiredStorages, next.retiredStorages) &&
+            (mutation !== 'cleanup' || !completesStorageCleanup(current, next))) ||
           current.activeStorages.some(
             ({ id }) => !next.activeStorages.some((candidate) => candidate.id === id),
           ))

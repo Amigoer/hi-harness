@@ -4,7 +4,7 @@ import type {
   StorageSynchronousTopology,
   StorageSynchronousWrites,
 } from '@hh/storage/backend';
-import { SqliteReplication } from '../sqlite/replication.js';
+import { SqliteReplication, sqliteV1SynchronousPeers } from '../sqlite/replication.js';
 import { stageSynchronousWrite } from '../sqlite/synchronous-writes.js';
 import { retryFileLock, runFile, writeFile } from './file-execution.js';
 import type { SqliteV2AgentDomain, SqliteV2File, SqliteV2Layout } from './layout.js';
@@ -46,11 +46,14 @@ export class SqliteV2SynchronousStorage {
       if (!route) throw new Error('storage_synchronous_missing_file_route');
       // Repair unacknowledged PA provisioning before acquiring the write queue for this file.
       if (route.domain !== 'shared') await this.#ensurePeers(route.scope, configured.targets);
+      const replication = this.#replicator(file);
       const targets = configured.targets.map(
         (target): StorageSynchronousWrites => ({
           configure: target.configure.bind(target),
           prepare(mutation) {
             routes.set(mutation, route);
+            if (sqliteV1SynchronousPeers.has(target))
+              replication.markSplitMutation(mutation, file.recordTable);
             return target.prepare(mutation);
           },
         }),
@@ -59,7 +62,7 @@ export class SqliteV2SynchronousStorage {
         let entered = false;
         return retryFileLock(
           () =>
-            this.#replicator(file).capture(
+            replication.capture(
               () => {
                 entered = true;
                 return operation();
@@ -79,7 +82,10 @@ export class SqliteV2SynchronousStorage {
       if (next && !this.exclusive) throw new Error('storage_replication_requires_exclusive');
       if (
         next?.role === 'primary' &&
-        (next.targets.some((target) => target === this.writes || !peers.has(target)) ||
+        (next.targets.some(
+          (target) =>
+            target === this.writes || (!peers.has(target) && !sqliteV1SynchronousPeers.has(target)),
+        ) ||
           new Set(next.targets).size !== next.targets.length)
       )
         throw new Error('storage_synchronous_invalid_targets');
@@ -144,9 +150,10 @@ export class SqliteV2SynchronousStorage {
   }
 
   async #ensurePeers(scope: DataScope, targets: readonly StorageSynchronousWrites[]) {
-    const missing = targets
-      .map((target) => peers.get(target)!)
-      .filter((peer) => !peer.layout.getAgent(scope));
+    const missing = targets.flatMap((target) => {
+      const peer = peers.get(target);
+      return peer && !peer.layout.getAgent(scope) ? [peer] : [];
+    });
     if (missing.length) await Promise.all(missing.map((peer) => peer.#ensureLocal(scope)));
   }
 

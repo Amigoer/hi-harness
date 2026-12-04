@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { setImmediate as yieldToRuntime } from 'node:timers/promises';
 import { test } from 'node:test';
 import { StorageManager, StorageRegistry } from '../../packages/storage/dist/manager.js';
-import { sqliteStoragePlugin } from '../../plugins/storage/sqlite/dist/index.js';
+import { openSqliteStorage, sqliteStoragePlugin } from '../../plugins/storage/sqlite/dist/index.js';
 import { runFile } from '../../plugins/storage/sqlite/dist/v2/file-execution.js';
 import { openSqliteV2Layout } from '../../plugins/storage/sqlite/dist/v2/layout.js';
 import { createSqliteV2Storage } from '../../plugins/storage/sqlite/dist/v2/storage.js';
@@ -13,6 +13,7 @@ import { testDirectory } from '../support/test-directory.mjs';
 
 const v1 = { type: 'standard', format: 'sqlite', formatVersion: 1 };
 const v2 = { ...v1, formatVersion: 2 };
+const legacy = 'standard-sqlite-1-001';
 const first = 'standard-sqlite-2-001';
 const second = 'standard-sqlite-2-002';
 const scope = { tenantId: 'tenant', accountId: 'account', agentId: 'default' };
@@ -78,7 +79,7 @@ test('an exact v2 copy can make either instance primary and synchronously mirror
   await put(manager.storage, 'in-v2', { from: first });
   let both = await create(manager, 'copy-v2', false);
   assert.equal(both.snapshot().primaryStorageId, first);
-  assert.deepEqual((await both.layout.read()).synchronousStorageIds, [first, second]);
+  assert.deepEqual((await both.layout.read()).synchronousStorageIds, [legacy, first, second]);
   for (const id of [first, second]) {
     const { storage } = both.getBackend(id);
     assert.deepEqual((await get(storage, 'in-v1')).value, { from: 'v1' });
@@ -143,6 +144,121 @@ test('an exact v2 copy can make either instance primary and synchronously mirror
     assert.doesNotMatch(name, /\.sqlite(?:$|-)/);
   }
   await put(both.storage, 'after-retirement', { from: first });
+});
+
+test('a delayed manual retirement stays in the write set and cleans up while Runtime is running', async (t) => {
+  const { create, manager } = await managedTest(t);
+  const running = await create(manager, 'copy-for-retirement', false);
+  const identity = await running.getBackend(second).migration.identify();
+  const writeWindow = 24 * 60 * 60 * 1000;
+  const cleanupWindow = 72 * 60 * 60 * 1000;
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+
+  const list = async () => (await running.executeStorageCommand({ action: 'list' })).snapshot;
+  const before = await list();
+  const request = {
+    action: 'retire',
+    targetId: second,
+    operationId: 'delay-retirement',
+    expectedRevision: before.configRevision,
+    delayed: true,
+  };
+  const { snapshot } = await running.executeStorageCommand(request);
+  const row = ({ instances }) => instances.find(({ id }) => id === second);
+  assert.deepEqual(row(snapshot).lifecycle, {
+    state: 'scheduled',
+    writing: true,
+    retireAt: now + writeWindow,
+  });
+  await put(running.storage, 'during-retirement-window', true);
+  assert.equal(
+    (await get(running.getBackend(second).storage, 'during-retirement-window')).value,
+    true,
+  );
+  assert.equal(
+    (await running.executeStorageCommand(request)).snapshot.configRevision,
+    snapshot.configRevision,
+  );
+  await assert.rejects(
+    command(running, { action: 'retire', targetId: second, operationId: 'retire-too-soon' }),
+  );
+
+  now += writeWindow;
+  t.mock.timers.tick(writeWindow);
+  assert.deepEqual(row(await list()).lifecycle, {
+    state: 'retained',
+    cleanupAt: now + cleanupWindow,
+  });
+  assert.equal(running.getBackend(second), undefined);
+  await stat(identity.location);
+  await put(running.storage, 'after-retirement', true);
+
+  now += cleanupWindow;
+  t.mock.timers.tick(cleanupWindow);
+  assert.deepEqual(row(await list()).lifecycle, { state: 'cleaned' });
+  await assert.rejects(stat(identity.location), { code: 'ENOENT' });
+});
+
+test('v2 mirrors shared FTS row numbers from multiple files to distinct v1 rows', async (t) => {
+  const root = await testDirectory('sqlite-v2-mirror-fts-');
+  const split = await openSqliteV2Layout(join(root, 'split'), 'create');
+  const original = await openSqliteStorage({
+    dataRoot: root,
+    databasePath: join(root, 'legacy.sqlite'),
+    exclusive: true,
+  });
+  t.after(() => Promise.all([split.close(), original.close()]));
+  const primary = new SqliteV2SynchronousStorage(split, true);
+  await original.synchronousWrites.configure({ role: 'peer' });
+  await primary.writes.configure({ role: 'primary', targets: [original.synchronousWrites] });
+
+  async function provision(agentId) {
+    const { files } = await primary.ensureAgent({ ...scope, agentId });
+    const { memory } = files;
+    await primary.execution.write(memory, async () => {
+      const db = memory.database;
+      db.prepare(
+        'INSERT INTO memory_recent_jsonl_imports(id,tenant,account,agent,import_key_hash) VALUES (?,?,?,?,?)',
+      ).run(agentId, scope.tenantId, scope.accountId, agentId, 'hash');
+      db.prepare(
+        "INSERT INTO memory_recent_jsonl_chunks (row_id,import_id,tenant,account,agent,line,part,body,role,indexed_at) VALUES (42,?,?,?,?,1,0,'body','user',1)",
+      ).run(agentId, scope.tenantId, scope.accountId, agentId);
+      db.prepare('INSERT INTO memory_recent_jsonl_fts(rowid,search_text) VALUES (42,?)').run(
+        agentId,
+      );
+    });
+    return memory;
+  }
+  const [firstFile, secondFile] = await Promise.all([provision('alpha'), provision('bravo')]);
+  function legacyMatches(token) {
+    return original.runSqliteControl((db) =>
+      db
+        .prepare(
+          'SELECT agent, row_id FROM memory_recent_jsonl_fts f JOIN memory_recent_jsonl_chunks c ON c.row_id=f.rowid WHERE f.search_text MATCH ?',
+        )
+        .all(token)
+        .map(({ agent, row_id }) => ({ agent, rowId: row_id })),
+    );
+  }
+  const [alpha] = await legacyMatches('alpha');
+  const [bravo] = await legacyMatches('bravo');
+  assert.equal(alpha.agent, 'alpha');
+  assert.equal(bravo.agent, 'bravo');
+  assert.notEqual(alpha.rowId, bravo.rowId);
+  await primary.execution.write(firstFile, async () => {
+    firstFile.database.exec(
+      "UPDATE memory_recent_jsonl_fts SET search_text='renamed' WHERE rowid=42",
+    );
+  });
+  assert.deepEqual(await legacyMatches('alpha'), []);
+  assert.deepEqual(await legacyMatches('renamed'), [alpha]);
+  await primary.execution.write(secondFile, async () => {
+    secondFile.database.exec('DELETE FROM memory_recent_jsonl_chunks WHERE row_id=42');
+  });
+  assert.deepEqual(await legacyMatches('bravo'), []);
+  assert.deepEqual(await legacyMatches('renamed'), [alpha]);
 });
 
 test('v2 cleanup resumes from its retirement inventory and releases it after success', async (t) => {

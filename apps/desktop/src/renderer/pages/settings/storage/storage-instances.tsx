@@ -54,6 +54,26 @@ const stateLabels = {
   caught_up: 'settings.storageInstances.caughtUp',
 } as const;
 
+function storageLifecycleLabel(
+  lifecycle: NonNullable<StorageInstancesSnapshot['instances'][number]['lifecycle']>,
+) {
+  if (lifecycle.state === 'cleaned') return t('settings.storageInstances.filesCleaned');
+  if (lifecycle.state === 'scheduled') {
+    return t(
+      lifecycle.writing
+        ? 'settings.storageInstances.writingUntilRetirement'
+        : 'settings.storageInstances.scheduledRetirement',
+      { date: new Date(lifecycle.retireAt).toLocaleString() },
+    );
+  }
+  const key = {
+    retained: 'settings.storageInstances.retainedUntil',
+    cleanup_pending: 'settings.storageInstances.pendingFileCleanup',
+    cleanup_blocked: 'settings.storageInstances.blockedFileCleanup',
+  } as const;
+  return t(key[lifecycle.state], { date: new Date(lifecycle.cleanupAt).toLocaleString() });
+}
+
 const creationStateLabels = {
   pending: 'settings.storageInstances.initializationPending',
   running: 'settings.storageInstances.initializing',
@@ -146,6 +166,7 @@ function StorageInstancesForSession({
   const [formatId, setFormatId] = useState('');
   const [options, setOptions] = useState(defaultCreationOptions);
   const [switchOnline, setSwitchOnline] = useState(false);
+  const [delayedRetirement, setDelayedRetirement] = useState(false);
   const submitting = useRef(false);
   const lastRequest = useRef(0);
   const read = useCallback(
@@ -187,19 +208,31 @@ function StorageInstancesForSession({
       (instance) =>
         instance.creation?.state === 'running' || instance.state === 'pending' || instance.progress,
     );
+  const lifecycleDeadline = Math.min(
+    ...(snapshot?.instances.flatMap(({ lifecycle }) =>
+      !lifecycle || lifecycle.state === 'cleaned'
+        ? []
+        : [lifecycle.state === 'scheduled' ? lifecycle.retireAt : lifecycle.cleanupAt],
+    ) ?? []),
+  );
   useEffect(() => {
-    if (!trackProgress || busy || intent) return;
+    if ((!trackProgress && !Number.isFinite(lifecycleDeadline)) || busy || intent) return;
+    const pollingDelay = () => {
+      if (trackProgress) return 2_000;
+      const remaining = lifecycleDeadline - Date.now();
+      return remaining > 0 ? Math.min(60_000, Math.max(2_000, remaining)) : 60_000;
+    };
     let cancelled = false;
     async function poll() {
       await read(true);
-      if (!cancelled) timer = window.setTimeout(poll, 2000);
+      if (!cancelled) timer = window.setTimeout(poll, pollingDelay());
     }
-    let timer = window.setTimeout(poll, 2000);
+    let timer = window.setTimeout(poll, pollingDelay());
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [trackProgress, busy, intent, read]);
+  }, [trackProgress, lifecycleDeadline, busy, intent, read]);
 
   if (readState === 'notManaged' && !snapshot) return null;
   const formats = (snapshot?.formats ?? []).filter((format) => storageFields(format.configSchema));
@@ -220,6 +253,7 @@ function StorageInstancesForSession({
     if (!snapshot || submitting.current) return;
     setFailure(undefined);
     setSwitchOnline(false);
+    setDelayedRetirement(false);
     const instance = snapshot.instances.find(({ id }) => id === targetId);
     const retry =
       action === 'cleanup'
@@ -291,6 +325,8 @@ function StorageInstancesForSession({
         action: 'requestPrimary',
         ...(switchOnline && { online: true }),
       };
+    } else if (intent.action === 'retire') {
+      command = { ...intent, action: 'retire', ...(delayedRetirement && { delayed: true }) };
     } else command = { ...intent, action: intent.action };
     submitting.current = true;
     setBusy(true);
@@ -370,6 +406,7 @@ function StorageInstancesForSession({
                 <p>
                   {instance.format} v{instance.formatVersion} · {t(stateLabel)}
                 </p>
+                {instance.lifecycle && <p>{storageLifecycleLabel(instance.lifecycle)}</p>}
                 {phaseLabel && <p>{t(phaseLabel)}</p>}
                 {creation?.state === 'failed' && (
                   <p>
@@ -447,7 +484,9 @@ function StorageInstancesForSession({
                       ? 'settings.storageInstances.switchNow'
                       : 'settings.storageInstances.restartAndSwitch',
                   )
-                : title
+                : intent.action === 'retire' && delayedRetirement
+                  ? t('settings.storageInstances.scheduleRetirement')
+                  : title
           }
         >
           {intent.action === 'create' ? (
@@ -523,6 +562,29 @@ function StorageInstancesForSession({
                 </Checkbox.Content>
               </Checkbox>
               {switchOnline && <p>{t('settings.storageInstances.onlineSwitchPagination')}</p>}
+            </>
+          ) : intent.action === 'retire' ? (
+            <>
+              <p>
+                {t(
+                  delayedRetirement
+                    ? 'settings.storageInstances.confirmDelayedRetirement'
+                    : 'settings.storageInstances.confirmRetirement',
+                  { instance: intent.targetId },
+                )}
+              </p>
+              <Checkbox
+                isSelected={delayedRetirement}
+                isDisabled={busy}
+                onChange={setDelayedRetirement}
+              >
+                <Checkbox.Content>
+                  <Checkbox.Control>
+                    <Checkbox.Indicator />
+                  </Checkbox.Control>
+                  <Label>{t('settings.storageInstances.scheduleRetirement')}</Label>
+                </Checkbox.Content>
+              </Checkbox>
             </>
           ) : (
             <p>{t(instanceActions[intent.action].confirmation, { instance: intent.targetId })}</p>

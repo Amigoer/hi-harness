@@ -34,7 +34,13 @@ export const storageInstancesCommandSchema = z.union([
   }),
   z.strictObject({
     ...expected,
-    action: z.enum(['migrate', 'retire', 'cleanup', 'retryCreate']),
+    action: z.literal('retire'),
+    targetId: identifier,
+    delayed: z.boolean().optional(),
+  }),
+  z.strictObject({
+    ...expected,
+    action: z.enum(['migrate', 'cleanup', 'retryCreate']),
     targetId: identifier,
   }),
 ]);
@@ -54,7 +60,7 @@ export interface StorageInstancesSnapshot {
     readonly configSchema: JsonValue;
     readonly physicalCopyAvailable?: boolean;
     readonly makePrimaryAvailable?: boolean;
-    /** This logical copy replaces the current primary instead of adding a second instance. */
+    /** This logical upgrade must make the new instance primary. */
     readonly makePrimaryRequired?: boolean;
   })[];
   readonly instances: readonly (StorageInstanceFormat & {
@@ -69,6 +75,13 @@ export interface StorageInstancesSnapshot {
       readonly phase?: string;
       readonly error?: string;
     };
+    readonly lifecycle?:
+      | { readonly state: 'scheduled'; readonly retireAt: number; readonly writing: boolean }
+      | {
+          readonly state: 'retained' | 'cleanup_pending' | 'cleanup_blocked';
+          readonly cleanupAt: number;
+        }
+      | { readonly state: 'cleaned' };
     readonly cleanupOperation?: { readonly operationId: string; readonly expectedRevision: number };
   })[];
   readonly publication?: {

@@ -662,7 +662,7 @@ const splitAgentFiles = new Map([
   ['stats.sqlite', 'usage_records'],
   ['memory.sqlite', 'memory_records'],
 ]);
-const legacyRetentionMs = 72 * 60 * 60 * 1000;
+const legacyWriteWindowMs = 24 * 60 * 60 * 1000;
 
 async function assertSplitTasks(databaseRoot, id, goalId, expectedTasks) {
   const instance = join(databaseRoot, 'instances', id);
@@ -789,16 +789,20 @@ test(
       const snapshot = await list();
       assert.equal(snapshot.primaryStorageId, primary);
       assert.equal(layout.primaryStorageId, primary);
-      assert.deepEqual(layout.activeStorages.map(({ id }) => id).sort(), [...ids].sort());
+      assert.deepEqual(layout.activeStorages.map(({ id }) => id).sort(), [legacy, ...ids].sort());
       const synchronous = layout.synchronousStorageIds ?? [primary];
-      assert.deepEqual([...synchronous].sort(), [...ids].sort());
+      assert.deepEqual([...synchronous].sort(), [legacy, ...ids].sort());
       for (const id of ids) {
         const instance = snapshot.instances.find((entry) => entry.id === id);
         assert.equal(instance?.state, 'ready');
         assert.equal(instance.formatVersion, 2);
         assert.ok(!instance.actions.includes('migrate'));
       }
-      assert.equal(snapshot.instances.find(({ id }) => id === legacy)?.state, 'retired');
+      const source = snapshot.instances.find(({ id }) => id === legacy);
+      assert.equal(source?.state, 'ready');
+      assert.equal(source.lifecycle?.state, 'scheduled');
+      assert.equal(source.lifecycle.writing, true);
+      assert.deepEqual(source.actions, []);
       return { snapshot, layout };
     }
     await withPackagedHost(t, installed, 'serve', async (worker, restart, events) => {
@@ -887,9 +891,11 @@ test(
       const beforeUpgrade = Date.now();
       first = await initializeSplit({ replace: true });
       const upgraded = await assertLayout(first, [first]);
-      const retired = upgraded.layout.retiredStorages.find(({ id }) => id === legacy);
-      assert.ok(retired);
-      assert.ok(retired.cleanupNotBefore >= beforeUpgrade + legacyRetentionMs);
+      const scheduled = upgraded.layout.scheduledRetirements.find(
+        ({ targetId }) => targetId === legacy,
+      );
+      assert.ok(scheduled);
+      assert.ok(scheduled.retireAt >= beforeUpgrade + legacyWriteWindowMs);
       assert.ok(
         !upgraded.snapshot.instances.find(({ id }) => id === legacy).actions.includes('cleanup'),
       );
@@ -962,6 +968,16 @@ test(
       await assertTasks();
     });
     assert.deepEqual(await diskIdentity(sourcePath), sourceIdentity);
+    usingDatabase(pathToFileURL(sourcePath).href + '?mode=ro&immutable=1', true, (database) =>
+      assert.deepEqual(
+        database
+          .prepare('SELECT task_id AS taskId, title, revision FROM tasks WHERE goal_id=?')
+          .all(goalId)
+          .map((row) => ({ ...row }))
+          .sort(byTaskId),
+        [...expectedTasks].sort(byTaskId),
+      ),
+    );
     const agentCount = await assertSplitTasks(databaseRoot, first, goalId, expectedTasks);
     assert.equal(await assertSplitTasks(databaseRoot, second, goalId, expectedTasks), agentCount);
     t.diagnostic('SQLite v2 files per active instance: ' + (1 + agentCount * splitAgentFiles.size));

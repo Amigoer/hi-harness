@@ -73,6 +73,8 @@ import { hasLegacyStandardTargets } from './storage-control-state.js';
 import {
   persistStorageRetirement,
   storageRetirementReplay,
+  storageRetirementDelayMs,
+  type StorageRetirementRequest,
   storageRetirementTarget,
   type RetiredStorageRecord,
   type StorageCleanupProof,
@@ -175,9 +177,11 @@ export interface StorageManagerOptions<Service extends StorageService>
 
 type StorageCreateCommand = Extract<StorageInstancesCommand, { action: 'create' }>;
 type StorageTargetCommand = Extract<StorageInstancesCommand, { targetId: string }>;
+type StorageRetireCommand = Extract<StorageInstancesCommand, { action: 'retire' }>;
 type StoragePrimaryCommand = Extract<StorageInstancesCommand, { action: 'requestPrimary' }>;
 
 const storageLog = createLogger('storage-manager');
+const storageLifecycleRetryMs = 60_000;
 
 const storageControlConflicts = new Set([
   'storage_config_revision_conflict',
@@ -354,6 +358,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
   #replication?: StorageReplicationCoordinator;
   #closing: Promise<void> | undefined;
   #stopping = false;
+  #lifecycleTimer: ReturnType<typeof setTimeout> | undefined;
 
   private constructor(
     snapshot: StorageManagerSnapshot,
@@ -528,8 +533,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
       });
       if (preparedCreation && !published.synchronousStorageIds)
         await backends.get(published.primaryStorageId)?.synchronousWrites?.configure(null);
-      await configureSynchronousStorage(published, backends);
-      // A completed format upgrade removed the source from the published layout.
+      // Close any backend removed by a previously committed startup transition.
       for (const { id } of selected.activeStorages) {
         if (published.activeStorages.some((instance) => instance.id === id)) continue;
         await backends.get(id)?.close();
@@ -578,6 +582,9 @@ export class StorageManager<Service extends StorageService = StorageService> {
         published.synchronousStorageIds,
       );
       await manager.#resumeReplication(published);
+      if (context.exclusive) await manager.#advanceStorageLifecycle();
+      const runtimeLayout = (await layout.read()) ?? published;
+      await configureSynchronousStorage(runtimeLayout, backends);
       if (context.exclusive && !published.pendingPublication) {
         for (const instance of published.activeStorages) {
           if (published.managedInstances?.[instance.id]?.ready === false) {
@@ -588,6 +595,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
           }
         }
       }
+      manager.#armStorageLifecycle(runtimeLayout, true);
       return manager;
     } catch (error) {
       try {
@@ -670,7 +678,9 @@ export class StorageManager<Service extends StorageService = StorageService> {
           if ((await this.#requestPrimary(command)).state === 'pending') restartRequired = true;
           break;
         case 'retire':
-          await this.#retireManaged(command);
+          if (command.delayed) await this.#scheduleRetirement(command);
+          else await this.#retireManaged(command);
+          this.#armStorageLifecycle((await this.layout.read())!);
           break;
         case 'cleanup': {
           const { operationId, targetId, expectedRevision } = command;
@@ -770,7 +780,128 @@ export class StorageManager<Service extends StorageService = StorageService> {
     return { config: instance.config, identity, ...provenance, ...(files ? { files } : {}) };
   }
 
-  async #retireManaged(command: StorageTargetCommand): Promise<void> {
+  async #scheduleRetirement(command: StorageRetireCommand): Promise<void> {
+    await this.#retireLayout(async (layout) => {
+      if (!layout) throw new Error('storage_layout_missing');
+      const previous = layout.scheduledRetirements?.find(
+        ({ operationId }) => operationId === command.operationId,
+      );
+      const retired = layout.retiredStorages?.find(
+        ({ operationId }) => operationId === command.operationId,
+      );
+      if (previous || retired) {
+        if (
+          (previous?.targetId ?? retired?.id) !== command.targetId ||
+          (previous?.expectedRevision ?? retired?.scheduledFromRevision) !==
+            command.expectedRevision
+        )
+          throw new Error('storage_control_operation_conflict');
+        return { value: undefined };
+      }
+      storageRetirementTarget(layout, this.#snapshot.primaryStorageId, command);
+      if (layout.cleanupOperations?.some(({ operationId }) => operationId === command.operationId))
+        throw new Error('storage_control_operation_conflict');
+      return {
+        value: undefined,
+        next: {
+          ...layout,
+          configRevision: layout.configRevision + 1,
+          scheduledRetirements: [
+            ...(layout.scheduledRetirements ?? []),
+            {
+              targetId: command.targetId,
+              operationId: command.operationId,
+              expectedRevision: command.expectedRevision,
+              retireAt: Date.now() + storageRetirementDelayMs,
+            },
+          ],
+        },
+      };
+    });
+  }
+
+  #armStorageLifecycle(layout: StorageLayout, retryDue = false): void {
+    clearTimeout(this.#lifecycleTimer);
+    if (this.#stopping || !this.#exclusive) return;
+    const now = Date.now();
+    const deadlines = (layout.scheduledRetirements ?? []).map(({ retireAt }) => retireAt);
+    for (const retired of layout.retiredStorages ?? []) {
+      if (
+        retired.scheduledFromRevision !== undefined &&
+        retired.cleanupNotBefore !== undefined &&
+        (retired.cleanupProof || this.#backends.has(retired.id)) &&
+        !layout.cleanupOperations?.some(
+          ({ targetId, state }) => targetId === retired.id && state === 'done',
+        )
+      )
+        deadlines.push(this.#backends.has(retired.id) ? now : retired.cleanupNotBefore);
+    }
+    if (!deadlines.length) return;
+    const delay = Math.min(...deadlines) - now;
+    this.#lifecycleTimer = setTimeout(
+      () => {
+        const work = this.#commandTail.then(async () => {
+          if (!this.#stopping) await this.#advanceStorageLifecycle();
+          const current = await this.layout.read();
+          if (current) this.#armStorageLifecycle(current, true);
+        });
+        this.#commandTail = work.catch(() => {
+          storageLog.warn('storage.lifecycle_refresh_failed');
+          this.#armStorageLifecycle(layout, true);
+        });
+      },
+      Math.min(
+        2_147_483_647,
+        delay <= 0 && retryDue ? storageLifecycleRetryMs : Math.max(0, delay),
+      ),
+    );
+    this.#lifecycleTimer.unref();
+  }
+
+  async #advanceStorageLifecycle(): Promise<void> {
+    let layout = await this.layout.read();
+    if (!layout) return;
+    for (const entry of layout.scheduledRetirements ?? []) {
+      if (this.#stopping) return;
+      if (entry.retireAt > Date.now()) continue;
+      const request = { ...entry, expectedRevision: layout.configRevision };
+      await this.#retireManaged(request).catch(() => {
+        storageLog.warn('storage.scheduled_retirement_pending', { instanceId: entry.targetId });
+      });
+      layout = (await this.layout.read())!;
+    }
+    for (const retired of layout.retiredStorages ?? []) {
+      if (this.#stopping) return;
+      if (retired.scheduledFromRevision === undefined || retired.cleanupNotBefore === undefined)
+        continue;
+      try {
+        if (this.#backends.has(retired.id)) {
+          await this.#retireManaged({
+            targetId: retired.id,
+            operationId: retired.operationId,
+            expectedRevision: retired.expectedRevision,
+          });
+        }
+        if (!retired.cleanupProof || !storageCleanupTargetAvailable(layout, retired.id)) continue;
+        const previous = layout.cleanupOperations?.find(({ targetId }) => targetId === retired.id);
+        if (previous?.state === 'done') continue;
+        await performStorageCleanup(
+          this.#cleanupLayout,
+          {
+            targetId: retired.id,
+            operationId: previous?.operationId ?? randomUUID(),
+            expectedRevision: previous?.expectedRevision ?? layout.configRevision,
+          },
+          (current, record) => this.#checkCleanupAccess(current, record),
+        );
+      } catch {
+        storageLog.warn('storage.scheduled_cleanup_pending', { instanceId: retired.id });
+      }
+      layout = (await this.layout.read())!;
+    }
+  }
+
+  async #retireManaged(command: StorageRetirementRequest): Promise<void> {
     const layout = await this.layout.read();
     if (!layout) throw new Error('storage_layout_missing');
     if (!storageRetirementReplay(layout, command)) {
@@ -805,7 +936,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
 
   async #retireSynchronous(
     layout: StorageLayout,
-    command: StorageTargetCommand,
+    command: StorageRetirementRequest,
     persist: () => Promise<RetiredStorageRecord>,
   ): Promise<void> {
     const router = this.#router;
@@ -898,7 +1029,25 @@ export class StorageManager<Service extends StorageService = StorageService> {
   ): Promise<StorageInstancesSnapshot['instances'][number]> {
     const { id, type, format, formatVersion, cleanupProof } = retired;
     const previous = layout.cleanupOperations?.find(({ targetId }) => targetId === id);
-    const row = { id, type, format, formatVersion, state: 'retired' as const, actions: [] };
+    const cleanupAt = retired.cleanupNotBefore;
+    const lifecycle =
+      previous?.state === 'done'
+        ? { state: 'cleaned' as const }
+        : cleanupAt
+          ? {
+              state: cleanupAt > Date.now() ? ('retained' as const) : ('cleanup_blocked' as const),
+              cleanupAt,
+            }
+          : undefined;
+    const row = {
+      id,
+      type,
+      format,
+      formatVersion,
+      state: 'retired' as const,
+      actions: [],
+      ...(lifecycle && { lifecycle }),
+    };
     if (previous?.state === 'done' || !cleanupProof || !storageCleanupTargetAvailable(layout, id))
       return row;
     try {
@@ -919,6 +1068,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
     return {
       ...row,
       actions: ['cleanup'],
+      ...(cleanupAt && { lifecycle: { state: 'cleanup_pending', cleanupAt } }),
       ...(previous
         ? {
             cleanupOperation: {
@@ -979,14 +1129,21 @@ export class StorageManager<Service extends StorageService = StorageService> {
                 : 'failed';
             const enrolled = layout.replication?.targets.includes(id);
             const synchronous = layout.synchronousStorageIds?.includes(id);
+            const retirement = layout.scheduledRetirements?.find(({ targetId }) => targetId === id);
             const onlinePrimaryAvailable =
+              !retirement &&
               id !== layout.primaryStorageId &&
               !!this.#router &&
               !!synchronous &&
               !!backend?.synchronousWrites &&
               !layout.replication;
             const actions: StorageInstanceAction[] = [];
-            if (!layout.pendingPublication && !creationInFlight && id !== layout.primaryStorageId) {
+            if (
+              !retirement &&
+              !layout.pendingPublication &&
+              !creationInFlight &&
+              id !== layout.primaryStorageId
+            ) {
               if (
                 backend &&
                 !enrolled &&
@@ -1017,6 +1174,13 @@ export class StorageManager<Service extends StorageService = StorageService> {
               actions,
               ...(onlinePrimaryAvailable && { onlinePrimaryAvailable: true }),
               ...(current ? { progress: current } : {}),
+              ...(retirement && {
+                lifecycle: {
+                  state: 'scheduled',
+                  retireAt: retirement.retireAt,
+                  writing: !!synchronous || !!enrolled,
+                },
+              }),
             };
           },
         ),
@@ -1063,6 +1227,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
       layout.pendingPublication?.operationId === command.operationId ||
       layout.publications?.some(({ request }) => request.operationId === command.operationId) ||
       layout.retiredStorages?.some(({ operationId }) => operationId === command.operationId) ||
+      layout.scheduledRetirements?.some(({ operationId }) => operationId === command.operationId) ||
       layout.storageCreations?.some(({ operationId }) => operationId === command.operationId) ||
       layout.cleanupOperations?.some(({ operationId }) => operationId === command.operationId)
     )
@@ -1522,6 +1687,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
     if (
       !router ||
       layout.replication ||
+      layout.scheduledRetirements?.some(({ targetId }) => targetId === command.targetId) ||
       command.targetId === layout.primaryStorageId ||
       !layout.synchronousStorageIds?.includes(command.targetId) ||
       !source?.migration ||
@@ -1620,6 +1786,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
     const source = this.#backends.get(layout.primaryStorageId);
     if (
       !layout.replication?.targets.includes(command.targetId) ||
+      layout.scheduledRetirements?.some(({ targetId }) => targetId === command.targetId) ||
       !layout.activeStorages.some(
         ({ id, type }) => id === command.targetId && type === 'standard',
       ) ||
@@ -1661,6 +1828,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
 
   close(): Promise<void> {
     this.#stopping = true;
+    clearTimeout(this.#lifecycleTimer);
     const routed = this.#router?.stop();
     return (this.#closing ??= this.#commandTail
       .then(async () => {
