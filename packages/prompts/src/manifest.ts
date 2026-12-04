@@ -157,6 +157,13 @@ export const promptManifest = [
     variables: [],
   },
   {
+    id: 'memory.idea-suggestions',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/memory/idea-suggestions.v1.md',
+    variables: ['language', 'materials'],
+  },
+  {
     id: 'memory.relevance-decision',
     version: '1.0.0',
     status: 'draft',

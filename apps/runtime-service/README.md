@@ -17,6 +17,8 @@ Runtime 在当前执行机上发现、探测和安装 CLI。Pi 的可用性探�
 
 会话准备期间，基础上下文就绪即可开始首轮提示词插件处理。续轮插件沿用首轮之后的顺序，同时用本地召回和首轮插件返回的候选执行一次记忆评估与注入。
 
+开启记忆时，点子列表在每天首次读取后于后台生成 0–2 条「为你推荐」：只用最近 7 天变更过的记忆（少于 3 条不调用模型），每条必须引用输入中的记忆，避开进行中的目标和此前推荐过的标题。模型沿用记忆生成设置，失败或回答不可用时当天不重试。推荐只出现在点子页，不发通知；开始后返回可编辑草稿并隐藏该条。
+
 For direct Main turns with Memory enabled, the host can recall original messages omitted from the current history input. It searches the same conversation within the preceding 30 minutes using the local recent index. At most two recent candidates share the existing relevance assessment with durable memory. The final three results can include one original message with source attribution. This adds a bounded local SQLite read and indexing step to prompt preparation.
 
 `main.ts` 只负责进程入口和信号；`bootstrap/application.ts` 装配 Identity、AgentDefineProvider、共享 Storage、插件宿主、持久队列、Runtime/采集服务与 Nest Gateway。公开配置和依赖注入在 `src/api.ts`。
