@@ -117,7 +117,6 @@ function ScheduleItem({
           <strong>{title}</strong>
           <span className="schedule-item-meta">
             <span>{frequency(schedule.rule)}</span>
-            {schedule.state === 'paused' && <span>{stateLabels.paused}</span>}
             {next && (
               <time dateTime={next}>
                 {t('settings.schedules.next')} {scheduleTime(next, schedule.timezone)}
@@ -253,17 +252,19 @@ export function SchedulesPanel({
     async function load() {
       setLoading(true);
       try {
-        const items: Schedule[] = [];
+        const items = new Map<string, Schedule>();
         let cursor: string | undefined;
         for (let index = 0; index < pages; index++) {
           const page = await client.schedules(cursor, filterGoalId);
           if (stopped) return;
-          items.push(...page.items);
+          for (const item of page.items) {
+            if (!items.has(item.scheduleId)) items.set(item.scheduleId, item);
+          }
           cursor = page.nextCursor;
           if (!cursor) break;
         }
         setHasMore(Boolean(cursor));
-        setSchedules(items);
+        setSchedules([...items.values()]);
         setError(false);
       } catch {
         if (!stopped) setError(true);
@@ -290,7 +291,20 @@ export function SchedulesPanel({
             !schedule.target ||
             schedule.target.type === 'decision',
       );
-  const pending = schedules?.filter((s) => s.state === 'active' || s.state === 'paused') ?? [];
+  const groups = [
+    {
+      label: t('settings.schedules.oneTime'),
+      items: schedules?.filter((s) => s.state === 'active' && s.rule.kind === 'once') ?? [],
+    },
+    {
+      label: t('settings.schedules.recurringTask'),
+      items: schedules?.filter((s) => s.state === 'active' && s.rule.kind !== 'once') ?? [],
+    },
+    {
+      label: t('settings.schedules.paused'),
+      items: schedules?.filter((s) => s.state === 'paused') ?? [],
+    },
+  ];
   const history =
     schedules?.filter((s) => s.state === 'completed' || s.state === 'cancelled') ?? [];
   const selected = schedules?.find((schedule) => schedule.scheduleId === selectedId);
@@ -319,7 +333,7 @@ export function SchedulesPanel({
           <LoadingLabel>{t('settings.schedules.loadingSchedules')}</LoadingLabel>
         </p>
       )}
-      {schedules && !pending.length && (
+      {schedules && !groups.some((group) => group.items.length) && (
         <UiEmptyState
           size="sm"
           media={<Icon name="clock" />}
@@ -331,9 +345,16 @@ export function SchedulesPanel({
           description={!filterGoalId && t('settings.schedules.tellHhWhatToDo')}
         />
       )}
-      {pending.map((schedule) => (
-        <ScheduleItem key={schedule.scheduleId} schedule={schedule} onOpen={openDetails} />
-      ))}
+      {groups
+        .filter((group) => group.items.length)
+        .map((group) => (
+          <section key={group.label} className="schedule-group" aria-label={group.label}>
+            <h3>{group.label}</h3>
+            {group.items.map((schedule) => (
+              <ScheduleItem key={schedule.scheduleId} schedule={schedule} onOpen={openDetails} />
+            ))}
+          </section>
+        ))}
       {history.length > 0 && (
         <details className="schedule-history">
           <summary>

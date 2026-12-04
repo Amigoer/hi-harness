@@ -2993,6 +2993,9 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
 .schedule-notice {
   margin: 18px 6px;
 }
+.schedule-group h3 {
+  margin: var(--hh-space-4) 0 var(--hh-space-2);
+}
 .runs-day {
   margin: var(--hh-space-3) 0 var(--hh-space-1);
   font-size: 11px;

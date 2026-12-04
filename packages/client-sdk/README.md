@@ -62,7 +62,7 @@ modelConfigurations / saveModelConfiguration / deleteModelConfiguration 管理�
 
 不自动重试。卡片回复的完整交付回执仍在对应用户消息中，HTTP 成功不表示 Runtime 已消费回答。
 
-`schedules(cursor?, goalId?)` 按创建时间从新到旧分页读取计划。goalId 按创建该计划的 Goal 筛选，不解析指令正文中的名称或会话标识。
+`schedules(cursor?, goalId?)` 按一次性、重复、暂停、历史的顺序分页读取计划，每组内按创建时间倒序。继续翻页时原样传回 nextCursor。goalId 按创建该计划的 Goal 筛选，不解析指令正文中的名称或会话标识。
 
 引用随服务端 ChatSnapshot 恢复，不自动补发失败请求。
 

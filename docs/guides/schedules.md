@@ -8,7 +8,7 @@ For example, in **Friday release**, ask: “This Friday at 4 pm London time, rev
 
 ## Inspect the saved schedule
 
-Open the goal details and choose **View rules, tasks, and schedules**. New schedules appear at the top in creation order. Editing or running a schedule keeps its place. Expand **History** to see completed and canceled schedules, newest first. Open an entry to check its frequency, next run, timezone, and delivery destination.
+Open the goal details and choose **View rules, tasks, and schedules**. The list shows active one-time schedules first, then recurring schedules, then paused schedules. Each group shows the most recently created schedule first. Expand **History** to see completed and canceled schedules in the same order. Open an entry to check its frequency, next run, timezone, and delivery destination.
 
 The built-in **Goal check-in** runs at 11:30 and 19:30 each day in the schedule’s time zone. Existing check-ins on the original five-times-a-day schedule adopt these times on upgrade. Custom times and instructions are preserved.
 

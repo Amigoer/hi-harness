@@ -1675,6 +1675,7 @@ export const zhCN = {
   'settings.schedules.triggerRule': '触发规则',
   'settings.schedules.scheduledTime': '计划时间',
   'settings.schedules.lastTriggered': '上次触发',
+  'settings.schedules.recurringTask': '重复任务',
   'settings.schedules.schedules': '定时任务列表',
   'settings.schedules.showingAllSchedules': '当前显示全部定时任务。',
   'settings.schedules.showingSchedulesCreatedInThis': '当前显示此 Goal 会话创建的定时任务。',
@@ -4571,6 +4572,7 @@ export const en = {
   'settings.schedules.triggerRule': 'Trigger rule',
   'settings.schedules.scheduledTime': 'Scheduled time',
   'settings.schedules.lastTriggered': 'Last triggered',
+  'settings.schedules.recurringTask': 'Recurring task',
   'settings.schedules.schedules': 'Schedules',
   'settings.schedules.showingAllSchedules': 'Showing all schedules.',
   'settings.schedules.showingSchedulesCreatedInThis':
