@@ -45,6 +45,11 @@ def summarize():
         if field == "original_rank":
             print("  Cases with evidence entering or leaving Top50:",
                   ", ".join(sorted({cid for cid, _ in gains | losses})))
+    for queries, counterfactual in (("on", "on_queries_off_hit"), ("off", "off_queries_on_hit")):
+        assert all(row[counterfactual] in ("0", "1") for row in evidence)
+        observed = {(r["case_id"], r["turn_id"]) for r in evidence if r[f"{queries}_live_best_rank"]}
+        crossed = {(r["case_id"], r["turn_id"]) for r in evidence if r[counterfactual] == "1"}
+        compare(f"fixed {queries}-arm queries", *((observed, crossed) if queries == "on" else (crossed, observed)))
     assert all(row[f"{arm}_pass"] in ("0", "1") for arm in ("on", "off") for row in cases)
     gains, losses = compare("Pass@1", *(
         {r["case_id"] for r in cases if r[f"{arm}_pass"] == "1"} for arm in ("on", "off")
