@@ -46,13 +46,18 @@ async function installation(t, candidate) {
   return { directory, resources, executable, entry, options };
 }
 
-async function launchAndClose(t, installed, mode, closeLogPipe = false) {
+async function launchAndClose(t, installed, mode, closeLogPipe = false, architecture) {
   const { directory, resources, executable, entry, options } = installed;
   const nonce = randomUUID();
-  const child = spawn(executable, [entry, mode, directory, resources, nonce], {
-    ...options,
-    stdio: ['pipe', 'ignore', 'pipe'],
-  });
+  const args = [entry, mode, directory, resources, nonce];
+  const child = spawn(
+    architecture ? '/usr/bin/arch' : executable,
+    architecture ? ['-' + architecture, executable, ...args] : args,
+    {
+      ...options,
+      stdio: ['pipe', 'ignore', 'pipe'],
+    },
+  );
   let stderr = '';
   child.stderr.on('data', (data) => {
     stderr = (stderr + data).slice(-4000);
@@ -117,6 +122,35 @@ test(
     const files = await readdir(installed.resources, { recursive: true });
     assert.ok(!files.some((file) => file.split('/').includes('node_modules')));
     await launchAndClose(t, installed, 'serve-setup', true);
+  },
+);
+
+test(
+  'the universal macOS package starts the Runtime on each requested CPU architecture',
+  {
+    ...mac,
+    skip: mac.skip || !process.env.HH_TEST_DESKTOP_APP || process.env.HH_MACOS_ARCH !== 'universal',
+  },
+  async (t) => {
+    const app = resolve(process.env.HH_TEST_DESKTOP_APP);
+    const installed = await installation(t, app);
+    const info = JSON.parse(await readFile(join(installed.resources, 'build-info.json'), 'utf8'));
+    assert.equal(info.architecture, 'universal');
+    for (const binary of [join(app, 'Contents/MacOS/HHCollector'), installed.executable])
+      assert.deepEqual(
+        (await execute('/usr/bin/lipo', ['-archs', binary])).stdout.trim().split(/\s+/).sort(),
+        ['arm64', 'x86_64'],
+      );
+    for (const architecture of process.arch === 'arm64' ? ['arm64', 'x86_64'] : ['x86_64']) {
+      const { stdout } = await execute('/usr/bin/arch', [
+        '-' + architecture,
+        installed.executable,
+        '-p',
+        'process.arch',
+      ]);
+      assert.equal(stdout.trim(), architecture === 'arm64' ? 'arm64' : 'x64');
+      await launchAndClose(t, installed, 'serve-setup', false, architecture);
+    }
   },
 );
 

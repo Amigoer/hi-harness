@@ -39,11 +39,21 @@ export const supported =
   ['darwin', 'linux', 'win32'].includes(process.platform) &&
   ['x64', 'arm64'].includes(process.arch);
 const probeTimeout = 5_000;
-const installProbeTimeout = 30_000;
+// Rosetta may spend more than 30 seconds translating a newly installed Intel CLI.
+const intelMacRuntime = process.platform === 'darwin' && process.arch === 'x64';
+const installProbeTimeout = intelMacRuntime ? 120_000 : 30_000;
 const versionPattern = /^(\d+)\.(\d+)\.(\d+)(-[\w.-]+)?$/;
 const stableVersion = /^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$/;
+const targetScoped = process.platform === 'darwin';
+const installRoot = (directory: string) =>
+  join(directory, 'codex-cli', targetScoped ? packageTarget : '');
 const codexDirectory = (directory: string, version: string) =>
-  join(directory, 'codex-cli', version);
+  join(installRoot(directory), version);
+const releaseCache = (directory: string) =>
+  join(
+    directory,
+    targetScoped ? 'codex-cli-release-' + packageTarget + '.json' : 'codex-cli-release.json',
+  );
 const sources = ['openai', 'github'] as const;
 type ReleaseSource = (typeof sources)[number];
 const openaiReleases = 'https://releases.openai.com/codex';
@@ -118,16 +128,15 @@ async function fetchRelease(
     return null;
   }
   // Failure to refresh the optional cache does not invalidate a verified response.
-  await writePrivateTextFile(
-    join(directory, 'codex-cli-release.json'),
-    JSON.stringify(metadata) + '\n',
-  ).catch(() => undefined);
+  await writePrivateTextFile(releaseCache(directory), JSON.stringify(metadata) + '\n').catch(
+    () => undefined,
+  );
   return metadata;
 }
 
-async function cachedRelease(directory: string) {
+async function cachedRelease(directory: string, file = releaseCache(directory)) {
   try {
-    const contents = await readLocalConfigText(join(directory, 'codex-cli-release.json'), {
+    const contents = await readLocalConfigText(file, {
       optional: true,
       maxBytes: 1024,
     });
@@ -143,7 +152,12 @@ export async function releaseForStatus(directory: string) {
     (await fetchRelease(directory, 'openai')) ?? (await fetchRelease(directory, 'github'));
   if (latest)
     return { release: latest, recommendedVersion: latest.version, latestVersionIsCached: false };
-  const release = await cachedRelease(directory);
+  // Pre-Universal metadata can still display a version, but cannot authorize a download.
+  const release =
+    (await cachedRelease(directory)) ??
+    (targetScoped
+      ? await cachedRelease(directory, join(directory, 'codex-cli-release.json'))
+      : null);
   if (release)
     return { release: null, recommendedVersion: release.version, latestVersionIsCached: true };
   // Older versions cached only the displayed version, so it cannot authorize a download.
@@ -257,8 +271,42 @@ export function needsUpdate(version: string | null | undefined, recommendedVersi
   return Boolean(current[4]);
 }
 
+// A saved selection may point into either the legacy or target-scoped managed tree.
+async function matchesManagedTarget(command: string) {
+  if (!targetScoped || !isAbsolute(command) || basename(command) !== binaryName) return true;
+  const root = dirname(dirname(command));
+  if (basename(dirname(command)) !== 'bin' || !stableVersion.test(basename(root))) return true;
+  const parent = dirname(root);
+  if (basename(dirname(parent)) === 'codex-cli') return basename(parent) === packageTarget;
+  if (basename(parent) !== 'codex-cli') return true;
+  const manifest = await readLocalConfigText(join(root, 'codex-package.json'), {
+    optional: true,
+    maxBytes: 4096,
+  });
+  if (manifest !== undefined) {
+    try {
+      return codexPackageSchema.safeParse(JSON.parse(manifest)).success;
+    } catch (error) {
+      if (error instanceof SyntaxError) return false;
+      throw error;
+    }
+  }
+  // Older installs can lack a manifest. Inspect Mach-O slices before a Rosetta probe
+  // can make an Intel executable look usable to the arm64 runtime. Script launchers
+  // have no Mach-O slices and continue through the existing executable probes.
+  const kind = await exec('/usr/bin/file', ['-Lb', command], { timeout: probeTimeout }).then(
+    (result) => result.stdout,
+    () => '',
+  );
+  return (
+    kind.length > 0 &&
+    (!kind.includes('Mach-O') || kind.includes(process.arch === 'arm64' ? 'arm64' : 'x86_64'))
+  );
+}
+
 export async function versionForStatus(path: string, timeout = probeTimeout) {
   try {
+    if (!(await matchesManagedTarget(path))) return null;
     return await codexVersion(path, timeout);
   } catch (error) {
     if (
@@ -334,7 +382,11 @@ export async function usableCodexVersion(
 
 export async function managedCodexEntries(directory: string, resources?: string) {
   const entries: { version: string; command: string }[] = [];
-  for (const root of [join(directory, 'codex-cli'), join(directory, 'HH Helper', 'codex-cli')]) {
+  for (const root of new Set([
+    installRoot(directory),
+    join(directory, 'codex-cli'),
+    join(directory, 'HH Helper', 'codex-cli'),
+  ])) {
     for (const version of await listDirectories(root)) {
       if (stableVersion.test(version))
         entries.push({ version, command: join(root, version, 'bin', binaryName) });
@@ -561,7 +613,7 @@ async function installRelease(
 ) {
   const target = codexDirectory(directory, release.version);
   const command = join(target, 'bin', binaryName);
-  if (!(await isUsableCodex(command, release.version))) {
+  if (!(await isUsableCodex(command, release.version, installProbeTimeout))) {
     const url = archiveURL ?? releaseUrl(release.source, release.version);
     const totalBytes = await downloadSize(release, url);
     await installPrivateDirectory(target, async (stage, scratch) => {
@@ -579,6 +631,8 @@ async function installRelease(
         timeout: windows ? 120_000 : 30_000,
         windowsHide: true,
       });
+      if (targetScoped && (await packagedCodexVersion(stage)) !== release.version)
+        throw new CodexReleaseInstallError('desktop_codex_update_target_mismatch');
       const staged = join(stage, 'bin', binaryName);
       if ((await versionForStatus(staged, installProbeTimeout)) !== release.version)
         throw new CodexReleaseInstallError('desktop_codex_update_version_mismatch');
@@ -591,6 +645,10 @@ async function installRelease(
       if (failedHelpers.length)
         throw new CodexReleaseInstallError('desktop_codex_update_helpers_missing');
     });
+    // Moving the Intel payload can trigger another cold launch in Rosetta. Finish the
+    // install at its published path before Settings switches back to short status probes.
+    if (intelMacRuntime && !(await isUsableCodex(command, release.version, installProbeTimeout)))
+      throw new Error('desktop_codex_install_probe_failed');
   }
   return command;
 }

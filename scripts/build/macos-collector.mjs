@@ -143,28 +143,30 @@ typealias DesktopChannelAction = @MainActor (DesktopWindow, String, [String:Any]
   );
   sources.push(editionSource, nativeRegistry, ...nativeChannels.map((item) => item.source));
   for (const file of sources) await access(file);
-  for (const [command, args] of [
-    [
-      'xcrun',
-      [
-        'swiftc',
-        '-target',
-        process.arch === 'arm64' ? 'arm64-apple-macos14.0' : 'x86_64-apple-macos14.0',
-        ...(standalone ? ['-D', 'HH_STANDALONE_CLIENT'] : []),
-        ...(devServer ? ['-D', 'HH_DESKTOP_DEV', '-g', '-Onone'] : []),
-        ...sources,
-        '-o',
-        join(contents, 'MacOS/HHCollector'),
-        '-lsqlite3',
-      ],
-    ],
-    ['codesign', ['--force', '--options', 'runtime', '--sign', identity, app]],
-    ['codesign', ['--verify', '--strict', app]],
-  ]) {
-    const result = spawnSync(command, args, { stdio: 'inherit' });
-    if (result.status !== 0)
-      throw result.error ?? new Error(command + ' failed (' + result.status + ')');
+  const executable = join(contents, 'MacOS/HHCollector');
+  const architectures =
+    process.env.HH_MACOS_ARCH === 'universal'
+      ? ['arm64', 'x86_64']
+      : [process.arch === 'arm64' ? 'arm64' : 'x86_64'];
+  const slices = [];
+  for (const arch of architectures) {
+    const output = architectures.length === 1 ? executable : join(dirname(nativeRegistry), arch);
+    run('xcrun', [
+      'swiftc',
+      '-target',
+      arch + '-apple-macos14.0',
+      ...(standalone ? ['-D', 'HH_STANDALONE_CLIENT'] : []),
+      ...(devServer ? ['-D', 'HH_DESKTOP_DEV', '-g', '-Onone'] : []),
+      ...sources,
+      '-o',
+      output,
+      '-lsqlite3',
+    ]);
+    slices.push(output);
   }
+  if (slices.length > 1) run('/usr/bin/lipo', ['-create', ...slices, '-output', executable]);
+  run('codesign', ['--force', '--options', 'runtime', '--sign', identity, app]);
+  run('codesign', ['--verify', '--strict', app]);
 } finally {
   await rm(dirname(nativeRegistry), { recursive: true, force: true });
 }
