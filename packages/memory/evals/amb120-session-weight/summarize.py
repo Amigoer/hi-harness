@@ -17,7 +17,8 @@ def summarize():
     keys = {(r["case_id"], r["turn_id"]) for r in evidence}
     assert len(cases) == len(counts) == 120
     assert len(evidence) == len(keys) == 232
-    assert Counter(r["case_id"] for r in evidence) == Counter(counts)
+    # One case has no annotation; drop zero counts so the check also holds before Python 3.10.
+    assert Counter(r["case_id"] for r in evidence) == Counter({k: v for k, v in counts.items() if v})
 
     def compare(label, on, off):
         gains = off - on

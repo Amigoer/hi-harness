@@ -104,8 +104,11 @@ export interface RecallMemoryInput {
     sourceKinds?: readonly string[];
     tags?: readonly string[];
   };
-  /** Hybrid only: false skips the graph channel and graph evidence; omitted uses the graph when available. */
-  includeGraph?: boolean;
+  /**
+   * Hybrid only: false skips the graph channel and graph evidence; omitted uses the graph when
+   * available. `stored` ranks already extracted facts without checking the extraction model.
+   */
+  includeGraph?: boolean | 'stored';
   /** Host candidate collection may skip Store JEV before a shared assessment; HTTP recall requires JEV. */
   rerank?: boolean;
   /** 显式时间窗口（本地日期，左闭右开），优先于从 query 解析出的时间。 */
