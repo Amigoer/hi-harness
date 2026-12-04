@@ -229,9 +229,23 @@ export const promptManifest = [
   },
   {
     id: 'schedule.goal-checkin.en',
+    version: '1.1.0',
+    status: 'draft',
+    templatePath: 'templates/schedule/goal-checkin.en.v1.1.md',
+    variables: ['goalId', 'conversationId', 'workspace', 'timezone'],
+  },
+  {
+    id: 'schedule.goal-checkin.en',
     version: '1.0.0',
     status: 'draft',
     templatePath: 'templates/schedule/goal-checkin.en.v1.md',
+    variables: ['goalId', 'conversationId', 'workspace', 'timezone'],
+  },
+  {
+    id: 'schedule.goal-checkin',
+    version: '1.1.0',
+    status: 'draft',
+    templatePath: 'templates/schedule/goal-checkin.v1.1.md',
     variables: ['goalId', 'conversationId', 'workspace', 'timezone'],
   },
   {

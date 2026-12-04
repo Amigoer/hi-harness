@@ -8,7 +8,8 @@ const templates = {
   welcome: ['schedule.welcome', '1.3.0'],
   communicationReview: ['schedule.communication-review', '1.1.0'],
   dataQuality: ['schedule.data-quality', '1.1.0'],
-  checkin: ['schedule.goal-checkin', '1.0.0'],
+  checkin: ['schedule.goal-checkin', '1.1.0'],
+  legacyCheckin: ['schedule.goal-checkin', '1.0.0'],
   dailyReview: ['schedule.goal-review', '1.1.0'],
 } as const;
 type Kind = keyof typeof templates;
@@ -48,6 +49,25 @@ export async function defaultScheduleText(
     },
   });
   return text.trim();
+}
+
+/** The time zone in a saved instruction can predate an edit to the schedule's time zone. */
+export async function isLegacyGoalCheckinInstruction(
+  instruction: string,
+  conversationId: string,
+  goal: GoalScope,
+) {
+  const timezone = /^(?:按计划时区 |Use the schedule's time zone \()([\w+./:-]+)(?:，|\)\.)/m.exec(
+    instruction,
+  )?.[1];
+  if (!timezone) return false;
+  for (const locale of ['zh-CN', 'en'] as const)
+    if (
+      instruction ===
+      (await defaultScheduleText('legacyCheckin', locale, conversationId, goal, timezone))
+    )
+      return true;
+  return false;
 }
 
 /** Exact matches preserve edited instructions, even if they still contain a system marker. */

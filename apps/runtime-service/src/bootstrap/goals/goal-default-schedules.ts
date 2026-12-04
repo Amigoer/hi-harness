@@ -1,6 +1,10 @@
-import { migrateDefaultTimezone } from '../schedules/default-schedule-timezone.js';
+import {
+  legacyDaytimeCheckinCron,
+  migrateDefaultTimezone,
+} from '../schedules/default-schedule-timezone.js';
 import {
   defaultScheduleText,
+  isLegacyGoalCheckinInstruction,
   localizeDefaultSchedule,
   type DisplayLanguage,
 } from '../schedules/default-schedule-text.js';
@@ -13,6 +17,7 @@ import type { CreateScheduleInput, SchedulerService } from '@hh/scheduler';
 import type { SqliteStorageHandle } from '@hh/storage';
 
 const collection = 'default-schedules';
+const twiceDailyCheckinCron = '30 11,19 * * *';
 const quality = {
   kind: 'dataQuality',
   expression: '30 18 * * *',
@@ -26,14 +31,14 @@ const legacyPlans = [
   quality,
 ] as const;
 const plans = [
-  { kind: 'checkin', expression: '0 7,10,13,16,19 * * *', seconds: 3600, policy: 'reuse' },
+  { kind: 'checkin', expression: twiceDailyCheckinCron, seconds: 3600, policy: 'reuse' },
   { kind: 'dailyReview', expression: '0 20 * * *', seconds: 10800, policy: 'reuse' },
   quality,
 ] as const;
 type Kind = (typeof plans | typeof legacyPlans)[number]['kind'];
 type Installation = {
   kind: 'goal-maintenance';
-  cadence?: 'daytime';
+  cadence?: 'daytime' | 'twice-daily';
   principalId: string;
   goalId: string;
   plans: Partial<
@@ -117,6 +122,38 @@ export function createGoalDefaultSchedules(deps: {
     });
   }
 
+  async function upgradeDaytimeCheckin(
+    context: RequestContext,
+    goal: { goalId: string; workspace: string },
+  ) {
+    const schedule = await deps.scheduler.findByOperationId(
+      context,
+      `goal-maintenance:${goal.goalId}:checkin`,
+    );
+    if (!schedule || (schedule.state !== 'active' && schedule.state !== 'paused')) return;
+    const useNewTimes =
+      schedule.rule.kind === 'cron' && schedule.rule.expression === legacyDaytimeCheckinCron;
+    const conversationId = schedule.source.conversationId;
+    const useNewText = await isLegacyGoalCheckinInstruction(
+      schedule.instruction,
+      conversationId,
+      goal,
+    );
+    if (useNewTimes || useNewText)
+      await deps.scheduler.update(context, schedule.scheduleId, schedule.version, {
+        ...(useNewTimes && { rule: { kind: 'cron', expression: twiceDailyCheckinCron } }),
+        ...(useNewText && {
+          instruction: await defaultScheduleText(
+            'checkin',
+            displayLanguage(),
+            conversationId,
+            goal,
+            schedule.timezone,
+          ),
+        }),
+      });
+  }
+
   async function reconcile(
     context: RequestContext,
     goalId: string,
@@ -137,7 +174,7 @@ export function createGoalDefaultSchedules(deps: {
         kind: 'goal-maintenance',
         principalId: context.principalId,
         goalId,
-        cadence: 'daytime',
+        cadence: 'twice-daily',
         plans: {},
       };
       // This first durable intent is deliberately before conversation/template work.
@@ -152,8 +189,9 @@ export function createGoalDefaultSchedules(deps: {
       });
     if (owned && goal && (goal.state === 'active' || goal.state === 'paused')) {
       let conversationId: string | undefined;
-      for (const plan of record.cadence === 'daytime' ? plans : legacyPlans) {
-        const textKind = plan.kind === 'midday' || plan.kind === 'evening' ? 'checkin' : plan.kind;
+      for (const plan of record.cadence ? plans : legacyPlans) {
+        const textKind =
+          plan.kind === 'midday' || plan.kind === 'evening' ? 'legacyCheckin' : plan.kind;
         const scope = { goalId, workspace: goalWorkspaceDirectory(deps.goalsRoot, goalId) };
         let entry = record.plans[plan.kind];
         if (!entry) {
@@ -222,7 +260,11 @@ export function createGoalDefaultSchedules(deps: {
           entry.localTimezone = true;
           await save();
         }
-        if (entry.scheduleId && refreshText)
+        if (plan.kind === 'checkin' && record.cadence === 'daytime') {
+          if (entry.scheduleId) await upgradeDaytimeCheckin(context, scope);
+          record.cadence = 'twice-daily';
+          await save();
+        } else if (entry.scheduleId && refreshText)
           await localizeDefaultSchedule(
             deps.scheduler,
             context,
@@ -271,7 +313,7 @@ export function createGoalDefaultSchedules(deps: {
         tx.get<Installation>(collection, recordId(context, goalId)),
       );
       if (!enrollment) return [];
-      for (const { kind } of enrollment.value.cadence === 'daytime' ? plans : legacyPlans) {
+      for (const { kind } of enrollment.value.cadence ? plans : legacyPlans) {
         const schedule = await deps.scheduler.findByOperationId(
           context,
           `goal-maintenance:${goalId}:${kind}`,
