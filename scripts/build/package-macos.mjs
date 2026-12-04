@@ -2,11 +2,12 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const [mode, output, ...inputs] = process.argv.slice(2);
-if (!['unsigned', 'signed'].includes(mode) || inputs.length > 2)
+if (!['unsigned', 'signed', 'universal'].includes(mode) || inputs.length > 2)
   throw new Error(
-    'Usage: package-macos.mjs unsigned|signed [output-directory] [hh.json] [release-config.json]',
+    'Usage: package-macos.mjs unsigned|signed|universal [output-directory] [hh.json] [release-config.json]',
   );
-const identity = mode === 'unsigned' ? '-' : process.env.IDENTITY;
+const identity =
+  mode === 'unsigned' ? '-' : (process.env.IDENTITY ?? (mode === 'universal' ? '-' : undefined));
 if (mode === 'signed' && !/^Developer ID Application: .+ \([A-Z0-9]{10}\)$/.test(identity ?? ''))
   throw new Error('Signed packaging requires IDENTITY: the full Developer ID Application identity');
 const result = spawnSync(
@@ -17,7 +18,10 @@ const result = spawnSync(
     identity,
     ...inputs,
   ],
-  { stdio: 'inherit' },
+  {
+    stdio: 'inherit',
+    env: mode === 'universal' ? { ...process.env, HH_MACOS_ARCH: 'universal' } : process.env,
+  },
 );
 if (result.error) throw result.error;
 process.exitCode = result.status ?? 1;

@@ -22,11 +22,16 @@ import { installLocalHost } from './local-host.mjs';
 import { auditDistribution } from './audit-distribution.mjs';
 import { compactMacRuntime } from './compact-macos-runtime.mjs';
 import { trimPackagedDependencies } from './trim-packaged-dependencies.mjs';
+import { installUniversalNode } from './macos-universal-node.mjs';
 import { signMacOSCode } from './macos-sign.mjs';
 import { macOSAppIdentity, nativeBuild } from './macos-distribution.mjs';
 
 // A production dependency deployment, never a copy of the checkout or a user's data directory.
 const args = process.argv.slice(2);
+const universal = process.env.HH_MACOS_ARCH === 'universal';
+if (universal && distribution.package !== '@hh/distribution-public')
+  throw new Error('Universal packaging requires the public distribution');
+const architecture = universal ? 'universal' : 'arm64';
 const output = resolve(args[0] ?? join(root, '.runtime/macos-dist'));
 const identity = args[1] ?? process.env.IDENTITY ?? '-';
 const signingKeychain =
@@ -81,7 +86,11 @@ const parsedVersion =
 if (!parsedVersion || parsedVersion[0] !== version || !Number.isSafeInteger(build) || build < 1)
   throw new Error('Invalid desktop release version/build');
 const shortVersion = parsedVersion[1];
-if (args.length > 4 || process.platform !== 'darwin' || process.arch !== 'arm64')
+if (
+  args.length > 4 ||
+  process.platform !== 'darwin' ||
+  (process.arch !== 'arm64' && !(universal && process.arch === 'x64'))
+)
   throw new Error(
     'Usage (Apple Silicon): pnpm package:mac [output-directory] [Developer ID identity] [hh.json] [release-config.json]',
   );
@@ -179,7 +188,7 @@ await writeFile(
       ...toolInfo,
       version: displayVersion,
       bundleIdentifier,
-      architecture: 'arm64',
+      architecture,
       node: process.version,
     },
     null,
@@ -215,9 +224,10 @@ async function inspect(directory) {
 console.info('Packaged resource deduplication:', await dedupePackagedResources(resources));
 if (
   distribution.package === '@hh/distribution-public' &&
-  (identity !== '-' || process.env.HH_COMPACT_MACOS_RELEASE === '1')
+  (universal || identity !== '-' || process.env.HH_COMPACT_MACOS_RELEASE === '1')
 )
   await compactMacRuntime(resources, stage);
+if (universal) await installUniversalNode(stage, join(resources, 'bin/node'));
 await auditBundleCredentials(app);
 await inspect(app);
 const entitlements = join(stage, 'node-entitlements.plist');
@@ -230,6 +240,16 @@ await writeFile(
   codexEntitlements,
   `<?xml version="1.0"?><plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/><key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/></dict></plist>`,
 );
+if (universal)
+  for (const file of macho) {
+    const slices = run('/usr/bin/lipo', ['-archs', file], { encoding: 'utf8', stdio: 'pipe' })
+      .trim()
+      .split(/\s+/);
+    if (!['arm64', 'x86_64'].every((arch) => slices.includes(arch)))
+      throw new Error(
+        `Missing Universal architecture in ${relative(app, file)}: ${slices.join(', ')}`,
+      );
+  }
 for (const file of macho)
   await signMacOSCode(file, [
     '--force',
@@ -265,7 +285,7 @@ await mkdir(volume);
 run('/usr/bin/ditto', [app, join(volume, appName + '.app')]);
 await symlink('/Applications', join(volume, 'Applications'));
 await cp(join(root, distribution.macInstallGuide), join(volume, '安装说明.md'));
-const filename = `${artifactPrefix}-${displayVersion}-arm64.dmg`;
+const filename = `${artifactPrefix}-${displayVersion}-${architecture}.dmg`;
 const dmg = join(output, filename);
 // Copy only after the container signature has been verified.
 const stagedDmg = join(stage, filename);

@@ -86,7 +86,7 @@ test('a failed bundled installation preserves the old CLI and a later corrected 
   const resources = join(dir, 'resources');
   const source = join(resources, 'codex-cli');
   const old = await writeCodexBinaries(join(dir, 'codex-cli', '0.1.0', 'bin'), '0.1.0');
-  const target = join(dir, 'codex-cli', '0.2.0');
+  const target = join(dir, 'codex-cli', process.platform === 'darwin' ? codexTarget : '', '0.2.0');
   const manager = createHarnessInstallations(dir, resources);
   const version = '0.2.0';
   await writeCodexBinaries(join(source, 'bin'), version);
@@ -130,3 +130,31 @@ test('Codex reuses a verified CLI across managers and discovers a replacement wh
   assert.equal(a.command, replacement);
   assert.equal(JSON.parse(await readFile(cache, 'utf8')).lastVerified, replacement);
 });
+
+test(
+  'a saved managed Codex from the other Mac architecture does not shadow a matching legacy install',
+  { skip: process.platform !== 'darwin' },
+  async (t) => {
+    const dir = await temporary(t);
+    const other = process.arch === 'arm64' ? 'x86_64-apple-darwin' : 'aarch64-apple-darwin';
+    const wrong = await writeCodexBinaries(join(dir, 'codex-cli', other, '0.3.0', 'bin'), '0.3.0');
+    const legacy = join(dir, 'codex-cli', '0.1.0');
+    const good = await writeCodexBinaries(join(legacy, 'bin'), '0.1.0');
+    await writeFile(
+      join(legacy, 'codex-package.json'),
+      JSON.stringify({ target: codexTarget, version: '0.1.0' }),
+    );
+    const newer = join(dir, 'codex-cli', '0.2.0');
+    await writeCodexBinaries(join(newer, 'bin'), '0.2.0');
+    await writeFile(
+      join(newer, 'codex-package.json'),
+      JSON.stringify({ target: other, version: '0.2.0' }),
+    );
+    await mkdir(join(dir, 'harnesses'));
+    await writeFile(
+      join(dir, 'harnesses', 'codex-entry.json'),
+      JSON.stringify({ selected: wrong }),
+    );
+    assert.equal((await createHarnessInstallations(dir, dir).discover('codex')).command, good);
+  },
+);

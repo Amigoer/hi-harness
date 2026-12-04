@@ -36,6 +36,7 @@
     "notarize:mac": "bash scripts/release/macos-signing-handoff/notarize-dmg.sh",
     "desktop:companion:preview": "node scripts/dev/companion-preview.mjs",
     "package:mac:unsigned": "node scripts/build/package-macos.mjs unsigned",
+    "package:mac:universal": "node scripts/build/package-macos.mjs universal",
     "package:mac:signed": "node scripts/build/package-macos.mjs signed",
     "desktop:windows:dev": "node apps/desktop/dev/windows.mjs",
     "package:win": "node scripts/build/windows-app.mjs",
