@@ -241,7 +241,7 @@ for (const promptMode of ['append', 'replace', 'bridge', 'bridge-search'])
           },
         },
         agents: {
-          ...(bridge ? { list: [{ id: 'work', workspace: directory + '/workspace' }] } : {}),
+          ...(bridge ? { entries: { work: {} } } : {}),
           defaults: {
             workspace: directory + '/workspace',
             skipBootstrap: true,
