@@ -49,6 +49,8 @@ export interface PetDefinition {
   clips: Readonly<Record<Exclude<PetAction, 'sleeping'>, PetMotion> & { sleeping?: PetMotion }>;
   /** From up, clockwise in 22.5 degree increments. */
   lookDirections?: readonly number[];
+  /** Main-atlas frame index or a standalone image shown under the center of the pointer. */
+  lookForward?: number | string;
 }
 export type PetTranslations = Readonly<Record<string, { name: string; description?: string }>>;
 export interface PetPluginManifest {
@@ -110,6 +112,10 @@ const validTiming = (value: PetClip) =>
   value.frames.length === value.durationsMs.length &&
   value.durationsMs.reduce((a, b) => a + b, 0) <= 5000;
 const clip = z.strictObject(frameFields).refine(validTiming);
+const forwardLook = z.union([
+  z.number().int().nonnegative(),
+  petAssetPathSchema.refine((path) => path.endsWith('.png') || path.endsWith('.gif')),
+]);
 const legacyDefinition = z
   .strictObject({
     schemaVersion: z.literal(1),
@@ -132,11 +138,16 @@ const legacyDefinition = z
       sleeping: clip.optional(),
     }),
     lookDirections: z.array(z.number().int().min(0).max(255)).length(16).optional(),
+    lookForward: forwardLook.optional(),
   })
   .refine((value) => {
     const count = value.columns * value.rows;
     return (
       count <= 256 &&
+      (typeof value.lookForward !== 'number' || value.lookForward < count) &&
+      (typeof value.lookForward !== 'string' ||
+        (value.lookForward !== value.atlas &&
+          (count + 1) * value.frameWidth * value.frameHeight <= 16_000_000)) &&
       count * value.frameWidth * value.frameHeight <= 16_000_000 &&
       [
         value.posterFrame,
@@ -168,6 +179,7 @@ const multiDefinition = z
     frameHeight: z.number().int().min(1).max(4096),
     posterFrame: z.number().int().nonnegative(),
     lookDirections: z.array(z.number().int().nonnegative()).length(16).optional(),
+    lookForward: forwardLook.optional(),
     sheets: z.array(grid).max(31),
     clips: z.strictObject({
       idle: motion,
@@ -190,6 +202,11 @@ const multiDefinition = z
       grids.every((g) => !g.atlas.endsWith('.gif') || g.rows === 1) &&
       cells.every((n) => n <= 256) &&
       cells.reduce((sum, n) => sum + n, 0) * def.frameWidth * def.frameHeight <= 16_000_000 &&
+      (typeof def.lookForward !== 'number' || def.lookForward < def.rows * def.columns) &&
+      (typeof def.lookForward !== 'string' ||
+        (!counts.has(def.lookForward) &&
+          (cells.reduce((sum, n) => sum + n, 0) + 1) * def.frameWidth * def.frameHeight <=
+            16_000_000)) &&
       [def.posterFrame, ...(def.lookDirections ?? [])].every((n) => n < def.rows * def.columns) &&
       Object.values(def.clips).every(
         (m) =>
@@ -207,8 +224,19 @@ export function petAssetMime(path: string): 'image/png' | 'image/gif' | 'image/s
   if (path.endsWith('.svg')) return 'image/svg+xml';
   return 'image/png';
 }
-export function petGrids(def: PetDefinition): PetGrid[] {
-  return [def, ...(def.sheets ?? [])];
+export function petGrids(def: PetDefinition): (PetGrid & { animated?: boolean })[] {
+  const grids = [def, ...(def.sheets ?? [])];
+  return typeof def.lookForward === 'string'
+    ? [
+        ...grids,
+        {
+          atlas: def.lookForward,
+          columns: 1,
+          rows: 1,
+          animated: def.lookForward.endsWith('.gif'),
+        },
+      ]
+    : grids;
 }
 /** Called on action entry. Hover, display ticks and overlay dismissal keep the chosen sequence. */
 export class PetMotionChoices {

@@ -21,14 +21,21 @@ internal sealed class PetAppearance
     private readonly Dictionary<string, (long Since, int Index)> choices = new();
     internal JsonElement Item { get; }
     internal BitmapSource[]? LookDirections { get; }
+    internal BitmapSource? LookForwardFrame { get; }
+    internal Frame[]? LookForwardAnimation { get; }
 
-    private PetAppearance(JsonElement item, Dictionary<string, BitmapSource[]> sheets)
+    private PetAppearance(JsonElement item, Dictionary<string, BitmapSource[]> sheets, Frame[]? lookForwardAnimation = null)
     {
         Item = item;
         var definition = item.GetProperty("definition");
         var atlas = definition.GetProperty("atlas").GetString()!;
         if (definition.TryGetProperty("lookDirections", out var directions))
             LookDirections = directions.EnumerateArray().Select(frame => sheets[atlas][frame.GetInt32()]).ToArray();
+        LookForwardAnimation = lookForwardAnimation;
+        if (definition.TryGetProperty("lookForward", out var forward))
+            LookForwardFrame = forward.ValueKind == JsonValueKind.Number
+                ? sheets[atlas][forward.GetInt32()]
+                : lookForwardAnimation?[0].Image ?? sheets[forward.GetString()!][0];
         Frame[] Sequence(JsonElement clip)
         {
             var images = sheets[clip.TryGetProperty("atlas", out var sheet) ? sheet.GetString()! : atlas];
@@ -80,7 +87,16 @@ internal sealed class PetAppearance
             var path = grid.GetProperty("atlas").GetString()!;
             sheets[path] = Decode(File.ReadAllBytes(Path.Combine(directory, path)), def, grid, false);
         }
-        return new(item, sheets);
+        Frame[]? forwardAnimation = null;
+        if (ForwardPath(def) is { } forward)
+        {
+            var bytes = File.ReadAllBytes(Path.Combine(directory, forward));
+            if (forward.EndsWith(".gif", StringComparison.Ordinal))
+                forwardAnimation = DecodeForwardGif(bytes, def, null);
+            else
+                sheets[forward] = Decode(bytes, def, 1, 1, false);
+        }
+        return new(item, sheets, forwardAnimation);
     }
 
     internal static async Task<PetAppearance> Load(string? resources, JsonElement item,
@@ -92,18 +108,53 @@ internal sealed class PetAppearance
         var files = item.GetProperty("files").EnumerateArray().ToDictionary(f => f.GetProperty("path").GetString()!,
             f => f.GetProperty("sha256").GetString());
         var sheets = new Dictionary<string, BitmapSource[]>();
-        foreach (var grid in grids)
+        async Task<byte[]> ReadVerified(string path)
         {
-            var path = grid.GetProperty("atlas").GetString()!;
             var bytes = await read(path, token);
             if (bytes.Length > 20 * 1024 * 1024 || Convert.ToHexStringLower(SHA256.HashData(bytes)) != files[path])
                 throw new InvalidDataException("invalid_pet_sheet");
+            return bytes;
+        }
+        foreach (var grid in grids)
+        {
+            var path = grid.GetProperty("atlas").GetString()!;
+            var bytes = await ReadVerified(path);
             var gif = path.EndsWith(".gif", StringComparison.Ordinal);
             if (gif || path.EndsWith(".svg", StringComparison.Ordinal))
                 bytes = await Rasterize(resources ?? throw new InvalidDataException("unsupported_dev_pet_sheet"), bytes, token);
             sheets[path] = await Task.Run(() => Decode(bytes, def, grid, gif), token);
         }
-        return new(item, sheets);
+        Frame[]? forwardAnimation = null;
+        if (ForwardPath(def) is { } forward)
+        {
+            var bytes = await ReadVerified(forward);
+            if (forward.EndsWith(".gif", StringComparison.Ordinal))
+            {
+                var raster = resources == null ? null : await Rasterize(resources, bytes, token);
+                forwardAnimation = await Task.Run(() => DecodeForwardGif(bytes, def, raster), token);
+            }
+            else
+                sheets[forward] = await Task.Run(() => Decode(bytes, def, 1, 1, false), token);
+        }
+        return new(item, sheets, forwardAnimation);
+    }
+
+    private static string? ForwardPath(JsonElement definition) =>
+        definition.TryGetProperty("lookForward", out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() : null;
+
+    private static Frame[] DecodeForwardGif(byte[] bytes, JsonElement definition, byte[]? raster)
+    {
+        using var stream = new MemoryStream(bytes);
+        var source = new GifBitmapDecoder(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+        var images = raster == null ? null : Decode(raster, definition, source.Frames.Count, 1, true);
+        return source.Frames.Select((frame, index) =>
+        {
+            var meta = frame.Metadata as BitmapMetadata;
+            var delay = meta?.GetQuery("/grctlext/Delay") is ushort value ? Math.Max(20, value * 10) : 100;
+            frame.Freeze();
+            return new Frame(images?[index] ?? frame, delay);
+        }).ToArray();
     }
 
     private static async Task<byte[]> Rasterize(string resources, byte[] input, CancellationToken token)
@@ -124,13 +175,16 @@ internal sealed class PetAppearance
         return output.ToArray();
     }
 
-    private static BitmapSource[] Decode(byte[] bytes, JsonElement def, JsonElement grid, bool vertical)
+    private static BitmapSource[] Decode(byte[] bytes, JsonElement def, JsonElement grid, bool vertical) =>
+        Decode(bytes, def, grid.GetProperty("columns").GetInt32(), grid.GetProperty("rows").GetInt32(), vertical);
+
+    private static BitmapSource[] Decode(byte[] bytes, JsonElement def, int columns, int rows, bool vertical)
     {
         using var stream = new MemoryStream(bytes);
         var atlas = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
         atlas.Freeze();
-        int count = grid.GetProperty("columns").GetInt32() * grid.GetProperty("rows").GetInt32();
-        int cols = vertical ? 1 : grid.GetProperty("columns").GetInt32();
+        int count = columns * rows;
+        int cols = vertical ? 1 : columns;
         int w = def.GetProperty("frameWidth").GetInt32(), h = def.GetProperty("frameHeight").GetInt32();
         if (atlas.PixelWidth != cols * w || atlas.PixelHeight != count / cols * h) throw new InvalidDataException("invalid_pet_grid");
         return Enumerable.Range(0, count).Select(i => {

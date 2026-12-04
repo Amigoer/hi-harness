@@ -82,6 +82,7 @@ export function PetFrame({
           : petAssetURL(item, path),
     [source, path, item, definition.atlas],
   );
+  const standalone = path === definition.lookForward;
   const atlasImage = useRef<HTMLImageElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const { frameWidth, frameHeight } = definition;
@@ -108,7 +109,16 @@ export function PetFrame({
         } as CSSProperties
       }
     >
-      {path.endsWith('.gif') ? (
+      {standalone ? (
+        <img
+          key={url}
+          className="pet-forward-image"
+          alt=""
+          src={url}
+          onError={onError}
+          onLoad={onLoad}
+        />
+      ) : path.endsWith('.gif') ? (
         <PetGifFrame
           key={url}
           item={item}
@@ -174,7 +184,7 @@ export function PetSprite({
     }
     return { frame: definition.posterFrame, atlas: definition.atlas };
   });
-  const [look, setLook] = useState<number>();
+  const [look, setLook] = useState<number | 'forward'>();
   const pendingHoverExit = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const cancelHoverExit = () => {
     clearTimeout(pendingHoverExit.current);
@@ -208,10 +218,16 @@ export function PetSprite({
   const [clicked, setClicked] = useState(() => playback.current?.greeting ?? 0);
   const requested = Math.max(clicked, greeting);
   const gaze = direction ?? look;
+  const forward = definition.lookForward;
+  const gazeAtlas = gaze === 'forward' && typeof forward === 'string' ? forward : definition.atlas;
   const gazeFrame =
     gaze !== undefined &&
     (direction !== undefined || action === 'idle' || action === 'working' || action === 'waiting')
-      ? definition.lookDirections?.[gaze]
+      ? gaze === 'forward'
+        ? typeof forward === 'string'
+          ? 0
+          : forward
+        : definition.lookDirections?.[gaze]
       : undefined;
   useEffect(() => {
     const now = clock();
@@ -270,7 +286,7 @@ export function PetSprite({
       const now = clock();
       const waving = requested > active.urgent && now < greetEnds;
       if (!waving && gazeFrame !== undefined) {
-        show(gazeFrame, definition.atlas);
+        show(gazeFrame, gazeAtlas);
         return;
       }
       const clip = waving ? active.greetClip : active.clip;
@@ -288,6 +304,7 @@ export function PetSprite({
     eventKey,
     requested,
     gazeFrame,
+    gazeAtlas,
     reduced,
     visible,
     continuityKey,
@@ -299,18 +316,17 @@ export function PetSprite({
       onClick={() => setClicked(clock())}
       onPointerEnter={cancelHoverExit}
       onPointerMove={(event) => {
-        if (!definition.lookDirections || reduced) return;
+        if (reduced || (!definition.lookDirections && definition.lookForward === undefined)) return;
         const rect = event.currentTarget.getBoundingClientRect();
         const x = event.clientX - rect.left - rect.width / 2,
           y = rect.height / 2 - (event.clientY - rect.top);
         setLook(
-          Math.hypot(x, y) < 5
-            ? undefined
+          !definition.lookDirections || Math.hypot(x, y) < 5
+            ? 'forward'
             : Math.round(((Math.atan2(x, y) + Math.PI * 2) / (Math.PI * 2)) * 16) % 16,
         );
       }}
       onPointerLeave={() => {
-        if (!definition.lookDirections || reduced) return;
         cancelHoverExit();
         pendingHoverExit.current = setTimeout(() => {
           pendingHoverExit.current = undefined;

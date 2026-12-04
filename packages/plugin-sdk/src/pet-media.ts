@@ -157,16 +157,16 @@ export function validatePetGif(
   bytes: Uint8Array,
   width: number,
   height: number,
-  frames: number,
+  frames: number | undefined,
   rows: number,
 ): void {
+  const limit = Math.min(256, Math.floor(16_000_000 / (width * height)));
   const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (
     data.length > petAssetsMaxBytes ||
     data.length < 14 ||
     rows !== 1 ||
-    frames > 256 ||
-    width * height * frames > 16_000_000 ||
+    (frames !== undefined && frames > limit) ||
     !['GIF87a', 'GIF89a'].includes(data.toString('latin1', 0, 6)) ||
     data.readUInt16LE(6) !== width ||
     data.readUInt16LE(8) !== height
@@ -198,7 +198,8 @@ export function validatePetGif(
     if (++blocks > 65536) invalidGif();
     const tag = data[skip(1)];
     if (tag === 0x3b) {
-      if (offset !== data.length || count !== frames) invalidGif();
+      if (offset !== data.length || count === 0 || (frames !== undefined && count !== frames))
+        invalidGif();
       return;
     }
     if (tag === 0x21) {
@@ -213,7 +214,7 @@ export function validatePetGif(
       else invalidGif();
       continue;
     }
-    if (tag !== 0x2c || ++count > frames) invalidGif();
+    if (tag !== 0x2c || ++count > (frames ?? limit)) invalidGif();
     const p = skip(9);
     const w = data.readUInt16LE(p + 4),
       h = data.readUInt16LE(p + 6),

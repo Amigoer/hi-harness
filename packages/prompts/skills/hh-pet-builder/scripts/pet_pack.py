@@ -47,7 +47,7 @@ def manifest(root, partial=False):
             for key, text in copy.items():
                 require(isinstance(text, str) and len(text) <= (100 if key == 'name' else 1000), 'Invalid translated text')
     p = m['pet']
-    require(set(p) <= {'schemaVersion', 'renderer', 'atlas', 'columns', 'rows', 'frameWidth', 'frameHeight', 'posterFrame', 'clips', 'lookDirections'}, 'Unknown pet field')
+    require(set(p) <= {'schemaVersion', 'renderer', 'atlas', 'columns', 'rows', 'frameWidth', 'frameHeight', 'posterFrame', 'clips', 'lookDirections', 'lookForward'}, 'Unknown pet field')
     require(type(p['schemaVersion']) is int and p['schemaVersion'] == 1 and p['renderer'] == 'sprite-sheet', 'Invalid renderer')
     require(re.fullmatch(r'assets/[a-zA-Z0-9_-]+\.png', p['atlas']), 'Invalid atlas path')
     for name in ('columns', 'rows'):
@@ -57,6 +57,13 @@ def manifest(root, partial=False):
     count = p['columns'] * p['rows']
     require(count <= 256 and count * p['frameWidth'] * p['frameHeight'] <= 16000000, 'Atlas exceeds limits')
     require(integer(p['posterFrame'], 0, count - 1), 'Invalid poster')
+    if 'lookForward' in p:
+        forward = p['lookForward']
+        if isinstance(forward, str):
+            require(forward != p['atlas'] and re.fullmatch(r'assets/[a-zA-Z0-9_-]+[.](png|gif)', forward), 'Invalid forward image path')
+            require((count + 1) * p['frameWidth'] * p['frameHeight'] <= 16000000, 'Pixel budget exceeded')
+        else:
+            require(integer(forward, 0, count - 1), 'Invalid forward look frame')
     actions = set(p['clips'])
     required_actions = set(ACTIONS)
     require(actions and actions <= required_actions | {'sleeping'}, 'Unknown or missing action')
@@ -75,10 +82,27 @@ def manifest(root, partial=False):
 def validate(root, partial=False):
     m = manifest(root, partial)
     p = m['pet']
-    asset = root / p['atlas']
-    require(not asset.is_symlink() and not asset.parent.is_symlink(), 'Linked assets not allowed')
-    require(asset.stat().st_size <= 8 * 1024 * 1024, 'PNG exceeds 8 MiB')
-    data = asset.read_bytes()
+    paths = [p['atlas']]
+    if isinstance(p.get('lookForward'), str):
+        paths.append(p['lookForward'])
+    assets = {}
+    size = 0
+    for name in paths:
+        path = root / name
+        require(not path.is_symlink() and not path.parent.is_symlink(), 'Linked assets not allowed')
+        size += path.stat().st_size
+        require(size <= 8 * 1024 * 1024, 'Assets exceed 8 MiB')
+        data = path.read_bytes()
+        if name.endswith('.gif'):
+            validate_gif(data, p['frameWidth'], p['frameHeight'], None)
+        else:
+            columns, rows = (p['columns'], p['rows']) if name == p['atlas'] else (1, 1)
+            validate_png(data, columns * p['frameWidth'], rows * p['frameHeight'])
+        assets[name] = data
+    return m, assets
+
+
+def validate_png(data, width, height):
     require(data[:8] == b'\x89PNG\r\n\x1a\n', 'Not PNG')
     offset, chunks, header, ended = 8, [], None, False
     while offset + 12 <= len(data):
@@ -99,14 +123,96 @@ def validate(root, partial=False):
             break
     require(ended and header and chunks, 'Incomplete PNG')
     w, h, depth, color, compression, filtering, interlace = header
-    require(w == p['columns'] * p['frameWidth'] and h == p['rows'] * p['frameHeight'], 'PNG/grid dimensions differ')
+    require(w == width and h == height, 'PNG/grid dimensions differ')
     require(depth == 8 and color in (2, 6) and (compression, filtering, interlace) == (0, 0, 0), 'PNG must be non-interlaced 8-bit RGB/RGBA')
     stride = w * (4 if color == 6 else 3) + 1
     decoder = zlib.decompressobj()
     pixels = decoder.decompress(b''.join(chunks), stride * h + 1)
     require(len(pixels) == stride * h and decoder.eof and not decoder.unused_data, 'Invalid PNG pixel stream')
     require(all(pixels[row * stride] <= 4 for row in range(h)), 'Invalid PNG filter')
-    return m, data
+
+
+def validate_gif(data, width, height, frames):
+    require(data[:6] in (b'GIF87a', b'GIF89a') and len(data) >= 14, 'Invalid GIF header')
+    require(struct.unpack_from('<HH', data, 6) == (width, height), 'GIF dimensions differ')
+    def colors(flags):
+        return 2 << (flags & 7) if flags & 128 else 0
+    limit = frames if frames is not None else min(256, 16_000_000 // (width * height))
+    palette = colors(data[10])
+    offset = 13 + palette * 3
+    blocks = count = 0
+    def take(n):
+        nonlocal offset
+        require(offset + n <= len(data), 'Truncated GIF')
+        start = offset
+        offset += n
+        return memoryview(data)[start:offset]
+    def sections():
+        nonlocal blocks
+        parts = []
+        while True:
+            size = take(1)[0]
+            if not size:
+                return b''.join(parts)
+            blocks += 1
+            require(blocks <= 65536, 'Too many GIF blocks')
+            parts.append(take(size))
+    while offset < len(data):
+        tag = take(1)[0]
+        if tag == 0x3b:
+            require(count > 0 and (frames is None or count == frames) and offset == len(data), 'GIF frame count or trailer differs')
+            return
+        if tag == 0x21:
+            label = take(1)[0]
+            if label == 0xf9:
+                control = take(6)
+                require(control[0] == 4 and control[1] >> 2 <= 3 and control[5] == 0, 'Invalid GIF control')
+            elif label == 0xff:
+                require(take(12)[0] == 11, 'Invalid GIF extension')
+                sections()
+            else:
+                require(label == 0xfe, 'Unsupported GIF extension')
+                sections()
+            continue
+        count += 1
+        require(tag == 0x2c and count <= limit, 'Unexpected GIF image')
+        x, y, w, h, flags = struct.unpack('<HHHHB', take(9))
+        require(w > 0 and h > 0 and x + w <= width and y + h <= height and not flags & 24, 'Invalid GIF rectangle')
+        local = colors(flags)
+        require(local or palette, 'Missing GIF palette')
+        take(local * 3)
+        minimum = take(1)[0]
+        require(2 <= minimum <= 8, 'Invalid GIF code width')
+        compressed = sections()
+        clear = 1 << minimum
+        end = clear + 1
+        lengths = [1] * clear + [0] * (4096 - clear)
+        bits, available, previous = minimum + 1, end + 1, 0
+        bit = pixels = 0
+        while bit + bits <= len(compressed) * 8:
+            pos = bit // 8
+            word = int.from_bytes(compressed[pos:pos+3], 'little')
+            code = word >> (bit % 8) & ((1 << bits) - 1)
+            bit += bits
+            if code == clear:
+                bits, available, previous = minimum + 1, end + 1, 0
+                continue
+            if code == end:
+                require(pixels == w * h, 'Invalid GIF pixel count')
+                break
+            require(code <= available and (previous or code < clear) and (code >= clear or code < (local or palette)), 'Invalid GIF code')
+            size = previous + 1 if code == available else lengths[code]
+            pixels += size
+            require(pixels <= w * h, 'GIF exceeds declared size')
+            if previous and available < 4096:
+                lengths[available] = previous + 1
+                available += 1
+                if available == 1 << bits and bits < 12:
+                    bits += 1
+            previous = size
+        else:
+            raise ValueError('Missing GIF end code')
+    raise ValueError('Missing GIF trailer')
 
 
 def assemble(root, frames, partial=False):
@@ -126,14 +232,14 @@ def assemble(root, frames, partial=False):
 
 
 def preview(root, output, partial=False):
-    m, png = validate(root, partial)
+    m, assets = validate(root, partial)
     # JSON is embedded as base64, so user-controlled names cannot terminate script elements.
     encoded = base64.b64encode(json.dumps(m).encode()).decode()
     page = '''<!doctype html><meta charset="utf-8"><title>Pet preview</title>
 <style>body{font:16px system-ui;padding:24px}canvas{max-width:100%;border:1px solid #999}button,select{margin:8px;padding:8px}</style>
 <h1 id="name"></h1><select id="action" aria-label="动作"></select>
 <select id="scale" aria-label="缩放"><option value="0.25">25%</option><option value="1" selected>100%</option><option value="2.5">250%</option><option value="5">500%</option></select>
-<select id="look" aria-label="注视方向"><option value="">播放动作</option></select><button id="pause">暂停</button><button id="step">下一帧</button><span id="frame"></span><button id="bg">切换背景</button><p>逐动作检查角色一致性、循环与透明边缘；此预览不代表宿主已验收。</p><canvas id="view"></canvas>
+<select id="look" aria-label="注视方向"><option value="">播放动作</option></select><button id="pause">暂停</button><button id="step">下一帧</button><span id="frame"></span><button id="bg">切换背景</button><p>逐动作检查角色一致性、循环与透明边缘；此预览不代表宿主已验收。</p><canvas id="view"></canvas><img id="forwardImage" alt="" hidden>
 <script>
 const m=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob('MANIFEST'),c=>c.charCodeAt(0)))),p=m.pet;
 document.getElementById('name').textContent=m.name;
@@ -141,15 +247,41 @@ const action=document.getElementById('action'),scale=document.getElementById('sc
 for(const name of Object.keys(p.clips)){const o=document.createElement('option');o.value=name;o.textContent=name;action.append(o);}
 const look=document.getElementById('look');
 for(const [i,f] of (p.lookDirections||[]).entries()){const o=document.createElement('option');o.value=f;o.textContent=`${i*22.5}°`;look.append(o);}
-look.hidden=!p.lookDirections;
+if(p.lookForward!==undefined){
+  const option=document.createElement('option');
+  option.value='forward';
+  option.textContent='正前方';
+  look.append(option);
+}
+look.hidden=!p.lookDirections && p.lookForward===undefined;
 let start=performance.now(),dark=false,paused=false,elapsed=0;
 document.getElementById('pause').onclick=()=>{if(!paused)elapsed=performance.now()-start;else start=performance.now()-elapsed;paused=!paused;document.getElementById('pause').textContent=paused?'播放':'暂停';};
 document.getElementById('step').onclick=()=>{const c=p.clips[action.value],total=c.durationsMs.reduce((a,b)=>a+b,0);let t=(paused?elapsed:performance.now()-start)%total,i=0;while(t>=c.durationsMs[i])t-=c.durationsMs[i++];elapsed=c.durationsMs.slice(0,i+1).reduce((a,b)=>a+b,0)%total;paused=true;look.value='';document.getElementById('pause').textContent='播放';};
 action.onchange=()=>{start=performance.now();elapsed=0;look.value='';};document.getElementById('bg').onclick=()=>dark=!dark;
-const img=new Image();img.src='data:image/png;base64,PNG';
-function draw(now){const clip=p.clips[action.value],total=clip.durationsMs.reduce((a,b)=>a+b,0);let t=(paused?elapsed:now-start)%total,i=0;while(t>=clip.durationsMs[i])t-=clip.durationsMs[i++];const f=look.value===''?clip.frames[i]:Number(look.value);document.getElementById('frame').textContent=`帧 ${f}`;canvas.width=Math.round(p.frameWidth*Number(scale.value));canvas.height=Math.round(p.frameHeight*Number(scale.value));ctx.fillStyle=dark?'#222':'#eee';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,(f%p.columns)*p.frameWidth,Math.floor(f/p.columns)*p.frameHeight,p.frameWidth,p.frameHeight,0,0,canvas.width,canvas.height);requestAnimationFrame(draw);}img.onload=()=>requestAnimationFrame(draw);
+const img=new Image();img.src='data:image/png;base64,ATLAS_BASE64';
+const forwardImage=document.getElementById('forwardImage');
+const forwardSource='FORWARD_SOURCE';
+
+function draw(now){const clip=p.clips[action.value],total=clip.durationsMs.reduce((a,b)=>a+b,0);let t=(paused?elapsed:now-start)%total,i=0;while(t>=clip.durationsMs[i])t-=clip.durationsMs[i++];const standalone=look.value==='forward' && typeof p.lookForward==='string';
+canvas.hidden=standalone;
+forwardImage.hidden=!standalone;
+if(standalone){
+  if(forwardImage.getAttribute('src')!==forwardSource)forwardImage.src=forwardSource;
+  forwardImage.width=Math.round(p.frameWidth*Number(scale.value));
+  forwardImage.style.background=dark?'#222':'#eee';
+  document.getElementById('frame').textContent=p.lookForward;
+  requestAnimationFrame(draw);
+  return;
+}
+forwardImage.removeAttribute('src');
+const f=look.value==='forward'?p.lookForward:look.value===''?clip.frames[i]:Number(look.value);document.getElementById('frame').textContent=`帧 ${f}`;canvas.width=Math.round(p.frameWidth*Number(scale.value));canvas.height=Math.round(p.frameHeight*Number(scale.value));ctx.fillStyle=dark?'#222':'#eee';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,(f%p.columns)*p.frameWidth,Math.floor(f/p.columns)*p.frameHeight,p.frameWidth,p.frameHeight,0,0,canvas.width,canvas.height);requestAnimationFrame(draw);}img.onload=()=>requestAnimationFrame(draw);
 </script>'''
-    output.write_text(page.replace('MANIFEST', encoded).replace('PNG', base64.b64encode(png).decode()), encoding='utf-8')
+    atlas_png = base64.b64encode(assets[m['pet']['atlas']]).decode()
+    forward = m['pet'].get('lookForward')
+    forward_source = ''
+    if isinstance(forward, str):
+        forward_source = 'data:image/' + forward.rsplit('.', 1)[1] + ';base64,' + base64.b64encode(assets[forward]).decode()
+    output.write_text(page.replace('MANIFEST', encoded).replace('ATLAS_BASE64', atlas_png).replace('FORWARD_SOURCE', forward_source), encoding='utf-8')
 
 
 def main():
@@ -173,12 +305,13 @@ def main():
         require(args.target is not None, 'HTML output path required')
         preview(args.root, args.target, args.partial)
     else:
-        m, png = validate(args.root)
+        m, assets = validate(args.root)
         if args.command == 'pack':
-            require(args.target is not None and args.target.resolve() not in [(args.root / 'pet.json').resolve(), (args.root / m['pet']['atlas']).resolve()], 'Separate ZIP output path required')
+            require(args.target is not None and args.target.resolve() not in [(args.root / 'pet.json').resolve(), *[(args.root / name).resolve() for name in assets]], 'Separate ZIP output path required')
             with zipfile.ZipFile(args.target, 'w', compression=zipfile.ZIP_STORED) as archive:
                 archive.writestr('pet.json', json.dumps(m, ensure_ascii=False, indent=2))
-                archive.writestr(m['pet']['atlas'], png)
+                for name, data in assets.items():
+                    archive.writestr(name, data)
     print('Format validated. Visual quality and host behavior require separate inspection.')
 
 

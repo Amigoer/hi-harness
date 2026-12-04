@@ -11,7 +11,8 @@
     button {
       margin: 5px;
     }
-    canvas {
+    canvas,
+    #forwardImage {
       display: block;
       max-width: 100%;
       background: #eee;
@@ -49,6 +50,7 @@
   ><button id="step">下一帧</button
   ><button id="bg">切换背景</button>
   <canvas id="view"></canvas>
+  <img id="forwardImage" alt="" style="display: none" />
   <p id="status" role="status"></p>
   <script type="application/json" id="bundle">
     {}
@@ -89,7 +91,8 @@
     add(look, '播放动作', '');
     for (const [index, frame] of (p.lookDirections || []).entries())
       add(look, index * 22.5 + '°', frame);
-    el('lookLabel').hidden = !p.lookDirections;
+    if (p.lookForward !== undefined) add(look, '正前方', 'forward');
+    el('lookLabel').hidden = !p.lookDirections && p.lookForward === undefined;
     const cache = new Map(),
       chosen = new Map();
     let clip,
@@ -154,8 +157,27 @@
     };
     function draw(now) {
       const gazing = look.value !== '',
-        path = gazing ? p.atlas : clip.atlas || p.atlas;
-      const frame = gazing ? Number(look.value) : clip.frames[position(now)];
+        forward = look.value === 'forward',
+        standalone = forward && typeof p.lookForward === 'string',
+        path = standalone ? p.lookForward : gazing ? p.atlas : clip.atlas || p.atlas;
+      const image = el('forwardImage');
+      const canvas = el('view');
+      image.style.display = standalone ? 'block' : 'none';
+      canvas.style.display = standalone ? 'none' : 'block';
+      if (standalone) {
+        if (image.getAttribute('src') !== media[path]) image.src = media[path];
+        image.width = Math.round(p.frameWidth * Number(el('scale').value));
+        image.style.background = dark ? '#222' : '#eee';
+        el('status').textContent = path;
+        requestAnimationFrame(draw);
+        return;
+      }
+      image.removeAttribute('src');
+      const frame = forward
+        ? p.lookForward
+        : gazing
+          ? Number(look.value)
+          : clip.frames[position(now)];
       const source = media[path],
         gif = Array.isArray(source),
         url = gif ? source[frame] : source;
@@ -166,7 +188,6 @@
       }
       const img = cache.get(url),
         grid = grids.get(path),
-        canvas = el('view'),
         ctx = canvas.getContext('2d');
       const w = p.frameWidth,
         h = p.frameHeight,
