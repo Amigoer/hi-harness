@@ -864,11 +864,6 @@
 .settings-hover-popover[role='menu'] button:disabled {
   color: var(--faint);
 }
-.schedule-group h3 {
-  font-size: 12px;
-  color: var(--muted);
-  font-weight: 500;
-}
 .schedule-history {
   margin-top: 24px;
 }

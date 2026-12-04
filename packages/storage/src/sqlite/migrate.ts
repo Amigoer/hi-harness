@@ -1,4 +1,5 @@
 import { localGuestMigration } from './migrations/0035-local-guest.js';
+import { scheduleCreatedMigration } from './migrations/0036-schedule-created.js';
 import { followupDraftsMigration } from './migrations/0034-followup-drafts.js';
 import { accountAvatarsMigration } from './migrations/0032-account-avatars.js';
 import { eventQueuesMigration } from './migrations/0031-event-queues.js';
@@ -78,6 +79,7 @@ const migrations = [
   promptObservationMigration,
   followupDraftsMigration,
   localGuestMigration,
+  scheduleCreatedMigration,
 ];
 const latestVersion = migrations.length;
 

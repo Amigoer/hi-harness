@@ -90,6 +90,44 @@ async function fixture(t, extra = {}) {
   };
 }
 
+test('schedule lists keep creation order across pages, runs, edits and deletion of the cursor', async (t) => {
+  const f = await fixture(t);
+  const goalSource = { conversationId: 'goal-chat', goalId: 'goal' };
+  const create = (operationId, source = goalSource) =>
+    f.scheduler.create(context, { ...fields, source, operationId });
+  const oldest = await create('old');
+  f.advance(1000);
+  const a = await create('same-time-a');
+  const b = await create('same-time-b');
+  const [first, second] = [a.scheduleId, b.scheduleId].sort().reverse();
+  f.advance(9000);
+  await f.scheduler.processDue(context);
+  const fired = await f.scheduler.get(context, oldest.scheduleId);
+  assert.ok(fired.lastFiredAt);
+  await f.scheduler.update(context, fired.scheduleId, fired.version, { instruction: 'Edited' });
+  const main = await create('main', source);
+
+  const all = await f.scheduler.list(context, { state: 'all', limit: 10 });
+  assert.deepEqual(
+    all.items.map((s) => s.scheduleId),
+    [main.scheduleId, first, second, oldest.scheduleId],
+  );
+  const query = { goalId: goalSource.goalId, state: 'active', limit: 1 };
+  const page = await f.scheduler.list(context, query);
+  assert.deepEqual(
+    page.items.map((s) => s.scheduleId),
+    [first],
+  );
+  await f.scheduler.delete(context, first, page.items[0].version);
+  await create('inserted-after-page-one');
+  const rest = await f.scheduler.list(context, { ...query, cursor: page.nextCursor, limit: 2 });
+  assert.deepEqual(
+    rest.items.map((s) => s.scheduleId),
+    [second, oldest.scheduleId],
+  );
+  assert.equal(rest.nextCursor, undefined);
+});
+
 test('unknown delivery freezes target, policy, version and body across edit and restart', async (t) => {
   const attempts = [];
   const f = await fixture(t, {

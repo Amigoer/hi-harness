@@ -166,20 +166,28 @@ export async function recordTransaction<T>(
          json_extract(value, '$.pending.parked') AS parked,
          json_extract(value, '$.pending.delivery.target') AS target`
       : 'id, revision, value';
+    const ownerScope = `tenant=? AND account=? AND agent=? AND collection='schedules'
+      AND json_extract(value, '$.ownerPrincipalId')=?`;
+    const ownerArgs = [...scope, query.ownerPrincipalId];
+    const createdAt = "json_extract(value, '$.createdAt')";
+    // The public cursor is a schedule ID. Deleted schedules retain their creation time.
+    const afterCursor = timing
+      ? 'id > ?'
+      : `(${createdAt}, id) < (SELECT ${createdAt}, id FROM records WHERE ${ownerScope} AND id=?)`;
     return db
       .prepare(
-        `SELECT ${columns} FROM records INDEXED BY records_schedule_timing
-      WHERE tenant=? AND account=? AND agent=? AND collection='schedules'
+        `SELECT ${columns} FROM records INDEXED BY ${timing ? 'records_schedule_timing' : 'records_schedule_created'}
+      WHERE ${ownerScope}
       ${timing ? '' : "AND coalesce(json_extract(value, '$.deleted'), 0)=0"}
-      AND json_extract(value, '$.ownerPrincipalId')=? AND id>?
+      ${query.cursor ? `AND ${afterCursor}` : ''}
       ${query.state && query.state !== 'all' ? "AND json_extract(value, '$.state')=?" : ''}
       ${query.goalId ? "AND json_extract(value, '$.source.goalId')=?" : ''}
-      ORDER BY id LIMIT ?`,
+      ORDER BY ${timing ? 'id' : `${createdAt} DESC, id DESC`} LIMIT ?`,
       )
       .all(
-        ...scope,
-        query.ownerPrincipalId,
-        query.cursor ?? '',
+        ...ownerArgs,
+        ...(query.cursor && !timing ? ownerArgs : []),
+        ...(query.cursor ? [query.cursor] : []),
         ...(query.state && query.state !== 'all' ? [query.state] : []),
         ...(query.goalId ? [query.goalId] : []),
         query.limit + 1,

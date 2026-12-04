@@ -8,7 +8,7 @@ For example, in **Friday release**, ask: “This Friday at 4 pm London time, rev
 
 ## Inspect the saved schedule
 
-Open the goal details and choose **View rules, tasks, and schedules**. Look for the instruction, whether it is one-time or recurring, and the next run. Open the entry to inspect its timezone and delivery destination.
+Open the goal details and choose **View rules, tasks, and schedules**. New schedules appear at the top in creation order. Editing or running a schedule keeps its place. Expand **History** to see completed and canceled schedules, newest first. Open an entry to check its frequency, next run, timezone, and delivery destination.
 
 Built-in titles and instructions follow the app display language. For example, **Daily chat review** appears as **【每日沟通复盘】** in Simplified Chinese. A display-language change preserves instructions you have edited, the schedule time, and its paused state. When you ask the assistant to create a schedule, it follows your conversation language or a language you specify.
 
