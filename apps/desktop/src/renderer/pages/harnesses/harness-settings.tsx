@@ -7,7 +7,12 @@ import { ProgressBar } from '@heroui/react/progress-bar';
 import { Select } from '@heroui/react/select';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
-import { desktopBridge, windowsHost, windowsCodexBridge } from '../../host/desktop-bridge.js';
+import {
+  desktopBridge,
+  desktopCodexBridge,
+  windowsHost,
+  windowsCodexBridge,
+} from '../../host/desktop-bridge.js';
 import { CodexAccount } from './codex-account.js';
 import { CliCode } from '../../ui/cli-code.js';
 import { ModelSettingsPanel } from '../models/model-settings.js';
@@ -224,7 +229,7 @@ export function HarnessSettingsPanel({
   const bridge = useRef(desktopBridge()).current;
   const windows = Boolean(windowsHost());
   const hasWindowsCodex = windows && window.__hhWindowsCodex === true;
-  const codexBridge = bridge ?? (hasWindowsCodex ? windowsCodexBridge : undefined);
+  const codexBridge = useRef(desktopCodexBridge()).current;
   const platformName = windows
     ? 'Windows'
     : (

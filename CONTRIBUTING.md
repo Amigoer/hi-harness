@@ -13,3 +13,18 @@ Ask setup and usage questions in [Q&A](https://github.com/hi-harness/hi-harness/
 Follow the developer contribution guide ([English](docs/developers/contribute.md) or [Simplified Chinese](docs/zh/developers/contribute.md)) and open a focused pull request against `main`. Explain what changed, why, what you verified, and who or what the change affects. Use `Closes #123` for a complete fix or `#123` for partial work.
 
 The [Code of Conduct](CODE_OF_CONDUCT.md) applies to all community spaces.
+
+## Run the CI checks locally
+
+Use the Node.js version in `.nvmrc` and the pnpm version in `package.json`. From the repository root, run `pnpm install --frozen-lockfile`, then:
+
+| Check                                         | Command                                                                                                                                       |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Core Checks                                   | `pnpm check:full`                                                                                                                             |
+| Documentation                                 | `pnpm format:check && pnpm docs:build`                                                                                                        |
+| Website (includes documentation)              | `pnpm format:check && pnpm site:build`                                                                                                        |
+| macOS Desktop (on macOS with Xcode)           | `pnpm check:desktop:macos`                                                                                                                    |
+| Windows Desktop (on Windows x64 with .NET 10) | `pnpm check:desktop:windows`                                                                                                                  |
+| Driver Compatibility (Node.js 24, Bash)       | `bash scripts/dev/test-harness.sh pi fixed`. Replace `pi` with `codex`, `openclaw`, or `opencode`. Use `latest` to reproduce the daily check. |
+
+To see which checks a PR selects, run `node scripts/dev/ci-scope.mjs "$(git merge-base origin/main HEAD)" HEAD`. Driver tests install the selected CLI from the public npm registry, print its version and use a local model fixture. No model account or API key is needed.

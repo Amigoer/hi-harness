@@ -1,0 +1,17 @@
+name: Install workspace
+description: Set up Node.js and install the locked workspace dependencies
+inputs:
+  node-version:
+    description: Override the workspace Node.js version for upstream CLI tests
+    required: false
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v6
+    - uses: actions/setup-node@v6
+      with:
+        node-version-file: ${{ !inputs.node-version && '.nvmrc' || '' }}
+        node-version: ${{ inputs.node-version }}
+        cache: pnpm
+    - run: pnpm install --frozen-lockfile
+      shell: bash

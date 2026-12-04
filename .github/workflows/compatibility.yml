@@ -1,0 +1,37 @@
+name: Harness Compatibility
+
+on:
+  schedule:
+    - cron: '27 2 * * *'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      drivers:
+        description: JSON array of drivers to check at fixed versions
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.driver }} (${{ inputs.drivers && 'fixed' || 'latest' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: ${{ fromJSON(inputs.drivers || '["codex","pi","openclaw","opencode"]') }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          node-version: '24'
+      - name: Run native compatibility test
+        env:
+          DRIVER: ${{ matrix.driver }}
+          MODE: ${{ inputs.drivers && 'fixed' || 'latest' }}
+        run: bash scripts/dev/test-harness.sh "$DRIVER" "$MODE"
