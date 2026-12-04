@@ -4,7 +4,7 @@ import type { JsonValue } from './common.js';
 const text = z.string().trim().min(1).max(2000);
 const ideaLocale = z.enum(['zh-CN', 'en']);
 export type IdeaLocale = z.infer<typeof ideaLocale>;
-export const ideaGroups = ['getting-started', 'projects', 'daily'] as const;
+export const ideaGroups = ['suggested', 'getting-started', 'projects', 'daily'] as const;
 export const ideaGroupSchema = z.enum(ideaGroups);
 export type IdeaGroup = z.infer<typeof ideaGroupSchema>;
 export const ideaActionSchema = z.strictObject({

@@ -70,11 +70,13 @@ import {
 } from './goals/goal-default-schedules.js';
 import { createTaskNudge, type TaskNudgeService } from './goals/task-nudge.js';
 import { createMemoryProcessing } from './memory/memory-processing.js';
+import { withMemoryIdeaSuggestions } from './memory/memory-idea-suggestions.js';
 import {
   createLlmMemoryModel,
   createMemoryGenerationProjection,
   createMemoryService as createMemoryGenerationService,
   memorySourceTimeInZone,
+  parseMemoryGenerationOutput,
   type MemoryModel,
   type MemoryGenerationModelRef,
   type MemoryGenerationProfileModel,
@@ -2076,6 +2078,70 @@ async function startWithProvider(
     if (publishedMemoryStore && projection)
       localMemoryReader = { store: publishedMemoryStore, projection, generated: memoryWikiReader };
     scopedPreferenceRules = memoryWikiReader.scopedPreferences;
+    const ideaPlugins = config.memory?.enabled
+      ? withMemoryIdeaSuggestions(plugins, {
+          storage: hookedStorage,
+          prompts: createPromptService(),
+          async memories(context) {
+            const page = await memoryWikiReader.search(context, { limit: 40 });
+            return page.items
+              .filter((memory) => memory.type !== 'observation' || memory.importance != null)
+              .map((memory) => ({
+                memoryId: memory.memoryId,
+                title: memory.title,
+                content: memory.content,
+                changedAt: memory.updatedAt ?? memory.createdAt,
+              }));
+          },
+          async activeGoals(context) {
+            const page = await storage.goals.list(context.scope, {
+              limit: 50,
+              filter: { states: ['active'] },
+            });
+            return page.items.filter((goal) => goal.ownerPrincipalId === context.principalId);
+          },
+          locale: () => readAppDisplayLanguage(deviceEnvironmentFile),
+          complete: (context, prompt, signal) =>
+            modelUsage.observe(
+              context,
+              {
+                id: 'idea-suggestions:' + randomUUID(),
+                scenario: 'memory_generation',
+                source: currentModelUsageSource(context) ?? 'background',
+                sessionId: 'idea-suggestions',
+                title: '推荐点子',
+              },
+              async () => {
+                const ref = await resolveGenerationModel(context);
+                if (ref.kind === 'profile')
+                  return parseMemoryGenerationOutput(
+                    await completeMemoryProfile(
+                      context,
+                      ref.profile,
+                      { prompt, maxOutputTokens: 2048, signal },
+                      'idea-suggestions',
+                    ),
+                  );
+                return requestModelJson(
+                  ref.kind === 'direct'
+                    ? { ...ref.direct, maxOutputTokens: 2048 }
+                    : {
+                        provider: 'model-settings',
+                        ...ref.settings,
+                        timeoutMs: 120_000,
+                        maxOutputTokens: 2048,
+                      },
+                  (inner, input) =>
+                    modelSettings.complete(inner, { ...input, model: input.model! }),
+                  context,
+                  prompt,
+                  signal,
+                  'idea-suggestions',
+                );
+              },
+            ),
+        })
+      : plugins;
     const profileFiles: GatewayMemory = {
       async read(context, file) {
         const agent = await agents.getDefinition(context);
@@ -2220,12 +2286,16 @@ async function startWithProvider(
           ...(recentHits?.length ? { recent: recentHits } : {}),
           partial: result.partial,
           ...(reason ? { reason } : {}),
-          items: items.map((item) => ({
-            ...(item.title ? { title: item.title } : {}),
-            content: item.content,
-            ...(item.confidence === undefined ? {} : { confidence: item.confidence }),
-            memoryId: item.memoryId,
-          })),
+          items: items.map((item) => {
+            const occurredAt = item.source.factOccurredAt ?? item.source.occurredAt;
+            return {
+              ...(item.title ? { title: item.title } : {}),
+              content: item.content,
+              ...(item.confidence === undefined ? {} : { confidence: item.confidence }),
+              memoryId: item.memoryId,
+              ...(occurredAt ? { occurredAt: occurredAt.slice(0, 10) } : {}),
+            };
+          }),
         };
       } catch (error) {
         log.error('memory_recall.failed', {
@@ -2603,7 +2673,7 @@ async function startWithProvider(
             },
           }
         : {}),
-      plugins,
+      plugins: ideaPlugins,
       async verifyAccountSession(context, providerId) {
         const provider = dependencies.accountLoginProviders?.find((item) => item.id === providerId);
         return (await provider?.verifySession?.(context)) ?? 'unavailable';

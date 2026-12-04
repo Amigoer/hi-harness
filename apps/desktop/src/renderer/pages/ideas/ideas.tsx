@@ -17,10 +17,17 @@ const ideaIcons: Readonly<Partial<Record<string, IconName>>> = {
   'inspection:clock': 'binoculars',
 };
 
-export const ideaGroupOrder = ['getting-started', 'projects', 'daily', 'more'] as const;
+export const ideaGroupOrder = [
+  'suggested',
+  'getting-started',
+  'projects',
+  'daily',
+  'more',
+] as const;
 export type IdeaGroupSection = (typeof ideaGroupOrder)[number];
 
 const ideaGroupTitleKeys: Record<IdeaGroupSection, Parameters<typeof t>[0]> = {
+  suggested: 'desktop.ideas.groupSuggested',
   'getting-started': 'desktop.ideas.groupGettingStarted',
   projects: 'desktop.ideas.groupProjects',
   daily: 'desktop.ideas.groupDaily',

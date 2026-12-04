@@ -290,3 +290,33 @@ test('combined local and remote Top3 includes compact relative references and a 
     assert.ok(Buffer.byteLength(text, 'utf8') + 32 <= 3000);
   assert.doesNotMatch(result.text, /memoryId|readPath|sourceUri/);
 });
+
+test('dated memories carry their age so recent matters read differently from earlier ones', async () => {
+  const result = await compileMemoryInjection(context, {
+    query: 'rollout',
+    now: '2026-12-04T12:00:00Z',
+    recalls: [
+      recall([
+        { content: 'Rollout moves to 5% this week', confidence: 0.95, occurredAt: '2026-12-02' },
+        {
+          content: 'Rollback window agreed last quarter',
+          confidence: 0.9,
+          occurredAt: '2026-09-01',
+        },
+        { content: 'Prefers short summaries', confidence: 0.85 },
+      ]),
+    ],
+  });
+  assert.deepEqual(
+    parse(result.text).items.map(({ when }) => when),
+    ['2 天前（2026-12-02）', '约 3 个月前（2026-09-01）', undefined],
+  );
+  assert.match(result.text, /一周内的事当作近况/);
+
+  const undated = await compileMemoryInjection(context, {
+    query: 'rollout',
+    recalls: [recall([{ content: 'Rollout', confidence: 0.95, occurredAt: '2026-12-02' }])],
+  });
+  assert.equal(parse(undated.text).items[0].when, undefined);
+  assert.doesNotMatch(undated.text, /一周内的事/);
+});
