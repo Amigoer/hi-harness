@@ -5,6 +5,7 @@ export function accountsPanel(element, context) {
     problem,
     retry,
     confirming,
+    backgroundRead,
     timer,
     busy = false;
   function button(label, action, className = 'pill') {
@@ -15,7 +16,7 @@ export function accountsPanel(element, context) {
     return button;
   }
   function refreshAuthorizationButton(accountId) {
-    const label = text('刷新授权', 'Refresh authorization');
+    const label = text('刷新授权状态', 'Refresh authorization status');
     const control = button('', () => run('refreshAccount', accountId), 'icon-button');
     control.type = 'button';
     control.title = label;
@@ -80,10 +81,12 @@ export function accountsPanel(element, context) {
   }
   async function accountAction(action, profile) {
     const method =
-      { addAccount: 'add', refreshAccount: 'refresh', signOut: 'logout' }[action] || action;
+      { addAccount: 'add', refreshAccount: 'status', reauthorize: 'refresh', signOut: 'logout' }[
+        action
+      ] || action;
     const attemptId = method === 'status' ? undefined : crypto.randomUUID();
     async function perform() {
-      let result = await request(method, profile, attemptId);
+      let result = await request(method, method === 'status' ? undefined : profile, attemptId);
       while (result.pending) {
         progress = result.progress;
         render();
@@ -107,21 +110,45 @@ export function accountsPanel(element, context) {
       }
       result = await perform();
     }
-    if (result.cancelled) return await request('status');
+    if (result.cancelled) return { ...(await request('status')), cancelled: true };
     if (!result.cliName && method !== 'status') throw new Error('dingtalk_install_failed');
-    if (result.authenticated) await context.setConnectionActive(true);
+    if (method !== 'status' && result.authenticated) await context.setConnectionActive(true);
     else if (method === 'logout') await context.setConnectionActive(false);
     return result;
   }
   async function run(action, profile) {
     if (busy) return;
+    backgroundRead = undefined;
     busy = true;
+    const previousExpiry = status?.accounts?.find(
+      (account) => account.id === profile,
+    )?.authorizationExpiresAt;
     problem = undefined;
     confirming = undefined;
+    if (action === 'refreshAccount') progress = { phase: 'refreshing' };
     render();
     try {
       status = await accountAction(action, profile);
       retry = undefined;
+      if (action === 'refreshAccount' && !status.cancelled) {
+        const account = status.accounts.find((item) => item.id === profile);
+        const expiry = account?.authorizationExpiresAt;
+        let message;
+        if (!account)
+          message = text('此账号已不在连接列表中。', 'This account is no longer connected.');
+        else if (account.authorizationExpired)
+          message = text('此账号的授权已过期。', 'Authorization has expired for this account.');
+        else if (!expiry)
+          message = text('钉钉未提供到期时间。', 'DingTalk did not provide an expiry date.');
+        else if (expiry === previousExpiry)
+          message = text(
+            '授权仍然有效，到期时间未变。',
+            'Authorization is still valid. The expiry date is unchanged.',
+          );
+        else
+          message = text('授权有效期已更新。', 'The authorization expiry date has been updated.');
+        context.showFeedback?.(element, message, 'default');
+      }
     } catch (e) {
       const message = String(e.message ?? e);
       problem = failures[message]
@@ -151,6 +178,7 @@ export function accountsPanel(element, context) {
     checkingCLI: ['正在准备连接', 'Preparing your connection'],
     downloading: ['正在下载连接组件', 'Downloading connection components'],
     installing: ['正在安装连接组件', 'Installing connection components'],
+    refreshing: ['正在刷新授权状态', 'Refreshing authorization status'],
     checkingLogin: ['检查登录状态', 'Checking login'],
     signingOut: ['正在退出', 'Signing out'],
     authorizing: ['请在浏览器中完成授权', 'Authorize in your browser'],
@@ -207,10 +235,17 @@ export function accountsPanel(element, context) {
       if (!status?.accounts?.length) return;
     }
     if (busy) {
-      element.append(paragraph(text('处理中…', 'Working…')));
+      element.append(
+        paragraph(
+          status
+            ? text('处理中…', 'Working…')
+            : text('正在读取钉钉账号…', 'Loading DingTalk accounts…'),
+        ),
+      );
       return;
     }
     const accounts = status?.accounts ?? [];
+    const now = Date.now();
     if (accounts.length) {
       const title = document.createElement('h3');
       title.textContent = text('已连接账号', 'Connected accounts');
@@ -256,7 +291,8 @@ export function accountsPanel(element, context) {
         );
       const expiry = document.createElement('small');
       expiry.className = 'channel-account-expiry';
-      const expiryLabel = account.authorizationExpired
+      const expired = account.authorizationExpired || account.authorizationExpiresAt <= now;
+      const expiryLabel = expired
         ? text('授权已过期', 'Authorization expired')
         : account.authorizationExpiresAt
           ? text('授权有效期至', 'Authorized until')
@@ -266,18 +302,20 @@ export function accountsPanel(element, context) {
           (account.authorizationExpiresAt
             ? ' ' + new Date(account.authorizationExpiresAt).toLocaleString(context.locale)
             : ''),
-        refreshAuthorizationButton(account.id),
+        expired
+          ? button(text('重新授权', 'Reauthorize'), () => run('reauthorize', account.id))
+          : refreshAuthorizationButton(account.id),
       );
       row.append(actions, expiry);
       element.append(row);
     }
     const nextExpiry = Math.min(
       ...accounts
-        .filter((a) => !a.authorizationExpired && a.authorizationExpiresAt)
-        .map((a) => a.authorizationExpiresAt),
+        .map((account) => account.authorizationExpiresAt)
+        .filter((expiresAt) => expiresAt > now),
     );
     if (Number.isFinite(nextExpiry))
-      timer = setTimeout(refresh, Math.min(2147483647, Math.max(0, nextExpiry - Date.now())));
+      timer = setTimeout(render, Math.min(2147483647, nextExpiry - now));
     if (status)
       element.append(
         button(
@@ -290,11 +328,26 @@ export function accountsPanel(element, context) {
     progress = next;
     render();
   });
-  const refresh = () => {
-    if (!busy) void run('status');
-  };
+  async function refresh() {
+    if (busy || backgroundRead || context.signal.aborted) return;
+    if (!status) return run('status');
+    const read = request('status');
+    backgroundRead = read;
+    try {
+      const next = await read;
+      if (backgroundRead !== read || context.signal.aborted || next.pending) return;
+      const changed = JSON.stringify(next.accounts) !== JSON.stringify(status.accounts);
+      status = next;
+      if (changed) render();
+    } catch {
+      if (backgroundRead === read && !context.signal.aborted)
+        context.showFeedback?.(element, text(...failures.dingtalk_status_failed), 'danger');
+    } finally {
+      if (backgroundRead === read) backgroundRead = undefined;
+    }
+  }
   window.addEventListener('focus', refresh, { signal: context.signal });
-  refresh();
+  void run('status');
   return {
     unmount() {
       clearTimeout(timer);

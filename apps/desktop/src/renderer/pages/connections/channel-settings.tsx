@@ -566,7 +566,11 @@ export function ConnectionSettings({
             </div>
           ))}
           {settings.subscriptions.length > 4 && (
-            <button className="cap-show-all" onClick={() => setShowAll((v) => !v)}>
+            <button
+              className="cap-show-all"
+              aria-expanded={showAll}
+              onClick={() => setShowAll((v) => !v)}
+            >
               {showAll ? t('cap.less') : t('cap.showAll', { n: settings.subscriptions.length })}
             </button>
           )}

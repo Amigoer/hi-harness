@@ -4669,7 +4669,10 @@ button.processing-bubble > svg:last-child {
 .channel-account-profile .detail-actions {
   margin-top: 0;
 }
-.channel-account-profile button {
+.channel-account-profile + .pill {
+  margin-block-start: var(--hh-space-3);
+}
+.channel-account-profile .detail-actions button {
   padding: 0 calc(var(--hh-button-padding-x) - var(--hh-space-1));
   border-radius: var(--hh-button-radius);
   height: var(--hh-button-height-sm);
@@ -4679,21 +4682,23 @@ button.processing-bubble > svg:last-child {
   font-weight: 500;
   line-height: 20px;
 }
-.channel-account-profile button:enabled:is(:hover, :focus-visible) {
+.channel-account-profile .detail-actions button:enabled:is(:hover, :focus-visible) {
   background: var(--default-hover);
 }
 .channel-account-profile .channel-disconnect {
   white-space: nowrap;
 }
 .channel-account-expiry .icon-button {
-  padding: 6px;
-  border-radius: 50%;
   color: var(--muted);
 }
 .channel-account-expiry .icon-button:focus-visible {
   box-shadow: var(--hh-focus-ring);
 }
 .channel-account-expiry .icon-button svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
   color: inherit;
 }
 .channel-account-expiry {
@@ -8587,6 +8592,7 @@ button.processing-bubble > svg:last-child {
   font-size: 13px;
 }
 .cap-show-all {
+  margin-block: var(--hh-space-2);
   padding: 8px 14px;
   text-align: start;
   color: var(--blue);

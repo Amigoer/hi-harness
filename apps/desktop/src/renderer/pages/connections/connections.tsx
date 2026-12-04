@@ -1,6 +1,7 @@
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { ConnectionDialog as Drawer } from './connection-dialog.js';
 export { useChannelAuthorization } from './channel-authorization.js';
+import { useFocusVisible } from 'react-aria';
 import { Button } from '@heroui/react/button';
 import { Chip } from '@heroui/react/chip';
 import { connectionFailure as failure, useChannelAuthorization } from './channel-authorization.js';
@@ -155,6 +156,7 @@ export function ConnectionsPanel({
   plugins: readonly PluginUiView[];
   navigate(pageId: string): void;
 }) {
+  const { isFocusVisible } = useFocusVisible();
   const [preloaded] = useState(() => (onboarding ? prefetchOnboardingConnections() : undefined));
   const [items, setItems] = useState(
     cache.items ??
@@ -830,7 +832,10 @@ export function ConnectionsPanel({
           </ConnectionState>
         )
       )}
-      <div className={onboarding ? 'channel-account-list' : 'settings-group connection-list'}>
+      <div
+        className={onboarding ? 'channel-account-list' : 'settings-group connection-list'}
+        data-keyboard-navigation={isFocusVisible || undefined}
+      >
         {onboarding && accountRows?.filter(localDevice).map(accountRow)}
         {onboarding && suggestionsFailed && !catalogError && (
           <Button className="pill" variant="secondary" onPress={() => setRevision((n) => n + 1)}>

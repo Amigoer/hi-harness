@@ -15,3 +15,15 @@
 .channel-page[data-empty-accounts] > .connection-state {
   flex: 1 0 auto;
 }
+
+.channel-page .connection-list .settings-list-row:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.channel-page
+  .connection-list[data-keyboard-navigation]
+  > .settings-list-entry:has(> .settings-list-row:focus) {
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
+}

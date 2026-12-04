@@ -175,6 +175,7 @@
   height: 14px;
 }
 .settings-choice-popover {
+  width: max-content;
   min-width: var(--trigger-width);
   max-width: min(24rem, calc(100vw - 32px));
 }
@@ -182,6 +183,11 @@
   display: grid;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.settings-choice-copy > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .settings-choice-copy small {
   color: var(--muted);
