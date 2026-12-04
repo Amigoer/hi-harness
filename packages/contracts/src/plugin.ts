@@ -141,6 +141,8 @@ export interface PromptMemoryRecall {
     readPath?: string | undefined;
     memoryId?: string | undefined;
     confidence?: number | undefined;
+    /** Local date (YYYY-MM-DD) when the remembered matter happened or was mentioned. */
+    occurredAt?: string | undefined;
   }[];
   partial: boolean;
   reason?: string | undefined;

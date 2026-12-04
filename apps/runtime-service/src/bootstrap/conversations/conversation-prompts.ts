@@ -91,6 +91,7 @@ export async function transformConversationPrompt(
     );
     const injection = await compileMemoryInjection(context, {
       query: input.trigger.text,
+      now: input.trigger.createdAt,
       recalls: native.memoryRecalls ?? [],
       ...(recent ? { context: recent } : {}),
       ...(input.previousMemoryContext ? { previous: input.previousMemoryContext } : {}),
@@ -131,6 +132,7 @@ export async function transformConversationPrompt(
                 )
                 .join('\n\n')
             : input.trigger.text,
+          now: input.trigger.createdAt,
           recalls: [...(local ? [local] : []), ...(prompt.memoryRecalls ?? [])],
           ...(local?.recent?.length ? { recent: local.recent } : {}),
           ...(recent ? { context: recent } : {}),

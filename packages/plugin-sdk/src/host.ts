@@ -53,6 +53,7 @@ const promptTransformResult = z.strictObject({
             readPath: z.string().max(512).optional(),
             memoryId: z.string().max(128).optional(),
             confidence: z.number().min(0).max(1).optional(),
+            occurredAt: z.iso.date().optional(),
           }),
         )
         .max(50),

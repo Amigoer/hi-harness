@@ -2286,12 +2286,16 @@ async function startWithProvider(
           ...(recentHits?.length ? { recent: recentHits } : {}),
           partial: result.partial,
           ...(reason ? { reason } : {}),
-          items: items.map((item) => ({
-            ...(item.title ? { title: item.title } : {}),
-            content: item.content,
-            ...(item.confidence === undefined ? {} : { confidence: item.confidence }),
-            memoryId: item.memoryId,
-          })),
+          items: items.map((item) => {
+            const occurredAt = item.source.factOccurredAt ?? item.source.occurredAt;
+            return {
+              ...(item.title ? { title: item.title } : {}),
+              content: item.content,
+              ...(item.confidence === undefined ? {} : { confidence: item.confidence }),
+              memoryId: item.memoryId,
+              ...(occurredAt ? { occurredAt: occurredAt.slice(0, 10) } : {}),
+            };
+          }),
         };
       } catch (error) {
         log.error('memory_recall.failed', {
