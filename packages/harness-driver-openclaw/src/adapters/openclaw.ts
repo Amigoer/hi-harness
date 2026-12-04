@@ -1,11 +1,7 @@
 import type { OpenClawOptions } from '@hh/harness-driver-openclaw/contract';
 export type { OpenClawOptions } from '@hh/harness-driver-openclaw/contract';
 import { randomUUID, createPublicKey, sign } from 'node:crypto';
-import {
-  GatewayClient,
-  GatewayClientRequestError,
-  mergeChatStreamMessage,
-} from '@openclaw/gateway-client';
+import { GatewayClient, mergeChatStreamMessage } from '@openclaw/gateway-client';
 import { PROTOCOL_VERSION } from '@openclaw/gateway-protocol/version';
 import { canonical, optional, traceText } from '@hh/harness-adapter/driver';
 import type {
@@ -49,7 +45,6 @@ export class OpenClawDriver implements DriverPort {
   private readonly ready: Promise<void>;
   private readonly custom: CustomModel[];
   private customReady?: Promise<void>;
-  private resolverProbe: Promise<boolean> | undefined;
   private readonly handshakeTimer: ReturnType<typeof setTimeout>;
   private rejectReady: (error: Error) => void = () => {};
   private disposed = false;
@@ -125,7 +120,6 @@ export class OpenClawDriver implements DriverPort {
         },
       },
       onHelloOk: (hello) => {
-        this.resolverProbe = undefined;
         this.connected = true;
         this.version = hello.server.version;
         this.scopes.clear();
@@ -146,7 +140,6 @@ export class OpenClawDriver implements DriverPort {
         reject(new Error('OpenClaw handshake rejected'));
       },
       onClose: () => {
-        this.resolverProbe = undefined;
         this.connected = false;
         this.scopes.clear();
         for (const listener of this.disconnects) listener();
@@ -400,16 +393,6 @@ export class OpenClawDriver implements DriverPort {
       /* Unavailability is returned as a fact. */
     }
     const allowed = (scope: string) => this.scopes.has('operator.admin') || this.scopes.has(scope);
-    let canResolve = this.methods.has('sessions.resolve');
-    if (!canResolve && allowed('operator.read') && this.methods.has('sessions.list')) {
-      const probe = (this.resolverProbe ??= this.probeSessionResolver());
-      try {
-        canResolve = (await probe) && this.resolverProbe === probe;
-      } catch {
-        // A transport or temporary Gateway failure can be retried on the next description.
-        if (this.resolverProbe === probe) this.resolverProbe = undefined;
-      }
-    }
     const read = allowed('operator.read'),
       write = allowed('operator.write');
     return {
@@ -421,7 +404,8 @@ export class OpenClawDriver implements DriverPort {
         modelSelection: write && this.methods.has('sessions.create'),
         tools: this.capabilities.tools && write,
         systemPrompt: this.capabilities.systemPrompt && write,
-        resume: read && this.methods.has('sessions.list') && canResolve,
+        // Protocol v3 Gateways can omit sessions.resolve from hello. Resolve the actual ID on resume.
+        resume: read && this.methods.has('sessions.list'),
         events: read && this.nativeEvents.has('chat'),
         interrupt: write && this.methods.has('chat.abort'),
         // queueMode is not separately advertised; gate on the verified release baseline.
@@ -434,18 +418,6 @@ export class OpenClawDriver implements DriverPort {
             : false,
       },
     };
-  }
-  private async probeSessionResolver(): Promise<boolean> {
-    // Some Gateways omit this read RPC from hello. Look up a fresh key without creating a session.
-    const key = 'agent:main:hh-probe-' + randomUUID();
-    try {
-      const result = await this.client.request<{ key: string }>('sessions.resolve', { key });
-      return result.key === key;
-    } catch (error) {
-      if (error instanceof GatewayClientRequestError && error.gatewayCode === 'INVALID_REQUEST')
-        return error.message === `No session found: ${key}`;
-      throw error;
-    }
   }
   private supportsSteering(): boolean {
     const version = this.version?.match(/^(\d{4})\.(\d+)\.(\d+)(?:$|[-+])/);
@@ -658,18 +630,27 @@ export class OpenClawDriver implements DriverPort {
     await this.prepareModels();
     if ((snapshot.tools.length || snapshot.systemPrompt) && !this.options.bridge)
       throw new Error('OpenClaw control extension bridge not configured');
-    const result = await this.client.request<{ key: string }>('sessions.resolve', {
-      sessionId: nativeId,
-    });
+    const agent = optional('agentId', this.options.agentId);
+    const timeout = optional('timeoutMs', this.options.timeoutMs);
+    const result = await this.client.request<{ key: string }>(
+      'sessions.resolve',
+      { sessionId: nativeId, ...agent },
+      timeout,
+    );
     if (!result.key) throw new Error('Native session not found');
     const listing = await this.client.request<{
       sessions: { key: string; sessionId: string; label?: string }[];
-    }>('sessions.list', {
-      search: result.key,
-      limit: 2,
-      includeDerivedTitles: false,
-      includeLastMessage: false,
-    });
+    }>(
+      'sessions.list',
+      {
+        ...agent,
+        search: result.key,
+        limit: 2,
+        includeDerivedTitles: false,
+        includeLastMessage: false,
+      },
+      timeout,
+    );
     if (
       !listing.sessions.some(
         (row) =>

@@ -241,6 +241,7 @@ for (const promptMode of ['append', 'replace', 'bridge', 'bridge-search'])
           },
         },
         agents: {
+          ...(bridge ? { list: [{ id: 'work', workspace: directory + '/workspace' }] } : {}),
           defaults: {
             workspace: directory + '/workspace',
             skipBootstrap: true,
@@ -326,7 +327,7 @@ for (const promptMode of ['append', 'replace', 'bridge', 'bridge-search'])
               token: 'synthetic-claw-test',
               deviceIdentity,
               timeoutMs: 30000,
-              ...(bridge ? { bridge } : {}),
+              ...(bridge ? { bridge, agentId: 'work' } : {}),
             })),
           );
         h = make();
@@ -338,6 +339,7 @@ for (const promptMode of ['append', 'replace', 'bridge', 'bridge-search'])
           const bound = await driver.client.request('sessions.resolve', {
             sessionId: session.nativeId,
           });
+          assert.match(bound.key, /^agent:work:/);
           const facts = await driver.client.request('sessions.describe', { key: bound.key });
           assert.equal(
             await realpath(facts.session.spawnedCwd),

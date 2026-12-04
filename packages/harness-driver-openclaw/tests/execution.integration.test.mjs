@@ -43,6 +43,7 @@ async function gateway(action, run, hello = {}) {
         url: 'ws://127.0.0.1:' + server.address().port,
         token: 'synthetic',
         timeoutMs: 1000,
+        agentId: 'work',
       }),
     );
     await run(h, requests);
@@ -107,31 +108,65 @@ test('OpenClaw retains a late exact terminal event for read-only reconciliation'
   );
 });
 
-test('OpenClaw detects an unadvertised session resolver from the authenticated Gateway', async () => {
-  for (const [scopes, response, expected, probes] of [
-    [['operator.read'], 'missing', true, 1],
-    [['operator.read'], 'unknown method', false, 1],
-    [['operator.write'], 'missing', false, 0],
+test('OpenClaw resolves only the requested session, during resume', async () => {
+  let session;
+  let rejectLookup = true;
+  await gateway(
+    (request, reply, send) => {
+      const { method, params } = request;
+      if (method === 'sessions.create') {
+        assert.equal(params.agentId, 'work');
+        session = { key: params.key, label: params.label, sessionId: 'work-session' };
+        return reply(session);
+      }
+      if (method === 'sessions.resolve') {
+        assert.deepEqual(params, { sessionId: session.sessionId, agentId: 'work' });
+        if (rejectLookup)
+          return send({
+            type: 'res',
+            id: request.id,
+            ok: false,
+            error: { code: 'INVALID_REQUEST', message: 'Resolver declined this request' },
+          });
+        return reply({ key: session.key });
+      }
+      assert.equal(method, 'sessions.list');
+      assert.equal(params.agentId, 'work');
+      assert.equal(params.search, session.key);
+      reply({ sessions: [session] });
+    },
+    async (h, requests) => {
+      await h.describeActions();
+      const receipt = await h.createConversation();
+      await h.closeSession(receipt.id);
+      assert.deepEqual(
+        requests.map((r) => r.method),
+        ['connect', 'sessions.create'],
+      );
+
+      await assert.rejects(h.resumeSession(receipt), /Resolver declined this request/);
+      assert.equal(h.getSession(receipt.id).closed, true);
+      rejectLookup = false;
+      const resumed = await h.resumeSession(receipt);
+      assert.equal(resumed.nativeId, receipt.nativeId);
+      assert.deepEqual(
+        requests.slice(2).map((r) => r.method),
+        ['sessions.resolve', 'sessions.resolve', 'sessions.list'],
+      );
+    },
+    { features: { methods: ['sessions.create', 'sessions.list'], events: [] } },
+  );
+});
+
+test('OpenClaw requires read access and session listing to offer resume', async () => {
+  for (const [scopes, methods] of [
+    [['operator.write'], ['sessions.list']],
+    [['operator.read'], []],
   ]) {
     await gateway(
-      (request, reply, send) => {
-        assert.equal(request.method, 'sessions.resolve');
-        send({
-          type: 'res',
-          id: request.id,
-          ok: false,
-          error: {
-            code: 'INVALID_REQUEST',
-            message: response === 'missing' ? 'No session found: ' + request.params.key : response,
-          },
-        });
-      },
-      async (h, requests) => {
-        for (const info of await Promise.all([h.describe(), h.describe()]))
-          assert.equal(info.capabilities.resume, expected);
-        assert.equal(requests.filter((r) => r.method === 'sessions.resolve').length, probes);
-      },
-      { features: { methods: ['sessions.list'], events: [] }, auth: { scopes } },
+      (request) => assert.fail('Unexpected RPC: ' + request.method),
+      async (h) => assert.equal((await h.describe()).capabilities.resume, false),
+      { auth: { scopes }, features: { methods, events: [] } },
     );
   }
 });
