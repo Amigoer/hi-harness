@@ -46,7 +46,7 @@ async function installation(t, candidate) {
   return { directory, resources, executable, entry, options };
 }
 
-async function launchAndClose(t, installed, mode) {
+async function launchAndClose(t, installed, mode, closeLogPipe = false) {
   const { directory, resources, executable, entry, options } = installed;
   const nonce = randomUUID();
   const child = spawn(executable, [entry, mode, directory, resources, nonce], {
@@ -87,6 +87,7 @@ async function launchAndClose(t, installed, mode) {
       assert.equal(embedding.status, 200);
       assert.equal((await embedding.json()).selected, 'disabled');
     }
+    if (closeLogPipe) child.stderr.destroy();
     child.stdin.end();
     assert.deepEqual(await closed, [0, null], stderr);
   } finally {
@@ -101,6 +102,21 @@ test(
   mac,
   async (t) => {
     await launchAndClose(t, await installation(t, process.env.HH_TEST_DESKTOP_APP), 'serve-setup');
+  },
+);
+
+test(
+  'the compact macOS runtime shuts down when the native launcher closes its log pipe',
+  {
+    ...mac,
+    skip:
+      mac.skip || !process.env.HH_TEST_DESKTOP_APP || process.env.HH_COMPACT_MACOS_RELEASE !== '1',
+  },
+  async (t) => {
+    const installed = await installation(t, process.env.HH_TEST_DESKTOP_APP);
+    const files = await readdir(installed.resources, { recursive: true });
+    assert.ok(!files.some((file) => file.split('/').includes('node_modules')));
+    await launchAndClose(t, installed, 'serve-setup', true);
   },
 );
 
