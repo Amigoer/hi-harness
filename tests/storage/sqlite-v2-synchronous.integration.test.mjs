@@ -201,6 +201,74 @@ test('a delayed manual retirement stays in the write set and cleans up while Run
   await assert.rejects(stat(identity.location), { code: 'ENOENT' });
 });
 
+test('custom retirement and retention periods survive a Runtime restart', async (t) => {
+  const { create, open, manager } = await managedTest(t);
+  const running = await create(manager, 'copy-for-custom-retirement', false);
+  const { location } = await running.getBackend(second).migration.identify();
+  const hour = 60 * 60 * 1000;
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+
+  const request = {
+    action: 'retire',
+    targetId: second,
+    operationId: 'custom-retirement',
+    expectedRevision: (await running.layout.read()).configRevision,
+    schedule: { delayHours: 2, retainHours: 5 },
+  };
+  await running.executeStorageCommand(request);
+  await running.close();
+  const restarted = await open();
+  const list = async () => (await restarted.executeStorageCommand({ action: 'list' })).snapshot;
+  const row = ({ instances }) => instances.find(({ id }) => id === second);
+  assert.deepEqual(row(await list()).lifecycle, {
+    state: 'scheduled',
+    writing: true,
+    retireAt: now + 2 * hour,
+  });
+  await assert.rejects(
+    restarted.executeStorageCommand({ ...request, schedule: { delayHours: 2, retainHours: 6 } }),
+    /conflict/i,
+  );
+
+  now += 2 * hour;
+  t.mock.timers.tick(2 * hour);
+  assert.deepEqual(row(await list()).lifecycle, {
+    state: 'retained',
+    cleanupAt: now + 5 * hour,
+  });
+  assert.equal(restarted.getBackend(second), undefined);
+  await stat(location);
+
+  now += 5 * hour;
+  t.mock.timers.tick(5 * hour);
+  assert.deepEqual(row(await list()).lifecycle, { state: 'cleaned' });
+  await assert.rejects(stat(location), { code: 'ENOENT' });
+});
+
+test('an immediate retirement cleans only the selected instance before returning', async (t) => {
+  const { create, manager } = await managedTest(t);
+  const both = await create(manager, 'copy-for-immediate-cleanup', false);
+  const source = await both.getBackend(first).migration.identify();
+  const target = await both.getBackend(second).migration.identify();
+
+  const { snapshot } = await command(both, {
+    action: 'retire',
+    targetId: second,
+    operationId: 'retire-and-clean-now',
+    schedule: { delayHours: 0, retainHours: 0 },
+  });
+
+  assert.equal(snapshot.primaryStorageId, first);
+  assert.deepEqual(snapshot.instances.find(({ id }) => id === second)?.lifecycle, {
+    state: 'cleaned',
+  });
+  assert.equal(both.getBackend(second), undefined);
+  await assert.rejects(stat(target.location), { code: 'ENOENT' });
+  await stat(source.location);
+});
+
 test('v2 mirrors shared FTS row numbers from multiple files to distinct v1 rows', async (t) => {
   const root = await testDirectory('sqlite-v2-mirror-fts-');
   const split = await openSqliteV2Layout(join(root, 'split'), 'create');

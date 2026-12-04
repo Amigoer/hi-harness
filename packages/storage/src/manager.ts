@@ -3,12 +3,14 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
   ApplicationError,
+  defaultStorageRetirementSchedule,
   storageInstancesCommandSchema,
   type JsonValue,
   type StorageInstanceAction,
   type StorageInstancesCommand,
   type StorageInstancesResult,
   type StorageInstancesSnapshot,
+  type StorageRetirementSchedule,
 } from '@hh/contracts';
 import { acquirePrivateProcessOwner, preparePrivateDirectory } from '@hh/fs';
 import { createLogger } from '@hh/observability';
@@ -73,8 +75,8 @@ import { upgradeLegacyStorage } from './storage-legacy-upgrade.js';
 import { hasLegacyStandardTargets } from './storage-control-state.js';
 import {
   persistStorageRetirement,
+  storageLifecycleHourMs,
   storageRetirementReplay,
-  storageRetirementDelayMs,
   type StorageRetirementRequest,
   storageRetirementTarget,
   type RetiredStorageRecord,
@@ -678,11 +680,15 @@ export class StorageManager<Service extends StorageService = StorageService> {
         case 'requestPrimary':
           if ((await this.#requestPrimary(command)).state === 'pending') restartRequired = true;
           break;
-        case 'retire':
-          if (command.delayed) await this.#scheduleRetirement(command);
+        case 'retire': {
+          const schedule = 'schedule' in command ? command.schedule : undefined;
+          if (schedule || ('delayed' in command && command.delayed))
+            await this.#scheduleRetirement(command, schedule);
           else await this.#retireManaged(command);
+          if (schedule?.delayHours === 0) await this.#advanceStorageLifecycle();
           this.#armStorageLifecycle((await this.layout.read())!);
           break;
+        }
         case 'cleanup': {
           const { operationId, targetId, expectedRevision } = command;
           await performStorageCleanup(
@@ -784,7 +790,11 @@ export class StorageManager<Service extends StorageService = StorageService> {
     return { config: instance.config, identity, ...provenance, ...(files ? { files } : {}) };
   }
 
-  async #scheduleRetirement(command: StorageRetireCommand): Promise<void> {
+  async #scheduleRetirement(
+    command: StorageRetireCommand,
+    schedule?: StorageRetirementSchedule,
+  ): Promise<void> {
+    const { delayHours, retainHours } = schedule ?? defaultStorageRetirementSchedule;
     await this.#retireLayout(async (layout) => {
       if (!layout) throw new Error('storage_layout_missing');
       const previous = layout.scheduledRetirements?.find(
@@ -797,7 +807,11 @@ export class StorageManager<Service extends StorageService = StorageService> {
         if (
           (previous?.targetId ?? retired?.id) !== command.targetId ||
           (previous?.expectedRevision ?? retired?.scheduledFromRevision) !==
-            command.expectedRevision
+            command.expectedRevision ||
+          !isDeepStrictEqual(
+            previous?.schedule ?? retired?.schedule ?? defaultStorageRetirementSchedule,
+            schedule ?? defaultStorageRetirementSchedule,
+          )
         )
           throw new Error('storage_control_operation_conflict');
         return { value: undefined };
@@ -805,6 +819,10 @@ export class StorageManager<Service extends StorageService = StorageService> {
       storageRetirementTarget(layout, this.#snapshot.primaryStorageId, command);
       if (layout.cleanupOperations?.some(({ operationId }) => operationId === command.operationId))
         throw new Error('storage_control_operation_conflict');
+      const retireAt = Date.now() + delayHours * storageLifecycleHourMs;
+      const cleanupAt = retireAt + retainHours * storageLifecycleHourMs;
+      if (!Number.isFinite(new Date(cleanupAt).getTime()))
+        throw new ApplicationError('invalid_request', 'Invalid retirement schedule');
       return {
         value: undefined,
         next: {
@@ -816,7 +834,8 @@ export class StorageManager<Service extends StorageService = StorageService> {
               targetId: command.targetId,
               operationId: command.operationId,
               expectedRevision: command.expectedRevision,
-              retireAt: Date.now() + storageRetirementDelayMs,
+              retireAt,
+              ...(schedule && { schedule }),
             },
           ],
         },
@@ -886,7 +905,12 @@ export class StorageManager<Service extends StorageService = StorageService> {
             expectedRevision: retired.expectedRevision,
           });
         }
-        if (!retired.cleanupProof || !storageCleanupTargetAvailable(layout, retired.id)) continue;
+        if (
+          retired.cleanupNotBefore > Date.now() ||
+          !retired.cleanupProof ||
+          !storageCleanupTargetAvailable(layout, retired.id)
+        )
+          continue;
         const previous = layout.cleanupOperations?.find(({ targetId }) => targetId === retired.id);
         if (previous?.state === 'done') continue;
         await performStorageCleanup(

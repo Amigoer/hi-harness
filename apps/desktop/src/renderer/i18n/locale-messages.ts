@@ -1346,9 +1346,6 @@ export const zhCN = {
   'settings.storageInstances.blockedFileCleanup': '已到计划清理时间，暂无法安全删除文件',
   'settings.storageInstances.filesCleaned': '文件已清理',
   'settings.storageInstances.deleteRecord': '删除记录',
-  'settings.storageInstances.scheduleRetirement': '延迟 24 小时下线',
-  'settings.storageInstances.confirmDelayedRetirement':
-    '{instance} 将继续按当前方式运行 24 小时。下线后保留文件 72 小时，随后自动清理可验证归属的文件。',
   'settings.storageInstances.migrating': '迁移中',
   'settings.storageInstances.catchingUp': '追平中',
   'settings.storageInstances.caughtUp': '已追平',
@@ -1370,7 +1367,14 @@ export const zhCN = {
   'settings.storageInstances.onlineSwitchPagination':
     '切换前的分页游标可能导致记录重复或遗漏。切换后可刷新结果，或从第一页重新查询。',
   'settings.storageInstances.retire': '注销实例',
-  'settings.storageInstances.confirmRetirement': '停止使用 {instance}。存储文件会保留。',
+  'settings.storageInstances.confirmScheduledRetirement':
+    '{instance} 下线前维持当前写入状态。下线后，Runtime 会在保留期结束时自动清理可验证归属的文件。',
+  'settings.storageInstances.retirementDelayHours': '下线延迟（小时）',
+  'settings.storageInstances.retentionHours': '下线后文件保留（小时）',
+  'settings.storageInstances.immediateCleanup': '立即清理',
+  'settings.storageInstances.confirmImmediateCleanup':
+    '确认后，{instance} 将立即下线，Runtime 会永久删除可验证归属的存储文件。',
+  'settings.storageInstances.retireAndCleanup': '注销并清理',
   'settings.storageInstances.cleanup': '删除存储文件',
   'settings.storageInstances.retryCleanup': '重试删除',
   'settings.storageInstances.confirmCleanup': '永久删除 {instance} 的存储文件。',
@@ -4273,9 +4277,6 @@ export const en = {
     'File cleanup is due and could not be performed safely',
   'settings.storageInstances.filesCleaned': 'Files cleaned up',
   'settings.storageInstances.deleteRecord': 'Delete record',
-  'settings.storageInstances.scheduleRetirement': 'Retire in 24 hours',
-  'settings.storageInstances.confirmDelayedRetirement':
-    '{instance} will continue operating for 24 hours. Runtime will keep its files for 72 hours after retirement, then delete files with verified ownership.',
   'settings.storageInstances.migrating': 'Migrating',
   'settings.storageInstances.catchingUp': 'Catching up',
   'settings.storageInstances.caughtUp': 'Caught up',
@@ -4298,8 +4299,14 @@ export const en = {
   'settings.storageInstances.onlineSwitchPagination':
     'Pagination cursors from before the switch can show duplicate or missing records. Refresh the results or start again from the first page.',
   'settings.storageInstances.retire': 'Retire instance',
-  'settings.storageInstances.confirmRetirement':
-    'Stop using {instance} and retain its storage files.',
+  'settings.storageInstances.confirmScheduledRetirement':
+    '{instance} keeps its current write routing until retirement. Runtime deletes files with verified ownership when the retention period ends.',
+  'settings.storageInstances.retirementDelayHours': 'Retirement delay (hours)',
+  'settings.storageInstances.retentionHours': 'File retention after retirement (hours)',
+  'settings.storageInstances.immediateCleanup': 'Clean up immediately',
+  'settings.storageInstances.confirmImmediateCleanup':
+    'On confirmation, {instance} retires immediately and Runtime permanently deletes storage files with verified ownership.',
+  'settings.storageInstances.retireAndCleanup': 'Retire and clean up',
   'settings.storageInstances.cleanup': 'Delete storage files',
   'settings.storageInstances.retryCleanup': 'Retry deletion',
   'settings.storageInstances.confirmCleanup':

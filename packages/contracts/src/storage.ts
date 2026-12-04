@@ -15,6 +15,13 @@ const expected = {
   expectedRevision: z.number().int().positive(),
 };
 
+export const defaultStorageRetirementSchedule = { delayHours: 24, retainHours: 72 } as const;
+export const storageRetirementScheduleSchema = z.strictObject({
+  delayHours: z.number().int().nonnegative(),
+  retainHours: z.number().int().nonnegative(),
+});
+export type StorageRetirementSchedule = z.infer<typeof storageRetirementScheduleSchema>;
+
 export const storageInstancesCommandSchema = z.union([
   z.strictObject({ action: z.literal('list') }),
   z.strictObject({
@@ -37,6 +44,12 @@ export const storageInstancesCommandSchema = z.union([
     action: z.literal('retire'),
     targetId: identifier,
     delayed: z.boolean().optional(),
+  }),
+  z.strictObject({
+    ...expected,
+    action: z.literal('retire'),
+    targetId: identifier,
+    schedule: storageRetirementScheduleSchema,
   }),
   z.strictObject({
     ...expected,

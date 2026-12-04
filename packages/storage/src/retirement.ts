@@ -1,4 +1,9 @@
 import {
+  defaultStorageRetirementSchedule,
+  storageRetirementScheduleSchema,
+  type StorageRetirementSchedule,
+} from '@hh/contracts';
+import {
   storageFormatKey,
   type StorageCleanupFile,
   type StorageConnectionConfig,
@@ -13,11 +18,13 @@ import type {
 import type { StorageMigrationIdentity } from './migration.js';
 import { isStorageOperationName } from './storage-control-state.js';
 
-export const storageRetirementDelayMs = 24 * 60 * 60 * 1000;
-export const storageCleanupDelayMs = 72 * 60 * 60 * 1000;
+export const storageLifecycleHourMs = 60 * 60 * 1000;
+export const storageRetirementDelayMs =
+  defaultStorageRetirementSchedule.delayHours * storageLifecycleHourMs;
 
 export interface ScheduledStorageRetirement extends StorageRetirementRequest {
   readonly retireAt: number;
+  readonly schedule?: StorageRetirementSchedule;
   readonly cleanupProof?: StorageCleanupProof;
 }
 
@@ -41,6 +48,7 @@ export interface RetiredStorageRecord extends Omit<StorageInstanceConfiguration,
   readonly retiredRevision: number;
   readonly cleanupNotBefore?: number;
   readonly scheduledFromRevision?: number;
+  readonly schedule?: StorageRetirementSchedule;
   readonly cleanupProof?: StorageCleanupProof;
 }
 
@@ -94,6 +102,9 @@ export function readScheduledStorageRetirement(value: unknown): ScheduledStorage
     operationId: value.operationId,
     expectedRevision: value.expectedRevision,
     retireAt: value.retireAt,
+    ...(value.schedule === undefined
+      ? {}
+      : { schedule: storageRetirementScheduleSchema.parse(value.schedule) }),
     ...(value.cleanupProof === undefined
       ? {}
       : { cleanupProof: readCleanupProof(value.cleanupProof) }),
@@ -146,6 +157,9 @@ export function readRetiredStorage(value: unknown): RetiredStorageRecord {
       ? {}
       : { scheduledFromRevision: value.scheduledFromRevision }),
     ...(value.cleanupNotBefore === undefined ? {} : { cleanupNotBefore: value.cleanupNotBefore }),
+    ...(value.schedule === undefined
+      ? {}
+      : { schedule: storageRetirementScheduleSchema.parse(value.schedule) }),
     ...(value.cleanupProof === undefined
       ? {}
       : { cleanupProof: readCleanupProof(value.cleanupProof) }),
@@ -228,7 +242,11 @@ export async function persistStorageRetirement(
         ...(scheduled
           ? {
               scheduledFromRevision: scheduled.expectedRevision,
-              cleanupNotBefore: Date.now() + storageCleanupDelayMs,
+              cleanupNotBefore:
+                Date.now() +
+                (scheduled.schedule ?? defaultStorageRetirementSchedule).retainHours *
+                  storageLifecycleHourMs,
+              ...(scheduled.schedule && { schedule: scheduled.schedule }),
             }
           : {}),
       };

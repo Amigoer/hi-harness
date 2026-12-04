@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Checkbox } from '@heroui/react/checkbox';
+import { Chip } from '@heroui/react/chip';
 import { Label } from '@heroui/react/label';
-import type {
-  StorageInstanceAction,
-  StorageInstancesCommand,
-  StorageInstancesResult,
-  StorageInstancesSnapshot,
+import {
+  defaultStorageRetirementSchedule,
+  storageRetirementScheduleSchema,
+  type StorageInstanceAction,
+  type StorageInstancesCommand,
+  type StorageInstancesResult,
+  type StorageInstancesSnapshot,
 } from '@hh/contracts';
 import { desktopIdentity } from '../../../host/account-client.js';
 import {
@@ -44,14 +47,14 @@ function subscribeIdentity(update: () => void) {
   return () => window.removeEventListener('hh-identity-changed', update);
 }
 
-const stateLabels = {
-  ready: 'settings.storageInstances.ready',
-  pending: 'settings.storageInstances.pending',
-  failed: 'settings.storageInstances.failed',
-  retired: 'settings.storageInstances.retired',
-  migrating: 'settings.storageInstances.migrating',
-  catching_up: 'settings.storageInstances.catchingUp',
-  caught_up: 'settings.storageInstances.caughtUp',
+const storageStates = {
+  ready: { label: 'settings.storageInstances.ready', color: 'success' },
+  pending: { label: 'settings.storageInstances.pending', color: 'warning' },
+  failed: { label: 'settings.storageInstances.failed', color: 'danger' },
+  retired: { label: 'settings.storageInstances.retired', color: 'default' },
+  migrating: { label: 'settings.storageInstances.migrating', color: 'accent' },
+  catching_up: { label: 'settings.storageInstances.catchingUp', color: 'accent' },
+  caught_up: { label: 'settings.storageInstances.caughtUp', color: 'success' },
 } as const;
 
 function storageLifecycleLabel(
@@ -74,10 +77,10 @@ function storageLifecycleLabel(
   return t(key[lifecycle.state], { date: new Date(lifecycle.cleanupAt).toLocaleString() });
 }
 
-const creationStateLabels = {
-  pending: 'settings.storageInstances.initializationPending',
-  running: 'settings.storageInstances.initializing',
-  failed: 'settings.storageInstances.initializationFailed',
+const creationStates = {
+  pending: { label: 'settings.storageInstances.initializationPending', color: 'warning' },
+  running: { label: 'settings.storageInstances.initializing', color: 'accent' },
+  failed: { label: 'settings.storageInstances.initializationFailed', color: 'danger' },
 } as const;
 
 const creationPhaseLabels = new Map<string, MessageKey>([
@@ -95,6 +98,11 @@ const creationOptions = [
 ] as const;
 
 const defaultCreationOptions = { physicalCopy: false, verifyData: false, makePrimary: false };
+
+const retirementFields = [
+  { name: 'delayHours', label: 'settings.storageInstances.retirementDelayHours' },
+  { name: 'retainHours', label: 'settings.storageInstances.retentionHours' },
+] as const;
 
 type Intent = { operationId: string; expectedRevision: number } & (
   | { action: 'create' }
@@ -116,7 +124,7 @@ const instanceActions = {
   retire: {
     label: 'settings.storageInstances.retire',
     title: 'settings.storageInstances.retire',
-    confirmation: 'settings.storageInstances.confirmRetirement',
+    confirmation: 'settings.storageInstances.confirmScheduledRetirement',
   },
   cleanup: {
     label: 'settings.storageInstances.cleanup',
@@ -166,7 +174,7 @@ function StorageInstancesForSession({
   const [formatId, setFormatId] = useState('');
   const [options, setOptions] = useState(defaultCreationOptions);
   const [switchOnline, setSwitchOnline] = useState(false);
-  const [delayedRetirement, setDelayedRetirement] = useState(false);
+  const [retireImmediately, setRetireImmediately] = useState(false);
   const submitting = useRef(false);
   const lastRequest = useRef(0);
   const read = useCallback(
@@ -253,7 +261,7 @@ function StorageInstancesForSession({
     if (!snapshot || submitting.current) return;
     setFailure(undefined);
     setSwitchOnline(false);
-    setDelayedRetirement(false);
+    setRetireImmediately(false);
     const instance = snapshot.instances.find(({ id }) => id === targetId);
     const retry =
       action === 'cleanup'
@@ -326,7 +334,20 @@ function StorageInstancesForSession({
         ...(switchOnline && { online: true }),
       };
     } else if (intent.action === 'retire') {
-      command = { ...intent, action: 'retire', ...(delayedRetirement && { delayed: true }) };
+      const data = new FormData(form);
+      const schedule = storageRetirementScheduleSchema.safeParse(
+        retireImmediately
+          ? { delayHours: 0, retainHours: 0 }
+          : {
+              delayHours: Number(data.get('delayHours') || NaN),
+              retainHours: Number(data.get('retainHours') || NaN),
+            },
+      );
+      if (!schedule.success) {
+        setFailure(t('settings.storageInstances.invalidConfiguration'));
+        return;
+      }
+      command = { ...intent, action: 'retire', schedule: schedule.data };
     } else command = { ...intent, action: intent.action };
     await sendCommand(command);
   }
@@ -399,17 +420,22 @@ function StorageInstancesForSession({
         )}
         {snapshot?.instances.map((instance) => {
           const { creation } = instance;
-          const stateLabel = creation
-            ? creationStateLabels[creation.state]
-            : stateLabels[instance.progress ?? instance.state];
+          const { label, color } = creation
+            ? creationStates[creation.state]
+            : storageStates[instance.progress ?? instance.state];
           const phaseLabel = creation?.phase && creationPhaseLabels.get(creation.phase);
           const errorCode = creation?.error;
           return (
             <div className="storage-instance-row" key={instance.id}>
               <div className="storage-instance-summary">
                 <strong>{instance.id}</strong>
-                <p>
-                  {instance.format} v{instance.formatVersion} · {t(stateLabel)}
+                <p className="storage-instance-format">
+                  <span>
+                    {instance.format} v{instance.formatVersion}
+                  </span>
+                  <Chip size="sm" variant="soft" color={color}>
+                    <Chip.Label>{t(label)}</Chip.Label>
+                  </Chip>
                 </p>
                 {instance.lifecycle && <p>{storageLifecycleLabel(instance.lifecycle)}</p>}
                 {phaseLabel && <p>{t(phaseLabel)}</p>}
@@ -506,8 +532,8 @@ function StorageInstancesForSession({
                       ? 'settings.storageInstances.switchNow'
                       : 'settings.storageInstances.restartAndSwitch',
                   )
-                : intent.action === 'retire' && delayedRetirement
-                  ? t('settings.storageInstances.scheduleRetirement')
+                : intent.action === 'retire' && retireImmediately
+                  ? t('settings.storageInstances.retireAndCleanup')
                   : title
           }
         >
@@ -589,22 +615,37 @@ function StorageInstancesForSession({
             <>
               <p>
                 {t(
-                  delayedRetirement
-                    ? 'settings.storageInstances.confirmDelayedRetirement'
-                    : 'settings.storageInstances.confirmRetirement',
+                  retireImmediately
+                    ? 'settings.storageInstances.confirmImmediateCleanup'
+                    : instanceActions.retire.confirmation,
                   { instance: intent.targetId },
                 )}
               </p>
+              <fieldset disabled={busy || retireImmediately} className="storage-instance-form">
+                {retirementFields.map(({ name, label }) => (
+                  <label className="storage-instance-field" key={name}>
+                    <span>{t(label)}</span>
+                    <input
+                      name={name}
+                      type="number"
+                      min={0}
+                      step={1}
+                      required
+                      defaultValue={defaultStorageRetirementSchedule[name]}
+                    />
+                  </label>
+                ))}
+              </fieldset>
               <Checkbox
-                isSelected={delayedRetirement}
+                isSelected={retireImmediately}
                 isDisabled={busy}
-                onChange={setDelayedRetirement}
+                onChange={setRetireImmediately}
               >
                 <Checkbox.Content>
                   <Checkbox.Control>
                     <Checkbox.Indicator />
                   </Checkbox.Control>
-                  <Label>{t('settings.storageInstances.scheduleRetirement')}</Label>
+                  <Label>{t('settings.storageInstances.immediateCleanup')}</Label>
                 </Checkbox.Content>
               </Checkbox>
             </>
