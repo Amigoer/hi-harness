@@ -65,17 +65,51 @@ struct PetClip: Codable {
         return (frame, nil)
     }
 }
+enum PetForwardLook: Codable {
+    case frame(Int), image(String)
+
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if let index = try? value.decode(Int.self) { self = .frame(index) }
+        else { self = .image(try value.decode(String.self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var value = encoder.singleValueContainer()
+        switch self {
+        case .frame(let index): try value.encode(index)
+        case .image(let path): try value.encode(path)
+        }
+    }
+}
+
 struct PetDefinition: Codable {
     let schemaVersion: Int, renderer: String, atlas: String
     let columns: Int, rows: Int, frameWidth: Int, frameHeight: Int, posterFrame: Int
     var sheets: [PetGrid]? = nil
-    var grids: [PetGrid] { [PetGrid(atlas: atlas, columns: columns, rows: rows)] + (sheets ?? []) }
+    var forwardImage: String? {
+        if case .image(let path) = lookForward { return path }
+        return nil
+    }
+    var grids: [PetGrid] {
+        var grids = [PetGrid(atlas: atlas, columns: columns, rows: rows)] + (sheets ?? [])
+        if let forwardImage { grids.append(PetGrid(atlas: forwardImage, columns: 1, rows: 1)) }
+        return grids
+    }
+    var forwardCell: Int? {
+        switch lookForward {
+        case .frame(let index): return index
+        case .image: return grids.dropLast().reduce(0) { $0 + $1.columns * $1.rows }
+        case nil: return nil
+        }
+    }
     func cell(_ frame: Int, in clip: PetClip) -> Int {
         guard let path = clip.atlas, path != atlas else { return frame }
         return grids.prefix { $0.atlas != path }.reduce(frame) { $0 + $1.columns * $1.rows }
     }
     let clips: [String: PetClip]
     let lookDirections: [Int]?
+    let lookForward: PetForwardLook?
     func clip(_ action: CompanionSpriteState) -> PetClip {
         if action == .sleeping { return clips["sleeping"] ?? clips["working"]! }
         return clips[action.rawValue]!
@@ -89,9 +123,10 @@ struct PetDefinition: Codable {
               (0..<columns * rows).contains(posterFrame),
               required.isSubset(of: Set(clips.keys)),
               Set(clips.keys).isSubset(of: required.union(["sleeping"])) else { throw PetError.invalidDefinition }
-        guard grids.count <= 32, Set(grids.map(\.atlas)).count == grids.count,
+        guard (sheets?.count ?? 0) <= 31, Set(grids.map(\.atlas)).count == grids.count,
               grids.allSatisfy({ grid in
                 guard Self.safePath(grid.atlas), let format = PetImageFormat(path: grid.atlas) else { return false }
+                if grid.atlas == forwardImage { return format == .png || format == .gif }
                 return (schemaVersion == 2 || format == .png) && (format != .gif || grid.rows == 1) &&
                     (1...256).contains(grid.columns) && (1...256).contains(grid.rows) && grid.columns * grid.rows <= 256
               }),
@@ -102,12 +137,15 @@ struct PetDefinition: Codable {
                 variants.allSatisfy({ $0.variants == nil && $0.selection == nil }) else { throw PetError.invalidDefinition }
           if case .fixed(let index) = motion.selection, !(0...variants.count).contains(index) { throw PetError.invalidDefinition }
           for clip in [motion] + variants {
-            guard let grid = grids.first(where: { $0.atlas == (clip.atlas ?? atlas) }) else { throw PetError.invalidDefinition }
+            guard let grid = grids.first(where: { $0.atlas != forwardImage && $0.atlas == (clip.atlas ?? atlas) }) else { throw PetError.invalidDefinition }
             guard (1...64).contains(clip.frames.count), clip.frames.count == clip.durationsMs.count,
                   clip.frames.allSatisfy({ (0..<grid.columns * grid.rows).contains($0) }),
                   clip.durationsMs.allSatisfy({ (16...2000).contains($0) }),
                   clip.durationsMs.reduce(0, +) <= 5000 else { throw PetError.invalidDefinition }
         }
+        }
+        if case .frame(let index) = lookForward, !(0..<columns * rows).contains(index) {
+            throw PetError.invalidDefinition
         }
         if let lookDirections {
             guard lookDirections.count == 16, lookDirections.allSatisfy({ (0..<columns * rows).contains($0) }) else { throw PetError.invalidDefinition }
@@ -208,10 +246,12 @@ final class PetResource {
     let definition: PetDefinition
     let atlasData: [String:Data]
     let cells: [NSImage]
+    let forwardClip: PetClip?
     init(item: PetCatalogItem, assets: [String:Data]) throws {
         try item.validate()
         guard item.status == "available", let definition = item.definition else { throw PetError.invalidDefinition }
         self.item = item; self.definition = definition; self.atlasData = assets
+        var forwardClip: PetClip?
         cells = try definition.grids.flatMap { grid -> [NSImage] in
             guard let data = assets[grid.atlas], data.count <= PetFileLimits.assetBytes,
                   let format = PetImageFormat(path: grid.atlas),
@@ -230,7 +270,12 @@ final class PetResource {
             case .svg:
                 image = try Self.rasterizeSVG(data, width: width, height: height)
             case .gif:
-                return try Self.gifFrames(data, count: grid.columns, size: size)
+                if grid.atlas == definition.forwardImage, let start = definition.forwardCell {
+                    let (images, durations) = try Self.gifFrames(data, count: nil, size: size)
+                    forwardClip = PetClip(frames: Array(start..<(start + images.count)), durationsMs: durations)
+                    return images
+                }
+                return try Self.gifFrames(data, count: grid.columns, size: size).images
             }
             guard image.width == width, image.height == height else { throw PetError.invalidAsset }
             return try (0..<grid.columns * grid.rows).map { index in
@@ -238,20 +283,31 @@ final class PetResource {
                 return NSImage(cgImage: cell, size: NSSize(width: definition.frameWidth, height: definition.frameHeight))
             }
         }
+        self.forwardClip = forwardClip
     }
     // ImageIO returns the composited logical canvas, including subframes, transparency and disposal.
     // Playback uses the manifest's frame indices and durations for every format.
-    private static func gifFrames(_ data: Data, count: Int, size: NSSize) throws -> [NSImage] {
+    private static func gifFrames(_ data: Data, count: Int?, size: NSSize) throws -> (images: [NSImage], durations: [Int]) {
         guard data.count >= 13, data.starts(with: "GIF89a".utf8) || data.starts(with: "GIF87a".utf8),
               Int(data[6]) + Int(data[7]) * 256 == Int(size.width),
               Int(data[8]) + Int(data[9]) * 256 == Int(size.height),
-              let source = CGImageSourceCreateWithData(data as CFData, nil),
-              CGImageSourceGetCount(source) == count else { throw PetError.invalidAsset }
-        return try (0..<count).map { index in
+              let source = CGImageSourceCreateWithData(data as CFData, nil) else { throw PetError.invalidAsset }
+        let actualCount = CGImageSourceGetCount(source)
+        guard (1...256).contains(actualCount), (count == nil || count == actualCount),
+              Double(actualCount) * size.width * size.height <= 16_000_000 else { throw PetError.invalidAsset }
+        var durations: [Int] = []
+        let images = try (0..<actualCount).map { index in
+            if count == nil {
+                let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+                let gif = props?[kCGImagePropertyGIFDictionary] as? [CFString: Double]
+                let delay = gif?[kCGImagePropertyGIFUnclampedDelayTime] ?? gif?[kCGImagePropertyGIFDelayTime] ?? 0.1
+                durations.append(max(20, Int(delay * 1000)))
+            }
             guard let image = CGImageSourceCreateImageAtIndex(source, index, nil),
                   image.width == Int(size.width), image.height == Int(size.height) else { throw PetError.invalidAsset }
             return NSImage(cgImage: image, size: size)
         }
+        return (images, durations)
     }
     private static func rasterizeSVG(_ data: Data, width: Int, height: Int) throws -> CGImage {
         // The catalog builder and the import endpoint validate hi harness's static SVG subset.

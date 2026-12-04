@@ -94,6 +94,7 @@ export function validatePetAtlas(
   bytes: Uint8Array,
   definition: Pick<PetDefinition, 'columns' | 'rows' | 'frameWidth' | 'frameHeight'> & {
     atlas?: string;
+    animated?: boolean;
   },
 ): void {
   if (definition.atlas?.endsWith('.svg'))
@@ -107,7 +108,7 @@ export function validatePetAtlas(
       bytes,
       definition.frameWidth,
       definition.frameHeight,
-      definition.columns,
+      definition.animated ? undefined : definition.columns,
       definition.rows,
     );
   const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);

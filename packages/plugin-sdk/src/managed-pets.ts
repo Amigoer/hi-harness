@@ -47,7 +47,7 @@ function unpack(archive: Uint8Array) {
       bytes.readUInt16LE(end + 6) !== 0 ||
       bytes.readUInt16LE(end + 8) !== bytes.readUInt16LE(end + 10) ||
       bytes.readUInt16LE(end + 10) < 2 ||
-      bytes.readUInt16LE(end + 10) > 33
+      bytes.readUInt16LE(end + 10) > 34
     )
       invalid();
     const count = bytes.readUInt16LE(end + 10);

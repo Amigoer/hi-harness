@@ -14,12 +14,14 @@ struct CompanionSpritePlayback {
     private var requested: CompanionSpriteState = .idle
     private var greetingStarted: Double?
     private var lookResumesAt = 0.0
-    private var direction: Int?
+    private var lookFrame: Int?
+    private var forwardStarted: Double?
+    private let forwardClip: PetClip?
     private var choices = PetMotionChoices()
     private(set) var currentClip: PetClip
     private var greetingClip: PetClip?
-    init(definition: PetDefinition, at now: Double) {
-        self.definition = definition; started = now
+    init(definition: PetDefinition, forwardClip: PetClip? = nil, at now: Double) {
+        self.definition = definition; self.forwardClip = forwardClip; started = now
         currentClip = choices.choose(.idle, definition: definition, at: now)
     }
     mutating func choose(_ state: CompanionSpriteState, at now: Double) -> PetClip {
@@ -37,9 +39,9 @@ struct CompanionSpritePlayback {
         }
         self.eventKey = eventKey
         if state == .working || state == .waiting || state == .failed || state == .sleeping {
-            greetingStarted = nil; lookResumesAt = now; direction = nil
+            greetingStarted = nil; lookResumesAt = now
         }
-        direction = nil
+        stopLooking()
         if self.state == .working, state != .waiting, state != .failed,
            now - started < currentClip.duration { return }
         self.state = state; started = now; currentClip = choose(state, at: now)
@@ -51,20 +53,31 @@ struct CompanionSpritePlayback {
         greetingClip = clip
         lookResumesAt = now + clip.duration + 0.25
     }
-    @discardableResult mutating func look(toward direction: Int?) -> Bool {
-        // Keep the current hover direction; greeting and settling still own the visible pose.
-        guard self.direction != direction else { return false }
-        self.direction = direction
+    @discardableResult mutating func look(at offset: CGPoint, at now: Double) -> Bool {
+        let frame: Int?
+        let centered = definition.lookDirections == nil || hypot(offset.x, offset.y) < 12
+        if centered {
+            frame = definition.forwardCell
+        } else if let directions = definition.lookDirections {
+            let angle = atan2(offset.x, offset.y) + 2 * .pi
+            frame = directions[Int((angle / (2 * .pi) * 16).rounded()) % 16]
+        } else {
+            frame = nil
+        }
+        let animated = centered && forwardClip != nil
+        guard lookFrame != frame || (forwardStarted != nil) != animated else { return false }
+        lookFrame = frame
+        forwardStarted = animated ? now : nil
         return true
     }
-    mutating func stopLooking() { direction = nil }
+    mutating func stopLooking() { lookFrame = nil; forwardStarted = nil }
     mutating func frame(at now: Double) -> Int { pose(at: now).cell }
 
     fileprivate mutating func advanceState(at now: Double) -> Double? {
         guard state != requested else { return nil }
         let deadline = started + currentClip.duration
         if now < deadline { return deadline }
-        state = requested; started = now; direction = nil; currentClip = choose(state, at: now)
+        state = requested; started = now; stopLooking(); currentClip = choose(state, at: now)
         return nil
     }
 
@@ -78,7 +91,9 @@ struct CompanionSpritePlayback {
             visible = (definition.posterFrame, lookResumesAt)
         } else {
             greetingStarted = nil
-            if let direction, let frames = definition.lookDirections { visible = (frames[direction], nil) }
+            if let forwardClip, let forwardStarted {
+                visible = Self.pose(definition, clip: forwardClip, started: forwardStarted, at: now)
+            } else if let lookFrame { visible = (lookFrame, nil) }
             else { visible = Self.pose(definition, clip: currentClip, started: started, at: now) }
         }
         if let stateDeadline { return (visible.cell, min(visible.deadline ?? .infinity, stateDeadline)) }
@@ -123,7 +138,7 @@ final class CompanionSpriteView: NSView {
 
     init(frame: NSRect, resource: PetResource) {
         self.resource = resource
-        playback = CompanionSpritePlayback(definition: resource.definition, at: ProcessInfo.processInfo.systemUptime)
+        playback = CompanionSpritePlayback(definition: resource.definition, forwardClip: resource.forwardClip, at: ProcessInfo.processInfo.systemUptime)
         super.init(frame: frame)
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
@@ -178,7 +193,7 @@ final class CompanionSpriteView: NSView {
         guard self.resource.item.key != resource.item.key else { return }
         self.resource = resource
         let now = ProcessInfo.processInfo.systemUptime
-        playback = CompanionSpritePlayback(definition: resource.definition, at: now)
+        playback = CompanionSpritePlayback(definition: resource.definition, forwardClip: resource.forwardClip, at: now)
         playback.setState(spriteState, eventKey: spriteEventKey, at: now)
         dragged = false; pressed = false
         updateAccessibilityText()
@@ -229,16 +244,10 @@ final class CompanionSpriteView: NSView {
         mouseMoved(with: event)
     }
     override func mouseMoved(with event: NSEvent) {
-        guard !reduceMotion, resource.definition.lookDirections != nil else { return }
+        guard !reduceMotion else { return }
         let point = convert(event.locationInWindow, from: nil)
-        let x = point.x - bounds.midX, y = point.y - bounds.midY
-        let direction: Int?
-        if hypot(x, y) < 12 { direction = nil }
-        else {
-            let angle = atan2(x, y) + 2 * .pi
-            direction = Int((angle / (2 * .pi) * 16).rounded()) % 16
-        }
-        if playback.look(toward: direction) { updatePlayback() }
+        let offset = CGPoint(x: point.x - bounds.midX, y: point.y - bounds.midY)
+        if playback.look(at: offset, at: ProcessInfo.processInfo.systemUptime) { updatePlayback() }
     }
     override func mouseExited(with event: NSEvent) {
         guard hovered, pendingHoverExit == nil else { return }

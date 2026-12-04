@@ -54,7 +54,7 @@ internal sealed class CompanionWindow : Window
     private string state = "idle";
     private int index;
     private bool dragging;
-    private int? lookDirection;
+    private BitmapSource? lookFrame;
     private IntPtr handle;
     private Position? saved;
 
@@ -569,30 +569,43 @@ internal sealed class CompanionWindow : Window
         if (!SystemParameters.ClientAreaAnimation || Mouse.Captured == Content || panel.IsOpen) return;
         pointerScale.ScaleX = pointerScale.ScaleY = 1.025;
         var frames = appearance?.LookDirections;
-        if (frames == null) return;
         var x = point.X - sprite.ActualWidth / 2;
         var y = sprite.ActualHeight / 2 - point.Y;
-        if (x * x + y * y < 144) {
-            if (lookDirection != null) Restart();
-            return;
+        BitmapSource? frame = null;
+        PetAppearance.Frame[]? forwardAnimation = null;
+        if (frames == null || x * x + y * y < 144)
+        {
+            frame = appearance?.LookForwardFrame;
+            forwardAnimation = appearance?.LookForwardAnimation;
         }
-        var direction = (int)Math.Round((Math.Atan2(x, y) / (2 * Math.PI) + 1) * frames.Length) % frames.Length;
-        if (lookDirection == direction) return;
-        lookDirection = direction;
+        else
+        {
+            var direction = (int)Math.Round((Math.Atan2(x, y) / (2 * Math.PI) + 1) * frames.Length) % frames.Length;
+            frame = frames[direction];
+        }
+        if (lookFrame == frame) return;
+        if (frame == null) { Restart(); return; }
+        lookFrame = frame;
         animation.Stop();
-        sprite.Source = frames[direction];
+        sprite.Source = frame;
+        if (forwardAnimation != null)
+        {
+            clip = forwardAnimation;
+            index = 0;
+            ScheduleFrame();
+        }
     }
     private void ResetPointer()
     {
         double scale = !SystemParameters.ClientAreaAnimation ? 1 : Mouse.Captured == Content ? 0.98 : 1;
         pointerScale.ScaleX = pointerScale.ScaleY = scale;
-        if (lookDirection != null) Restart();
+        if (lookFrame != null) Restart();
     }
     private void SettingsChanged(object? sender, PropertyChangedEventArgs e) =>
         Dispatcher.BeginInvoke(() => { ResetPointer(); Restart(); });
     private void Restart()
     {
-        lookDirection = null;
+        lookFrame = null;
         animation.Stop(); index = 0; clip = appearance!.Clip(state); sprite.Source = clip[0].Image;
         covered = false;
         ScheduleFrame();

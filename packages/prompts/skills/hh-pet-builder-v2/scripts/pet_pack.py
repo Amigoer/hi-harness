@@ -62,7 +62,7 @@ def manifest(root, partial=False):
     p = m['pet']
     require(integer(p['schemaVersion'], 1, 2) and p['renderer'] == 'sprite-sheet', 'Invalid renderer')
     v2 = p['schemaVersion'] == 2
-    allowed = {'schemaVersion', 'renderer', 'atlas', 'columns', 'rows', 'frameWidth', 'frameHeight', 'posterFrame', 'clips', 'lookDirections'}
+    allowed = {'schemaVersion', 'renderer', 'atlas', 'columns', 'rows', 'frameWidth', 'frameHeight', 'posterFrame', 'clips', 'lookDirections', 'lookForward'}
     require(set(p) <= (allowed | {'sheets'} if v2 else allowed), 'Unknown pet field')
     for name in ('frameWidth', 'frameHeight'):
         require(integer(p[name], 1, 4096), 'Invalid frame dimensions')
@@ -83,6 +83,13 @@ def manifest(root, partial=False):
     require(sum(counts.values()) * p['frameWidth'] * p['frameHeight'] <= 16000000, 'Pixel budget exceeded')
     count = counts[p['atlas']]
     require(integer(p['posterFrame'], 0, count - 1), 'Invalid poster')
+    if 'lookForward' in p:
+        forward = p['lookForward']
+        if isinstance(forward, str):
+            require(forward not in counts and re.fullmatch(r'assets/[a-zA-Z0-9_-]+[.](png|gif)', forward), 'Invalid forward image path')
+            require((sum(counts.values()) + 1) * p['frameWidth'] * p['frameHeight'] <= 16000000, 'Pixel budget exceeded')
+        else:
+            require(integer(forward, 0, count - 1), 'Invalid forward look frame')
     actions = set(p['clips'])
     required_actions = set(ACTIONS)
     require(actions and actions <= required_actions | {'sleeping'}, 'Unknown or missing action')
@@ -191,6 +198,7 @@ def validate_gif(data, width, height, frames):
     require(struct.unpack_from('<HH', data, 6) == (width, height), 'GIF dimensions differ')
     def colors(flags):
         return 2 << (flags & 7) if flags & 128 else 0
+    limit = frames if frames is not None else min(256, 16_000_000 // (width * height))
     palette = colors(data[10])
     offset = 13 + palette * 3
     blocks = count = 0
@@ -213,7 +221,7 @@ def validate_gif(data, width, height, frames):
     while offset < len(data):
         tag = take(1)[0]
         if tag == 0x3b:
-            require(count == frames and offset == len(data), 'GIF frame count or trailer differs')
+            require(count > 0 and (frames is None or count == frames) and offset == len(data), 'GIF frame count or trailer differs')
             return
         if tag == 0x21:
             label = take(1)[0]
@@ -228,7 +236,7 @@ def validate_gif(data, width, height, frames):
                 sections()
             continue
         count += 1
-        require(tag == 0x2c and count <= frames, 'Unexpected GIF image')
+        require(tag == 0x2c and count <= limit, 'Unexpected GIF image')
         x, y, w, h, flags = struct.unpack('<HHHHB', take(9))
         require(w > 0 and h > 0 and x + w <= width and y + h <= height and not flags & 24, 'Invalid GIF rectangle')
         local = colors(flags)
@@ -286,7 +294,11 @@ def validate(root, partial=False):
     p = m['pet']
     assets = {}
     size = 0
-    for grid in [p, *p.get('sheets', [])]:
+    grids = [p, *p.get('sheets', [])]
+    forward = p.get('lookForward')
+    if isinstance(forward, str):
+        grids.append({'atlas': forward, 'columns': 1, 'rows': 1})
+    for grid in grids:
         name = grid['atlas']
         path = root / name
         require(not path.is_symlink() and not path.parent.is_symlink() and path.is_file(), 'Missing or linked asset')
@@ -295,7 +307,7 @@ def validate(root, partial=False):
         data = path.read_bytes()
         w, h = p['frameWidth'], p['frameHeight']
         if name.endswith('.gif'):
-            validate_gif(data, w, h, grid['columns'])
+            validate_gif(data, w, h, None if name == forward else grid['columns'])
         elif name.endswith('.svg'):
             validate_svg(data, grid['columns'] * w, grid['rows'] * h)
         else:
@@ -338,6 +350,9 @@ def preview(root, output, partial=False):
             media[name] = images
         else:
             media[name] = uri('svg+xml' if name.endswith('.svg') else 'png', assets[name])
+    forward = p.get('lookForward')
+    if isinstance(forward, str):
+        media[forward] = uri(forward.rsplit('.', 1)[1], assets[forward])
     template = Path(__file__).with_name('preview.html').read_text(encoding='utf-8')
     payload = json.dumps({'manifest': m, 'media': media}, ensure_ascii=True).replace('<', r'\u003c')
     page = re.sub(r'(<script[^>]* id="bundle"[^>]*>).*?(</script>)', lambda match: match[1] + payload + match[2], template, count=1, flags=re.S)

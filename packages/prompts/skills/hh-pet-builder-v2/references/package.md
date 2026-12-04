@@ -13,7 +13,7 @@ ZIP 根目录放 `pet.json` 和所有声明的 `assets/<名称>.<png|svg|gif>`�
 
 ## 从旧包制作 V2
 
-以现有可用清单为起点。保留顶层 `id`、`kind: "pet"`、`contractVersion: 1`、`implementation`、`name`、`description` 与主图信息。将 `pet.schemaVersion` 改为 2，增加 `pet.sheets` 数组，保留完整 `clips` 和可选的 16 个注视帧。主图继续承载封面和注视。新资源各自从 0 编号。
+以现有可用清单为起点。保留顶层 `id`、`kind: "pet"`、`contractVersion: 1`、`implementation`、`name`、`description` 与主图信息。将 `pet.schemaVersion` 改为 2，增加 `pet.sheets` 数组，保留完整 `clips` 以及已有的 `lookDirections` 和 `lookForward`。主图承载封面和方向注视，正视姿势也可直接引用单独的素材。新资源各自从 0 编号。
 
 以 320×320 单帧角色为例，额外素材可以这样声明：
 
