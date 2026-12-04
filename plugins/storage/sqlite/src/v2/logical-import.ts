@@ -103,8 +103,12 @@ function digestRow(hash: Hash, cells: readonly MigrationCell[]): void {
   hash.update('\n');
 }
 
+const emptyMigrationBytes = new Uint8Array(0);
+
 function sqlValue(cell: MigrationCell): SQLInputValue {
-  return cell[1];
+  const value = cell[1];
+  // Node 22 can rebind SQLite's zero-length byte view as NULL.
+  return value instanceof Uint8Array && value.byteLength === 0 ? emptyMigrationBytes : value;
 }
 
 function lookup(fields: MigrationFields, row: LegacyMigrationRow, column: string): MigrationCell {

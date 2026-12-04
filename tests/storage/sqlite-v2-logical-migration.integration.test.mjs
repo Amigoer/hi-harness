@@ -96,6 +96,11 @@ test('the v1 logical adapter routes accounts and PA files, rebuilds FTS, and arc
       '{}',
       new Uint8Array([0, 1, 255]),
     );
+    db.exec(`
+      INSERT INTO prompt_captures
+      SELECT tenant, account, agent, principal, 'empty-capture', observation_id,
+        captured_at, source, sections, X'' FROM prompt_captures WHERE id = 'capture'
+    `);
     db.prepare(
       'INSERT INTO memory_recent_jsonl_imports(id,tenant,account,agent,import_key_hash) VALUES(?,?,?,?,?)',
     ).run('import', scope.tenantId, scope.accountId, scope.agentId, 'key');
@@ -171,7 +176,15 @@ test('the v1 logical adapter routes accounts and PA files, rebuilds FTS, and arc
   const sequence = usage.prepare('SELECT sequence FROM model_usage');
   sequence.setReadBigInts(true);
   assert.equal(sequence.get().sequence, 9007199254740995n);
-  assert.equal(usage.prepare('SELECT hex(body) AS body FROM prompt_captures').get().body, '0001FF');
+  const capture = usage.prepare("SELECT hex(body) AS body FROM prompt_captures WHERE id='capture'");
+  assert.equal(capture.get().body, '0001FF');
+  const emptyCapture = usage
+    .prepare(
+      "SELECT typeof(body) AS kind, length(body) AS size FROM prompt_captures WHERE id='empty-capture'",
+    )
+    .get();
+  assert.equal(emptyCapture.kind, 'blob');
+  assert.equal(emptyCapture.size, 0);
   assert.equal(
     memory.database
       .prepare(
