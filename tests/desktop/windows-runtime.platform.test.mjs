@@ -58,6 +58,11 @@ test('Windows client bridge forwards Runtime, grouped task and Goal draft reques
   };
   for (const [method, route] of [
     ['GET', '/v1/runtime-profiles?kind=codex&view=main'],
+    ...['codex', 'pi', 'opencode', 'openclaw', 'claude-code'].map((kind) => [
+      'GET',
+      '/v1/runtime-profiles?kind=' + kind + '&view=selection',
+    ]),
+    ['GET', '/v1/harness-installations/codex?view=selected'],
     ['GET', '/v1/runtime-profiles?view=main&profileId=pi'],
     ['POST', '/v1/runtime-profiles/codex/default-connection'],
     ['GET', '/v1/tasks/counts'],

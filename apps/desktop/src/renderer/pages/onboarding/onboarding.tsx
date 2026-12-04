@@ -3,7 +3,11 @@ import { useResultToast, FeedbackToast } from '../../ui/result-toast.js';
 import { prefetchOnboardingConnections } from '../connections/connections.js';
 import { transitionSetup } from './setup-transition.js';
 import { hasSetup } from '../../app/desktop-presentation.js';
-import { desktopBridge } from '../../host/desktop-bridge.js';
+import {
+  desktopBridge,
+  desktopCodexBridge,
+  windowsCodexBridge,
+} from '../../host/desktop-bridge.js';
 import { localizeChannelPresentation } from '@hh/plugin-sdk/browser';
 import { desktopAgentName, desktopLanguage, t } from '../../i18n/locale.js';
 import {
@@ -66,6 +70,7 @@ async function onboardingCodexStatus() {
     path: status.pendingPath ?? status.runningPath,
     version: status.currentVersion ?? '',
     signedIn,
+    accountManageable: status.accountManageable,
     ...(status.localAccountKey ? { localAccountKey: status.localAccountKey } : {}),
     usingLocalAccount: status.loginStatus === 'localChatgpt',
     preferLocalAccount: status.preferLocalAccount,
@@ -157,7 +162,7 @@ export function OnboardingGate({
     void prefetchOnboardingConnections().pending.catch(() => {});
     scan.current ??= beginAgentScan(
       JSON.stringify([desktopIdentity(), 0, 0]),
-      Boolean(desktopBridge()),
+      Boolean(desktopCodexBridge()),
     );
   }, [key]);
   const [stage, setStage] = useState(() => readOnboarding(localStorage, key));
@@ -337,7 +342,7 @@ function AgentSelection({
   onBack(selection: string): void;
   onEnter(profileId?: string, kind?: RuntimeKind): void;
 }) {
-  const bridge = useRef(desktopBridge()).current;
+  const bridge = useRef(desktopCodexBridge()).current;
   const { showToast, toast } = useResultToast('default', 5000, {
     indicator: null,
     placement: 'top',
@@ -363,6 +368,7 @@ function AgentSelection({
         path?: string;
         version?: string;
         signedIn?: boolean;
+        accountManageable: boolean;
         localAccountKey?: string;
         usingLocalAccount?: boolean;
         preferLocalAccount?: boolean;
@@ -383,9 +389,11 @@ function AgentSelection({
       if (codexActionPending.current && !progress) return;
       setCodexProgress(progress);
     };
-    window.addEventListener('hh-codex-cli-progress', update);
-    return () => window.removeEventListener('hh-codex-cli-progress', update);
-  }, []);
+    const eventName =
+      bridge === windowsCodexBridge ? 'hh-windows-codex-progress' : 'hh-codex-cli-progress';
+    window.addEventListener(eventName, update);
+    return () => window.removeEventListener(eventName, update);
+  }, [bridge]);
   const [unverified, setUnverified] = useState<RuntimeKind[]>(scan.current?.failedKinds ?? []);
   const [selection, setSelected] = useState<string | typeof codexInstallSelection>(initialProfile);
   const [failedKinds, setFailedKinds] = useState<RuntimeKind[]>([]);
@@ -514,6 +522,7 @@ function AgentSelection({
     const status = await onboardingCodexStatus();
     if (desktopIdentity() !== identity) return;
     setCodex(status);
+    setInstalled((current) => ({ ...current, codex: Boolean(status.version) }));
     if (status.state === 'ready' || status.state === 'login') {
       const items = await client.profiles('codex', 'selection');
       if (desktopIdentity() === identity) {
@@ -558,6 +567,7 @@ function AgentSelection({
       actionPending.current = false;
     }
   }
+  const windowsCliLogin = bridge === windowsCodexBridge && codex?.accountManageable === false;
   async function configureCodex(action: 'install' | 'login' | 'local' | 'logout', key?: string) {
     if (!bridge || !installed.canManage || codexActionPending.current || codexPending) return;
     codexActionPending.current = true;
@@ -571,6 +581,8 @@ function AgentSelection({
     try {
       if (action === 'install') {
         await client.installHarness('codex');
+      } else if (action === 'login' && windowsCliLogin) {
+        await bridge.postMessage({ method: 'loginCodex', identity: desktopIdentity() });
       } else {
         await bridge.postMessage({
           method: 'changeCodexAccount',
@@ -686,7 +698,8 @@ function AgentSelection({
               const applyingLocal = activeCodex?.state === 'login' && codexAction === 'local';
               const showSignedIn = activeCodex?.signedIn === true;
               const showLogin = activeCodex?.state === 'login' && !showSignedIn && !applyingLocal;
-              const loginAccountKey = showLogin ? activeCodex.localAccountKey : undefined;
+              const loginAccountKey =
+                showLogin && !windowsCliLogin ? activeCodex.localAccountKey : undefined;
               const missingCli = activeCodex?.state === 'missing';
               const repairCli = activeCodex?.state === 'failed' && activeCodex.canInstall;
               const expanded = showCodexControls && codexOpen;
@@ -904,7 +917,7 @@ function AgentSelection({
                               </dd>
                             </dl>
                           )}
-                          {(showSignedIn || showLogin) && (
+                          {(showSignedIn || showLogin) && !windowsCliLogin && (
                             <div className="onboarding-account-actions">
                               <CodexAccountButtons
                                 local={activeCodex?.usingLocalAccount === true}

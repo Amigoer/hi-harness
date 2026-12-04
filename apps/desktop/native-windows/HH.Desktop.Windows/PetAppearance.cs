@@ -72,8 +72,15 @@ internal sealed class PetAppearance
     {
         var item = JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(Path.Combine(directory, "pet.json")));
         var def = item.GetProperty("definition");
-        var path = def.GetProperty("atlas").GetString()!;
-        return new(item, new() { [path] = Decode(File.ReadAllBytes(Path.Combine(directory, path)), def, def, false) });
+        var grids = new List<JsonElement> { def };
+        if (def.TryGetProperty("sheets", out var more)) grids.AddRange(more.EnumerateArray());
+        var sheets = new Dictionary<string, BitmapSource[]>();
+        foreach (var grid in grids)
+        {
+            var path = grid.GetProperty("atlas").GetString()!;
+            sheets[path] = Decode(File.ReadAllBytes(Path.Combine(directory, path)), def, grid, false);
+        }
+        return new(item, sheets);
     }
 
     internal static async Task<PetAppearance> Load(string? resources, JsonElement item,
