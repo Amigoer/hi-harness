@@ -60,7 +60,7 @@ export function SettingsChoice({
               isDisabled={option.disabled === true}
             >
               <span className="settings-choice-copy">
-                {option.label}
+                <span title={option.label}>{option.label}</span>
                 {option.detail && <small>{option.detail}</small>}
               </span>
               <ListBox.ItemIndicator />

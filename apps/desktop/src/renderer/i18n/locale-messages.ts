@@ -36,6 +36,24 @@ export const zhCN = {
   'setup.models': '模型配置',
   'cap.events': '选择事件',
   'cap.tools': '工具目录',
+  'cap.tools.dingtalk_mail_list.name': '搜索邮件摘要',
+  'cap.tools.dingtalk_mail_list.description': '列出收件箱邮件，或按关键词和 KQL 条件搜索邮箱。',
+  'cap.tools.dingtalk_mail_read.name': '读取邮件正文',
+  'cap.tools.dingtalk_mail_read.description': '按邮箱和邮件 ID 读取一封邮件的正文。',
+  'cap.tools.dingtalk_mail_send.name': '发送邮件',
+  'cap.tools.dingtalk_mail_send.description':
+    '按用户要求，通过已连接的邮箱向指定收件人发送纯文本邮件。',
+  'cap.tools.dingtalk_chat_list.name': '查看会话列表',
+  'cap.tools.dingtalk_chat_list.description': '分页查看当前账号的群聊和单聊。',
+  'cap.tools.dingtalk_chat_messages.name': '读取聊天记录',
+  'cap.tools.dingtalk_chat_messages.description': '读取指定群聊或单聊中的近期消息。',
+  'cap.tools.dingtalk_chat_send.name': '发送聊天消息',
+  'cap.tools.dingtalk_chat_send.description': '按用户要求，向指定群聊或联系人发送纯文本消息。',
+  'cap.tools.dingtalk_doc_search.name': '搜索文档',
+  'cap.tools.dingtalk_doc_search.description': '按关键词查找当前账号可以访问的钉钉云文档。',
+  'cap.tools.dingtalk_doc_read.name': '读取文档正文',
+  'cap.tools.dingtalk_doc_read.description':
+    '通过文档链接或节点 ID 读取正文，也可以按关键词查找段落。',
   'cap.add': '添加订阅',
   'cap.findEvents': '搜索事件名称或描述',
   'cap.findTools': '搜索工具名称或描述',
@@ -2743,6 +2761,10 @@ export const zhCN = {
 
 export type MessageKey = keyof typeof zhCN;
 
+export function isMessageKey(key: string): key is MessageKey {
+  return Object.hasOwn(zhCN, key);
+}
+
 export const en = {
   'setup.askName': 'What should I call you?',
   'setup.back': 'Back',
@@ -2783,6 +2805,28 @@ export const en = {
   'setup.models': 'Model setup',
   'cap.events': 'Choose an event',
   'cap.tools': 'Tool directory',
+  'cap.tools.dingtalk_mail_list.name': 'Search mail',
+  'cap.tools.dingtalk_mail_list.description':
+    'List inbox messages or search mail by keyword or KQL query.',
+  'cap.tools.dingtalk_mail_read.name': 'Read an email',
+  'cap.tools.dingtalk_mail_read.description': 'Read an email by mailbox and message ID.',
+  'cap.tools.dingtalk_mail_send.name': 'Send an email',
+  'cap.tools.dingtalk_mail_send.description':
+    'Send a plain-text email from the connected mailbox to the specified recipients.',
+  'cap.tools.dingtalk_chat_list.name': 'List chats',
+  'cap.tools.dingtalk_chat_list.description':
+    'List group chats and direct chats for the current account.',
+  'cap.tools.dingtalk_chat_messages.name': 'Read chat history',
+  'cap.tools.dingtalk_chat_messages.description':
+    'Read recent messages in a group chat or direct chat.',
+  'cap.tools.dingtalk_chat_send.name': 'Send a chat message',
+  'cap.tools.dingtalk_chat_send.description': 'Send a plain-text message to a group or contact.',
+  'cap.tools.dingtalk_doc_search.name': 'Search documents',
+  'cap.tools.dingtalk_doc_search.description':
+    'Find cloud documents accessible to the current account by keyword.',
+  'cap.tools.dingtalk_doc_read.name': 'Read a document',
+  'cap.tools.dingtalk_doc_read.description':
+    'Read a document by link or node ID, or find passages by keyword.',
   'cap.add': 'Add subscription',
   'cap.findEvents': 'Search event names or descriptions',
   'cap.findTools': 'Search tool names or descriptions',

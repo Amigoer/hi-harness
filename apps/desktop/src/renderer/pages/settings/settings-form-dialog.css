@@ -186,14 +186,6 @@ dialog.settings-form-dialog {
   border-radius: 50%;
   background: white;
 }
-.settings-form-body input[type='checkbox']:checked::after {
-  content: '';
-  width: 7px;
-  height: 4px;
-  border: solid white;
-  border-width: 0 0 2px 2px;
-  transform: rotate(-45deg);
-}
 .settings-form-body input:is([type='radio'], [type='checkbox']):disabled {
   opacity: 0.45;
   cursor: default;

@@ -4,10 +4,13 @@ import { useEffect, useRef, useState } from 'react';
 import type { ChannelCapability, ChannelConnectionView, Page } from '@hh/contracts';
 import { client } from '../../host/chat-client.js';
 import { Icon } from '../../ui/components.js';
+import { dingTalkToolPage } from './dingtalk-tool-directory.js';
 import { EventForm, readableName } from './channel-event-form.js';
 import { LoadingLabel } from '../../ui/loading.js';
-import { t } from '../../i18n/locale.js';
+import { t, useDesktopLanguage } from '../../i18n/locale.js';
 import { UiSearchField } from '../../ui/ui-search-field.js';
+
+const pageSize = 6;
 
 export function CapabilityDirectory({
   connection,
@@ -25,7 +28,7 @@ export function CapabilityDirectory({
   const [cursors, setCursors] = useState<string[]>([]),
     [previousCounts, setPreviousCounts] = useState<number[]>([]);
   const [eventId, setEventId] = useState(''),
-    [page, setPage] = useState<Page<ChannelCapability>>();
+    [result, setResult] = useState<Page<ChannelCapability>>();
   const [definition, setDefinition] = useState<ChannelCapability>();
   const [error, setError] = useState(false),
     [retry, setRetry] = useState(0);
@@ -34,7 +37,14 @@ export function CapabilityDirectory({
   const cursor = cursors.at(-1),
     id = connection.connectionId;
   const prefix = connection.applicationId ?? connection.pluginId;
+  const locale = useDesktopLanguage();
   const events = kind === 'events';
+  const localTools = !events && connection.pluginId === 'dingtalk';
+  const remoteQuery = localTools ? '' : query;
+  const remoteCursor = localTools ? undefined : cursor;
+  const start = previousCounts.reduce((n, v) => n + v, 0);
+  const page =
+    localTools && result ? dingTalkToolPage(result.items, query, start, pageSize) : result;
   const title = t(events ? 'cap.events' : 'cap.tools');
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -43,42 +53,85 @@ export function CapabilityDirectory({
       setPreviousCounts([]);
     }, 200);
     return () => clearTimeout(timer);
-  }, [input]);
+  }, [input, locale]);
   useEffect(() => {
     let live = true;
     setError(false);
     if (eventId) setDefinition(undefined);
-    else setPage(undefined);
-    scroll.current?.scrollTo(0, 0);
-    void client
-      .channelCapabilities(
-        id,
-        eventId ? { kind, id: eventId } : { kind, query, limit: 6, ...(cursor ? { cursor } : {}) },
-      )
-      .then(
-        (next) => {
-          if (!live) return;
-          if (eventId) {
-            const exact = next.items.find((i) => i.id === eventId);
-            if (!exact) setError(true);
-            else setDefinition(exact);
-          } else setPage(next);
-        },
-        () => {
-          if (live) setError(true);
-        },
-      );
+    else setResult(undefined);
+    async function load(): Promise<Page<ChannelCapability>> {
+      if (eventId) return client.channelCapabilities(id, { kind, id: eventId });
+      if (!localTools)
+        return client.channelCapabilities(id, {
+          kind,
+          query: remoteQuery,
+          limit: pageSize,
+          ...(remoteCursor && { cursor: remoteCursor }),
+        });
+      // 按界面语言检索前先读取此账号可见的钉钉工具，再按翻译后的名称和说明分页。
+      const items: ChannelCapability[] = [];
+      let nextCursor: string | undefined;
+      do {
+        const batch = await client.channelCapabilities(id, {
+          kind,
+          limit: 50,
+          ...(nextCursor && { cursor: nextCursor }),
+        });
+        items.push(...batch.items);
+        nextCursor = batch.nextCursor;
+      } while (live && nextCursor);
+      return { items };
+    }
+    void load().then(
+      (next) => {
+        if (!live) return;
+        if (eventId) {
+          const exact = next.items.find((i) => i.id === eventId);
+          if (!exact) setError(true);
+          else setDefinition(exact);
+        } else setResult(next);
+      },
+      () => {
+        if (live) setError(true);
+      },
+    );
     return () => {
       live = false;
     };
-  }, [id, kind, eventId, query, cursor, retry]);
+  }, [id, kind, localTools, eventId, remoteQuery, remoteCursor, retry]);
+  useEffect(() => {
+    scroll.current?.scrollTo(0, 0);
+  }, [query, cursor, localTools]);
+  useEffect(() => {
+    const field = search.current;
+    const dialog = field?.closest('dialog');
+    if (eventId || !field || !dialog) return;
+    function focusSearch(event: KeyboardEvent) {
+      if (
+        event.key !== '/' ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.isComposing ||
+        event.defaultPrevented
+      )
+        return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || target.isContentEditable) return;
+      if (target !== document.body && target.closest('dialog') !== dialog) return;
+      if (target.closest('input, textarea, select')) return;
+      field?.focus();
+      if (document.activeElement === field) event.preventDefault();
+    }
+    document.addEventListener('keydown', focusSearch, true);
+    return () => document.removeEventListener('keydown', focusSearch, true);
+  }, [eventId]);
   function back() {
     if (eventId) {
       setEventId('');
       setDefinition(undefined);
     } else close();
   }
-  const start = previousCounts.reduce((n, v) => n + v, 0);
   const account = (
     <span className="cap-account">
       {connection.presentation.logo && <img alt="" src={connection.presentation.logo} />}{' '}
@@ -88,15 +141,7 @@ export function CapabilityDirectory({
   );
   return (
     <Drawer className="cap-directory" title={connection.presentation.name} onClose={back}>
-      <div
-        className="cap-frame"
-        onKeyDown={(e) => {
-          if (!eventId && e.key === '/' && document.activeElement !== search.current) {
-            e.preventDefault();
-            search.current?.focus();
-          }
-        }}
-      >
+      <div className="cap-frame">
         {!eventId && (
           <>
             <header className="cap-title">
