@@ -7,6 +7,7 @@ import { devNull, homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, basename } from 'node:path';
 import {
   hashLocalFile,
+  prepareFilePath,
   readLocalConfigText,
   updatePrivateTextFile,
   withPrivateTempDirectory,
@@ -111,7 +112,11 @@ async function installPackage(kind: Exclude<InstallKind, 'codex'>, stage: string
       hash,
       'sha256',
     );
-    await exec(systemTool('tar'), ['-xf', archive, '-C', stage], {
+    // The Windows ZIP has pi.exe at its root; the Unix archives include the pi directory.
+    const executable = managedEntry('pi', stage).command;
+    if (windows) await prepareFilePath(executable);
+    const destination = windows ? dirname(executable) : stage;
+    await exec(systemTool('tar'), ['-xf', archive, '-C', destination], {
       env: installEnvironment(scratch),
       windowsHide: true,
     });

@@ -175,3 +175,9 @@ export const windowsCodexBridge = {
     return result === null ? null : JSON.parse(result);
   },
 };
+
+export function desktopCodexBridge() {
+  return (
+    desktopBridge() ?? (windowsHost() && window.__hhWindowsCodex ? windowsCodexBridge : undefined)
+  );
+}

@@ -50,7 +50,12 @@ test('Windows calls correlate out-of-order replies and discard replies after ide
   const { notificationSourcePicker } = await import('./native-channels.js');
   assert.equal(notificationSourcePicker(), undefined);
   Object.assign(page, { __hhInstalledWindows: true });
-  const { openWindowsChannelAuthorization } = await import('./desktop-bridge.js');
+  const { desktopCodexBridge, windowsCodexBridge, openWindowsChannelAuthorization } = await import(
+    './desktop-bridge.js'
+  );
+  assert.equal(desktopCodexBridge(), undefined);
+  Object.assign(page, { __hhWindowsCodex: true });
+  assert.equal(desktopCodexBridge(), windowsCodexBridge);
   const flow = { flowId: 'one', expiresAt: '', authorizationUrl: 'https://example.test/login' };
   const opening = openWindowsChannelAuthorization('edition-channel', flow);
   const auth = calls.at(-1)!;
