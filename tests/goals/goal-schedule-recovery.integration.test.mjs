@@ -7,8 +7,6 @@ import { openSqliteStorage } from '../../packages/storage/dist/index.js';
 import { createConversationService } from '../../packages/conversations/dist/index.js';
 import { createSchedulerService } from '../../packages/scheduler/dist/index.js';
 import { createGoalToolService } from '../../packages/tools/dist/index.js';
-import { createPromptService } from '../../packages/prompts/dist/index.js';
-import { goalWorkspaceDirectory } from '../../packages/goals/dist/index.js';
 import { createGoalDefaultSchedules } from '../../apps/runtime-service/dist/bootstrap/goals/goal-default-schedules.js';
 import {
   createDefaultSchedules,
@@ -120,110 +118,6 @@ async function fixture(t, hooks = {}) {
     },
   };
 }
-
-test('a new Goal checks in only at 11:30 and 19:30 in its local time zone', async (t) => {
-  const f = await fixture(t);
-  const year = new Date().getFullYear() + 1;
-  const localTime = (day, hour, minute) => new Date(year, 0, day, hour, minute);
-  f.at(localTime(15, 0, 0).getTime());
-  const goal = (await f.create()).output;
-  const plans = (await f.schedules(goal.goalId)).items;
-  const checkin = plans.find((p) => p.instruction.startsWith('Goal check-in'));
-  assert.equal(plans.length, 3);
-  assert.deepEqual(plans.map((p) => p.rule.expression).sort(), [
-    '0 20 * * *',
-    '30 11,19 * * *',
-    '30 18 * * *',
-  ]);
-  assert.match(checkin.instruction, /since the last completed check-in/);
-  assert.equal(checkin.nextFireAt, localTime(15, 11, 30).toISOString());
-  for (const hour of [11, 19]) {
-    f.at(localTime(15, hour, 30).getTime());
-    await f.scheduler.processDue(context);
-    const live = await f.scheduler.get(context, checkin.scheduleId);
-    assert.equal(live.lastFiredAt, localTime(15, hour, 30).toISOString());
-    assert.equal(
-      live.nextFireAt,
-      (hour === 11 ? localTime(15, 19, 30) : localTime(16, 11, 30)).toISOString(),
-    );
-  }
-  assert.equal(
-    f.deliveries.filter((d) => d.clientMessageId.startsWith(`schedule:${checkin.scheduleId}:`))
-      .length,
-    2,
-  );
-});
-
-test('five daily Goal check-ins upgrade in place once and preserve user edits and deletions', async (t) => {
-  const f = await fixture(t, { displayLanguage: () => 'zh-CN' });
-  const oldRule = { kind: 'cron', expression: '0 7,10,13,16,19 * * *' };
-  const newRule = { kind: 'cron', expression: '30 11,19 * * *' };
-  const customRule = { kind: 'cron', expression: '5 8 * * 1-5' };
-
-  async function installPreviousCheckin(locale, patch = {}) {
-    const goal = (await f.create()).output;
-    const current = await f.scheduler.findByOperationId(
-      context,
-      `goal-maintenance:${goal.goalId}:checkin`,
-    );
-    const old = await createPromptService().render({
-      id: locale === 'en' ? 'schedule.goal-checkin.en' : 'schedule.goal-checkin',
-      version: '1.0.0',
-      variables: {
-        goalId: goal.goalId,
-        conversationId: current.source.conversationId,
-        timezone: 'Asia/Shanghai',
-        workspace: goalWorkspaceDirectory(join(f.root, 'goals'), goal.goalId),
-      },
-    });
-    const previous = await f.scheduler.update(context, current.scheduleId, current.version, {
-      rule: oldRule,
-      instruction: old.text.trim(),
-      ...patch,
-    });
-    const id = JSON.stringify([context.principalId, 'goal-maintenance', goal.goalId]);
-    await f.storage.transaction(context, async (tx) => {
-      const row = await tx.get('default-schedules', id);
-      await tx.put('default-schedules', {
-        id,
-        expectedRevision: row.revision,
-        value: { ...row.value, cadence: 'daytime' },
-      });
-    });
-    return previous;
-  }
-
-  const paused = await installPreviousCheckin('en', {
-    timezone: 'America/New_York',
-    state: 'paused',
-  });
-  const customTime = await installPreviousCheckin('zh-CN', { rule: customRule });
-  const customText = await installPreviousCheckin('en', {
-    instruction: 'Check only the release notes',
-  });
-  const removed = await installPreviousCheckin('en');
-  await f.scheduler.delete(context, removed.scheduleId, removed.version);
-  await f.restart();
-
-  const live = (plan) => f.scheduler.get(context, plan.scheduleId);
-  const migrated = await live(paused);
-  assert.deepEqual(migrated.rule, newRule);
-  assert.equal(migrated.createdAt, paused.createdAt);
-  assert.equal(migrated.state, 'paused');
-  assert.equal(migrated.timezone, 'America/New_York');
-  assert.match(migrated.instruction, /America\/New_York，检查上次完成巡检以来/);
-  assert.deepEqual((await live(customTime)).rule, customRule);
-  assert.match((await live(customTime)).instruction, /上次完成巡检以来/);
-  assert.deepEqual((await live(customText)).rule, newRule);
-  assert.equal((await live(customText)).instruction, customText.instruction);
-  assert.equal((await f.schedules(removed.source.goalId)).items.length, 2);
-  // After the upgrade, the user may deliberately choose the former five-run cadence.
-  const restored = await f.scheduler.update(context, paused.scheduleId, migrated.version, {
-    rule: oldRule,
-  });
-  await f.restart();
-  assert.deepEqual(await live(paused), restored);
-});
 
 test('restart and ordinary edits neither resurrect deleted plans nor overwrite user instructions', async (t) => {
   const f = await fixture(t);

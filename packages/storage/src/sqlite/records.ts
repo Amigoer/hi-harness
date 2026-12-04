@@ -176,7 +176,7 @@ export async function recordTransaction<T>(
       : `(${createdAt}, id) < (SELECT ${createdAt}, id FROM records WHERE ${ownerScope} AND id=?)`;
     return db
       .prepare(
-        `SELECT ${columns} FROM records INDEXED BY ${timing ? 'records_schedule_timing' : 'records_schedule_created'}
+        `SELECT ${columns} FROM records INDEXED BY records_schedule_timing
       WHERE ${ownerScope}
       ${timing ? '' : "AND coalesce(json_extract(value, '$.deleted'), 0)=0"}
       ${query.cursor ? `AND ${afterCursor}` : ''}
