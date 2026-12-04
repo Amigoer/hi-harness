@@ -1345,6 +1345,7 @@ export const zhCN = {
   'settings.storageInstances.pendingFileCleanup': '已到计划清理时间，等待删除文件',
   'settings.storageInstances.blockedFileCleanup': '已到计划清理时间，暂无法安全删除文件',
   'settings.storageInstances.filesCleaned': '文件已清理',
+  'settings.storageInstances.deleteRecord': '删除记录',
   'settings.storageInstances.scheduleRetirement': '延迟 24 小时下线',
   'settings.storageInstances.confirmDelayedRetirement':
     '{instance} 将继续按当前方式运行 24 小时。下线后保留文件 72 小时，随后自动清理可验证归属的文件。',
@@ -4271,6 +4272,7 @@ export const en = {
   'settings.storageInstances.blockedFileCleanup':
     'File cleanup is due and could not be performed safely',
   'settings.storageInstances.filesCleaned': 'Files cleaned up',
+  'settings.storageInstances.deleteRecord': 'Delete record',
   'settings.storageInstances.scheduleRetirement': 'Retire in 24 hours',
   'settings.storageInstances.confirmDelayedRetirement':
     '{instance} will continue operating for 24 hours. Runtime will keep its files for 72 hours after retirement, then delete files with verified ownership.',

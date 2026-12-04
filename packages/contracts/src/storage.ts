@@ -40,7 +40,7 @@ export const storageInstancesCommandSchema = z.union([
   }),
   z.strictObject({
     ...expected,
-    action: z.enum(['migrate', 'cleanup', 'retryCreate']),
+    action: z.enum(['migrate', 'cleanup', 'dismissCleaned', 'retryCreate']),
     targetId: identifier,
   }),
 ]);

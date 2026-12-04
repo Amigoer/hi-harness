@@ -195,7 +195,10 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
           ('inventory' in operation &&
             (!retired.cleanupProof.files || retired.cleanupProof.formerPrimary)) ||
           expectedRevision < retired.retiredRevision ||
-          expectedRevision >= configRevision
+          expectedRevision >= configRevision ||
+          (operation.state === 'done' &&
+            operation.dismissal !== undefined &&
+            operation.dismissal.expectedRevision >= configRevision)
         );
       }))
   )
@@ -267,7 +270,11 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
     ...(pendingPublication ? [pendingPublication.operationId] : []),
     ...(storageCommands?.map(({ operationId }) => operationId) ?? []),
     ...(retiredStorages?.map(({ operationId }) => operationId) ?? []),
-    ...(cleanupOperations?.map(({ operationId }) => operationId) ?? []),
+    ...(cleanupOperations?.flatMap((operation) =>
+      operation.state === 'done' && operation.dismissal
+        ? [operation.operationId, operation.dismissal.operationId]
+        : [operation.operationId],
+    ) ?? []),
     ...(storageCreations?.map(({ operationId }) => operationId) ?? []),
   ];
   if (new Set(operationIds).size !== operationIds.length)

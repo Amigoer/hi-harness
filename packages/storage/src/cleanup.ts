@@ -5,12 +5,13 @@ import type { RetiredStorageRecord, StorageRetirementRequest } from './retiremen
 import { isStorageOperationName } from './storage-control-state.js';
 
 type CleanupRequest = StorageRetirementRequest;
+type CleanupDismissal = Omit<CleanupRequest, 'targetId'>;
 
 export type StorageCleanupRecord = CleanupRequest &
   (
     | { readonly state: 'pending'; readonly files: readonly StorageCleanupFile[] }
     | { readonly state: 'pending'; readonly inventory: 'retirement' }
-    | { readonly state: 'done' }
+    | { readonly state: 'done'; readonly dismissal?: CleanupDismissal }
   );
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -28,8 +29,30 @@ export function readStorageCleanupRecord(value: unknown): StorageCleanupRecord {
   )
     throw new Error('Invalid storage cleanup operation');
   const { targetId, operationId, expectedRevision, state } = value;
-  if (state === 'done') return { targetId, operationId, expectedRevision, state };
-  if (state !== 'pending') throw new Error('Invalid storage cleanup intent');
+  const dismissal = value.dismissal;
+  if (state === 'done') {
+    if (dismissal === undefined) return { targetId, operationId, expectedRevision, state };
+    if (
+      !isRecord(dismissal) ||
+      !isStorageOperationName(dismissal.operationId) ||
+      typeof dismissal.expectedRevision !== 'number' ||
+      !Number.isSafeInteger(dismissal.expectedRevision) ||
+      dismissal.expectedRevision <= expectedRevision
+    )
+      throw new Error('Invalid storage cleanup dismissal');
+    return {
+      targetId,
+      operationId,
+      expectedRevision,
+      state,
+      dismissal: {
+        operationId: dismissal.operationId,
+        expectedRevision: dismissal.expectedRevision,
+      },
+    };
+  }
+  if (state !== 'pending' || dismissal !== undefined)
+    throw new Error('Invalid storage cleanup intent');
   if (value.inventory === 'retirement' && value.files === undefined)
     return { targetId, operationId, expectedRevision, state, inventory: value.inventory };
   if (value.inventory !== undefined) throw new Error('Invalid storage cleanup intent');
@@ -247,6 +270,36 @@ export async function performStorageCleanup(
         }),
         cleanupOperations: (layout.cleanupOperations ?? []).map((operation) =>
           operation.operationId === request.operationId ? { ...request, state: 'done' } : operation,
+        ),
+      },
+    };
+  });
+}
+
+/** Hide a cleaned instance while preserving its retirement and cleanup receipts. */
+export async function dismissCleanedStorage(
+  mutate: StorageCleanupMutation,
+  { targetId, operationId, expectedRevision }: CleanupRequest,
+): Promise<void> {
+  await mutate(async (layout) => {
+    if (!layout) throw new Error('storage_layout_missing');
+    const cleanup = layout.cleanupOperations?.find((entry) => entry.targetId === targetId);
+    if (cleanup?.state !== 'done') throw new Error('storage_cleanup_target_unavailable');
+    if (cleanup.dismissal?.operationId === operationId) {
+      if (cleanup.dismissal.expectedRevision !== expectedRevision)
+        throw new Error('storage_control_operation_conflict');
+      return { value: undefined };
+    }
+    if (layout.configRevision !== expectedRevision)
+      throw new Error('storage_config_revision_conflict');
+    if (cleanup.dismissal) return { value: undefined };
+    return {
+      value: undefined,
+      next: {
+        ...layout,
+        configRevision: layout.configRevision + 1,
+        cleanupOperations: layout.cleanupOperations!.map((entry) =>
+          entry === cleanup ? { ...cleanup, dismissal: { operationId, expectedRevision } } : entry,
         ),
       },
     };

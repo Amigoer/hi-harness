@@ -146,15 +146,40 @@ test('mirror writes to v1 for 24 hours and clean it 72 hours after retirement', 
       operationId: 'try-early-cleanup',
     }),
   );
+  await assert.rejects(
+    afterRetirement.executeStorageCommand({
+      action: 'dismissCleaned',
+      targetId: first,
+      expectedRevision: layout.configRevision,
+      operationId: 'try-dismiss-before-cleanup',
+    }),
+    { code: 'conflict' },
+  );
   await stat(original);
   await afterRetirement.close();
 
   clock.mock.mockImplementation(() => cleanupAt + 1);
   const cleaned = await open();
-  assert.deepEqual(instance(await list(cleaned)).lifecycle, { state: 'cleaned' });
+  const completed = await list(cleaned);
+  assert.deepEqual(instance(completed).lifecycle, { state: 'cleaned' });
+  assert.deepEqual(instance(completed).actions, ['dismissCleaned']);
   assert.equal((await cleaned.layout.read()).cleanupOperations[0].state, 'done');
   await assert.rejects(stat(original), { code: 'ENOENT' });
-  assert.deepEqual((await get(cleaned.storage)).value, { state: 'mirrored' });
+  const dismiss = {
+    action: 'dismissCleaned',
+    targetId: first,
+    expectedRevision: completed.configRevision,
+    operationId: 'dismiss-v1',
+  };
+  const { snapshot: dismissed } = await cleaned.executeStorageCommand(dismiss);
+  assert.equal(instance(dismissed), undefined);
+  assert.deepEqual((await cleaned.executeStorageCommand(dismiss)).snapshot, dismissed);
+  assert.equal((await cleaned.layout.read()).retiredStorages[0].id, first);
+  await cleaned.close();
+
+  const afterDismissal = await open();
+  assert.equal(instance(await list(afterDismissal)), undefined);
+  assert.deepEqual((await get(afterDismissal.storage)).value, { state: 'mirrored' });
 });
 
 test('retain v1 after a failed split copy and retry into a fresh v2 attempt', async (t) => {

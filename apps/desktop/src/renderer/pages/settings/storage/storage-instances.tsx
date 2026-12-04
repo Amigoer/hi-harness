@@ -98,7 +98,7 @@ const defaultCreationOptions = { physicalCopy: false, verifyData: false, makePri
 
 type Intent = { operationId: string; expectedRevision: number } & (
   | { action: 'create' }
-  | { action: StorageInstanceAction; targetId: string }
+  | { action: Exclude<StorageInstanceAction, 'dismissCleaned'>; targetId: string }
 );
 type ReadState = 'loading' | 'ready' | 'notManaged' | 'failed';
 
@@ -328,6 +328,11 @@ function StorageInstancesForSession({
     } else if (intent.action === 'retire') {
       command = { ...intent, action: 'retire', ...(delayedRetirement && { delayed: true }) };
     } else command = { ...intent, action: intent.action };
+    await sendCommand(command);
+  }
+
+  async function sendCommand(command: StorageInstancesCommand) {
+    if (submitting.current) return;
     submitting.current = true;
     setBusy(true);
     setFailure(undefined);
@@ -446,6 +451,23 @@ function StorageInstancesForSession({
                     </button>
                   );
                 })}
+              {instance.actions.includes('dismissCleaned') && (
+                <button
+                  className="storage-cleanup-action"
+                  type="button"
+                  disabled={Boolean(actionsDisabled || initializationPending)}
+                  onClick={() =>
+                    void sendCommand({
+                      action: 'dismissCleaned',
+                      targetId: instance.id,
+                      expectedRevision: snapshot.configRevision,
+                      operationId: crypto.randomUUID(),
+                    })
+                  }
+                >
+                  {t('settings.storageInstances.deleteRecord')}
+                </button>
+              )}
             </div>
           );
         })}

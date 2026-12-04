@@ -25,6 +25,7 @@ import {
 } from './backend.js';
 import type { StorageReplicationPoint } from './replication.js';
 import {
+  dismissCleanedStorage,
   inspectRetiredStorage,
   performStorageCleanup,
   storageCleanupTargetAvailable,
@@ -691,6 +692,9 @@ export class StorageManager<Service extends StorageService = StorageService> {
           );
           break;
         }
+        case 'dismissCleaned':
+          await dismissCleanedStorage(this.#cleanupLayout, command);
+          break;
       }
       return {
         snapshot: await this.#controlSnapshot(),
@@ -1048,8 +1052,8 @@ export class StorageManager<Service extends StorageService = StorageService> {
       actions: [],
       ...(lifecycle && { lifecycle }),
     };
-    if (previous?.state === 'done' || !cleanupProof || !storageCleanupTargetAvailable(layout, id))
-      return row;
+    if (previous?.state === 'done') return { ...row, actions: ['dismissCleaned'] };
+    if (!cleanupProof || !storageCleanupTargetAvailable(layout, id)) return row;
     try {
       const { capability, context } = await this.#checkCleanupAccess(layout, retired);
       if (!previous)
@@ -1090,6 +1094,11 @@ export class StorageManager<Service extends StorageService = StorageService> {
       ({ state }) => state === 'pending' || state === 'running',
     );
     const legacyStandardTargets = hasLegacyStandardTargets(layout);
+    const dismissed = new Set(
+      layout.cleanupOperations?.flatMap((entry) =>
+        entry.state === 'done' && entry.dismissal ? [entry.targetId] : [],
+      ),
+    );
     return {
       configRevision: layout.configRevision,
       primaryStorageId: layout.primaryStorageId,
@@ -1215,7 +1224,9 @@ export class StorageManager<Service extends StorageService = StorageService> {
           },
         ),
         ...(await Promise.all(
-          (layout.retiredStorages ?? []).map((retired) => this.#retiredControlRow(layout, retired)),
+          (layout.retiredStorages ?? [])
+            .filter(({ id }) => !dismissed.has(id))
+            .map((retired) => this.#retiredControlRow(layout, retired)),
         )),
       ],
       ...(lastStoragePublication(layout) ? { publication: lastStoragePublication(layout)! } : {}),
