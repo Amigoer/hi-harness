@@ -42,7 +42,7 @@ Failed v2 initialization attempts can leave private target directories for diagn
 
 Reads use the primary. The Runtime acknowledges writes after they commit on all enabled instances. An interruption between database commits can leave the instances with different data.
 
-To change the read route, choose **Set as primary**, then **Restart and switch**. On supported instances, select **Switch online** to switch after a brief write pause without restarting the Runtime. Refresh any paginated results after an online switch. Check the **Primary** label to confirm the active read route.
+To change the read route, choose **Set as primary**, then **Restart and switch**. The desktop app restarts with its local Runtime, which verifies the target before switching. On supported instances, select **Switch online** to switch after a brief write pause without restarting the Runtime. Refresh any paginated results after an online switch. Check the **Primary** label to confirm the active read route.
 
 Choose **Retire instance** to remove a non-primary instance from the write set and preserve its files. When **Delete storage files** is available, the Runtime verifies file ownership before deleting them. Select **Retire in 24 hours** to keep the current write routing until retirement and apply the same 72-hour automatic cleanup policy. Once files are cleaned up, choose **Delete record** to remove the retired instance from the list. An original instance with an explicitly configured file path retains its database file.
 

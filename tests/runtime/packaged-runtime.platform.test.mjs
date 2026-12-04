@@ -11,6 +11,7 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { storageDesktopRestartExitCode } from '../../apps/runtime-service/dist/launch/control.js';
 
 import {
   desktopConfigRoot,
@@ -86,6 +87,7 @@ async function withPackagedHost(t, installed, mode, scenario) {
   });
   const { events, recentEventNames } = storageEvents(child.stderr);
   const closed = once(child, 'close');
+  let expectedExit = 0;
   try {
     const file = join(directory, 'desktop-ready.json');
     async function waitForWorker(previousPid, sample, timeout = startupWait) {
@@ -121,9 +123,16 @@ async function withPackagedHost(t, installed, mode, scenario) {
         );
       },
       events,
+      async () => {
+        expectedExit = storageDesktopRestartExitCode;
+        child.stdin.write(
+          JSON.stringify({ kind: 'apply_storage_primary', relaunchDesktop: true }) + '\n',
+        );
+        assert.deepEqual(await closed, [expectedExit, null], recentEventNames.join(', '));
+      },
     );
-    child.stdin.end();
-    assert.deepEqual(await closed, [0, null], recentEventNames.join(', '));
+    if (expectedExit === 0) child.stdin.end();
+    assert.deepEqual(await closed, [expectedExit, null], recentEventNames.join(', '));
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill();
     await closed;
@@ -805,7 +814,9 @@ test(
       assert.deepEqual(source.actions, []);
       return { snapshot, layout };
     }
-    await withPackagedHost(t, installed, 'serve', async (worker, restart, events) => {
+    let beforeDesktopRestart;
+    let desktopSwitchOperationId;
+    await withPackagedHost(t, installed, 'serve', async (worker, restart, events, relaunch) => {
       ready = worker;
       async function initializeSplit({ replace }) {
         const before = await list();
@@ -958,11 +969,30 @@ test(
       await addTask('Task written from the first v2 primary');
       await switchPrimary(first, second, false);
       await switchPrimary(second, first, true);
+
+      beforeDesktopRestart = ready;
+      desktopSwitchOperationId = randomUUID();
+      const result = await issue(
+        { action: 'requestPrimary', targetId: second },
+        desktopSwitchOperationId,
+      );
+      assert.equal(result.restartRequired, true);
+      assert.equal(result.snapshot.publication.state, 'pending');
+      await relaunch();
+      assert.equal(
+        JSON.parse(await readFile(readyPath, 'utf8')).workerPid,
+        beforeDesktopRestart.workerPid,
+      );
+      assert.equal((await readLayout()).primaryStorageId, first);
     });
 
     await withPackagedHost(t, installed, 'serve', async (worker) => {
       ready = worker;
-      await assertLayout(first, [first, second]);
+      assert.notEqual(ready.hostPid, beforeDesktopRestart.hostPid);
+      assert.notEqual(ready.workerPid, beforeDesktopRestart.workerPid);
+      const { snapshot } = await assertLayout(second, [first, second]);
+      assert.equal(snapshot.publication.operationId, desktopSwitchOperationId);
+      assert.equal(snapshot.publication.state, 'committed');
       await assertTasks();
       await addTask('Task written after the split layout reopened');
       await assertTasks();

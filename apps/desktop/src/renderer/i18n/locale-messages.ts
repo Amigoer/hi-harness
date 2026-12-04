@@ -1361,7 +1361,7 @@ export const zhCN = {
   'settings.storageInstances.switch': '设为主存储',
   'settings.storageInstances.switchTitle': '切换主存储',
   'settings.storageInstances.confirmSwitch':
-    '当前工作排空后，Runtime 将重启并验证 {instance}，通过后才切换主存储。',
+    '当前工作排空后，桌面应用和本地 Runtime 将重启。Runtime 验证 {instance} 通过后切换主存储。',
   'settings.storageInstances.restartAndSwitch': '重启并切换',
   'settings.storageInstances.onlineSwitch': '在线切换',
   'settings.storageInstances.switchNow': '立即切换',
@@ -1374,7 +1374,7 @@ export const zhCN = {
   'settings.storageInstances.cleanup': '删除存储文件',
   'settings.storageInstances.retryCleanup': '重试删除',
   'settings.storageInstances.confirmCleanup': '永久删除 {instance} 的存储文件。',
-  'settings.storageInstances.waitingForRestart': '正在等待 Runtime 重启并验证 {instance}。',
+  'settings.storageInstances.waitingForRestart': '正在等待当前工作排空并重启，以验证 {instance}。',
   'settings.storageInstances.switchRejected': 'Runtime 未能验证切换请求。当前主存储继续提供服务。',
   'settings.storageInstances.invalidConfiguration': '请检查存储配置后重试。',
   'settings.storageInstances.conflict': '存储状态已变化。请检查最新状态后重试。',
@@ -4289,7 +4289,7 @@ export const en = {
   'settings.storageInstances.switch': 'Set as primary',
   'settings.storageInstances.switchTitle': 'Switch primary storage',
   'settings.storageInstances.confirmSwitch':
-    'After current work drains, Runtime will restart and verify {instance} before making it primary.',
+    'After current work drains, the desktop app and its local Runtime will restart. Runtime verifies {instance} before making it primary.',
   'settings.storageInstances.restartAndSwitch': 'Restart and switch',
   'settings.storageInstances.onlineSwitch': 'Switch online',
   'settings.storageInstances.switchNow': 'Switch now',
@@ -4305,7 +4305,7 @@ export const en = {
   'settings.storageInstances.confirmCleanup':
     'Permanently delete the storage files for {instance}.',
   'settings.storageInstances.waitingForRestart':
-    'Waiting for Runtime to restart and verify {instance}.',
+    'Waiting for current work to drain before restarting and verifying {instance}.',
   'settings.storageInstances.switchRejected':
     'Runtime could not verify the switch. The current primary is still serving requests.',
   'settings.storageInstances.invalidConfiguration':
