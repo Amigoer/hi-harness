@@ -93,10 +93,12 @@ for (const promptMode of ['append', 'replace', 'bridge', 'bridge-search'])
           if (await injectModelFault(res, fault)) return;
           requests.push(body);
           const compact = promptMode === 'bridge-search';
-          const probe = body.tools?.find(
-            (t) => t.function?.name === (compact ? 'tool_call' : 'probe'),
+          const probe = body.tools?.find((t) =>
+            compact
+              ? ['dispatch_action', 'tool_call'].includes(t.function?.name)
+              : t.function?.name === 'probe',
           );
-          assert.ok(probe, 'native direct schema or compact tool_call surface');
+          assert.ok(probe, 'native direct schema or compact action dispatcher');
           if (compact) {
             assert.ok(!body.tools.some((t) => t.function?.name === 'probe'));
             assert.ok(
@@ -239,6 +241,7 @@ for (const promptMode of ['append', 'replace', 'bridge', 'bridge-search'])
           },
         },
         agents: {
+          ...(bridge ? { entries: { work: {} } } : {}),
           defaults: {
             workspace: directory + '/workspace',
             skipBootstrap: true,
@@ -324,7 +327,7 @@ for (const promptMode of ['append', 'replace', 'bridge', 'bridge-search'])
               token: 'synthetic-claw-test',
               deviceIdentity,
               timeoutMs: 30000,
-              ...(bridge ? { bridge } : {}),
+              ...(bridge ? { bridge, agentId: 'work' } : {}),
             })),
           );
         h = make();
@@ -336,6 +339,7 @@ for (const promptMode of ['append', 'replace', 'bridge', 'bridge-search'])
           const bound = await driver.client.request('sessions.resolve', {
             sessionId: session.nativeId,
           });
+          assert.match(bound.key, /^agent:work:/);
           const facts = await driver.client.request('sessions.describe', { key: bound.key });
           assert.equal(
             await realpath(facts.session.spawnedCwd),

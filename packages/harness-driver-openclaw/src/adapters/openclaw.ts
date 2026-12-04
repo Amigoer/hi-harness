@@ -404,13 +404,8 @@ export class OpenClawDriver implements DriverPort {
         modelSelection: write && this.methods.has('sessions.create'),
         tools: this.capabilities.tools && write,
         systemPrompt: this.capabilities.systemPrompt && write,
-        // Supported Gateway releases implement sessions.resolve as an unadvertised operator.read RPC.
-        resume:
-          read &&
-          this.methods.has('sessions.list') &&
-          (this.methods.has('sessions.resolve') ||
-            this.version === '2026.10.9' ||
-            this.version === '2026.4.2'),
+        // Protocol v3 Gateways can omit sessions.resolve from hello. Resolve the actual ID on resume.
+        resume: read && this.methods.has('sessions.list'),
         events: read && this.nativeEvents.has('chat'),
         interrupt: write && this.methods.has('chat.abort'),
         // queueMode is not separately advertised; gate on the verified release baseline.
@@ -635,18 +630,27 @@ export class OpenClawDriver implements DriverPort {
     await this.prepareModels();
     if ((snapshot.tools.length || snapshot.systemPrompt) && !this.options.bridge)
       throw new Error('OpenClaw control extension bridge not configured');
-    const result = await this.client.request<{ key: string }>('sessions.resolve', {
-      sessionId: nativeId,
-    });
+    const agent = optional('agentId', this.options.agentId);
+    const timeout = optional('timeoutMs', this.options.timeoutMs);
+    const result = await this.client.request<{ key: string }>(
+      'sessions.resolve',
+      { sessionId: nativeId, ...agent },
+      timeout,
+    );
     if (!result.key) throw new Error('Native session not found');
     const listing = await this.client.request<{
       sessions: { key: string; sessionId: string; label?: string }[];
-    }>('sessions.list', {
-      search: result.key,
-      limit: 2,
-      includeDerivedTitles: false,
-      includeLastMessage: false,
-    });
+    }>(
+      'sessions.list',
+      {
+        ...agent,
+        search: result.key,
+        limit: 2,
+        includeDerivedTitles: false,
+        includeLastMessage: false,
+      },
+      timeout,
+    );
     if (
       !listing.sessions.some(
         (row) =>
