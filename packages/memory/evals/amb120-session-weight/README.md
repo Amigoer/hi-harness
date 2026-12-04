@@ -1,0 +1,38 @@
+# Session weighting on LoCoMo amb120
+
+[中文实验报告及翻转题分析](README.zh-CN.md)
+
+This is a recorded retrieval and question-answering experiment, with an evaluation-only ranking hook. Runtime defaults and public APIs are unchanged.
+
+## Intervention and controls
+
+After BM25/vector rank fusion, group eligible chunks by their source session. Sum the five largest chunk scores per session (or all if fewer). Rank sessions by this sum descending, breaking ties by session ID. Each eligible chunk receives an additive bonus of `0.5 / (10 + sessionRank)`, where the first session has rank 1. The disabled arm skips the bonus. Both arms then run the same remaining ranking stages. No new candidate or model call is introduced. [The hook](session-weight.mjs) uses the original experiment's `hit.memoryId` as the session ID for these directly ingested conversations.
+
+Both arms used the same [Linger benchmark revision](https://github.com/simplexai-labs/linger/tree/d4dd925502d4540788a31a8f43ac97996a3c29c7/apps/node-services/scripts/memory-benchmark), amb120 case order, ten conversation histories, 272 directly indexed sessions and 940 chunks. The frozen index used `towing/gte-small-zh`. The HH adapter used English BM25 and vector retrieval, a fused pool of at most 50 chunks, Luna reranking and the original search/read tools. Reranking, answering and official judging used `gpt-5.6-luna`. No memories were regenerated. Each arm produced one fresh answer per question with adaptive tool calls. The earlier 105/120 score identifies the configuration; the contemporaneous enabled arm is the comparator.
+
+## Results
+
+| Metric                                                                |          Enabled |         Disabled |      Effect of enabling |
+| --------------------------------------------------------------------- | ---------------: | ---------------: | ----------------------: |
+| Gold turns in Top50, verbatim question                                |          191/232 |          197/232 |     −6 turns (−2.59 pp) |
+| Gold turns in Top50, same 252 historical search calls, union per case |          206/232 |          206/232 |                       0 |
+| Gold turns in Top50, this run's adaptive searches, union per case     |          213/232 |          205/232 |                +8 turns |
+| Gold turns fully visible in search/read text                          |          149/232 |          157/232 |                −8 turns |
+| End-to-end Pass@1                                                     | 103/120 (85.83%) | 100/120 (83.33%) | +3 questions (+2.50 pp) |
+
+Eight questions passed only with weighting, five only without it (paired exact two-sided McNemar p=0.581). Both arms completed all questions. Reranking fell back to coarse order on 0/264 calls with weighting and 1/260 without. The enabled experiment issued 107 reads and the disabled experiment issued 115. Adaptive searches and answers can vary between runs. The gain in Pass@1 is an observation from one pair of runs; it does not establish a reliable uplift or justify changing the product default.
+
+For context, an earlier comparison using the same layout recorded 94/120 with Linger retrieval, 96/120 with HH coarse retrieval, 99/120 with Linger retrieval plus Luna, and 105/120 with HH plus Luna. These are different pipelines. The paired on/off experiment above isolates the configured session-weight change; the 105 vs 94 gap does not.
+
+## Verify the recorded results
+
+From this directory:
+
+```sh
+node --test session-weight.test.mjs
+python3 summarize.py
+```
+
+[cases.csv](cases.csv) contains all 120 case IDs, annotation counts, official first-answer verdicts and search/read counts. [evidence.csv](evidence.csv) has one row per (case, annotated dialogue turn); 119 cases have evidence annotations. Ranks are 1-based before Luna reranking. A blank indicates absence from Top50. For repeated searches the best rank is the minimum within the question. Visibility requires the complete annotated utterance in the correct source's returned text; alternate wording or a neighboring utterance can still support an answer. Evidence metrics use 232 turns; Pass@1 includes the case without an annotation.
+
+The commands aggregate recorded outputs and test the ranking rule offline. They do not rerun the external models. The private environment and credentials are not required. The LoCoMo dataset SHA-256 was `79fa87e90f04081343b8c8debecb80a9a6842b76a7aa537dc9fdf651ea698ff4`; the frozen chunk index fingerprint was `35c0bcb0f876c187a898030871d43afc481d8b8343d93b38e69923c59617323f`.
