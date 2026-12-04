@@ -78,7 +78,7 @@ export const recallSchema = z
         tags: z.array(bounded(128)).min(1).max(32).optional(),
       })
       .optional(),
-    includeGraph: z.boolean().optional(),
+    includeGraph: z.union([z.boolean(), z.literal('stored')]).optional(),
     rerank: z.boolean().optional(),
     timeWindow: z
       .strictObject({ from: localDay, to: localDay })

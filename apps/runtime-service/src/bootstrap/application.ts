@@ -2252,8 +2252,8 @@ async function startWithProvider(
           ...(recentOptions ? { recent: recentOptions } : {}),
           ...(recent && fallbackMinSimilarity === undefined ? { context: recent } : {}),
           mode,
-          // Foreground recall must not wait on graph model availability.
-          ...(mode === 'hybrid' ? { includeGraph: false } : {}),
+          // Foreground recall ranks already extracted facts without waiting on the graph model.
+          ...(mode === 'hybrid' ? { includeGraph: 'stored' as const } : {}),
           ...(fallbackMinSimilarity === undefined
             ? { topK: 5 }
             : { topK: 1, minVectorScore: fallbackMinSimilarity }),

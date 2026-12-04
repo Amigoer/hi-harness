@@ -173,7 +173,11 @@ export async function recallMemory(
     (input.mode === 'hybrid' &&
       input.includeGraph !== false &&
       (input.includeGraph === true || !!options.graphProfile));
-  const graphModelReason = graphExpected ? await options.graphAvailability?.(context) : undefined;
+  // Ranking stored facts needs no model; only fresh extraction does.
+  const graphModelReason =
+    graphExpected && input.includeGraph !== 'stored'
+      ? await options.graphAvailability?.(context)
+      : undefined;
   const graphProfile =
     graphModelReason || input.includeGraph === false ? undefined : options.graphProfile;
   const analysis: MemoryQueryAnalysis = analyzeQuery(input.query, {
