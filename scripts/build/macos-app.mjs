@@ -20,6 +20,7 @@ import { root } from '../dev/workspaces.mjs';
 import { dedupePackagedResources } from './dedupe-packaged-resources.mjs';
 import { installLocalHost } from './local-host.mjs';
 import { auditDistribution } from './audit-distribution.mjs';
+import { compactMacRuntime } from './compact-macos-runtime.mjs';
 import { trimPackagedDependencies } from './trim-packaged-dependencies.mjs';
 import { signMacOSCode } from './macos-sign.mjs';
 import { macOSAppIdentity, nativeBuild } from './macos-distribution.mjs';
@@ -212,6 +213,11 @@ async function inspect(directory) {
   }
 }
 console.info('Packaged resource deduplication:', await dedupePackagedResources(resources));
+if (
+  distribution.package === '@hh/distribution-public' &&
+  (identity !== '-' || process.env.HH_COMPACT_MACOS_RELEASE === '1')
+)
+  await compactMacRuntime(resources, stage);
 await auditBundleCredentials(app);
 await inspect(app);
 const entitlements = join(stage, 'node-entitlements.plist');
