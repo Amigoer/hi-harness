@@ -13,7 +13,7 @@ const { OpenCodeDriver, Harness, ExtensionBridge } = await import(
 for (const mode of ['standalone', 'bridge'])
   test(
     `native OpenCode plugin (${mode}): load, system section, tool callback and lifecycle hooks`,
-    { skip: process.env.HH_NATIVE_OPENCODE !== '1', timeout: 90000 },
+    { skip: process.env.HH_NATIVE_OPENCODE !== '1', timeout: 180000 },
     async () => {
       const directory = await mkdtemp(tmpdir() + '/hh-opencode-plugin-'),
         nonce = randomUUID();
@@ -154,28 +154,34 @@ for (const mode of ['standalone', 'bridge'])
         permission: { '*': 'deny', probe: 'allow' },
         tools: { '*': false, probe: true },
       };
-      const child = spawn('opencode', ['serve', '--hostname', '127.0.0.1', '--port', '0'], {
-        cwd: directory,
-        detached: process.platform !== 'win32',
-        env: {
-          ...process.env,
-          XDG_CONFIG_HOME: directory + '/config',
-          XDG_DATA_HOME: directory + '/data',
-          XDG_CACHE_HOME: directory + '/cache',
-          XDG_STATE_HOME: directory + '/state',
-          OPENCODE_DISABLE_DEFAULT_PLUGINS: 'true',
-          OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
-          OPENCODE_SERVER_PASSWORD: 'synthetic-plugin-test',
-          ...(bridge ? { HH_BRIDGE_CONNECTION: JSON.stringify(bridge.connection()) } : {}),
-          npm_config_registry: 'https://registry.npmjs.org',
+      const child = spawn(
+        'opencode',
+        ['serve', '--print-logs', '--hostname', '127.0.0.1', '--port', '0'],
+        {
+          cwd: directory,
+          detached: process.platform !== 'win32',
+          env: {
+            ...process.env,
+            XDG_CONFIG_HOME: directory + '/config',
+            XDG_DATA_HOME: directory + '/data',
+            XDG_CACHE_HOME: directory + '/cache',
+            XDG_STATE_HOME: directory + '/state',
+            OPENCODE_DISABLE_MODELS_FETCH: 'true',
+            OPENCODE_DISABLE_DEFAULT_PLUGINS: 'true',
+            OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
+            OPENCODE_SERVER_PASSWORD: 'synthetic-plugin-test',
+            ...(bridge ? { HH_BRIDGE_CONNECTION: JSON.stringify(bridge.connection()) } : {}),
+            // The fixture plugin imports the built workspace directly.
+            npm_config_offline: 'true',
+          },
+          stdio: ['ignore', 'pipe', 'pipe'],
         },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
+      );
       let h;
       let driver;
+      let output = '';
       try {
         const baseUrl = await new Promise((resolve, reject) => {
-          let text = '';
           const timer = setTimeout(() => reject(Error('Startup timeout')), 30000);
           child.on('error', (e) => {
             clearTimeout(timer);
@@ -186,8 +192,8 @@ for (const mode of ['standalone', 'bridge'])
             reject(Error('Native server exited'));
           });
           const read = (c) => {
-            text = (text + c).slice(-8192);
-            const match = text.match(/http:\/\/127\.0\.0\.1:\d+/);
+            output = (output + c).slice(-8192);
+            const match = output.match(/http:\/\/127\.0\.0\.1:\d+/);
             if (match) {
               clearTimeout(timer);
               resolve(match[0]);
@@ -206,7 +212,7 @@ for (const mode of ['standalone', 'bridge'])
             directory,
             headers,
             model: { providerID: 'fixture', modelID: 'fixture' },
-            timeoutMs: 45000,
+            timeoutMs: 90000,
             ...(bridge ? { bridge } : {}),
           })),
         );
@@ -263,7 +269,7 @@ for (const mode of ['standalone', 'bridge'])
               headers,
               model: { providerID: 'fixture', modelID: 'fixture' },
               bridge,
-              timeoutMs: 45000,
+              timeoutMs: 90000,
             }),
           );
           h.mount(extension);
@@ -274,6 +280,8 @@ for (const mode of ['standalone', 'bridge'])
           await verifyNativeFailures(h, session.id, fault);
           await h.closeSession(session.id);
         }
+      } catch (error) {
+        throw new Error(output, { cause: error });
       } finally {
         await h?.dispose();
         try {

@@ -8,34 +8,102 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  check:
+  changes:
+    name: Select checks
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    outputs:
+      core: ${{ steps.scope.outputs.core }}
+      docs: ${{ steps.scope.outputs.docs }}
+      website: ${{ steps.scope.outputs.website }}
+      macos: ${{ steps.scope.outputs.macos }}
+      windows: ${{ steps.scope.outputs.windows }}
+      drivers: ${{ steps.scope.outputs.drivers }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          package-manager-cache: false
+      - id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node scripts/dev/ci-scope.mjs "$BASE" HEAD | tee -a "$GITHUB_OUTPUT"
+        shell: bash
+
+  core:
+    name: Core Checks
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
       - run: pnpm check:full
 
-  windows-components:
+  macos:
+    name: macOS
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+      - run: pnpm check:desktop:macos
+
+  windows:
+    name: Windows
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build:desktop
-      - run: pnpm build:runtime
-      - run: node --test --test-name-pattern="Windows client bridge|installed Windows pipe" tests/desktop/windows-runtime.platform.test.mjs
+      - run: pnpm check:desktop:windows
+
+  website:
+    name: Website
+    needs: changes
+    if: needs.changes.outputs.docs == 'true' || needs.changes.outputs.website == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+      - if: needs.changes.outputs.core != 'true'
+        run: pnpm format:check
+      - if: needs.changes.outputs.website == 'true'
+        run: pnpm site:build
+      - if: needs.changes.outputs.website != 'true'
+        run: pnpm docs:build
+
+  drivers:
+    name: Driver Compatibility
+    needs: changes
+    if: needs.changes.outputs.drivers != '[]'
+    uses: ./.github/workflows/compatibility.yml
+    with:
+      drivers: ${{ needs.changes.outputs.drivers }}
+
+  gate:
+    name: CI passed
+    if: always()
+    needs: [changes, core, macos, windows, website, drivers]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every selected check to pass
+        env:
+          PASSED: ${{ needs.changes.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+        run: test "$PASSED" = true
