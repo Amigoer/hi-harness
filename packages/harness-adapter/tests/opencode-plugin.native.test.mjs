@@ -171,8 +171,8 @@ for (const mode of ['standalone', 'bridge'])
             OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
             OPENCODE_SERVER_PASSWORD: 'synthetic-plugin-test',
             ...(bridge ? { HH_BRIDGE_CONNECTION: JSON.stringify(bridge.connection()) } : {}),
-            npm_config_registry: 'https://registry.npmjs.org',
-            npm_config_fetch_retries: '0',
+            // The fixture plugin imports the built workspace directly.
+            npm_config_offline: 'true',
           },
           stdio: ['ignore', 'pipe', 'pipe'],
         },
