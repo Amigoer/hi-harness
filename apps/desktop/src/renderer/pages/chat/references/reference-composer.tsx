@@ -19,10 +19,10 @@ const trailingLine = 'br[data-composer-trailing-line]';
 
 function syncTrailingLine(root: HTMLDivElement, value: string) {
   const placeholder = root.querySelector(trailingLine);
-  if (!value.endsWith('\n')) {
+  if (value && !value.endsWith('\n')) {
     placeholder?.remove();
   } else if (!placeholder) {
-    // WebKit needs a line box after a final newline so typing starts on the new line.
+    // Give WebKit a line box for the caret in an empty editor or after a final newline.
     const br = document.createElement('br');
     br.dataset.composerTrailingLine = '';
     root.append(br);

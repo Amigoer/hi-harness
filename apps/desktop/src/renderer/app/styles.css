@@ -2549,6 +2549,70 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
   white-space: nowrap;
   flex-shrink: 0;
 }
+button.processing-bubble:is(:hover, :focus-visible) {
+  color: var(--ink);
+  background: var(--default-hover);
+}
+button.processing-bubble:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+button.processing-bubble > svg:last-child {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  transform: rotate(-90deg);
+}
+.processing-text {
+  display: inline-grid;
+  min-width: 0;
+  max-width: 100%;
+}
+.processing-label,
+.processing-previous {
+  grid-area: 1 / 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.processing-previous {
+  display: none;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .processing-previous {
+    display: block;
+    animation: chat-progress-out 160ms ease-out forwards;
+  }
+  .processing-previous + .processing-label {
+    mask-image: linear-gradient(90deg, black 35%, transparent 65%);
+    mask-size: 300% 100%;
+    mask-repeat: no-repeat;
+    animation: chat-progress-in 220ms ease-out both;
+  }
+  @keyframes chat-progress-in {
+    from {
+      opacity: 0;
+      mask-position: 100% 0;
+    }
+    to {
+      opacity: 1;
+      mask-position: 0 0;
+    }
+  }
+  @keyframes chat-progress-out {
+    to {
+      opacity: 0;
+    }
+  }
+}
+@media (forced-colors: active) {
+  button.processing-bubble:focus-visible {
+    color: HighlightText;
+    background: Highlight;
+  }
+}
 .composer .stop-execution {
   background-color: var(--ink);
   color: var(--app);

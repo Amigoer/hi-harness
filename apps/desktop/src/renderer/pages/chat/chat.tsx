@@ -21,7 +21,9 @@ import { LoadingLabel, LoadingSpinner } from '../../ui/loading.js';
 import { GoalStatusChip } from '../goals/goal-status-chip.js';
 import { Chip } from '@heroui/react/chip';
 import './attachments.css';
-import { skillName, toolFailure, runToolNotice } from '../diagnostics/tool-diagnostics.js';
+import { RunProgressBubble } from './run-progress-bubble.js';
+import { currentRunProgress, progressLabel, runToolLabel } from './run-progress.js';
+import { toolFailure, runToolNotice } from '../diagnostics/tool-diagnostics.js';
 import {
   ChatImage,
   attachmentMarkdown,
@@ -281,42 +283,6 @@ function RunStatusChip({ tone, label }: { tone: string; label: string }) {
   );
 }
 
-const toolLabels = new Map<string, MessageKey>([
-  ['request_output', 'desktop.timeline.reply'],
-  ['goals_create', 'desktop.chat.createGoal'],
-  ['goals_prepare_followup', 'desktop.chat.planFollowup'],
-  ['goals_confirm_followup', 'desktop.chat.startFollowup'],
-  ['goals_publish_update', 'desktop.chat.publishActivity'],
-  ['goals_list', 'desktop.chat.viewGoals'],
-  ['goals_get', 'desktop.chat.viewGoalDetails'],
-  ['goals_edit', 'desktop.chat.updateGoal'],
-  ['goals_advance', 'desktop.chat.scheduleGoal'],
-  ['goals_notify', 'desktop.chat.notifyGoal'],
-  ['goals_append_progress', 'desktop.chat.recordProgress'],
-  ['goals_publish_progress', 'desktop.chat.publishReport'],
-  ['goals_list_progress', 'desktop.chat.viewProgress'],
-  ['tasks_create', 'desktop.chat.addTodo'],
-  ['tasks_list', 'desktop.chat.viewTodos'],
-  ['tasks_get', 'desktop.chat.todoDetail'],
-  ['tasks_edit', 'desktop.chat.updateTodo'],
-  ['tasks_delete', 'desktop.chat.deleteTodo'],
-  ['gmail_search', 'desktop.chat.searchEmail'],
-  ['gmail_read', 'desktop.chat.readEmail'],
-  ['gmail_send', 'desktop.chat.sendEmail'],
-  ['events_search', 'desktop.chat.findMessage'],
-  ['skill', 'desktop.chat.readSkill'],
-  ['read', 'desktop.chat.readFile'],
-  ['write', 'desktop.chat.saveFile'],
-  ['edit', 'desktop.chat.editFiles'],
-  ['fileChange', 'desktop.chat.editFiles'],
-  ['apply_patch', 'desktop.chat.editFiles'],
-  ['exec', 'desktop.chat.runCommand'],
-  ['exec_command', 'desktop.chat.runCommand'],
-  ['commandExecution', 'desktop.chat.runCommand'],
-  ['webSearch', 'desktop.chat.searchWeb'],
-  ['web_search', 'desktop.chat.searchMaterials'],
-  ['web_fetch', 'desktop.chat.readWebPage'],
-]);
 const triggerTitles = {
   event: 'desktop.chat.relatedMessageReceived',
   session: 'desktop.chat.conversationDelegation',
@@ -377,15 +343,9 @@ function buildSteps(run: ConversationRun): Step[] {
       const key = m.id + ':' + i;
       if (c.type === 'tool_call') {
         const result = results.get(c.callId);
-        const skill = skillName(c.name, c.arguments);
-        const toolLabel = toolLabels.get(c.name);
         steps.push({
           key,
-          label: skill
-            ? t('desktop.chat.readNamedSkill', { skill: String(skill) })
-            : toolLabel
-              ? t(toolLabel)
-              : t('desktop.chat.runNamedAction', { action: String(c.name) }),
+          label: runToolLabel(c.name, c.arguments),
           kind: 'tool',
           call: c,
           ...(result ? { result, failed: result.isError } : {}),
@@ -1532,18 +1492,6 @@ export function ChatView({
       document.removeEventListener('visibilitychange', refreshWriterState);
     };
   }, [chat?.conversationId, chat?.purpose, chat?.kind, chat?.nativeSessionId, hidden]);
-  const latestRunEvent = chat?.runId
-    ? chat.events.filter((row) => row.runId === chat.runId).at(-1)?.event
-    : undefined;
-  const latestSequence = latestRunEvent?.sequence;
-  const toolNotice = chat && runToolNotice(chat);
-  const failedTools = chat?.runs?.find((run) => run.runId === chat.runId)?.failedToolCalls ?? 0;
-  useEffect(() => {
-    setSlowProgress(false);
-    if (chat?.status !== 'starting' && chat?.status !== 'running') return;
-    const timer = setTimeout(() => setSlowProgress(true), 15000);
-    return () => clearTimeout(timer);
-  }, [chat?.conversationId, chat?.runId, chat?.status, latestSequence]);
   const submittedForChat = submittedMessages.filter(
     (item) => item.conversationId === chat?.conversationId,
   );
@@ -1558,6 +1506,28 @@ export function ChatView({
     const displayed = [...messages, ...extra.map((item) => item.message)];
     return historyKind ? sidechatDisplayMessages(displayed) : displayed;
   }, [chat?.conversationId, chat?.messages, historyKind, submittedMessages]);
+  const { rows, firstReplyByRun, mergedRuns } = useMemo(
+    () => chatTimeline(displayMessages, chat?.runs ?? [], purpose),
+    [displayMessages, chat?.runs, purpose],
+  );
+  const replyVisible = chat?.runId !== undefined && firstReplyByRun.has(chat.runId);
+  const {
+    sequence: latestSequence,
+    activity,
+    ended,
+  } = useMemo(
+    () => currentRunProgress(chat?.events, chat?.runId, replyVisible),
+    [chat?.events, chat?.runId, replyVisible],
+  );
+  const toolNotice = chat && runToolNotice(chat);
+  const currentRun = chat?.runs?.find((run) => run.runId === chat.runId);
+  const failedTools = currentRun?.failedToolCalls ?? 0;
+  useEffect(() => {
+    setSlowProgress(false);
+    if (chat?.status !== 'starting' && chat?.status !== 'running') return;
+    const timer = setTimeout(() => setSlowProgress(true), 15000);
+    return () => clearTimeout(timer);
+  }, [chat?.conversationId, chat?.runId, chat?.status, latestSequence]);
   useEffect(() => {
     const ids = new Set(chat?.messages.map((message) => message.clientMessageId));
     setSubmittedMessages((previous) =>
@@ -1591,20 +1561,52 @@ export function ChatView({
           displayMessages.find((m) => m.runId === r.runId && m.role === 'user')
         )?.text.split('\n')[0] ?? t('desktop.chat.yourMessage'));
   const runSummary = chat?.runs?.find((r) => r.runId === runId);
+  const detailConversationId = runConversation || chat?.conversationId;
+  const liveDetailSequence = !runConversation && runId === chat?.runId ? latestSequence : undefined;
+  const refreshRunDetail = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
-    if (!chat?.conversationId || !runId) return;
-    let stale = false;
-    client
-      .run(runConversation || chat.conversationId, runId)
-      .then((r) => !stale && setRun(r))
-      .catch(() => !stale && setError(t('desktop.chat.traceUnavailable')));
-    return () => {
-      stale = true;
+    if (!detailConversationId || !runId) return;
+    let closed = false;
+    let busy = false;
+    let pending = false;
+    let timer: ReturnType<typeof setTimeout>;
+    // Fetch immediately on open. Coalesce stream events while a detail read is in flight.
+    const refresh = async () => {
+      if (busy) {
+        pending = true;
+        return;
+      }
+      busy = true;
+      try {
+        const next = await client.run(detailConversationId, runId);
+        if (!closed) setRun(next);
+      } catch {
+        if (!closed) setError(t('desktop.chat.traceUnavailable'));
+      } finally {
+        if (!closed) {
+          timer = setTimeout(() => {
+            busy = false;
+            if (pending) {
+              pending = false;
+              void refresh();
+            }
+          }, 250);
+        }
+      }
     };
+    refreshRunDetail.current = refresh;
+    return () => {
+      closed = true;
+      clearTimeout(timer);
+      refreshRunDetail.current = undefined;
+    };
+  }, [detailConversationId, runId]);
+  useEffect(() => {
+    refreshRunDetail.current?.();
   }, [
-    chat?.conversationId,
-    runConversation,
+    detailConversationId,
     runId,
+    liveDetailSequence,
     runSummary?.status,
     runSummary?.toolCalls,
     runSummary?.tokenUsage?.totalTokens,
@@ -1612,12 +1614,10 @@ export function ChatView({
   ]);
   const openRun = (id: string, conversationId = '') => {
     setRunConversation(conversationId === chat?.conversationId ? '' : conversationId);
+    if (id === runId && (conversationId || chat?.conversationId) === detailConversationId)
+      refreshRunDetail.current?.();
     setRunId(id);
   };
-  const { rows, firstReplyByRun, mergedRuns } = useMemo(
-    () => chatTimeline(displayMessages, chat?.runs ?? [], purpose),
-    [displayMessages, chat?.runs, purpose],
-  );
   const latestReply = useMemo(
     () => latestAssistantReply(rows.map(({ message }) => message)),
     [rows],
@@ -2305,23 +2305,21 @@ export function ChatView({
   const backgroundPause =
     chat?.backgroundPause ??
     (chat?.backgroundPauseReason ? { reason: chat.backgroundPauseReason } : undefined);
-  const loadingLabel = active(chat)
-    ? chat.userInputRequests?.length
-      ? t('desktop.chat.waitingForAnswer')
-      : chat.status === 'awaiting_approval'
-        ? t(labels.awaiting_approval)
-        : connectionState === 'offline'
-          ? t('desktop.chat.waitingForSync')
-          : latestRunEvent?.type === 'retrying' && latestRunEvent.active
-            ? t('desktop.chat.modelRetry')
-            : slowProgress
-              ? t('desktop.chat.noNewProgress')
-              : chat.status === 'running' && chat.runId && firstReplyByRun.has(chat.runId)
-                ? t('desktop.chat.continueRun')
-                : t(labels[chat.status])
-    : chat?.status === 'queued'
-      ? t(labels.queued)
-      : undefined;
+  function loadingStatus() {
+    if (chat?.status === 'queued') return t(stopping ? 'desktop.chat.stopping' : labels.queued);
+    if (!active(chat) || ended || currentRun?.endedAt) return;
+    if (stopping) return t('desktop.chat.stopping');
+    if (chat.userInputRequests?.length) return t('desktop.chat.waitingForAnswer');
+    if (chat.status === 'awaiting_approval') return t(labels.awaiting_approval);
+    if (connectionState === 'offline') return t('desktop.chat.waitingForSync');
+    if (activity?.type === 'retrying') return t('desktop.chat.modelRetry');
+    if (chat.status === 'running')
+      return progressLabel(activity, { replyVisible, slow: slowProgress });
+    if (slowProgress) return t('desktop.chat.noNewProgress');
+    return t(labels[chat.status]);
+  }
+  const loadingLabel = loadingStatus();
+  const progressRunId = active(chat) ? chat.runId : undefined;
   const messageList = useRef<ChatMessagesHandle>(null);
   const [composerActions, setComposerActions] = useState<HTMLDivElement | null>(null);
   const chatSection = useRef<HTMLElement>(null);
@@ -2592,6 +2590,16 @@ export function ChatView({
         : t('desktop.chat.partnerArchive');
   const runScope = allRuns ? 'all' : 'mine';
   const composerDisabled = !chat?.canSend || sessionRefs.preparing || cardInputLocked;
+  useEffect(() => {
+    if (
+      !hidden &&
+      !composerDisabled &&
+      document.activeElement === document.body &&
+      !document.querySelector('dialog[open], [aria-modal="true"]') &&
+      chatSection.current?.getClientRects().length
+    )
+      composerInput.current?.focus();
+  }, [hidden, composerDisabled, chat?.conversationId]);
   const profileContent = (
     <Tabs
       className="assistant-panel-tabs"
@@ -3224,12 +3232,11 @@ export function ChatView({
           />
         )}
         {chat && loadingLabel && !(chat.status === 'queued' && backgroundPause) && (
-          <div className="message-group assistant processing-message" role="status">
-            <div className="bubble assistant processing-bubble">
-              <LoadingSpinner />
-              <span>{stopping ? t('desktop.chat.stopping') : loadingLabel}</span>
-            </div>
-          </div>
+          <RunProgressBubble
+            key={JSON.stringify([chat.conversationId, chat.runId, desktopLanguage()])}
+            label={loadingLabel}
+            {...(progressRunId && { onOpen: () => openRun(progressRunId) })}
+          />
         )}
         {chat?.status === 'cancelled' && (
           <div className="execution-stopped" role="status">
@@ -3377,6 +3384,19 @@ export function ChatView({
           {sessionRefs.panel}
           <form
             className="composer"
+            onMouseDown={(event) => {
+              if (
+                !composerDisabled &&
+                event.button === 0 &&
+                event.target instanceof HTMLElement &&
+                event.target.matches(
+                  '.composer, .composer-input-row, .composer-settings, .composer-primary-actions, .composer-execution',
+                )
+              ) {
+                event.preventDefault();
+                composerInput.current?.focus();
+              }
+            }}
             onDragOver={(event) => {
               event.preventDefault();
               event.dataTransfer.dropEffect = attachmentBusy || !chat?.canSend ? 'none' : 'copy';
@@ -3395,6 +3415,7 @@ export function ChatView({
             }}
             onSubmit={(e) => {
               e.preventDefault();
+              composerInput.current?.focus();
               void send();
             }}
           >

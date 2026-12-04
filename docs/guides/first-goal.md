@@ -12,6 +12,8 @@ In the main chat, ask your assistant:
 
 > Help me track Friday’s release. Create a goal called Friday release and add one task: verify the installer checksum.
 
+While the assistant works, the status below the messages updates as it creates the goal and adds the task. Quick changes are grouped in the chat. Click the status to see each recorded step in the run timeline. You can inspect a step and keep the window open as later steps arrive. If the assistant replies in several messages, the status stays visible between them and clears when the turn ends. Use **View trace** above the reply to reopen the timeline.
+
 Open **Goals** and look for **Friday release**. Select the goal to open its details. In the details menu (**…**), choose **View rules, tasks, and schedules**. Under **Tasks**, look for **Verify the installer checksum**. The task should still be open.
 
 ## Ask for a progress update
