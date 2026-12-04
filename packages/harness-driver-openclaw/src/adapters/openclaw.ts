@@ -1,7 +1,11 @@
 import type { OpenClawOptions } from '@hh/harness-driver-openclaw/contract';
 export type { OpenClawOptions } from '@hh/harness-driver-openclaw/contract';
 import { randomUUID, createPublicKey, sign } from 'node:crypto';
-import { GatewayClient, mergeChatStreamMessage } from '@openclaw/gateway-client';
+import {
+  GatewayClient,
+  GatewayClientRequestError,
+  mergeChatStreamMessage,
+} from '@openclaw/gateway-client';
 import { PROTOCOL_VERSION } from '@openclaw/gateway-protocol/version';
 import { canonical, optional, traceText } from '@hh/harness-adapter/driver';
 import type {
@@ -45,6 +49,7 @@ export class OpenClawDriver implements DriverPort {
   private readonly ready: Promise<void>;
   private readonly custom: CustomModel[];
   private customReady?: Promise<void>;
+  private resolverProbe: Promise<boolean> | undefined;
   private readonly handshakeTimer: ReturnType<typeof setTimeout>;
   private rejectReady: (error: Error) => void = () => {};
   private disposed = false;
@@ -120,6 +125,7 @@ export class OpenClawDriver implements DriverPort {
         },
       },
       onHelloOk: (hello) => {
+        this.resolverProbe = undefined;
         this.connected = true;
         this.version = hello.server.version;
         this.scopes.clear();
@@ -140,6 +146,7 @@ export class OpenClawDriver implements DriverPort {
         reject(new Error('OpenClaw handshake rejected'));
       },
       onClose: () => {
+        this.resolverProbe = undefined;
         this.connected = false;
         this.scopes.clear();
         for (const listener of this.disconnects) listener();
@@ -393,6 +400,16 @@ export class OpenClawDriver implements DriverPort {
       /* Unavailability is returned as a fact. */
     }
     const allowed = (scope: string) => this.scopes.has('operator.admin') || this.scopes.has(scope);
+    let canResolve = this.methods.has('sessions.resolve');
+    if (!canResolve && allowed('operator.read') && this.methods.has('sessions.list')) {
+      const probe = (this.resolverProbe ??= this.probeSessionResolver());
+      try {
+        canResolve = (await probe) && this.resolverProbe === probe;
+      } catch {
+        // A transport or temporary Gateway failure can be retried on the next description.
+        if (this.resolverProbe === probe) this.resolverProbe = undefined;
+      }
+    }
     const read = allowed('operator.read'),
       write = allowed('operator.write');
     return {
@@ -404,13 +421,7 @@ export class OpenClawDriver implements DriverPort {
         modelSelection: write && this.methods.has('sessions.create'),
         tools: this.capabilities.tools && write,
         systemPrompt: this.capabilities.systemPrompt && write,
-        // Supported Gateway releases implement sessions.resolve as an unadvertised operator.read RPC.
-        resume:
-          read &&
-          this.methods.has('sessions.list') &&
-          (this.methods.has('sessions.resolve') ||
-            this.version === '2026.10.9' ||
-            this.version === '2026.4.2'),
+        resume: read && this.methods.has('sessions.list') && canResolve,
         events: read && this.nativeEvents.has('chat'),
         interrupt: write && this.methods.has('chat.abort'),
         // queueMode is not separately advertised; gate on the verified release baseline.
@@ -423,6 +434,18 @@ export class OpenClawDriver implements DriverPort {
             : false,
       },
     };
+  }
+  private async probeSessionResolver(): Promise<boolean> {
+    // Some Gateways omit this read RPC from hello. Look up a fresh key without creating a session.
+    const key = 'agent:main:hh-probe-' + randomUUID();
+    try {
+      const result = await this.client.request<{ key: string }>('sessions.resolve', { key });
+      return result.key === key;
+    } catch (error) {
+      if (error instanceof GatewayClientRequestError && error.gatewayCode === 'INVALID_REQUEST')
+        return error.message === `No session found: ${key}`;
+      throw error;
+    }
   }
   private supportsSteering(): boolean {
     const version = this.version?.match(/^(\d{4})\.(\d+)\.(\d+)(?:$|[-+])/);

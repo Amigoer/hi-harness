@@ -93,10 +93,12 @@ for (const promptMode of ['append', 'replace', 'bridge', 'bridge-search'])
           if (await injectModelFault(res, fault)) return;
           requests.push(body);
           const compact = promptMode === 'bridge-search';
-          const probe = body.tools?.find(
-            (t) => t.function?.name === (compact ? 'tool_call' : 'probe'),
+          const probe = body.tools?.find((t) =>
+            compact
+              ? ['dispatch_action', 'tool_call'].includes(t.function?.name)
+              : t.function?.name === 'probe',
           );
-          assert.ok(probe, 'native direct schema or compact tool_call surface');
+          assert.ok(probe, 'native direct schema or compact action dispatcher');
           if (compact) {
             assert.ok(!body.tools.some((t) => t.function?.name === 'probe'));
             assert.ok(

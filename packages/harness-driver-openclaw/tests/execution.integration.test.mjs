@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { WebSocketServer } from 'ws';
 import { Harness } from '@hh/harness-adapter';
 import { OpenClawDriver } from '@hh/harness-driver-openclaw';
-async function gateway(action, run) {
+async function gateway(action, run, hello = {}) {
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
   await new Promise((r) => server.once('listening', r));
   const requests = [];
@@ -29,6 +29,7 @@ async function gateway(action, run) {
             events: ['chat', 'agent'],
           },
           auth: { scopes: ['operator.read', 'operator.write'] },
+          ...hello,
           snapshot: {},
           policy: { maxPayload: 524288, maxBufferedBytes: 524288, tickIntervalMs: 30000 },
         });
@@ -104,4 +105,33 @@ test('OpenClaw retains a late exact terminal event for read-only reconciliation'
       assert.equal(requests.filter((r) => r.method === 'chat.send').length, 1);
     },
   );
+});
+
+test('OpenClaw detects an unadvertised session resolver from the authenticated Gateway', async () => {
+  for (const [scopes, response, expected, probes] of [
+    [['operator.read'], 'missing', true, 1],
+    [['operator.read'], 'unknown method', false, 1],
+    [['operator.write'], 'missing', false, 0],
+  ]) {
+    await gateway(
+      (request, reply, send) => {
+        assert.equal(request.method, 'sessions.resolve');
+        send({
+          type: 'res',
+          id: request.id,
+          ok: false,
+          error: {
+            code: 'INVALID_REQUEST',
+            message: response === 'missing' ? 'No session found: ' + request.params.key : response,
+          },
+        });
+      },
+      async (h, requests) => {
+        for (const info of await Promise.all([h.describe(), h.describe()]))
+          assert.equal(info.capabilities.resume, expected);
+        assert.equal(requests.filter((r) => r.method === 'sessions.resolve').length, probes);
+      },
+      { features: { methods: ['sessions.list'], events: [] }, auth: { scopes } },
+    );
+  }
 });
