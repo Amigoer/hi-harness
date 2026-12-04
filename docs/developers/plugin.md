@@ -26,6 +26,8 @@ The counters belong to this plugin instance. A changed counter is fine. For a fi
 
 A channel plugin has a different boundary. It converts an upstream item into an `Event`, then uses the supplied channel context to publish it and save a checkpoint. Use a stable `request_id` for the same source item. An event receipt contains `eventId` and a status of `persisted` or `duplicate`. Advance the source checkpoint after durable acknowledgement. Preserve the source position if the result is unknown.
 
+The Composio channel installs its CLI on first connection. It supports Windows x64, macOS arm64 and x64, and Linux arm64 and x64.
+
 | Reference module                            | What to inspect                                                 |
 | ------------------------------------------- | --------------------------------------------------------------- |
 | `packages/contracts/src/plugin.ts`          | Manifest kinds and capability names.                            |
