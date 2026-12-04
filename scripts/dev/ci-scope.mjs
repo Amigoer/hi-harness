@@ -95,7 +95,10 @@ export function checksFor(paths) {
         'plugins/channels/windows-*/**',
         'scripts/build/windows-*',
         'distributions/public/windows/**',
-        'config/desktop-embedding-windows.json',
+        'config/desktop-embedding-*.json',
+        'scripts/build/{runtime,runtime-assets,plugin-catalog,audit-distribution,harness-adapter,memory-model,memory-tokenizer}.mjs',
+        'apps/runtime-service/scripts/build-plugins.mjs',
+        'distributions/public/{tsconfig.json,harness.build.json}',
         'tests/desktop/{windows-*,native-attachments.platform.test.mjs}',
       )
     )
