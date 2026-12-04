@@ -252,21 +252,19 @@ export function SchedulesPanel({
     async function load() {
       setLoading(true);
       try {
-        const items: Schedule[] = [];
+        const items = new Map<string, Schedule>();
         let cursor: string | undefined;
         for (let index = 0; index < pages; index++) {
           const page = await client.schedules(cursor, filterGoalId);
           if (stopped) return;
-          items.push(...page.items);
+          for (const item of page.items) {
+            if (!items.has(item.scheduleId)) items.set(item.scheduleId, item);
+          }
           cursor = page.nextCursor;
           if (!cursor) break;
         }
         setHasMore(Boolean(cursor));
-        setSchedules(
-          items.sort((a, b) =>
-            (a.nextFireAt ?? a.updatedAt).localeCompare(b.nextFireAt ?? b.updatedAt),
-          ),
-        );
+        setSchedules([...items.values()]);
         setError(false);
       } catch {
         if (!stopped) setError(true);
@@ -364,12 +362,9 @@ export function SchedulesPanel({
             <span>{history.length}</span>
             <Icon name="chevron" />
           </summary>
-          {history
-            .slice()
-            .reverse()
-            .map((schedule) => (
-              <ScheduleItem key={schedule.scheduleId} schedule={schedule} onOpen={openDetails} />
-            ))}
+          {history.map((schedule) => (
+            <ScheduleItem key={schedule.scheduleId} schedule={schedule} onOpen={openDetails} />
+          ))}
         </details>
       )}
       {hasMore && (

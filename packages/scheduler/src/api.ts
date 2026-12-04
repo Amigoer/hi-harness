@@ -16,6 +16,7 @@ export interface CreateScheduleInput extends ScheduleFields {
 export interface ScheduleQuery extends PageQuery {
   state?: Schedule['state'] | 'all';
   goalId?: string;
+  groupForDisplay?: boolean;
 }
 export interface ScheduledDelivery {
   scheduleId: string;

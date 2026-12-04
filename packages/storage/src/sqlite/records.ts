@@ -166,20 +166,37 @@ export async function recordTransaction<T>(
          json_extract(value, '$.pending.parked') AS parked,
          json_extract(value, '$.pending.delivery.target') AS target`
       : 'id, revision, value';
+    const ownerScope = `tenant=? AND account=? AND agent=? AND collection='schedules'
+      AND json_extract(value, '$.ownerPrincipalId')=?`;
+    const ownerArgs = [...scope, query.ownerPrincipalId];
+    const createdAt = "json_extract(value, '$.createdAt')";
+    // Old display cursors and tool calls continue paging in creation order.
+    const displayCursor =
+      !timing && query.groupForDisplay && query.cursor?.match(/^([0-3])\.(.+)$/);
+    const grouped = !timing && query.groupForDisplay && (!query.cursor || displayCursor);
+    const groupRank = `CASE json_extract(value, '$.state')
+      WHEN 'active' THEN CASE json_extract(value, '$.rule.kind') WHEN 'once' THEN 3 ELSE 2 END
+      WHEN 'paused' THEN 1 ELSE 0 END`;
+    // Carry the original group across pages: the cursor schedule can be paused or deleted.
+    const afterCursor = timing
+      ? 'id > ?'
+      : `(${grouped ? groupRank + ', ' : ''}${createdAt}, id) <
+         (SELECT ${grouped ? '?, ' : ''}${createdAt}, id FROM records WHERE ${ownerScope} AND id=?)`;
     return db
       .prepare(
-        `SELECT ${columns} FROM records INDEXED BY records_schedule_timing
-      WHERE tenant=? AND account=? AND agent=? AND collection='schedules'
+        `SELECT ${columns}${grouped ? ', ' + groupRank + ' AS schedule_group' : ''} FROM records INDEXED BY records_schedule_timing
+      WHERE ${ownerScope}
       ${timing ? '' : "AND coalesce(json_extract(value, '$.deleted'), 0)=0"}
-      AND json_extract(value, '$.ownerPrincipalId')=? AND id>?
+      ${query.cursor ? `AND ${afterCursor}` : ''}
       ${query.state && query.state !== 'all' ? "AND json_extract(value, '$.state')=?" : ''}
       ${query.goalId ? "AND json_extract(value, '$.source.goalId')=?" : ''}
-      ORDER BY id LIMIT ?`,
+      ORDER BY ${grouped ? 'schedule_group DESC, ' : ''}${timing ? 'id' : `${createdAt} DESC, id DESC`} LIMIT ?`,
       )
       .all(
-        ...scope,
-        query.ownerPrincipalId,
-        query.cursor ?? '',
+        ...ownerArgs,
+        ...(displayCursor ? [Number(displayCursor[1])] : []),
+        ...(query.cursor && !timing ? ownerArgs : []),
+        ...(query.cursor ? [displayCursor ? displayCursor[2]! : query.cursor] : []),
         ...(query.state && query.state !== 'all' ? [query.state] : []),
         ...(query.goalId ? [query.goalId] : []),
         query.limit + 1,
@@ -400,7 +417,13 @@ export async function recordTransaction<T>(
     async listSchedules<T>(query: StoredScheduleQuery) {
       const rows = scheduleRows(query, false);
       const items = rows.slice(0, query.limit).map((row) => decode<T>(row));
-      return { items, ...(rows.length > query.limit ? { nextCursor: items.at(-1)!.id } : {}) };
+      if (rows.length <= query.limit) return { items };
+      const last = rows[query.limit - 1]!;
+      const group = last['schedule_group'];
+      return {
+        items,
+        nextCursor: group === undefined ? String(last['id']) : `${group}.${last['id']}`,
+      };
     },
     async canReuse(collection, id, revision) {
       check();

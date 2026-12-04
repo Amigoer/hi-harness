@@ -545,6 +545,7 @@ export async function routeRuntime(
       await services.scheduler.list(context, {
         ...(goalId ? { goalId } : {}),
         state: 'all',
+        groupForDisplay: true,
         limit: Number(url.searchParams.get('limit') ?? 20),
         ...(cursor ? { cursor } : {}),
       }),

@@ -116,6 +116,7 @@ export interface StoredScheduleQuery extends PageQuery {
   ownerPrincipalId: string;
   state?: string;
   goalId?: string;
+  groupForDisplay?: boolean;
 }
 /** Historical message IDs can repeat, even within the same conversation. */
 export const conversationMessageKey = (conversationId: string, seq: number): string =>

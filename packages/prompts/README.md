@@ -58,9 +58,9 @@ AGENT.md 的中英文初始模板保留求真、审美、尊重、乐趣、人�
 
 ## 历史版本与其他模板
 
-`schedule.goal-checkin@1.0.0` 与 `schedule.goal-review@1.1.0` 为新建普通 Goal 的默认维护提供本次工作入口，分别用于白天窗口的事件与待办巡检和每日职责复盘；时间、目标绑定与状态联动由 Runtime Service / Scheduler 安装和执行。复盘先读根索引，存在复盘索引时才读取历史，缺失时从 Goal、Task 和 note/ 继续。复盘模板只保留 Goal、真实 hi harness 会话、业务 workspace、reviews 路径、时区及 hh-goal 的 playbooks/review.md 读取入口，不注入完整复盘方法；方法由 Skill 按需提供，读取失败不能宣称完成。单次替换不解释变量正文中的模板符号。`runtime.goals@1.22.0` 要求创建后先 schedules_list 核对，业务定时需求单独查重与安排，注册警告不等于安装成功。模板与技能接线不代表真实模型遵循、文件写入或通知已成功。
+`schedule.goal-checkin@1.1.0` 与 `schedule.goal-review@1.1.0` 为新建普通 Goal 的默认维护提供本次工作入口，分别用于白天窗口的事件与待办巡检和每日职责复盘；时间、目标绑定与状态联动由 Runtime Service / Scheduler 安装和执行。复盘先读根索引，存在复盘索引时才读取历史，缺失时从 Goal、Task 和 note/ 继续。复盘模板只保留 Goal、真实 hi harness 会话、业务 workspace、reviews 路径、时区及 hh-goal 的 playbooks/review.md 读取入口，不注入完整复盘方法；方法由 Skill 按需提供，读取失败不能宣称完成。单次替换不解释变量正文中的模板符号。`runtime.goals@1.22.0` 要求创建后先 schedules_list 核对，业务定时需求单独查重与安排，注册警告不等于安装成功。模板与技能接线不代表真实模型遵循、文件写入或通知已成功。
 
-以上两份新维护模板尚未发布，本 feature 原位调整；补漏以原话和实际结果核对，不以 Task 完成标记代替解决。复盘方法统一维护在已有 hh-goal playbook，不新增同用途文件。只改变后续安装时使用的指令，不自动覆盖已保存计划或用户定制。
+巡检补漏以原话和实际结果核对，不以 Task 完成标记代替解决。复盘方法统一维护在已有 hh-goal playbook，不新增同用途文件。巡检从上次完成检查接续。中英文 1.0.0 模板用于识别已保存的内置指令，并供旧版午间和晚间分立计划使用。
 
 Goal 会话只在本轮由用户直接发起时使用 speak、问卷或表单。后台轮次确需用户回应时，用 goals_notify 把问题、选项或必填信息交给主聊；执行中追加消息不改变原始触发者。
 

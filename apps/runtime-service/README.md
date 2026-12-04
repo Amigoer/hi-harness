@@ -41,7 +41,7 @@ Pi 旁聊的原生历史根由装配层设置为 `dataRoot/native/pi`，Runtime 
 
 后台执行复用普通系统上下文、工具和业务工作目录。`fresh` 使用干净历史与临时原生 Session，不替换正常会话绑定；`reuse` 使用既有 Session。
 
-新建及尚未登记的活跃普通 Goal 自动登记默认维护：07、10、13、16、19 点事件与待办巡检（最迟一小时启动）和 20 点职责复盘（23 点前启动），均复用 Goal 会话。采用设备本地时区，无法确定时使用 UTC；均为 missedFirePolicy=once，使用 `schedule.goal-checkin@1.0.0` / `schedule.goal-review@1.1.0`。复盘投递原 Goal，由它按实际能力委派 subagent 并承接核验结果，不默认另开原生会话或通知链。目标固定为该 Goal session，不改投 Main；Prompt 使用真实 hi harness Goal conversation 与 `dataRoot/goals/<goalId>/reviews/index.md`，创建会话不启动模型。升级时按账号分页补装，已登记计划保留用户调整；创建后先检查默认计划，业务检查使用独立业务计划。
+新建及尚未登记的活跃普通 Goal 自动登记默认维护：每天 11:30、19:30 事件与待办巡检（最迟一小时启动）和 20 点职责复盘（23 点前启动），均复用 Goal 会话。采用设备本地时区，无法确定时使用 UTC；均为 missedFirePolicy=once，使用 `schedule.goal-checkin@1.1.0` / `schedule.goal-review@1.1.0`。复盘投递原 Goal，由它按实际能力委派 subagent 并承接核验结果，不默认另开原生会话或通知链。目标固定为该 Goal session，不改投 Main；Prompt 使用真实 hi harness Goal conversation 与 `dataRoot/goals/<goalId>/reviews/index.md`，创建会话不启动模型。升级时按账号分页补装。原五次巡检计划按原 ID 一次性更新，分别识别默认时间和内置指令，保留用户改过的字段及暂停状态。创建后先检查默认计划，业务检查使用独立业务计划。
 
 默认维护复用既有 default-schedules 私有集合，创建信号与一次性存量补装登记；创建与后续编辑按 Goal 串行，重试不丢失已知的新建意图。稳定 operationId 使中途失败/重入复用原计划：未确认的创建保留精确输入，确认后仅保存计划 ID，不再重复保存完整指令。终态取消完成后清理登记，避免已结束 Goal 的历史与指令累积在恢复扫描中。创建回执未知时通过 Scheduler.findByOperationId 只读核对并取消，不为结束中的 Goal 补建计划。
 

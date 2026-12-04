@@ -4,6 +4,7 @@ import type { SchedulerService } from '@hh/scheduler';
 import { isDefaultDataQualityInstruction } from './default-schedule-text.js';
 
 const prompts = createPromptService();
+export const legacyDaytimeCheckinCron = '0 7,10,13,16,19 * * *';
 
 /** Only callers with a legacy installation receipt enter this one-time upgrade. */
 export async function migrateDefaultTimezone(
@@ -18,7 +19,7 @@ export async function migrateDefaultTimezone(
   try {
     const plan = await scheduler.get(context, scheduleId);
     const expression =
-      kind === 'checkin' ? '0 7,10,13,16,19 * * *' : goal ? '30 18 * * *' : '10 18 * * *';
+      kind === 'checkin' ? legacyDaytimeCheckinCron : goal ? '30 18 * * *' : '10 18 * * *';
     if (
       (plan.state !== 'active' && plan.state !== 'paused') ||
       plan.source.goalId !== goal?.goalId ||
