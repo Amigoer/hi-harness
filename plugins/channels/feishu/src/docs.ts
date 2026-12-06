@@ -2,7 +2,7 @@ import { ChannelError, type Event } from '@hh/contracts';
 import type { ChannelWorkerContext } from '@hh/plugin-sdk';
 import { z } from 'zod';
 import type { FeishuIdentity } from './cli.js';
-import { watchRoot, type WatchRoot } from './watch.js';
+import { parseWatchLink, watchRoot, type WatchRoot } from './watch.js';
 
 type Cli = (args: string[]) => Promise<unknown>;
 const id = z.string().regex(/^[a-zA-Z0-9_-]+$/);
@@ -96,6 +96,39 @@ const inaccessible = (error: unknown) =>
   error instanceof ChannelError &&
   (error.code === 'not_found' || error.code === 'insufficient_scope');
 
+async function wikiTarget(cli: Cli, token: string) {
+  const data = await get(cli, 'wiki/v2/spaces/get_node', { token });
+  return wikiNode.parse(data.node);
+}
+async function rawContent(cli: Cli, token: string) {
+  return z
+    .string()
+    .parse((await get(cli, 'docx/v1/documents/' + id.parse(token) + '/raw_content')).content);
+}
+export async function readDocument(cli: Cli, node: string, offset: number, keyword?: string) {
+  const link = id.safeParse(node).success ? { kind: 'docx', token: node } : parseWatchLink(node);
+  if (link.kind === 'folder') throw new ChannelError('invalid_input');
+  let token = link.token;
+  if (link.kind === 'wiki') {
+    const target = await wikiTarget(cli, token);
+    if (target.obj_type !== 'docx') throw new ChannelError('unsupported');
+    token = target.obj_token;
+  }
+  const content = await rawContent(cli, token);
+  const text = keyword
+    ? content
+        .split('\n')
+        .filter((line) => line.includes(keyword))
+        .join('\n')
+    : content;
+  const end = offset + 16000;
+  return {
+    token,
+    text: text.slice(offset, end),
+    ...(text.length > end ? { nextOffset: end } : {}),
+  };
+}
+
 async function discover(
   root: WatchRoot,
   cli: Cli,
@@ -146,8 +179,7 @@ async function discover(
     }
   }
   if (root.kind === 'folder') return folder(root.token);
-  const data = await get(cli, 'wiki/v2/spaces/get_node', { token: root.token });
-  await wiki(wikiNode.parse(data.node));
+  await wiki(await wikiTarget(cli, root.token));
 }
 
 function commentPath(token: string) {
@@ -310,7 +342,7 @@ async function scan(
   if (previous?.revision !== revision) {
     text = null;
     try {
-      const content = z.string().parse((await get(cli, path + '/raw_content')).content);
+      const content = await rawContent(cli, token);
       // The raw-content endpoint has no revision argument. Don't credit a concurrent edit to an older version.
       const confirmed = version.parse(await get(cli, path)).document.revision_id;
       if (confirmed === revision && content.length <= 32768) text = content;

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Synthetic upstream for the Gateway scenario. Keep the real executable boundary and CLI envelopes.
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 assert.equal(process.env.HOME, undefined);
 assert.equal(process.env.LARKSUITE_CLI_CONFIG_DIR, '.');
 assert.ok(process.env.LARKSUITE_CLI_DATA_DIR);
@@ -16,6 +16,9 @@ const fail = (type, subtype) => {
   console.error(JSON.stringify({ ok: false, error: { type, subtype } }, null, 2));
   process.exit(1);
 };
+if (scenario.record)
+  appendFileSync(new URL('./commands.jsonl', import.meta.url), JSON.stringify(args) + '\n');
+const user = existsSync('user') ? readFileSync('user', 'utf8') : 'ou_self';
 const app = { appId: 'cli_synthetic', brand: 'feishu' };
 if (service === 'whoami') {
   if (!existsSync('registered')) fail('authentication', 'not_configured');
@@ -29,12 +32,17 @@ if (service === 'whoami') {
 } else if (service === 'auth' && action === 'login') {
   console.error('https://accounts.feishu.cn/oauth/v1/device/verify?synthetic=1');
   if (scenario.waitForAuthorization) await new Promise((done) => setTimeout(done, 30_000));
+  if (scenario.deny) fail('authorization', 'permission_denied');
+  if (scenario.user) writeFileSync('user', scenario.user);
   writeFileSync('scope', flag('--scope'));
 } else if (service === 'auth' && action === 'status') {
-  output({ ...app, identities: { user: { scope: readFileSync('scope', 'utf8') } } });
+  output({
+    ...app,
+    identities: { user: { openId: user, scope: readFileSync('scope', 'utf8') } },
+  });
 } else if (path === '/open-apis/authen/v1/user_info') {
   if (!existsSync('scope')) fail('authentication', 'user_unauthorized');
-  ok({ tenant_key: 'tenant1', open_id: 'ou_self', name: '小李' });
+  ok({ tenant_key: 'tenant1', open_id: user, name: '小李' });
 } else if (service === 'event' && args.includes('--dry-run')) {
   ok({
     decision: {
@@ -48,6 +56,55 @@ if (service === 'whoami') {
       ],
     },
   });
+} else if (service === 'drive' && action === '+search') {
+  assert.ok(args.includes('--query=发布方案'));
+  ok({
+    results: [{ title: '发布方案', result_meta: { url: 'https://example.feishu.cn/docx/Doc123' } }],
+    has_more: false,
+  });
+} else if (service === 'mail' && action === 'user_mailboxes' && path === 'profile') {
+  assert.equal(flag('--user-mailbox-id'), 'me');
+  ok(
+    scenario.noMailbox
+      ? { primary_email_address: '', not_found_reason: 'mailbox address not found' }
+      : { primary_email_address: 'owner@example.com' },
+  );
+} else if (service === 'mail' && action === '+triage') {
+  if (scenario.failMail) fail('api', 'unavailable');
+  const messages = [
+    { message_id: 'm1', subject: '上线确认', date: '2026-01-01T01:00:00Z' },
+    { message_id: 'm2', subject: '报销通知', date: '2026-01-01T02:00:00Z' },
+  ];
+  if (scenario.mailAt)
+    messages.push({
+      message_id: 'm3',
+      subject: user === 'ou_self' ? '验收完成' : '财务复核',
+      date: new Date(scenario.mailAt).toISOString(),
+    });
+  if (scenario.recoveryAt)
+    messages.push({
+      message_id: 'm4',
+      subject: '延期确认',
+      date: new Date(scenario.recoveryAt).toISOString(),
+    });
+  const query = args.find((a) => a.startsWith('--query='))?.slice(8);
+  if (args.includes('--filter')) assert.equal(JSON.parse(flag('--filter')).folder, 'INBOX');
+  output({
+    messages: messages.filter((m) => !query || m.subject.includes(query)),
+    has_more: false,
+  });
+} else if (service === 'mail' && action === '+message') {
+  assert.ok(args.includes('--message-id=m1'));
+  ok({
+    message_id: 'm1',
+    head_from: { mail_address: 'qa@example.com', name: '王芳' },
+    subject: '上线确认',
+    body_plain_text: '请确认周五 18:00 的发布窗口。',
+  });
+} else if (action === '+send' || action === '+messages-send') {
+  assert.equal(flag('--as'), 'user');
+  if (scenario.dropReceipt) process.exit(1);
+  ok({ message_id: service === 'im' ? 'om_release' : 'sent1' });
 } else if (service === 'im' && action === '+chat-list') {
   ok({
     chats: [

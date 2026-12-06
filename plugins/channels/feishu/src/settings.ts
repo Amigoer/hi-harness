@@ -6,7 +6,7 @@ export const settingsPlugin: PluginDefinition = {
   manifest: {
     id: 'feishu-settings',
     name: '飞书连接设置',
-    description: '管理飞书消息关注和文档关注。',
+    description: '管理飞书工具权限、消息关注和文档关注。',
     kind: 'extension',
     version: '0.0.0',
     contractVersion: 1,
@@ -17,13 +17,15 @@ export const settingsPlugin: PluginDefinition = {
       translations: {
         en: {
           name: 'Feishu connection settings',
-          description: 'Manage message preferences and watched documents.',
+          description: 'Manage tool permissions, message preferences and watched documents.',
         },
       },
     },
   },
   async create(api) {
     const routes = {
+      '/permissions': 'GET',
+      '/permissions/set': 'POST',
       '/watch': 'GET',
       '/watch/add': 'POST',
       '/watch/remove': 'POST',
@@ -52,9 +54,11 @@ export const settingsPlugin: PluginDefinition = {
             if (error instanceof ChannelError && error.code === 'invalid_input')
               throw new ApplicationError(
                 'invalid_request',
-                path.startsWith('/message-priority')
-                  ? '消息关注参数无效。'
-                  : '请粘贴飞书 Docx、Wiki 节点或文件夹链接。',
+                path.startsWith('/permissions')
+                  ? '工具权限参数无效。'
+                  : path.startsWith('/message-priority')
+                    ? '消息关注参数无效。'
+                    : '请粘贴飞书 Docx、Wiki 节点或文件夹链接。',
               );
             if (error instanceof ChannelError && error.code === 'not_connected')
               throw new ApplicationError('conflict', '请先连接飞书。');

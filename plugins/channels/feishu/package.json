@@ -36,6 +36,17 @@
       },
       "contributions": [
         {
+          "id": "tool-permissions",
+          "kind": "slot",
+          "target": "connections.detail.feishu",
+          "mode": "append",
+          "label": "工具权限",
+          "labels": {
+            "en": "Tool permissions"
+          },
+          "order": 5
+        },
+        {
           "id": "message-priority",
           "kind": "slot",
           "target": "connections.detail.feishu",

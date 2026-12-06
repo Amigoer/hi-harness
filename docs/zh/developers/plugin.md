@@ -37,5 +37,5 @@ Composio 渠道在首次连接时安装 CLI，支持 Windows x64，以及 macOS 
 | `packages/contracts/src/plugin.ts`          | 清单类型与能力名称。                   |
 | `packages/plugin-sdk/src/api.ts`            | 工厂、生命周期、渠道上下文与注册契约。 |
 | `plugins/extensions/devtools/src/index.ts`  | 简单 HTTP 扩展及其状态返回体。         |
-| `plugins/channels/feishu/`                  | 分开采集消息和文档的渠道。             |
+| `plugins/channels/feishu/`                  | 消息、文档与邮件工具及各自的采集任务。 |
 | `distributions/public/plugin-packages.json` | 公版选择的插件和宿主授权。             |

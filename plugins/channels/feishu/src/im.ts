@@ -5,7 +5,7 @@ import type { FeishuIdentity } from './cli.js';
 import { decisionPreview, inaccessibleResource, messageLane, openImBatches } from './im-batch.js';
 
 const id = z.string().min(1);
-const chat = z.object({ chat_id: id, chat_mode: z.string(), name: z.string().optional() });
+const chat = z.object({ chat_id: id, chat_mode: z.string(), name: z.string().default('') });
 const page = z.object({ has_more: z.boolean(), page_token: z.string().optional() });
 const chatPage = z.object({ data: page.extend({ chats: z.array(chat) }) });
 const message = z.object({
@@ -114,6 +114,54 @@ function messageText(m: Message, tagged?: Set<string>) {
   return content.replace(/@_user_\d+/g, (key) => mentions.get(key) ?? key) || `[${m.msg_type}]`;
 }
 
+type Cli = (args: string[]) => Promise<unknown>;
+
+function chatListArgs(limit: number, token?: string) {
+  return [
+    'im',
+    '+chat-list',
+    '--types',
+    'p2p,group',
+    '--page-size',
+    String(limit),
+    ...(token ? ['--page-token', token] : []),
+  ];
+}
+function historyArgs(params: Record<string, unknown>) {
+  return ['api', 'GET', '/open-apis/im/v1/messages', '--params', JSON.stringify(params)];
+}
+export async function listChats(cli: Cli, limit: number, cursor?: string) {
+  const { data } = chatPage.parse(await cli(chatListArgs(limit, cursor)));
+  const token = next(data, cursor);
+  return { chats: data.chats, ...(token ? { nextCursor: token } : {}) };
+}
+export async function readMessages(cli: Cli, chatId: string, limit: number, cursor?: string) {
+  const { data } = historyPage.parse(
+    await cli(
+      historyArgs({
+        container_id_type: 'chat',
+        container_id: chatId,
+        with_sender_name: true,
+        sort_type: 'ByCreateTimeDesc',
+        page_size: limit,
+        page_token: cursor,
+      }),
+    ),
+  );
+  const token = next(data, cursor);
+  return {
+    messages: data.items
+      .filter((m) => !m.deleted)
+      .map((m) => ({
+        messageId: m.message_id,
+        createdAt: m.create_time,
+        sender: m.sender?.sender_name ?? m.sender?.id ?? '',
+        text: messageText(m),
+      })),
+    ...(token ? { nextCursor: token } : {}),
+  };
+}
+
 function messageEvent(
   owner: string,
   identity: FeishuIdentity,
@@ -217,10 +265,7 @@ export async function collectIm(
           page_size: 50,
           ...(token ? { page_token: token } : {}),
         };
-        const response = await read(
-          ['api', 'GET', '/open-apis/im/v1/messages', '--params', JSON.stringify(params)],
-          true,
-        );
+        const response = await read(historyArgs(params), true);
         if (response === inaccessibleResource) return false;
         const { data } = historyPage.parse(response);
         for (const m of data.items) {
@@ -314,17 +359,7 @@ export async function collectIm(
   let token: string | undefined;
   let restricted = 0;
   do {
-    const { data } = chatPage.parse(
-      await read([
-        'im',
-        '+chat-list',
-        '--types',
-        'p2p,group',
-        '--page-size',
-        '100',
-        ...(token ? ['--page-token', token] : []),
-      ]),
-    );
+    const { data } = chatPage.parse(await read(chatListArgs(100, token)));
     for (const room of data.chats) {
       if (!(await collectChat(room)))
         run.progress('im.chat_restricted', { restricted: ++restricted });
