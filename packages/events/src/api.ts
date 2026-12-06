@@ -20,7 +20,7 @@ export interface EventBatch {
   dispatch?: import('@hh/contracts').EventDispatch;
   /** Absent in older evidence; original event timestamps remain available. */
   evaluatedAt?: string;
-  /** Null for an explicit user handoff or a legacy batch without a Decision snapshot. */
+  /** null only for legacy decided batches whose original snapshot was never stored. */
   input: DecisionInput | null;
   /** null when the evaluation failed without publishing a decision. */
   result: DecidedEventsBatch | null;
@@ -55,11 +55,6 @@ export interface EventDeliveryReceiver {
 export interface EventService {
   search(context: RequestContext, query: EventSearchQuery): Promise<Page<EventRecord>>;
   ingest(context: RequestContext, event: Event): Promise<EventReceipt>;
-  /** Trusted user gesture with a previously authorized destination. Enter its inbox without model routing. */
-  submitToTarget(
-    context: RequestContext,
-    event: Event & { target: EventTarget },
-  ): Promise<EventReceipt>;
   /** Atomically publish source events without combining their Decision evaluations. */
   ingestBatch(context: RequestContext, events: readonly Event[]): Promise<readonly EventReceipt[]>;
   /** Exact persisted-ingress lookup; does not evaluate or deliver the event. */
