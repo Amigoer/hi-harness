@@ -34,6 +34,7 @@ export interface SidechatSummary {
   createdAt: string;
 }
 export interface SidechatWorkspace {
+  nextCursor?: string;
   /** Existing bindings whose origin could not yet be verified. No external history is imported. */
   pendingOrigins: number;
   folders: SidechatFolder[];

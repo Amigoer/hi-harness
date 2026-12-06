@@ -289,6 +289,9 @@ export function runtimeSessionConfigurationKey(
     value?.cwd ?? null,
     value?.toolNames === undefined ? null : [...value.toolNames].sort(),
     ...(includeModel && value?.model ? [value.model.provider ?? null, value.model.id] : []),
+    ...(includeModel && value?.model?.reasoningEffort
+      ? [{ effort: value.model.reasoningEffort }]
+      : []),
     ...(value?.permission ? [value.permission] : []),
   ]);
 }

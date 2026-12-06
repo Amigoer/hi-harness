@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { eventIdFromRequestId } from '@hh/contracts/event-id';
 import {
@@ -65,36 +66,46 @@ export function createEventService(deps: EventDependencies): EventService {
     async ingest(context, value) {
       return (await service.ingestBatch(context, [value]))[0]!;
     },
+    async submitToTarget(context, value) {
+      const event = EventSchema.parse(value);
+      if (!event.target) throw new ApplicationError('invalid_request', 'Event target required');
+      const target = event.target;
+      return deps.storage.transaction(context, async (tx) => {
+        const receipt = await persistSource(tx, event);
+        if (receipt.status === 'duplicate') {
+          const previous = await tx.get<EventRecord>('events', receipt.eventId);
+          if (!isDeepStrictEqual(previous?.value.received.event, event))
+            throw new ApplicationError('conflict', 'Different event with this request ID');
+          return receipt;
+        }
+        const record = (await tx.get<EventRecord>('events', receipt.eventId))!.value;
+        const batchId = randomUUID();
+        const result: DecidedEventsBatch = {
+          batch_id: batchId,
+          events: [{ ...record.received, decision_result: { target, tag: 'do' } }],
+        };
+        await tx.put<EventBatch>('event_batches', {
+          id: batchId,
+          expectedRevision: null,
+          value: { input: null, result, evaluatedAt: record.received.receive_timestamp },
+        });
+        await applyResult(
+          tx,
+          record,
+          batchId,
+          result,
+          { status: 'decided', batch: result },
+          [target],
+          false,
+        );
+        return receipt;
+      });
+    },
     async ingestBatch(context, values) {
       const events = values.map((value) => EventSchema.parse(value));
       return deps.storage.transaction(context, async (tx) => {
         const receipts: EventReceipt[] = [];
-        for (const event of events) {
-          const eventId = eventIdFromRequestId(event.request_id);
-          const current = await tx.get<EventRecord>('events', eventId);
-          if (current) {
-            assertCurrentEvent(current.value);
-            receipts.push({ eventId, status: 'duplicate' });
-            continue;
-          }
-          const record: EventRecord = {
-            eventId,
-            received: { event, receive_timestamp: new Date().toISOString() },
-            evaluation: null,
-          };
-          await tx.put<EventRecord>('events', {
-            id: eventId,
-            expectedRevision: null,
-            value: record,
-          });
-          await tx.put<IngressEntry>('event_queue', {
-            id: eventId,
-            expectedRevision: null,
-            value: { eventId, state: 'new' },
-          });
-          await deps.onPersist?.(tx, record);
-          receipts.push({ eventId, status: 'persisted' });
-        }
+        for (const event of events) receipts.push(await persistSource(tx, event));
         return receipts;
       });
     },
@@ -191,6 +202,31 @@ export function createEventService(deps: EventDependencies): EventService {
       return work;
     },
   };
+
+  async function persistSource(
+    tx: StorageTransaction,
+    event: import('@hh/contracts').Event,
+  ): Promise<EventReceipt> {
+    const eventId = eventIdFromRequestId(event.request_id);
+    const current = await tx.get<EventRecord>('events', eventId);
+    if (current) {
+      assertCurrentEvent(current.value);
+      return { eventId, status: 'duplicate' };
+    }
+    const record: EventRecord = {
+      eventId,
+      received: { event, receive_timestamp: new Date().toISOString() },
+      evaluation: null,
+    };
+    await tx.put<EventRecord>('events', { id: eventId, expectedRevision: null, value: record });
+    await tx.put<IngressEntry>('event_queue', {
+      id: eventId,
+      expectedRevision: null,
+      value: { eventId, state: 'new' },
+    });
+    await deps.onPersist?.(tx, record);
+    return { eventId, status: 'persisted' };
+  }
 
   function drain(
     context: RequestContext,

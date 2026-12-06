@@ -12,7 +12,8 @@
   "files": [
     "dist/runtime.js",
     "dist/index.js",
-    "dist/index.d.ts"
+    "dist/index.d.ts",
+    "dist/browser-connection.js"
   ],
   "dependencies": {
     "@hh/runtime-service": "workspace:*",
@@ -22,6 +23,7 @@
     "@hh/channel-macos-notifications": "workspace:*",
     "@hh/channel-gmail": "workspace:*",
     "@hh/model-openai-images": "workspace:*",
+    "@hh/plugin-hi-harness-chrome": "workspace:*",
     "@hh/plugin-devtools": "workspace:*",
     "@hh/decision-openai": "workspace:*",
     "@hh/channel-feishu": "workspace:*",
@@ -29,7 +31,9 @@
     "@hh/channel-composio": "workspace:*",
     "@hh/channel-windows-notifications": "workspace:*",
     "@hh/model-openai-asr": "workspace:*",
-    "@hh/model-openai-tts": "workspace:*"
+    "@hh/model-openai-tts": "workspace:*",
+    "@hh/contracts": "workspace:*",
+    "@hh/fs": "workspace:*"
   },
   "hhWindowsBuild": {
     "artifactPrefix": "HH-Public"

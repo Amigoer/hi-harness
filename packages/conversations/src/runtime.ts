@@ -242,15 +242,16 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             .filter(Boolean)
             .join('\n\n'),
         };
-      const available =
+      const availableTools =
         typeof options.runtimes.definition === 'function'
           ? (
               await options.runtimes.definition(
                 context,
                 input.conversation.runtimeProfileId ?? options.runtimeProfileId ?? 'default',
               )
-            ).tools.map((tool) => tool.name)
+            ).tools
           : undefined;
+      const available = availableTools?.map((tool) => tool.name);
       const configured = pack.runtime?.toolNames;
       let toolNames = configured ?? available;
       if (configured && available && configured.some((name) => !available.includes(name))) {
@@ -267,6 +268,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         );
       }
       const fresh = input.background?.sessionPolicy === 'fresh';
+      const interactive = fresh
+        ? new Set(availableTools?.filter((tool) => tool.interactiveOnly).map((tool) => tool.name))
+        : undefined;
       if (fresh) {
         const guidance = await createPromptService().render({
           id: 'conversation.fresh-background',
@@ -280,7 +284,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           ...pack.runtime,
           toolNames: (toolNames ?? []).filter(
             (name) =>
-              (!fresh || allowsFreshBackgroundTool(name)) &&
+              (!fresh || (allowsFreshBackgroundTool(name) && !interactive?.has(name))) &&
               (input.conversation.purpose !== 'goal' ||
                 (name !== 'goals_create' && name !== 'goals_advance')),
           ),
@@ -1331,12 +1335,14 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     id: string,
     messageWindow: number | { messageId: string } = 200,
     historyPage?: import('@hh/contracts').RuntimeHistoryPage,
+    before?: { beforeSeq: number } | { beforeMessageId: string },
+    nativePage?: { cursor?: string; limit?: number; localOnly?: boolean; nativeOnly?: boolean },
   ): Promise<ChatSnapshot | null> {
     const limit = typeof messageWindow === 'number' ? messageWindow : Number.MAX_SAFE_INTEGER;
     const state = await conversations.snapshot(
       context,
       id,
-      typeof messageWindow === 'number' ? { messageLimit: limit } : messageWindow,
+      typeof messageWindow === 'number' ? { messageLimit: limit, ...before } : messageWindow,
     );
     const conversation = state.conversations.find((c) => c.conversationId === id);
     if (!conversation) return null;
@@ -1450,7 +1456,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       if (
         !silent &&
         (!turn || turn.state === 'succeeded') &&
-        (trigger || !state.hasEarlier) &&
+        (trigger || (!state.hasEarlier && !before)) &&
+        !state.recordedOutputRunIds?.includes(detail.run.runId) &&
         !state.messages.some(
           (m) =>
             m.conversationId === id &&
@@ -1533,20 +1540,27 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         : undefined);
     const status = latest?.state === 'cancelling' ? 'starting' : (latest?.state ?? 'idle');
     let remoteHasEarlier = false;
+    let nativeWindow: ChatSnapshot['nativeWindow'];
+    let localHistoryWindow =
+      (!conversation.historySession && conversation.purpose !== 'history') || nativePage?.localOnly;
     let title = conversation.title;
-    if (conversation.historySession) {
+    if (conversation.historySession && !nativePage?.localOnly) {
       const remote =
         historyPage ??
         (await options.runtimes.readHistorySession(
           context,
           conversation.historySession.profileId,
           conversation.historySession.nativeSessionId,
+          nativePage?.cursor,
+          nativePage?.limit,
         ));
       if (conversation.sidechatOrigin !== 'hh') title = remote.session.title;
       if (remote.session.nativeSessionVersion !== conversation.historySession.nativeSessionVersion)
         throw new ApplicationError('conflict', 'Native session identity changed');
       let cursor = remote.nextCursor;
-      while (cursor && remote.messages.length < limit) {
+      if (nativePage?.cursor && nativePage.cursor === cursor)
+        throw new Error('Invalid native history pagination');
+      while (!nativePage?.limit && cursor && remote.messages.length < limit) {
         const previous = await options.runtimes.readHistorySession(
           context,
           conversation.historySession.profileId,
@@ -1562,6 +1576,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         cursor = previous.nextCursor;
       }
       remoteHasEarlier = Boolean(cursor);
+      // A prepared Codex thread can have only local rows; its history cursor is
+      // then a SQL sequence regardless of how many local messages precede it.
+      if (nativePage?.limit && !remote.messages.length && !cursor && state.messages.length)
+        localHistoryWindow = true;
       const unmatchedNative = new Map<string, number[]>();
       const localByNativeIndex = new Map<number, ChatSnapshot['messages'][number]>();
       for (const [index, message] of remote.messages.entries()) {
@@ -1583,24 +1601,62 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         localByNativeIndex.set(index, message);
         return false;
       });
+      // A provider cursor can continue on its own once this window has accounted for
+      // all durable history. Whole Codex turns keep matched run items together. For
+      // unmatched local rows, a trustworthy time boundary must keep them on this page.
+      const nativeFloor = remote.messages[0]?.createdAt;
+      const allLocalAccountedFor =
+        !state.hasEarlier &&
+        (!state.messages.length ||
+          !cursor ||
+          (conversation.sidechatOrigin === 'hh' &&
+            nativeFloor &&
+            remote.messages.every((m) => m.createdAt && m.createdAt >= nativeFloor) &&
+            (codexSidechat || localByNativeIndex.size === 0) &&
+            local.every((m) => !m.runId && m.createdAt > nativeFloor)));
+      if (nativePage?.limit && allLocalAccountedFor)
+        nativeWindow = {
+          ...(nativePage.cursor && { start: nativePage.cursor }),
+          ...(cursor && { next: cursor }),
+        };
       // Older Codex turns may lack timestamps. Anchor those turns without
       // allowing any native item to move ahead of its predecessor.
       let nativeTime = remote.messages.find((message) => message.createdAt)?.createdAt;
-      const native = remote.messages.map((message, index) => {
+      const displayOverrides = new Set(
+        state.messages
+          .filter((m) => m.role === 'user' && m.displayText !== undefined)
+          .map((m) => m.messageId),
+      );
+      const native = remote.messages.flatMap((message, index): ChatSnapshot['messages'] => {
         const matched = localByNativeIndex.get(index);
         if (codexSidechat && message.createdAt && (!nativeTime || message.createdAt > nativeTime))
           nativeTime = message.createdAt;
         const createdAt =
           (codexSidechat ? nativeTime : message.createdAt) ?? conversation.createdAt;
         // The native echo contains the compiled prompt. Keep the saved body and quote.
-        if (matched?.quote) return { ...matched, createdAt };
-        return {
-          id: 'native:' + message.id,
-          role: message.role,
-          text: message.text,
-          ...(matched?.runId ? { runId: matched.runId } : {}),
-          createdAt,
-        };
+        if (
+          nativePage &&
+          message.role === 'user' &&
+          (nativePage.nativeOnly ||
+            conversation.sidechatOrigin === 'hh' ||
+            state.hasEarlier ||
+            displayOverrides.size)
+        ) {
+          // A native user echo can contain the compiled prompt. A local match is the only
+          // trusted display body; a locally submitted user message without a match is in local[].
+          return matched ? [{ ...matched, createdAt }] : [];
+        }
+        if (matched && (matched.quote || displayOverrides.has(matched.id)))
+          return [{ ...matched, createdAt }];
+        return [
+          {
+            id: 'native:' + message.id,
+            role: message.role,
+            text: message.text,
+            ...(matched?.runId ? { runId: matched.runId } : {}),
+            createdAt,
+          },
+        ];
       });
       messages.splice(0, messages.length, ...native, ...local);
       messages.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -1636,6 +1692,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       ...(extensions && { extensions }),
       ...(runAttachments && { runAttachments }),
       status,
+      ...(latest ? { turnMessageId: latest.messageId } : {}),
       ...(latest?.runId ? { runId: latest.runId } : {}),
       ...(failureReason ? { failureReason } : {}),
       userInputRequests: [...questions.values()].map((request) => ({
@@ -1653,6 +1710,15 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       ...(writerBlocked ? { writerBlocked: true as const } : {}),
       sessions,
       runs,
+      ...(localHistoryWindow && state.messages.length
+        ? {
+            messageWindow: {
+              firstSeq: state.messages[0]!.seq,
+              lastSeq: state.messages.at(-1)!.seq,
+            },
+          }
+        : {}),
+      ...(nativeWindow ? { nativeWindow } : {}),
       ...(state.hasEarlier || remoteHasEarlier ? { hasEarlier: true } : {}),
     };
   }
@@ -1761,6 +1827,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           m.provider === model.provider &&
           m.configurationId === model.configurationId &&
           m.accountProviderId === model.accountProviderId &&
+          (!model.reasoningEffort || m.reasoningEfforts?.includes(model.reasoningEffort)) &&
           m.available !== false,
       )
     )
@@ -1789,6 +1856,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       current.principalId === context.principalId &&
       current.view.model?.id === selected.runtimeModel?.id &&
       current.view.model?.provider === selected.runtimeModel?.provider &&
+      current.view.model?.reasoningEffort === selected.runtimeModel?.reasoningEffort &&
       current.view.permission === (selected.runtimePermission ?? selectedProfile.defaultPermission);
     if (sameSelection) return (await snapshot(context, id))!;
     const state = await conversations.runtimeState(context, id, {
@@ -1865,15 +1933,17 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     return { ...message, text: rendered.text, displayText: input.displayText ?? input.text, quote };
   }
   const chat: ChatService = traceServiceObject<ChatService>('conversation.chat', {
-    async sidechats(context) {
+    async sidechats(context, page) {
       const sources = await chat.historySources(context);
       const [views, folders] = await Promise.all([
-        conversations.sidechatConversations(context),
-        conversations.sidechatFolders(context),
+        conversations.sidechatConversations(context, page && { ...page, limit: page.limit + 1 }),
+        page ? [] : conversations.sidechatFolders(context),
       ]);
       const sessions: import('@hh/contracts').SidechatSummary[] = [];
       let pendingOrigins = 0;
-      for (const view of views) {
+      const nextCursor =
+        page && views.length > page.limit ? views[page.limit - 1]!.conversationId : undefined;
+      for (const view of page ? views.slice(0, page.limit) : views) {
         const profileId = view.historySession?.profileId ?? view.runtimeProfileId;
         const source = sources.find((item) => item.profileId === profileId);
         if (!source || !profileId || view.sidechatOrigin === 'external') continue;
@@ -1915,7 +1985,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           b.createdAt.localeCompare(a.createdAt) ||
           a.conversationId.localeCompare(b.conversationId),
       );
-      return { sources: [...sources], folders, sessions, pendingOrigins };
+      return {
+        sources: [...sources],
+        folders,
+        sessions,
+        pendingOrigins,
+        ...(nextCursor ? { nextCursor } : {}),
+      };
     },
     async manageSidechats(context, command) {
       await conversations.manageSidechats(context, command);
@@ -2041,10 +2117,111 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       }
       return choose(context, conversation.conversationId, input.profileId);
     },
-    get: snapshot,
-    async append(context, input) {
+    async get(context, id, limit, window) {
+      if (!window) return snapshot(context, id, limit);
+      const pageSize = limit ?? 60;
+      if (window.paged && window.source === 'native')
+        return snapshot(
+          context,
+          id,
+          pageSize,
+          undefined,
+          { beforeSeq: 1 },
+          {
+            limit: pageSize,
+            ...(window.nativeCursor && { cursor: window.nativeCursor }),
+            nativeOnly: true,
+          },
+        );
+      if (window.paged && window.source === 'conversation')
+        return snapshot(
+          context,
+          id,
+          pageSize,
+          undefined,
+          window.beforeSeq === undefined ? undefined : { beforeSeq: window.beforeSeq },
+          { localOnly: true },
+        );
+      if (!window.beforeMessageId && window.beforeSeq === undefined) {
+        // Only HH-owned threads suppress unverified native user echoes when continuing
+        // without the local rows. Imported histories can have their own user messages.
+        const completedLocal =
+          window.paged &&
+          window.nativeCursor &&
+          (await conversations.get(context, id)).sidechatOrigin === 'hh';
+        return snapshot(
+          context,
+          id,
+          pageSize,
+          undefined,
+          // This continuation was issued only after exhausting the local rows. New
+          // local writes belong on the live page, not in an older native window.
+          completedLocal ? { beforeSeq: 1 } : undefined,
+          window.paged
+            ? { limit: pageSize, ...(window.nativeCursor && { cursor: window.nativeCursor }) }
+            : undefined,
+        );
+      }
+      const view = await conversations.get(context, id);
+      const anchor = window.beforeMessageId;
+      if (view.purpose === 'history' && window.beforeSeq !== undefined && window.paged)
+        return snapshot(
+          context,
+          id,
+          pageSize,
+          undefined,
+          { beforeSeq: window.beforeSeq },
+          { localOnly: true },
+        );
+      if (view.purpose !== 'history') {
+        const bound =
+          window.beforeSeq !== undefined
+            ? { beforeSeq: window.beforeSeq }
+            : { beforeMessageId: anchor! };
+        const result = await snapshot(context, id, pageSize, undefined, bound);
+        if (!result || !anchor) return result;
+        const index = result.messages.findIndex((m) => m.id === anchor);
+        if (index < 0) throw new ApplicationError('conflict', 'History anchor no longer exists');
+        return { ...result, messages: result.messages.slice(0, index) };
+      }
+      if (!anchor)
+        throw new ApplicationError('invalid_request', 'Native history requires a message anchor');
+      // Old browser clients only identify the earliest visible message. A local ID
+      // is indexed; a native ID can be resolved within the latest bounded page.
+      // Deeper native IDs need the provider cursor returned by the source browser.
+      if (!anchor.startsWith('native:')) {
+        const local = await snapshot(
+          context,
+          id,
+          pageSize,
+          undefined,
+          { beforeMessageId: anchor },
+          { localOnly: true },
+        );
+        if (!local) return null;
+        const index = local.messages.findIndex((m) => m.id === anchor);
+        if (index >= 0) return { ...local, messages: local.messages.slice(0, index) };
+      } else {
+        const recent = await snapshot(context, id, pageSize, undefined, undefined, {
+          limit: pageSize,
+        });
+        if (!recent) return null;
+        const index = recent.messages.findIndex((m) => m.id === anchor);
+        if (index > 0) return { ...recent, messages: recent.messages.slice(0, index) };
+      }
+      throw new ApplicationError(
+        'conflict',
+        'Choose a history source to load earlier native records',
+      );
+    },
+    async append(context, input, paged) {
       await conversations.deliver(context, { ...(await quotedInput(context, input)), wake: 'now' });
-      return (await snapshot(context, input.conversationId))!;
+      return (await chat.get(
+        context,
+        input.conversationId,
+        paged ? 60 : undefined,
+        paged ? { paged } : undefined,
+      ))!;
     },
     async submitCard(context, input) {
       await conversations.submitCard(context, input);

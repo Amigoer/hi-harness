@@ -40,6 +40,15 @@ flock($lock, LOCK_SH | LOCK_NB) and exit 0;
 exit(($! == EAGAIN || $! == EWOULDBLOCK) ? 2 : 3);
 `;
 
+const turns = z.array(
+  z.object({
+    id: z.string().optional(),
+    startedAt: z.number().nullish(),
+    completedAt: z.number().nullish(),
+    items: z.array(z.unknown()),
+  }),
+);
+
 function turnTimestamp(seconds: number | null | undefined) {
   if (seconds == null) return undefined;
   const date = new Date(seconds * 1000);
@@ -97,26 +106,39 @@ export function codexHistoryProtocol(
         );
       });
     },
-    async read(id: string) {
+    async read(id: string, cursor?: string, limit?: number) {
       await ready;
       const result = z
         .object({
           thread: thread.extend({
             model: z.string().nullish(),
             modelProvider: z.string().nullish(),
-            turns: z.array(
-              z.object({
-                id: z.string().optional(),
-                startedAt: z.number().nullish(),
-                completedAt: z.number().nullish(),
-                items: z.array(z.unknown()),
-              }),
-            ),
+            turns: turns.optional(),
           }),
         })
-        .parse(await rpc.request('thread/read', { threadId: id, includeTurns: !prepared?.(id) }));
+        .parse(
+          await rpc.request('thread/read', {
+            threadId: id,
+            includeTurns: limit === undefined && !prepared?.(id),
+          }),
+        );
       if (result.thread.id !== id) throw new Error('Native history identity mismatch');
       if (exclude?.(result.thread)) throw new Error('Native history is unavailable');
+      let items = result.thread.turns ?? [],
+        nextCursor: string | undefined;
+      if (limit !== undefined && !prepared?.(id)) {
+        const page = z.object({ data: turns, nextCursor: z.string().nullish() }).parse(
+          await rpc.request('thread/turns/list', {
+            threadId: id,
+            limit,
+            ...(cursor ? { cursor } : {}),
+            sortDirection: 'desc',
+            itemsView: 'full',
+          }),
+        );
+        items = page.data.reverse();
+        nextCursor = page.nextCursor ?? undefined;
+      }
       const messages: {
         id: string;
         role: 'user' | 'assistant';
@@ -125,10 +147,13 @@ export function codexHistoryProtocol(
         createdAt?: string;
       }[] = [];
       let index = 0;
-      for (const turn of result.thread.turns)
+      for (const turn of items)
         for (const value of turn.items) {
           const item = z.object({ type: z.string() }).passthrough().parse(value);
-          const messageId = typeof item.id === 'string' ? item.id : id + ':' + index++;
+          const messageId =
+            typeof item.id === 'string'
+              ? item.id
+              : (limit === undefined ? id : (turn.id ?? id) + ':' + (cursor ?? '')) + ':' + index++;
           if (item.type === 'userMessage') {
             const user = z
               .object({
@@ -166,6 +191,7 @@ export function codexHistoryProtocol(
           ? { model: { id: model, ...(modelProvider ? { provider: modelProvider } : {}) } }
           : {}),
         messages,
+        ...(nextCursor ? { nextCursor } : {}),
       };
     },
   };

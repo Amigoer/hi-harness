@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>hi harness</title>
+    <link rel="stylesheet" href="ui.css" />
+    <link rel="stylesheet" href="commands.css" />
+    <script defer src="panel.js"></script>
+  </head>
+  <body class="panel">
+    <header class="controls">
+      <div class="navigation">
+        <button type="button" class="back" id="return" hidden>
+          <span class="back-chevron" aria-hidden="true"></span><span data-i18n="back"></span>
+        </button>
+        <button type="button" id="newSidechat" class="icon" data-label="newSidechat" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6M17 4l3 3M10 14l1-4 7-7a1.4 1.4 0 0 1 2 0l1 1a1.4 1.4 0 0 1 0 2l-7 7z"
+            />
+          </svg>
+        </button>
+      </div>
+      <div class="thread" id="thread" hidden>
+        <div class="session-switch" role="group" data-label="destination">
+          <button type="button" id="sideChat" data-i18n="sideChat"></button>
+          <button type="button" id="mainChat" data-i18n="main"></button>
+          <button
+            type="button"
+            id="moreSessions"
+            aria-haspopup="menu"
+            aria-controls="sessionMenu"
+            aria-expanded="false"
+            data-label="moreSessions"
+          >
+            <span id="activeGoal" hidden></span><span class="chevron" aria-hidden="true"></span>
+          </button>
+        </div>
+        <div id="sessionMenu" role="menu" hidden></div>
+      </div>
+      <div class="tools">
+        <button
+          type="button"
+          class="icon"
+          id="prefs"
+          aria-expanded="false"
+          aria-controls="settingsView"
+          data-label="settings"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 7h7m4 0h5M4 17h3m4 0h9" />
+            <circle cx="13" cy="7" r="2" />
+            <circle cx="9" cy="17" r="2" />
+          </svg>
+        </button>
+      </div>
+    </header>
+    <section id="pairing" hidden>
+      <h1 data-i18n="choose"></h1>
+      <p id="connectionHelp"></p>
+      <p id="disconnectNotice" role="status" hidden data-i18n="localDisconnectOnly"></p>
+      <label
+        id="instanceLabel"
+        class="sr-only"
+        data-i18n="selectInstance"
+        for="instances"
+        hidden
+      ></label>
+      <div class="connection-actions">
+        <select id="instances" hidden></select
+        ><button class="primary" id="connect" data-i18n="connect" hidden></button
+        ><button class="quiet" id="scan" data-i18n="scan"></button>
+      </div>
+    </section>
+    <main id="conversation" hidden>
+      <div id="messages" role="log" aria-live="off">
+        <template id="turnProgressTemplate">
+          <div class="turn-progress" role="status" aria-live="polite" aria-atomic="true">
+            <span class="work-icons" aria-hidden="true"
+              ><i>🚴‍♂️</i><i>🚀</i><i>💻</i><i>👨‍💻</i><i>✍️</i><i>🔨</i></span
+            >
+            <span class="work-label"></span>
+          </div>
+        </template>
+        <label id="historySources" hidden
+          ><span data-i18n="historyBrowse"></span>
+          <select id="historySource">
+            <option value="" data-i18n="recentConversation"></option>
+            <option value="conversation" data-i18n="recordedConversation"></option>
+            <option value="native" data-i18n="nativeReplies"></option>
+          </select>
+        </label>
+        <button id="earlier" class="quiet" hidden data-i18n="earlier"></button>
+        <div id="history"></div>
+        <p id="emptyConversation" hidden data-i18n="empty"></p>
+      </div>
+      <div id="composerDock">
+        <div id="modelMenu" class="model-menu" role="dialog" data-label="chooseModel" hidden></div>
+        <div id="panelCommands" class="command-menu" role="listbox" hidden></div>
+        <form id="composer">
+          <input
+            type="file"
+            id="imagePicker"
+            accept="image/png,image/jpeg,image/gif,image/webp"
+            multiple
+            hidden
+          />
+          <div id="imageTray" class="image-tray" hidden></div>
+          <p id="actionImageHint" role="status" hidden></p>
+          <div id="currentPage" class="page-chip" hidden>
+            <svg class="source-globe" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <ellipse cx="12" cy="12" rx="4" ry="9" />
+              <path d="M3 12h18" /></svg
+            ><span class="sr-only" data-i18n="currentPage"></span><strong id="pageTitle"></strong
+            ><button type="button" id="omitPage" class="icon" data-label="omitPage">
+              <span class="cross" aria-hidden="true"></span>
+            </button>
+          </div>
+          <div id="attached" hidden>
+            <blockquote id="quote"></blockquote>
+            <button type="button" class="icon" id="remove" data-label="removeQuote">
+              <span class="cross" aria-hidden="true"></span>
+            </button>
+          </div>
+          <div id="clip" hidden>
+            <label
+              ><input type="checkbox" id="full" checked /> <span data-i18n="full"></span
+            ></label>
+          </div>
+          <textarea
+            id="text"
+            rows="2"
+            maxlength="24000"
+            data-placeholder="message"
+            data-label="message"
+            aria-controls="panelCommands"
+            aria-haspopup="listbox"
+          ></textarea>
+          <div class="row">
+            <button
+              type="button"
+              id="shortcuts"
+              class="command-trigger"
+              data-label="addMenu"
+              aria-haspopup="listbox"
+              aria-controls="panelCommands"
+              aria-expanded="false"
+            >
+              <span class="plus" aria-hidden="true"></span>
+            </button>
+            <button type="button" id="discard" class="quiet" data-i18n="cancel" hidden></button
+            ><button
+              id="modelPicker"
+              type="button"
+              class="model-trigger"
+              data-label="chooseModel"
+              aria-expanded="false"
+              aria-controls="modelMenu"
+              aria-haspopup="dialog"
+              hidden
+            >
+              <span></span><i class="chevron" aria-hidden="true"></i></button
+            ><button id="submit" type="submit" class="send-action">
+              <span class="arrow-up" aria-hidden="true"></span><span class="action-label"></span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </main>
+    <section id="actionsView" hidden>
+      <h1 data-i18n="actionHistory"></h1>
+      <div id="actionRows"></div>
+      <button class="quiet" id="moreActions" data-i18n="moreActions" hidden></button>
+    </section>
+    <section id="settingsView" hidden>
+      <h1 data-i18n="settings"></h1>
+      <button
+        class="setting setting-link"
+        id="actionHistory"
+        data-i18n="actionHistory"
+        type="button"
+        hidden
+      ></button>
+      <div class="setting">
+        <span id="languageLabel" data-i18n="language"></span>
+        <div class="languages" role="group" aria-labelledby="languageLabel">
+          <button data-language="auto" data-i18n="followBrowser" type="button"></button>
+          <button data-language="zh-CN" id="zh" lang="zh-CN" type="button">中文</button
+          ><button data-language="en" id="en" lang="en" type="button">EN</button>
+        </div>
+      </div>
+      <div class="setting">
+        <label for="mode" data-i18n="selection"></label
+        ><select id="mode">
+          <option value="dot" data-i18n="dot"></option>
+          <option value="bar" data-i18n="bar"></option>
+          <option value="off" data-i18n="off"></option>
+        </select>
+      </div>
+      <div class="setting">
+        <span data-i18n="localFiles"></span>
+        <button class="quiet" id="fileAccess" type="button"></button>
+      </div>
+      <details class="sites-group">
+        <summary>
+          <span data-i18n="blockedSites"></span><span class="count" id="siteCount"></span>
+        </summary>
+        <p data-i18n="sitePolicy"></p>
+        <button type="button" class="quiet" id="site" hidden></button>
+        <ul id="sites" class="site-list"></ul>
+        <form id="siteForm" class="address">
+          <input
+            id="origin"
+            type="text"
+            inputmode="url"
+            placeholder="example.com"
+            data-label="siteAddress"
+            required
+          /><button data-i18n="block"></button>
+        </form>
+      </details>
+      <section class="recap-setting">
+        <div class="setting recap-row">
+          <button
+            id="recapDisclosure"
+            type="button"
+            aria-controls="recapOptions"
+            aria-expanded="false"
+            disabled
+          >
+            <span data-i18n="recap"></span><i class="chevron" aria-hidden="true"></i>
+          </button>
+          <div class="recap-controls">
+            <span id="recapHelpControl">
+              <button
+                id="recapHelpButton"
+                type="button"
+                aria-describedby="recapTip"
+                aria-labelledby="recapHelpLabel"
+              >
+                ?<span class="sr-only" id="recapHelpLabel" data-i18n="recapAbout"></span>
+              </button>
+              <span id="recapTip" role="tooltip" hidden
+                ><span data-i18n="recapHelp"></span> <span data-i18n="recapRule"></span
+              ></span>
+            </span>
+            <input
+              id="recap"
+              class="recap-switch"
+              type="checkbox"
+              role="switch"
+              aria-labelledby="recapDisclosure"
+              aria-controls="recapOptions"
+            />
+          </div>
+        </div>
+        <div id="recapOptions" hidden>
+          <div class="recap-frequency">
+            <label for="recapInterval" data-i18n="reportInterval"></label>
+            <output id="recapValue" for="recapInterval"></output>
+          </div>
+          <input id="recapInterval" type="range" min="0" step="1" />
+          <div id="recapTicks" aria-hidden="true"></div>
+          <details id="report">
+            <summary data-i18n="recent"></summary>
+            <div id="recent"></div>
+            <button type="button" id="refresh" class="quiet" data-i18n="refresh"></button>
+          </details>
+        </div>
+      </section>
+      <div id="link" hidden>
+        <div class="setting">
+          <span data-i18n="desktopConnection"></span>
+          <button
+            id="connectionState"
+            type="button"
+            aria-controls="linkDetails"
+            aria-expanded="false"
+          >
+            <i aria-hidden="true"></i><span id="stateText"></span
+            ><span class="chevron" aria-hidden="true"></span>
+          </button>
+        </div>
+        <div id="linkDetails" hidden>
+          <div id="identity"></div>
+          <button id="switch" class="quiet" data-i18n="switchInstance"></button>
+          <button id="revoke" class="quiet" data-i18n="disconnect"></button>
+        </div>
+      </div>
+    </section>
+    <p id="status" role="status"></p>
+  </body>
+</html>

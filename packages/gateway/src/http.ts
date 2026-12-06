@@ -433,7 +433,12 @@ export class ConversationController {
     const snapshot = this.deps.readAttention
       ? await this.deps.readAttention(request.context)
       : projectAttention(await this.deps.conversations.snapshot(request.context));
-    return this.deps.outputs ? this.deps.outputs.attention(request.context, snapshot) : snapshot;
+    const attention = this.deps.outputs
+      ? await this.deps.outputs.attention(request.context, snapshot)
+      : snapshot;
+    return this.deps.attentionReads
+      ? this.deps.attentionReads.annotate(request.context, attention)
+      : attention;
   }
   private outputs() {
     if (!this.deps.outputs) throw new ApplicationError('unavailable', 'Output service unavailable');

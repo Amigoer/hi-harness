@@ -1,0 +1,611 @@
+{
+  "moreGoals": {
+    "message": "更多 Goal"
+  },
+  "restoreReading": {
+    "message": "恢复原文"
+  },
+  "name": {
+    "message": "小嗨浏览器助手"
+  },
+  "description": {
+    "message": "和本机小嗨聊聊当前网页，或把选中的内容记到指定会话。"
+  },
+  "chat": {
+    "message": "聊聊"
+  },
+  "remember": {
+    "message": "记下来"
+  },
+  "main": {
+    "message": "主聊"
+  },
+  "goals": {
+    "message": "Goal 会话"
+  },
+  "destination": {
+    "message": "会话"
+  },
+  "settings": {
+    "message": "设置"
+  },
+  "localFiles": {
+    "message": "本地文件"
+  },
+  "fileAccessOn": {
+    "message": "已允许"
+  },
+  "fileAccessOpen": {
+    "message": "前往浏览器设置"
+  },
+  "fileAccessNeeded": {
+    "message": "在浏览器的扩展详情里打开「允许访问文件网址」，再刷新本地页面。"
+  },
+  "back": {
+    "message": "返回"
+  },
+  "close": {
+    "message": "关闭"
+  },
+  "connect": {
+    "message": "连接"
+  },
+  "localDisconnectOnly": {
+    "message": "本浏览器已断开。原桌面端的授权撤销尚未确认，可在原桌面的「连接器」中撤销「浏览器侧聊」的授权。"
+  },
+  "imagesChatOnly": {
+    "message": "请在聊天中发送图片。「记下来」和「创建待办」支持文字。"
+  },
+  "removeActionImages": {
+    "message": "移除图片后可以继续，或按 Esc 返回聊天发送图片。"
+  },
+  "imagesPendingTextAction": {
+    "message": "上次提交的请求只含文字。重试后，图片会保留在聊天草稿中。"
+  },
+  "imagesRetained": {
+    "message": "文字请求已收到，图片已保留在聊天草稿中。"
+  },
+  "disconnect": {
+    "message": "断开连接"
+  },
+  "reconnect": {
+    "message": "重新连接"
+  },
+  "choose": {
+    "message": "连接桌面端"
+  },
+  "chooseHelp": {
+    "message": "选择本机实例，在对应桌面端的「设置 → 连接器 → 浏览器侧聊」点「连接」。"
+  },
+  "noInstances": {
+    "message": "在桌面端打开「设置 → 连接器 → 浏览器侧聊」，点击「连接」，再回到这里选择该实例。"
+  },
+  "scan": {
+    "message": "重新检测"
+  },
+  "selectInstance": {
+    "message": "选择实例"
+  },
+  "online": {
+    "message": "已连接"
+  },
+  "offline": {
+    "message": "与桌面端的连接已断开。"
+  },
+  "selectionDraftSaved": {
+    "message": "草稿已保存到侧栏。重新连接后可重试。"
+  },
+  "unconfirmed": {
+    "message": "发送未确认"
+  },
+  "unbound": {
+    "message": "连接桌面应用"
+  },
+  "switchInstance": {
+    "message": "切换实例"
+  },
+  "restoring": {
+    "message": "连接中…"
+  },
+  "send": {
+    "message": "发送"
+  },
+  "retry": {
+    "message": "重试"
+  },
+  "message": {
+    "message": "发消息，按 / 或 @ 选命令"
+  },
+  "historyBrowse": {
+    "message": "查看历史"
+  },
+  "recentConversation": {
+    "message": "最近对话"
+  },
+  "recordedConversation": {
+    "message": "会话记录"
+  },
+  "nativeReplies": {
+    "message": "原生执行记录"
+  },
+  "partialMessage": {
+    "message": "仅显示部分内容，可在桌面端查看完整消息。"
+  },
+  "earlier": {
+    "message": "加载更早消息"
+  },
+  "empty": {
+    "message": "选中网页文字，或在下方直接提问。"
+  },
+  "removeQuote": {
+    "message": "移除引文"
+  },
+  "passage": {
+    "message": "选中的原文"
+  },
+  "note": {
+    "message": "备注（可选）"
+  },
+  "full": {
+    "message": "网页正文与选区"
+  },
+  "only": {
+    "message": "仅存选区"
+  },
+  "queued": {
+    "message": "摘录事件已提交给"
+  },
+  "done": {
+    "message": "完成"
+  },
+  "remove": {
+    "message": "移除"
+  },
+  "selection": {
+    "message": "划词设置"
+  },
+  "dot": {
+    "message": "只显示小蓝点"
+  },
+  "bar": {
+    "message": "悬浮工作栏"
+  },
+  "off": {
+    "message": "仅右键菜单"
+  },
+  "recap": {
+    "message": "浏览回顾"
+  },
+  "recapHelp": {
+    "message": "按所选间隔，将网页标题、网址和前台停留时长汇总给本机小嗨。已屏蔽网站和无痕窗口会跳过。"
+  },
+  "recapRule": {
+    "message": "同一网页累计满 20 秒才计入，最多取停留最久的 30 页。没有浏览器操作时跳过汇报。调整间隔后重新计时。"
+  },
+  "recent": {
+    "message": "本周期的网页"
+  },
+  "noActivity": {
+    "message": "此时间段尚无符合条件的网页。"
+  },
+  "refresh": {
+    "message": "刷新"
+  },
+  "denied": {
+    "message": "尚未获得访问权限。"
+  },
+  "forbidden": {
+    "message": "浏览器尚未获得授权，请重新连接所选的桌面实例。"
+  },
+  "unavailable": {
+    "message": "服务不可用，请检查所选的桌面实例。"
+  },
+  "invalid_request": {
+    "message": "选区或消息无法提交，请尝试缩短内容。"
+  },
+  "conflict": {
+    "message": "会话已改变，请刷新后继续。"
+  },
+  "not_found": {
+    "message": "所选会话已不可用，请重新选择。"
+  },
+  "signin": {
+    "message": "桌面登录已过期，请重新配对。"
+  },
+  "uncertain": {
+    "message": "送达尚未确认，可重试同一条消息。"
+  },
+  "captureFailed": {
+    "message": "正文提取失败，可以仅保存选区。"
+  },
+  "changed": {
+    "message": "页面已变化，请重新划词。"
+  },
+  "lastDelivery": {
+    "message": "上次提交的浏览摘要"
+  },
+  "privateSite": {
+    "message": "此页面不支持采集。"
+  },
+  "pairFirst": {
+    "message": "请先选择桌面账号和实例。"
+  },
+  "clipReview": {
+    "message": "确认摘录"
+  },
+  "openPanel": {
+    "message": "打开小嗨"
+  },
+  "redo": {
+    "message": "重试本次提交"
+  },
+  "cancel": {
+    "message": "取消"
+  },
+  "whole": {
+    "message": "整页"
+  },
+  "noGoals": {
+    "message": "暂无 Goal"
+  },
+  "duration": {
+    "message": "前台时长"
+  },
+  "more": {
+    "message": "更多"
+  },
+  "selectTab": {
+    "message": "在网页上划词可以附上原文。"
+  },
+  "waiting": {
+    "message": "请在所选桌面端的「设置 → 连接器 → 浏览器侧聊」点「连接」。"
+  },
+  "siteAddress": {
+    "message": "网站地址"
+  },
+  "localInstance": {
+    "message": "已连接的桌面端"
+  },
+  "floatName": {
+    "message": "小嗨"
+  },
+  "askSelection": {
+    "message": "想问小嗨什么？"
+  },
+  "sitePolicy": {
+    "message": "普通网站默认启用。屏蔽域名后，其子域名也将停用划词，并从浏览回顾中排除。"
+  },
+  "blockedSites": {
+    "message": "已屏蔽的网站"
+  },
+  "block": {
+    "message": "屏蔽"
+  },
+  "unblock": {
+    "message": "恢复"
+  },
+  "blockCurrent": {
+    "message": "停用当前网站"
+  },
+  "unblockCurrent": {
+    "message": "恢复当前网站"
+  },
+  "siteBlocked": {
+    "message": "这个网站已在扩展设置中被屏蔽。"
+  },
+  "currentPage": {
+    "message": "当前页"
+  },
+  "omitPage": {
+    "message": "这条消息不附上当前页"
+  },
+  "panelUnavailable": {
+    "message": "请打开扩展侧栏后继续。"
+  },
+  "temporary": {
+    "message": "临时旁聊"
+  },
+  "newSidechat": {
+    "message": "新建旁聊"
+  },
+  "pendingSidechat": {
+    "message": "临时旁聊还有一条待发送消息。请先在侧栏完成发送或取消这条消息。"
+  },
+  "translate": {
+    "message": "翻译"
+  },
+  "polish": {
+    "message": "润色"
+  },
+  "explain": {
+    "message": "解释"
+  },
+  "todo": {
+    "message": "记为待办"
+  },
+  "shortcutHint": {
+    "message": "问小嗨，按 / 或 @ 选命令"
+  },
+  "translateRequest": {
+    "message": "翻译所选文字。如果我没有指定目标语言，请结合原文和对话判断。"
+  },
+  "polishRequest": {
+    "message": "润色这段引文，保留原意和原文语言，给出改好的版本。"
+  },
+  "explainRequest": {
+    "message": "用通俗的话解释这段引文。"
+  },
+  "taskSaved": {
+    "message": "已记为待办，主聊负责跟进"
+  },
+  "actionHistory": {
+    "message": "操作历史"
+  },
+  "moreActions": {
+    "message": "更早的操作"
+  },
+  "noActions": {
+    "message": "你发送、摘录或记为待办的内容会出现在这里。"
+  },
+  "selectText": {
+    "message": "先在网页上选中要处理的文字。"
+  },
+  "commands": {
+    "message": "快捷命令"
+  },
+  "temporary_unavailable": {
+    "message": "此运行时不支持临时会话。请选择主聊或 Goal。"
+  },
+  "invalidSite": {
+    "message": "请输入网址或域名。"
+  },
+  "addMenu": {
+    "message": "附加图片和快捷命令"
+  },
+  "addImages": {
+    "message": "添加图片"
+  },
+  "removeImage": {
+    "message": "移除图片"
+  },
+  "saveImage": {
+    "message": "保存图片"
+  },
+  "fileUnavailable": {
+    "message": "文件不存在，或不在此会话可打开的目录内。"
+  },
+  "imageUnavailable": {
+    "message": "图片未能加载"
+  },
+  "imageLimit": {
+    "message": "支持 PNG、JPEG、GIF、WebP，每张最多 20 MB，每条消息最多 8 张。"
+  },
+  "addingImages": {
+    "message": "正在添加图片…"
+  },
+  "sideChat": {
+    "message": "旁聊"
+  },
+  "moreSessions": {
+    "message": "更多会话"
+  },
+  "followBrowser": {
+    "message": "跟随浏览器"
+  },
+  "language": {
+    "message": "显示语言"
+  },
+  "desktopConnection": {
+    "message": "桌面端"
+  },
+  "connectionOffline": {
+    "message": "已断开"
+  },
+  "connectionWaiting": {
+    "message": "连接中"
+  },
+  "sidechatHistory": {
+    "message": "旁聊历史"
+  },
+  "noSidechats": {
+    "message": "暂无旁聊记录"
+  },
+  "untitledChat": {
+    "message": "未命名旁聊"
+  },
+  "olderSidechats": {
+    "message": "查看更早的旁聊"
+  },
+  "chooseModel": {
+    "message": "选择模型"
+  },
+  "reasoningEffort": {
+    "message": "推理强度"
+  },
+  "models": {
+    "message": "模型"
+  },
+  "noModels": {
+    "message": "暂无可选模型"
+  },
+  "nativeModels": {
+    "message": "原生模型"
+  },
+  "customModels": {
+    "message": "自定义模型"
+  },
+  "companyModels": {
+    "message": "公司模型"
+  },
+  "loading": {
+    "message": "加载中…"
+  },
+  "modelUnavailable": {
+    "message": "模型不可用"
+  },
+  "refreshModels": {
+    "message": "重新加载模型"
+  },
+  "retryHistory": {
+    "message": "重新加载历史"
+  },
+  "effort_default": {
+    "message": "默认"
+  },
+  "effort_none": {
+    "message": "关闭"
+  },
+  "effort_minimal": {
+    "message": "极低"
+  },
+  "effort_low": {
+    "message": "低"
+  },
+  "effort_medium": {
+    "message": "中"
+  },
+  "effort_high": {
+    "message": "高"
+  },
+  "effort_xhigh": {
+    "message": "特高"
+  },
+  "effort_max": {
+    "message": "最高"
+  },
+  "effort_ultra": {
+    "message": "超高"
+  },
+  "progressSending": {
+    "message": "正在发送…"
+  },
+  "progressReceived": {
+    "message": "已收到"
+  },
+  "progressQueued": {
+    "message": "已排队"
+  },
+  "progressStarting": {
+    "message": "准备中…"
+  },
+  "progressWorking": {
+    "message": "处理中…"
+  },
+  "progressApproval": {
+    "message": "等你在桌面端确认"
+  },
+  "progressInput": {
+    "message": "等你在桌面端回复"
+  },
+  "progressFailed": {
+    "message": "执行失败"
+  },
+  "progressStopped": {
+    "message": "已停止"
+  },
+  "progressUnknown": {
+    "message": "执行结果待确认"
+  },
+  "progressSync": {
+    "message": "等待连接…"
+  },
+  "translateHint": {
+    "message": "可补充翻译要求，如语气、术语或目标语言"
+  },
+  "polishHint": {
+    "message": "可补充润色要求，如语气或篇幅"
+  },
+  "explainHint": {
+    "message": "想重点了解哪一处？"
+  },
+  "rememberHint": {
+    "message": "可以写下为什么要记住这段话"
+  },
+  "todoHint": {
+    "message": "可补充任务要求、截止时间或完成标准"
+  },
+  "expandQuote": {
+    "message": "展开引文"
+  },
+  "collapseQuote": {
+    "message": "收起引文"
+  },
+  "confirmTodo": {
+    "message": "创建待办"
+  },
+  "task_open": {
+    "message": "待办已创建"
+  },
+  "task_in_progress": {
+    "message": "待办处理中"
+  },
+  "task_awaiting_confirmation": {
+    "message": "待你确认"
+  },
+  "task_done": {
+    "message": "待办已完成"
+  },
+  "task_closed": {
+    "message": "待办已关闭"
+  },
+  "taskGone": {
+    "message": "这条待办已不可用"
+  },
+  "noTaskDetails": {
+    "message": "任务已标记完成，尚未填写结果说明。"
+  },
+  "openOriginal": {
+    "message": "查看引用原文"
+  },
+  "continueMain": {
+    "message": "去主聊继续"
+  },
+  "selection_working": {
+    "message": "处理中"
+  },
+  "selection_waiting": {
+    "message": "等待处理"
+  },
+  "selection_stopping": {
+    "message": "正在终止…"
+  },
+  "selectionOptions": {
+    "message": "处理选项"
+  },
+  "stopSelection": {
+    "message": "终止本次处理"
+  },
+  "stopTurn": {
+    "message": "终止整个回合"
+  },
+  "sharedTurn": {
+    "message": "多条消息共用此回合，终止将一并停止处理。"
+  },
+  "stopFailed": {
+    "message": "暂时无法确认终止结果，请重试。"
+  },
+  "recapAbout": {
+    "message": "关于浏览回顾"
+  },
+  "reportInterval": {
+    "message": "汇报间隔"
+  },
+  "selectionConnecting": {
+    "message": "正在检查桌面连接…"
+  },
+  "selectionDisconnected": {
+    "message": "未连接到本机桌面端"
+  },
+  "selectionConnectHelp": {
+    "message": "请先连接本机桌面端，再处理这段选文。"
+  },
+  "selectionReconnectHelp": {
+    "message": "请打开已配对的桌面应用，或在连接设置中切换实例。"
+  },
+  "connectDesktop": {
+    "message": "去连接"
+  },
+  "openConnectionSettings": {
+    "message": "连接设置"
+  }
+}

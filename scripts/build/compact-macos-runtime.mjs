@@ -21,6 +21,8 @@ export async function compactMacRuntime(resources, stage) {
       const source = resolve(dist, plugin.module);
       const name = 'plugin-' + relative(modules, source).replace(/[^a-z0-9-]/gi, '_');
       entries[name] = source;
+      if (plugin.manifest.id === 'hi-harness-chrome')
+        entries['native-host'] = join(dirname(source), 'native-host.js');
       plugin.module = './' + name + '.js';
       if (plugin.assets) {
         const sourceAssets = resolve(dirname(source), plugin.assets);

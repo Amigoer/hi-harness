@@ -20,6 +20,7 @@ struct CompanionItem: Codable, Identifiable, Equatable {
     let systemNotification: Bool
     var sourceLabel: String? = nil
     var messageId: String? = nil
+    var seen: Bool? = nil
     var conversationPurpose: String? = nil
     var outputRequestId: String? = nil
     var outputChannels: [String]? = nil
@@ -129,6 +130,7 @@ struct CompanionLedger {
         self.dismissed = Set(dismissed)
     }
     mutating func receive(_ items: [CompanionItem]) -> [CompanionItem] {
+        for item in items where item.kind == "result" && !item.requiresAction && item.seen == true { markSeen(item.key) }
         let candidates = items.filter { $0.systemNotification || ($0.kind == "result" && ($0.outputChannels == nil || !$0.outputChannels!.isEmpty)) }
         let fresh = baseline ? [] : candidates.filter { !attempted.contains($0.systemKey) && !seen.contains($0.key) }
         // Restart suppresses historical banners without marking unread content as read.

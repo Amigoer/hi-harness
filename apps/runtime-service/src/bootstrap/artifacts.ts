@@ -99,7 +99,7 @@ const textExtensions = new Set([
 export async function previewArtifactFile(
   root: string,
   filename: string,
-  generatedImages?: { codexHome: string; threadId: string },
+  generatedImages?: { codexHome: string; historyHome?: string; threadId: string },
 ): Promise<ArtifactPreview> {
   const subtype = path.extname(filename).slice(1).toLowerCase();
   const kind =
@@ -124,12 +124,21 @@ export async function previewArtifactFile(
       /^[a-f0-9-]{36}$/i.test(generatedImages.threadId)
     ) {
       const folder = path.join('generated_images', generatedImages.threadId);
-      const canonicalHome = await canonicalWorkspaceRoot(generatedImages.codexHome);
-      for (const home of [generatedImages.codexHome, canonicalHome]) {
-        const generatedFile = path.relative(path.join(home, folder), filename);
-        if (generatedFile === path.basename(filename)) {
-          root = canonicalHome;
-          relative = path.join(folder, generatedFile);
+      for (const origin of new Set([generatedImages.codexHome, generatedImages.historyHome])) {
+        if (!origin) continue;
+        // Only a direct child of this native thread's output folder is eligible.
+        const canonical = await canonicalWorkspaceRoot(origin).catch((e: unknown) => {
+          if (e instanceof WorkspaceReadError && e.code === 'not_found') return undefined;
+          throw e;
+        });
+        if (!canonical) continue;
+        if (
+          [origin, canonical].some(
+            (home) => path.relative(path.join(home, folder), filename) === path.basename(filename),
+          )
+        ) {
+          root = canonical;
+          relative = path.join(folder, path.basename(filename));
           break;
         }
       }

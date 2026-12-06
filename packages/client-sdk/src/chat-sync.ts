@@ -5,6 +5,8 @@ import type { ChatTransport } from './chat.js';
 export interface ChatWatchOptions {
   /** Resume directly from the initial HTTP projection instead of downloading another baseline. */
   cursor?: string;
+  /** Ask for bounded native history on each live refresh. */
+  paged?: boolean;
   /** 每次读快照时取值：包含的最近消息条数，默认 200。 */
   limit?: () => number;
   onSnapshot(snapshot: ChatSnapshot): void;
@@ -63,7 +65,8 @@ export function watchChat(
       const snapshot = (await transport.request(
         '/v1/chat/conversations/' +
           encodeURIComponent(id) +
-          (options.limit ? '?limit=' + options.limit() : ''),
+          (options.limit ? '?limit=' + options.limit() : '') +
+          (options.paged ? (options.limit ? '&' : '?') + 'paged=1' : ''),
       )) as ChatSnapshot;
       if (!closed && !halted && version === projectionVersion) options.onSnapshot(snapshot);
       retries = 0;

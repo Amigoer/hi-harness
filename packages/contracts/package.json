@@ -4,9 +4,17 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./model": {
+      "types": "./dist/model.d.ts",
+      "import": "./dist/model.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./chat-attachment": {
+      "types": "./dist/chat-attachment.d.ts",
+      "import": "./dist/chat-attachment.js"
     },
     "./common": {
       "types": "./dist/common.d.ts",
@@ -35,6 +43,10 @@
     "./event-id": {
       "types": "./dist/event-id.d.ts",
       "import": "./dist/event-id.js"
+    },
+    "./browser-activity": {
+      "types": "./dist/browser-activity.d.ts",
+      "import": "./dist/browser-activity.js"
     },
     "./event": {
       "types": "./dist/event.d.ts",

@@ -170,6 +170,8 @@ export interface NotificationReceipt {
 }
 
 export interface ToolDefinition {
+  /** Only offer in hi harness conversations with a user-facing session. */
+  interactiveOnly?: true;
   name: string;
   description: string;
   inputSchema: JsonValue;

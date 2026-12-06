@@ -35,7 +35,10 @@ export interface DispatchInput {
  * 服务重启后底层会话不可恢复，再次打开时新建 Session，历史记录保留。
  */
 export interface ChatService {
-  sidechats(context: RequestContext): Promise<import('@hh/contracts').SidechatWorkspace>;
+  sidechats(
+    context: RequestContext,
+    page?: { limit: number; before?: string; onlyId?: string },
+  ): Promise<import('@hh/contracts').SidechatWorkspace>;
   manageSidechats(
     context: RequestContext,
     command: import('@hh/contracts').SidechatCommand,
@@ -90,8 +93,13 @@ export interface ChatService {
     context: RequestContext,
     conversationId: string,
     limit?: number,
+    window?: import('@hh/contracts').ChatHistoryWindow,
   ): Promise<ChatSnapshot | null>;
-  append(context: RequestContext, input: AppendMessageInput): Promise<ChatSnapshot>;
+  append(
+    context: RequestContext,
+    input: AppendMessageInput,
+    paged?: boolean,
+  ): Promise<ChatSnapshot>;
   submitCard(
     context: RequestContext,
     input: import('@hh/contracts').CardResponse & { conversationId: string },

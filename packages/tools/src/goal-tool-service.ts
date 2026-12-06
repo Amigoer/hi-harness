@@ -399,7 +399,15 @@ async function run(
             : consentReminder),
           ...summary,
         },
-        options.onTaskChanged,
+        options.onTaskChanged &&
+          ((ctx, id) =>
+            options.onTaskChanged!(
+              ctx,
+              id,
+              invocation.origin
+                ? { before: edited.before, task: edited.task, origin: invocation.origin }
+                : undefined,
+            )),
         context,
         edited.task.taskId,
         summary.warnings,

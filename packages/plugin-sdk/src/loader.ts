@@ -120,6 +120,17 @@ const schema = z.strictObject({
           module: z.string().min(1),
           export: z.string().regex(/^[a-zA-Z_$][\w$]*$/),
           grants: z.array(capability).default([]),
+          tools: z
+            .array(
+              z.strictObject({
+                name: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/),
+                description: z.string().min(1),
+                inputSchema: z.json(),
+                interactiveOnly: z.literal(true).optional(),
+              }),
+            )
+            .max(256)
+            .optional(),
           storageCollections: z.array(z.string().min(1)).default([]),
           /** Asset root relative to the resolved server module, not the current working directory. */
           assets: z.string().optional(),
@@ -332,6 +343,12 @@ export async function loadInstalledPlugins(
       family('extension').map((entry) => ({
         definition: {
           manifest: entry.manifest,
+          ...(entry.tools && {
+            tools: entry.tools.map(({ interactiveOnly, ...tool }) => ({
+              ...tool,
+              ...(interactiveOnly ? { interactiveOnly } : {}),
+            })),
+          }),
           create: async (context) => ((await load(entry)) as PluginDefinition).create(context),
         },
         grants: entry.grants,

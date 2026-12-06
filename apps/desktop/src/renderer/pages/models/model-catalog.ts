@@ -1,9 +1,20 @@
 import { t } from '../../i18n/locale.js';
-import type { RuntimeModel, RuntimeModelSelection } from '@hh/contracts';
+import type { RuntimeModel } from '@hh/contracts';
+export { runtimeModelKey as modelKey } from '@hh/contracts/model';
+import type { MessageKey } from '../../i18n/locale-messages.js';
 
-export const modelKey = (model: RuntimeModelSelection) =>
-  model.configurationId ??
-  JSON.stringify([model.accountProviderId ?? null, model.provider ?? null, model.id]);
+const levels: Record<string, MessageKey> = {
+  default: 'desktop.modelPicker.defaultEffort',
+  minimal: 'desktop.modelPicker.minimal',
+  low: 'desktop.modelPicker.low',
+  medium: 'desktop.modelPicker.medium',
+  high: 'desktop.modelPicker.high',
+  xhigh: 'desktop.modelPicker.xhigh',
+  max: 'desktop.modelPicker.max',
+  ultra: 'desktop.modelPicker.ultra',
+  none: 'desktop.modelPicker.none',
+};
+export const reasoningLabel = (level: string) => (levels[level] ? t(levels[level]) : level);
 
 export function modelSourceLabel(model: RuntimeModel) {
   if (model.source === 'native' && model.sourceName) return model.sourceName;

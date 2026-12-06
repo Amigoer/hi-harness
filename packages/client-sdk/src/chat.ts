@@ -154,7 +154,7 @@ type MemoryEntryPage<T> = Page<T> & {
   total?: number;
   typeCounts?: Record<MemoryEntry['type'], number>;
 };
-export function createChatClient(transport: ChatTransport) {
+export function createChatClient(transport: ChatTransport, options?: { pagedReceipts?: boolean }) {
   const subscriptions = new Set<ChatSubscription>();
   let closed = false;
   const request = async <T>(path: string, method: 'GET' | 'POST' = 'GET', body?: unknown) => {
@@ -315,7 +315,17 @@ export function createChatClient(transport: ChatTransport) {
         'POST',
         input,
       ),
-    sidechats: () => request<import('@hh/contracts').SidechatWorkspace>('/v1/chat/sidechats'),
+    sidechats: (page?: { limit: number; before?: string; onlyId?: string }) => {
+      const query = new URLSearchParams();
+      if (page) {
+        query.set('limit', String(page.limit));
+        if (page.before) query.set('before', page.before);
+        if (page.onlyId) query.set('id', page.onlyId);
+      }
+      return request<import('@hh/contracts').SidechatWorkspace>(
+        '/v1/chat/sidechats' + (page ? '?' + query : ''),
+      );
+    },
     manageSidechats: (command: import('@hh/contracts').SidechatCommand) =>
       request<void>('/v1/chat/sidechats', 'POST', command),
     historySources: () =>
@@ -466,6 +476,20 @@ export function createChatClient(transport: ChatTransport) {
       request<AgentView>('/v1/agents', 'POST', { name, clientAgentId }),
     renameAgent: (agentId: string, name: string) =>
       request<AgentView>('/v1/agents/' + encodeURIComponent(agentId) + '/name', 'POST', { name }),
+    /** A saved grant may still be revocable when the local connection cannot be restored. */
+    browserPairingState: () =>
+      request<{
+        available?: boolean;
+        corrupt?: boolean;
+        waiting: boolean;
+        connected: boolean;
+        authorized?: boolean;
+        ready: boolean;
+      }>('/v1/browser/pairing'),
+    pairBrowser: (language: 'en' | 'zh-CN') =>
+      request<{ state: 'connected' | 'ready' }>('/v1/browser/pairing', 'POST', { language }),
+    revokeBrowsers: (repair = false) =>
+      request<{ revoked: boolean }>('/v1/browser/revoke', 'POST', repair ? { repair } : {}),
     /** 读取持久主聊及其已选 Runtime，不切换 Runtime。 */
     mainConversation: () => request<ConversationView>('/v1/chat/conversations/main'),
     create: (profileId: string) =>
@@ -479,8 +503,18 @@ export function createChatClient(transport: ChatTransport) {
     /** 读取或创建 Goal 会话元数据，保留已选或实际使用过的 Runtime。 */
     goalConversationInfo: (goalId: string) =>
       request<ConversationView>(goalPath(goalId) + '/conversation'),
-    get: (id: string, limit?: number) =>
-      request<ChatSnapshot>(path(id) + (limit ? '?limit=' + limit : '')),
+    get: (id: string, limit?: number, before?: import('@hh/contracts').ChatHistoryWindow) => {
+      const query = new URLSearchParams();
+      if (limit) query.set('limit', String(limit));
+      if (before) {
+        if (before.beforeSeq !== undefined) query.set('beforeSeq', String(before.beforeSeq));
+        if (before.beforeMessageId) query.set('beforeMessageId', before.beforeMessageId);
+        if (before.paged) query.set('paged', '1');
+        if (before.nativeCursor) query.set('nativeCursor', before.nativeCursor);
+        if (before.source) query.set('source', before.source);
+      }
+      return request<ChatSnapshot>(path(id) + (query.size ? '?' + query : ''));
+    },
     run: (id: string, runId: string) =>
       request<ConversationRun>(path(id) + '/runs/' + encodeURIComponent(runId)),
     send: (
@@ -492,14 +526,18 @@ export function createChatClient(transport: ChatTransport) {
       quote?: import('@hh/contracts').MessageQuoteInput,
       eventReference?: import('@hh/contracts').MessageEventReference,
     ) =>
-      request<ChatSnapshot>(path(id) + '/messages', 'POST', {
-        text,
-        clientMessageId,
-        ...(displayText === undefined ? {} : { displayText }),
-        ...(eventReference === undefined ? {} : { eventReference }),
-        ...(references === undefined ? {} : { references }),
-        ...(quote ? { quote } : {}),
-      }),
+      request<ChatSnapshot>(
+        path(id) + '/messages' + (options?.pagedReceipts ? '?paged=1' : ''),
+        'POST',
+        {
+          text,
+          clientMessageId,
+          ...(displayText === undefined ? {} : { displayText }),
+          ...(eventReference === undefined ? {} : { eventReference }),
+          ...(references === undefined ? {} : { references }),
+          ...(quote ? { quote } : {}),
+        },
+      ),
     submitCard: (id: string, response: import('@hh/contracts').CardResponse) =>
       request<ChatSnapshot>(path(id) + '/card-response', 'POST', response),
     respondUserInput: (

@@ -510,6 +510,27 @@ export const promptManifest = [
   },
 
   {
+    id: 'browser.task-followup',
+    version: '1.1.0',
+    status: 'draft',
+    templatePath: 'templates/runtime/browser-task-followup.v1.1.md',
+    variables: ['taskId'],
+  },
+  {
+    id: 'browser.image-delivery',
+    version: '1.2.0',
+    status: 'draft',
+    templatePath: 'templates/runtime/browser-image-delivery.v1.2.md',
+    variables: [],
+  },
+  {
+    id: 'browser.page-context',
+    version: '1.1.0',
+    status: 'draft',
+    templatePath: 'templates/runtime/browser-page-context.v1.1.md',
+    variables: [],
+  },
+  {
     id: 'runtime.delegation-support',
     version: '1.1.0',
     status: 'draft',

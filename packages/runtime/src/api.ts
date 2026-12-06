@@ -203,6 +203,7 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
     profileId: string,
     nativeId: string,
     cursor?: string,
+    limit?: number,
   ): Promise<import('@hh/contracts').RuntimeHistoryPage>;
   isHistoryWriteLocked?(
     context: RequestContext,
@@ -294,7 +295,9 @@ export interface RuntimeBindingInput {
   profile: RuntimeProfile;
   nativeSession: boolean;
   extension: import('@hh/harness-adapter').Extension;
-  activeToolNames(): Promise<readonly string[]>;
+  activeToolNames(
+    session?: Pick<import('@hh/contracts').CreateRuntimeSessionInput, 'purpose' | 'sidechatOrigin'>,
+  ): Promise<readonly string[]>;
   beginRun?(runId: string, namespace?: 'direct' | 'side' | 'goal'): void;
   bindSession(id: string, bound: boolean): void;
   bindRun(id: string, bound: boolean): void;

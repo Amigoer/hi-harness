@@ -89,10 +89,13 @@ export interface Snapshot {
 export interface ModelSelection {
   id: string;
   provider?: string;
+  reasoningEffort?: string;
 }
 /** A native catalog entry is not proof of account entitlement or successful inference. */
 export interface HarnessModel extends ModelSelection {
   name: string;
+  reasoningEfforts?: readonly string[];
+  defaultReasoningEffort?: string;
   description?: string;
   isDefault?: boolean;
   source: 'native' | 'custom';
@@ -296,6 +299,7 @@ export interface DriverPort {
   readHistorySession?(
     nativeId: string,
     cursor?: string,
+    limit?: number,
   ): Promise<{
     model?: ModelSelection;
     session: {

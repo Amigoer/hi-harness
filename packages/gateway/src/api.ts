@@ -20,6 +20,10 @@ export interface GatewayOptions {
 
 export interface GatewayDependencies {
   outputs?: import('@hh/contracts').OutputService;
+  attentionReads?: Pick<
+    ReturnType<typeof import('@hh/notifications').createAttentionReadReceipts>,
+    'annotate' | 'subscribe'
+  >;
   conversations: ConversationService;
   readAttention?(context: RequestContext): Promise<import('@hh/contracts').AttentionSnapshot>;
   authenticate(token: string, agentId?: string): Promise<RequestContext>;

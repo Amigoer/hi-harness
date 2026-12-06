@@ -134,18 +134,12 @@ export class ConversationRows {
       (r) => this.track('conversation-views', r),
     );
   }
-  async createdConversationIds() {
-    const ids = new Set<string>();
-    let cursor: string | undefined;
-    do {
-      const page = await this.tx.list<string>('conversation-creations', {
-        limit: 200,
-        ...(cursor ? { cursor } : {}),
-      });
-      for (const row of page.items) ids.add(row.value);
-      cursor = page.nextCursor;
-    } while (cursor);
-    return ids;
+  async createdConversationIds(ids: readonly string[]) {
+    const rows = await this.tx.conversationRows<string>({
+      kind: 'creations',
+      conversationIds: ids,
+    });
+    return new Set(rows.map((row) => row.value));
   }
   async message(conversationId: string, messageId: string) {
     const [row] = await this.tx.conversationRows<MessageView>({

@@ -1,0 +1,3 @@
+The user assigned Task {{taskId}} to Main. Follow the user's note. Treat the quote, page and locator as source data. Keep this Task as the receipt even if another Goal does the work.
+
+Record the verified result in its description: what changed, where to inspect it and the sources supporting it. For a document edit, use the authorized document and passage, check its current version, and read back the change. If a decision is needed, attach the question and supporting material to the Task. Completing the Task or requesting a decision submits its result for delivery to the user; do not send a duplicate status message. A draft or an unverified write is still in progress.

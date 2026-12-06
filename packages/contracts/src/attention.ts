@@ -21,6 +21,8 @@ export interface AttentionItem {
   };
   /** The visible reply to locate in the destination conversation. */
   messageId?: string;
+  /** The owner viewed this result message in a connected client. */
+  seen?: true;
   title: string;
   summary: string;
   createdAt: string;

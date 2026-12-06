@@ -55,8 +55,8 @@ export function createApplicationHandler(services: GatewayServices) {
     try {
       const url = new URL(request.url ?? '/', `http://${host}`);
       let identity = services.context;
+      const auth = request.headers.authorization;
       if (services.authenticate) {
-        const auth = request.headers.authorization;
         if (!auth?.startsWith('Bearer ')) {
           send(401, { error: 'unauthenticated' });
           return;
@@ -98,6 +98,55 @@ export function createApplicationHandler(services: GatewayServices) {
       assertDataScope(identity.scope);
       const context = requestContext(identity, request.requestId);
       request.context = context;
+      if (
+        (url.pathname === '/v1/browser/pairing' &&
+          (request.method === 'GET' || request.method === 'POST')) ||
+        (request.method === 'POST' && url.pathname === '/v1/browser/revoke')
+      ) {
+        const peer = request.socket.remoteAddress;
+        if (
+          !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(peer ?? '') ||
+          !auth?.startsWith('Bearer ')
+        )
+          throw new ApplicationError('forbidden', 'Local desktop session required');
+        if (!services.browserPairing) {
+          if (request.method !== 'GET')
+            throw new ApplicationError('unavailable', 'Browser extension not installed');
+          send(200, { available: false, waiting: false, ready: false, connected: false });
+          return;
+        }
+        if (request.method === 'GET') {
+          send(200, await services.browserPairing.state(context));
+          return;
+        }
+        if (url.pathname.endsWith('/revoke')) {
+          const value =
+            Number(request.headers['content-length'] ?? 0) > 0 ||
+            request.headers['transfer-encoding']
+              ? await body(request)
+              : {};
+          if (
+            !value ||
+            typeof value !== 'object' ||
+            Array.isArray(value) ||
+            ('repair' in value && typeof value.repair !== 'boolean')
+          )
+            throw new ApplicationError('invalid_request', 'Invalid browser pairing reset');
+          await services.browserPairing.revoke(context, 'repair' in value && value.repair === true);
+          send(200, { revoked: true });
+        } else {
+          const value = await body(request);
+          if (
+            !value ||
+            typeof value !== 'object' ||
+            !('language' in value) ||
+            (value.language !== 'en' && value.language !== 'zh-CN')
+          )
+            throw new ApplicationError('invalid_request', 'Invalid display language');
+          send(200, await services.browserPairing.issue(context, auth.slice(7), value.language));
+        }
+        return;
+      }
       if (
         url.pathname === '/v1/background-budget' &&
         ['GET', 'POST'].includes(request.method ?? '')

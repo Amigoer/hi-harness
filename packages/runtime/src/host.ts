@@ -164,10 +164,14 @@ export function createRuntimeHost(
       tools: enabled() ? await options.tools.list(context, 'native', catalog) : [],
     };
   };
-  async function sidechatTools(context: RequestContext, profile: RuntimeProfileConfiguration) {
+  async function sidechatTools(
+    context: RequestContext,
+    profile: RuntimeProfileConfiguration,
+    catalog?: 'registered',
+  ) {
     const names = options.sidechatToolNames;
     if (!names?.length || !['codex', 'pi'].includes(profile.kind)) return [];
-    return (await definition(context)).tools.filter((tool) => names.includes(tool.name));
+    return (await definition(context, catalog)).tools.filter((tool) => names.includes(tool.name));
   }
   const createExtension = async (
     context: RequestContext,
@@ -261,7 +265,11 @@ export function createRuntimeHost(
     const prepareExtension = async () =>
       nativeSession
         ? createToolExtension(
-            { version: '1', systemPrompt: '', tools: await sidechatTools(trusted, profile) },
+            {
+              version: '1',
+              systemPrompt: '',
+              tools: await sidechatTools(trusted, profile, 'registered'),
+            },
             invoke,
           )
         : createExtension(trusted, invoke);
@@ -331,11 +339,18 @@ export function createRuntimeHost(
         profile,
         nativeSession,
         extension,
-        activeToolNames: async () =>
+        activeToolNames: async (session) =>
           (nativeSession
             ? await sidechatTools(trusted, profile)
             : (await definition(trusted)).tools
-          ).map((tool) => tool.name),
+          )
+            .filter(
+              (tool) =>
+                !tool.interactiveOnly ||
+                session?.purpose !== 'sidechat' ||
+                session.sidechatOrigin === 'hh',
+            )
+            .map((tool) => tool.name),
         ...(selected?.beginRun ? { beginRun: selected.beginRun } : {}),
         ...(profile.artifactRoot ? { artifactRoot: profile.artifactRoot } : {}),
         product: {
@@ -899,7 +914,7 @@ export function createRuntimeHost(
       const page = await harness.searchHistory(input);
       return { ...page, items: page.items.map(productHistorySession) };
     },
-    async readHistorySession(context, profileId, nativeId, cursor) {
+    async readHistorySession(context, profileId, nativeId, cursor, limit) {
       const profile = historyProfile(context, profileId);
       const key = cachePrefix(context, profileId) + 'sidechat:' + nativeId;
       const writer = connections.get(key);
@@ -909,14 +924,14 @@ export function createRuntimeHost(
         prepared && !prepared.closing ? prepared : await historyConnection(context, profile);
       let page;
       try {
-        page = await connection.harness.readConversation(nativeId, cursor);
+        page = await connection.harness.readConversation(nativeId, cursor, limit);
       } catch (error) {
         // Read-only history can move to a reader after its prepared writer starts closing.
         if (connection !== prepared || (!connection.closing && connections.get(key) === writer))
           throw error;
         await connection.closing;
         const { harness } = await historyConnection(context, profile);
-        page = await harness.readConversation(nativeId, cursor);
+        page = await harness.readConversation(nativeId, cursor, limit);
       }
       return { ...page, session: productHistorySession(page.session) };
     },

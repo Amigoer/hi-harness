@@ -125,7 +125,7 @@ export async function createHarnessRuntime(
         const activeNames =
           input.purpose === 'sidechat' && !nativeSession
             ? []
-            : await bindingInput.activeToolNames();
+            : await bindingInput.activeToolNames(input);
         let toolNames = activeNames.filter(
           (name) =>
             allowed.has(name) &&
@@ -177,6 +177,9 @@ export async function createHarnessRuntime(
             ? {
                 model: {
                   id: configuration.model.id,
+                  ...(configuration.model.reasoningEffort
+                    ? { reasoningEffort: configuration.model.reasoningEffort }
+                    : {}),
                   ...(configuration.model.provider
                     ? { provider: configuration.model.provider }
                     : {}),

@@ -729,6 +729,8 @@ export class CodexDriver implements DriverPort {
         data: {
           model: string;
           displayName: string;
+          supportedReasoningEfforts?: { reasoningEffort: string }[];
+          defaultReasoningEffort?: string;
           description?: string;
           isDefault?: boolean;
           hidden?: boolean;
@@ -751,6 +753,14 @@ export class CodexDriver implements DriverPort {
             id: m.model,
             name: m.displayName,
             source: 'native' as const,
+            ...(m.supportedReasoningEfforts?.length
+              ? {
+                  reasoningEfforts: m.supportedReasoningEfforts.map(
+                    (level) => level.reasoningEffort,
+                  ),
+                  ...optional('defaultReasoningEffort', m.defaultReasoningEffort),
+                }
+              : {}),
             ...(this.options.modelProvider ? { provider: this.options.modelProvider } : {}),
             ...(m.description ? { description: m.description } : {}),
             ...optional(
@@ -919,6 +929,7 @@ export class CodexDriver implements DriverPort {
     string,
     {
       model: string | undefined;
+      effort: string | undefined;
       provider: string | undefined;
       defaultModel: string | undefined;
       env?: Snapshot['env'];
@@ -934,6 +945,7 @@ export class CodexDriver implements DriverPort {
     const next = model?.id ?? current.defaultModel;
     if (!next) throw new Error('Native default model unavailable');
     current.model = next;
+    current.effort = model?.reasoningEffort;
     const attachment = this.attachments.get(nativeId);
     if (attachment) {
       if (model) attachment.snapshot.model = structuredClone(model);
@@ -985,8 +997,8 @@ export class CodexDriver implements DriverPort {
       ...(input.limit !== undefined && cursor ? { nextCursor: cursor } : {}),
     };
   }
-  async readHistorySession(nativeId: string) {
-    const result = await this.nativeHistory().read(nativeId);
+  async readHistorySession(nativeId: string, cursor?: string, limit?: number) {
+    const result = await this.nativeHistory().read(nativeId, cursor, limit);
     return {
       session: {
         nativeSessionId: result.id,
@@ -998,6 +1010,7 @@ export class CodexDriver implements DriverPort {
       },
       ...(result.model ? { model: result.model } : {}),
       messages: result.messages,
+      ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}),
     };
   }
   isHistoryWriteLocked(nativeId: string) {
@@ -1091,6 +1104,7 @@ export class CodexDriver implements DriverPort {
     this.nativeSessionTools.set(result.thread.id, structuredClone(snapshot.tools));
     this.sessionSettings.set(result.thread.id, {
       env: snapshot.env,
+      effort: snapshot.model?.reasoningEffort,
       turnPermissions: this.nativeTurnPermissions(snapshot.permission, result),
       model: snapshot.model?.id ?? this.options.model,
       defaultModel: this.options.model ?? (snapshot.model ? undefined : result.model),
@@ -1127,6 +1141,7 @@ export class CodexDriver implements DriverPort {
     if (inheritedTools) this.nativeSessionTools.set(result.thread.id, inheritedTools);
     this.sessionSettings.set(result.thread.id, {
       env: snapshot.env,
+      effort: snapshot.model?.reasoningEffort,
       turnPermissions: this.nativeTurnPermissions(snapshot.permission, result),
       model: snapshot.model?.id ?? this.options.model,
       defaultModel: this.options.model ?? (snapshot.model ? undefined : result.model),
@@ -1239,6 +1254,7 @@ export class CodexDriver implements DriverPort {
       nativeId,
       this.options.preserveNativeSession
         ? {
+            effort: snapshot.model?.reasoningEffort,
             env: snapshot.env,
             turnPermissions: this.nativeTurnPermissions(snapshot.permission, result),
             model: snapshot.model?.id,
@@ -1247,6 +1263,7 @@ export class CodexDriver implements DriverPort {
           }
         : {
             env: snapshot.env,
+            effort: snapshot.model?.reasoningEffort,
             model: snapshot.model?.id ?? this.options.model,
             defaultModel: this.options.model ?? (snapshot.model ? undefined : result.model),
             provider: snapshot.model?.provider ?? this.options.modelProvider,
@@ -1617,6 +1634,7 @@ export class CodexDriver implements DriverPort {
           threadId: nativeId,
           input: [{ type: 'text', text: input }],
           ...(settings?.model ? { model: settings.model } : {}),
+          ...(settings?.effort ? { effort: settings.effort } : {}),
           ...settings?.turnPermissions,
         })
         .then(

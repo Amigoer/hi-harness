@@ -1,0 +1,611 @@
+{
+  "moreGoals": {
+    "message": "More Goals"
+  },
+  "restoreReading": {
+    "message": "Restore original"
+  },
+  "name": {
+    "message": "hi harness for Chrome"
+  },
+  "description": {
+    "message": "Chat about the current page with your local agent, or keep a passage in a conversation."
+  },
+  "chat": {
+    "message": "Chat"
+  },
+  "remember": {
+    "message": "Remember"
+  },
+  "main": {
+    "message": "Main Chat"
+  },
+  "goals": {
+    "message": "Goal conversations"
+  },
+  "destination": {
+    "message": "Conversation"
+  },
+  "settings": {
+    "message": "Settings"
+  },
+  "localFiles": {
+    "message": "Local files"
+  },
+  "fileAccessOn": {
+    "message": "Enabled"
+  },
+  "fileAccessOpen": {
+    "message": "Set up in Chrome"
+  },
+  "fileAccessNeeded": {
+    "message": "In the browser’s extension details, turn on “Allow access to file URLs”, then reload the local page."
+  },
+  "back": {
+    "message": "Back"
+  },
+  "close": {
+    "message": "Close"
+  },
+  "connect": {
+    "message": "Connect"
+  },
+  "localDisconnectOnly": {
+    "message": "This browser is disconnected. To confirm access was revoked, open Connections on the previous desktop and revoke access for Browser Side Chat."
+  },
+  "imagesChatOnly": {
+    "message": "Send images in chat. Remember and Create task accept text."
+  },
+  "removeActionImages": {
+    "message": "Remove the images to continue, or press Esc to send them in chat."
+  },
+  "imagesPendingTextAction": {
+    "message": "This pending request contains text only. Retrying will keep the images in your chat draft."
+  },
+  "imagesRetained": {
+    "message": "Text request accepted. Your images are still in the chat draft."
+  },
+  "disconnect": {
+    "message": "Disconnect"
+  },
+  "reconnect": {
+    "message": "Reconnect"
+  },
+  "choose": {
+    "message": "Connect your desktop"
+  },
+  "chooseHelp": {
+    "message": "Select an instance. In its desktop app, choose Settings → Connections → Browser Side Chat → Connect."
+  },
+  "noInstances": {
+    "message": "In the desktop app, open Settings → Connections → Browser Side Chat and click Connect. Then choose that instance here."
+  },
+  "scan": {
+    "message": "Check again"
+  },
+  "selectInstance": {
+    "message": "Choose an instance"
+  },
+  "online": {
+    "message": "Connected"
+  },
+  "offline": {
+    "message": "Disconnected from the desktop app."
+  },
+  "selectionDraftSaved": {
+    "message": "Draft saved in the side panel. Reconnect to retry."
+  },
+  "unconfirmed": {
+    "message": "Delivery unconfirmed"
+  },
+  "unbound": {
+    "message": "Connect the desktop app"
+  },
+  "switchInstance": {
+    "message": "Switch instance"
+  },
+  "restoring": {
+    "message": "Connecting…"
+  },
+  "send": {
+    "message": "Send"
+  },
+  "retry": {
+    "message": "Retry"
+  },
+  "message": {
+    "message": "Send a message (/ or @ for commands)"
+  },
+  "historyBrowse": {
+    "message": "Browse history"
+  },
+  "recentConversation": {
+    "message": "Recent conversation"
+  },
+  "recordedConversation": {
+    "message": "Conversation records"
+  },
+  "nativeReplies": {
+    "message": "Runtime replies"
+  },
+  "partialMessage": {
+    "message": "Partial preview. Open this conversation in the desktop app for the complete message."
+  },
+  "earlier": {
+    "message": "Load earlier messages"
+  },
+  "empty": {
+    "message": "Select text on a page, or ask a question below."
+  },
+  "removeQuote": {
+    "message": "Remove quote"
+  },
+  "passage": {
+    "message": "Selected passage"
+  },
+  "note": {
+    "message": "Optional note"
+  },
+  "full": {
+    "message": "Page and passage"
+  },
+  "only": {
+    "message": "Selection only"
+  },
+  "queued": {
+    "message": "Clip submitted to"
+  },
+  "done": {
+    "message": "Done"
+  },
+  "remove": {
+    "message": "Remove"
+  },
+  "selection": {
+    "message": "Selection controls"
+  },
+  "dot": {
+    "message": "Small blue dot"
+  },
+  "bar": {
+    "message": "Floating toolbar"
+  },
+  "off": {
+    "message": "Context menu only"
+  },
+  "recap": {
+    "message": "Browsing recap"
+  },
+  "recapHelp": {
+    "message": "Sends page titles, URLs and foreground time to your local agent at the interval you choose. Blocked sites and private windows are excluded."
+  },
+  "recapRule": {
+    "message": "Includes up to 30 pages ranked by time, with at least 20 seconds per page. Quiet periods are skipped. Changing the interval starts a new period."
+  },
+  "recent": {
+    "message": "Pages this period"
+  },
+  "noActivity": {
+    "message": "No qualifying pages in this window."
+  },
+  "refresh": {
+    "message": "Refresh"
+  },
+  "denied": {
+    "message": "Access was not granted."
+  },
+  "forbidden": {
+    "message": "This browser is not authorized. Connect again from the selected desktop app."
+  },
+  "unavailable": {
+    "message": "Service unavailable. Check the selected desktop instance."
+  },
+  "invalid_request": {
+    "message": "This selection or message cannot be submitted. Try a shorter selection."
+  },
+  "conflict": {
+    "message": "The conversation changed. Refresh it before continuing."
+  },
+  "not_found": {
+    "message": "The selected destination is unavailable. Choose an existing conversation."
+  },
+  "signin": {
+    "message": "Desktop sign-in expired. Pair again."
+  },
+  "uncertain": {
+    "message": "Delivery is unconfirmed. Retry with the same message."
+  },
+  "captureFailed": {
+    "message": "The page could not be extracted. Save the selection only."
+  },
+  "changed": {
+    "message": "The page changed. Select the passage again."
+  },
+  "lastDelivery": {
+    "message": "Last submitted recap"
+  },
+  "privateSite": {
+    "message": "This page does not support browser capture."
+  },
+  "pairFirst": {
+    "message": "Choose the desktop account first."
+  },
+  "clipReview": {
+    "message": "Review clip"
+  },
+  "openPanel": {
+    "message": "Open hi harness"
+  },
+  "redo": {
+    "message": "Retry this submission"
+  },
+  "cancel": {
+    "message": "Cancel"
+  },
+  "whole": {
+    "message": "Full page"
+  },
+  "noGoals": {
+    "message": "No Goals"
+  },
+  "duration": {
+    "message": "Foreground time"
+  },
+  "more": {
+    "message": "More"
+  },
+  "selectTab": {
+    "message": "Select text on a webpage to attach a passage."
+  },
+  "waiting": {
+    "message": "In the selected desktop app, choose Settings → Connections → Browser Side Chat → Connect."
+  },
+  "siteAddress": {
+    "message": "Website address"
+  },
+  "localInstance": {
+    "message": "Connected desktop"
+  },
+  "floatName": {
+    "message": "hi harness"
+  },
+  "askSelection": {
+    "message": "Ask about this selection…"
+  },
+  "sitePolicy": {
+    "message": "Selection tools work on ordinary websites. Block a domain and its subdomains here. Browsing recap also skips them."
+  },
+  "blockedSites": {
+    "message": "Blocked sites"
+  },
+  "block": {
+    "message": "Block"
+  },
+  "unblock": {
+    "message": "Allow"
+  },
+  "blockCurrent": {
+    "message": "Block this site"
+  },
+  "unblockCurrent": {
+    "message": "Allow this site"
+  },
+  "siteBlocked": {
+    "message": "This site is blocked in the extension settings."
+  },
+  "currentPage": {
+    "message": "Current page"
+  },
+  "omitPage": {
+    "message": "Send this message without the current page"
+  },
+  "panelUnavailable": {
+    "message": "Open the extension side panel to continue."
+  },
+  "temporary": {
+    "message": "Temporary side chat"
+  },
+  "newSidechat": {
+    "message": "New side chat"
+  },
+  "pendingSidechat": {
+    "message": "Open the current temporary side chat and finish or cancel its pending send first."
+  },
+  "translate": {
+    "message": "Translate"
+  },
+  "polish": {
+    "message": "Polish"
+  },
+  "explain": {
+    "message": "Explain"
+  },
+  "todo": {
+    "message": "Create task"
+  },
+  "shortcutHint": {
+    "message": "Ask Hi (/ or @ for commands)"
+  },
+  "translateRequest": {
+    "message": "Translate the selected text. If I haven’t specified a target language, infer it from the passage and our conversation."
+  },
+  "polishRequest": {
+    "message": "Polish the quoted passage in its original language. Preserve its meaning and return the revised text."
+  },
+  "explainRequest": {
+    "message": "Explain the quoted passage in plain language."
+  },
+  "taskSaved": {
+    "message": "Task saved for Main Chat to follow up"
+  },
+  "actionHistory": {
+    "message": "Action history"
+  },
+  "moreActions": {
+    "message": "Earlier actions"
+  },
+  "noActions": {
+    "message": "Your messages, saved passages, and tasks will appear here."
+  },
+  "selectText": {
+    "message": "Select the passage on the webpage first."
+  },
+  "commands": {
+    "message": "Quick commands"
+  },
+  "temporary_unavailable": {
+    "message": "This runtime does not support temporary chats. Choose Main Chat or a Goal."
+  },
+  "invalidSite": {
+    "message": "Enter a website or domain name."
+  },
+  "addMenu": {
+    "message": "Add images and commands"
+  },
+  "addImages": {
+    "message": "Add images"
+  },
+  "removeImage": {
+    "message": "Remove image"
+  },
+  "saveImage": {
+    "message": "Save image"
+  },
+  "fileUnavailable": {
+    "message": "This file is missing or outside this conversation’s workspace."
+  },
+  "imageUnavailable": {
+    "message": "Image unavailable"
+  },
+  "imageLimit": {
+    "message": "Choose up to 8 PNG, JPEG, GIF or WebP images, up to 20 MB each."
+  },
+  "addingImages": {
+    "message": "Adding images…"
+  },
+  "sideChat": {
+    "message": "Side chat"
+  },
+  "moreSessions": {
+    "message": "More conversations"
+  },
+  "followBrowser": {
+    "message": "Browser default"
+  },
+  "language": {
+    "message": "Display language"
+  },
+  "desktopConnection": {
+    "message": "Desktop app"
+  },
+  "connectionOffline": {
+    "message": "Disconnected"
+  },
+  "connectionWaiting": {
+    "message": "Connecting"
+  },
+  "sidechatHistory": {
+    "message": "Side chat history"
+  },
+  "noSidechats": {
+    "message": "No side chats yet"
+  },
+  "untitledChat": {
+    "message": "Untitled side chat"
+  },
+  "olderSidechats": {
+    "message": "Show older chats"
+  },
+  "chooseModel": {
+    "message": "Choose model"
+  },
+  "reasoningEffort": {
+    "message": "Reasoning effort"
+  },
+  "models": {
+    "message": "Models"
+  },
+  "noModels": {
+    "message": "No models available"
+  },
+  "nativeModels": {
+    "message": "Native models"
+  },
+  "customModels": {
+    "message": "Custom models"
+  },
+  "companyModels": {
+    "message": "Company models"
+  },
+  "loading": {
+    "message": "Loading…"
+  },
+  "modelUnavailable": {
+    "message": "Model unavailable"
+  },
+  "refreshModels": {
+    "message": "Reload models"
+  },
+  "retryHistory": {
+    "message": "Reload history"
+  },
+  "effort_default": {
+    "message": "Default"
+  },
+  "effort_none": {
+    "message": "None"
+  },
+  "effort_minimal": {
+    "message": "Minimal"
+  },
+  "effort_low": {
+    "message": "Low"
+  },
+  "effort_medium": {
+    "message": "Medium"
+  },
+  "effort_high": {
+    "message": "High"
+  },
+  "effort_xhigh": {
+    "message": "Extra high"
+  },
+  "effort_max": {
+    "message": "Max"
+  },
+  "effort_ultra": {
+    "message": "Ultra"
+  },
+  "progressSending": {
+    "message": "Sending…"
+  },
+  "progressReceived": {
+    "message": "Received"
+  },
+  "progressQueued": {
+    "message": "Queued"
+  },
+  "progressStarting": {
+    "message": "Getting ready…"
+  },
+  "progressWorking": {
+    "message": "Working…"
+  },
+  "progressApproval": {
+    "message": "Waiting for approval in the desktop app"
+  },
+  "progressInput": {
+    "message": "Waiting for your answer in the desktop app"
+  },
+  "progressFailed": {
+    "message": "Run failed"
+  },
+  "progressStopped": {
+    "message": "Stopped"
+  },
+  "progressUnknown": {
+    "message": "Outcome unconfirmed"
+  },
+  "progressSync": {
+    "message": "Waiting for connection…"
+  },
+  "translateHint": {
+    "message": "Add translation preferences, such as tone or terminology"
+  },
+  "polishHint": {
+    "message": "Add editing preferences, such as tone or length"
+  },
+  "explainHint": {
+    "message": "What would you like explained in more detail?"
+  },
+  "rememberHint": {
+    "message": "Add a note about why you’re saving this"
+  },
+  "todoHint": {
+    "message": "Add task details, a deadline, or a definition of done"
+  },
+  "expandQuote": {
+    "message": "Show full quote"
+  },
+  "collapseQuote": {
+    "message": "Collapse quote"
+  },
+  "confirmTodo": {
+    "message": "Create task"
+  },
+  "task_open": {
+    "message": "Task created"
+  },
+  "task_in_progress": {
+    "message": "Task in progress"
+  },
+  "task_awaiting_confirmation": {
+    "message": "Your decision is needed"
+  },
+  "task_done": {
+    "message": "Task completed"
+  },
+  "task_closed": {
+    "message": "Task closed"
+  },
+  "taskGone": {
+    "message": "This task is no longer available."
+  },
+  "noTaskDetails": {
+    "message": "The task is marked complete. No result was recorded."
+  },
+  "openOriginal": {
+    "message": "View original passage"
+  },
+  "continueMain": {
+    "message": "Continue in Main Chat"
+  },
+  "selection_working": {
+    "message": "Working"
+  },
+  "selection_waiting": {
+    "message": "Waiting"
+  },
+  "selection_stopping": {
+    "message": "Stopping…"
+  },
+  "selectionOptions": {
+    "message": "Processing options"
+  },
+  "stopSelection": {
+    "message": "Stop processing"
+  },
+  "stopTurn": {
+    "message": "Stop this turn"
+  },
+  "sharedTurn": {
+    "message": "Several messages share this turn. Stopping it ends their work together."
+  },
+  "stopFailed": {
+    "message": "The stop could not be confirmed. Try again."
+  },
+  "recapAbout": {
+    "message": "About browsing recap"
+  },
+  "reportInterval": {
+    "message": "Report interval"
+  },
+  "selectionConnecting": {
+    "message": "Checking the desktop connection…"
+  },
+  "selectionDisconnected": {
+    "message": "Desktop app not connected"
+  },
+  "selectionConnectHelp": {
+    "message": "Connect the desktop app to use this selection."
+  },
+  "selectionReconnectHelp": {
+    "message": "Open your paired desktop app, or choose another instance in connection settings."
+  },
+  "connectDesktop": {
+    "message": "Connect desktop"
+  },
+  "openConnectionSettings": {
+    "message": "Connection settings"
+  }
+}

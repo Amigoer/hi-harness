@@ -8,7 +8,7 @@ import { createGoalTaskService } from '@hh/goals';
 import { createDesktopGoals } from './goals/desktop-goals.js';
 import { createGoalWorkspace, type GoalMutationHooks } from '@hh/goals';
 import { runHarnessInference } from '@hh/execution';
-import { createAttentionReader } from '@hh/notifications';
+import { createAttentionReader, createAttentionReadReceipts } from '@hh/notifications';
 import {
   createIssuedMemoryEvidence,
   withMemoryRead,
@@ -316,13 +316,24 @@ async function startWithProvider(
   let opening:
     | ReturnType<NonNullable<RuntimeServiceDependencies['createAccountOpening']>>
     | undefined;
+  const installedExtensions = dependencies.installedPlugins!.extensions();
+  const browserRegistration = installedExtensions.find(
+    (reg) => reg.definition.manifest.id === dependencies.localBrowser?.id,
+  );
+  // A local backend serves an installation only while its catalog still declares the tool.
+  const browser = browserRegistration?.definition.tools?.some(
+    (t) => t.name === dependencies.localBrowser?.toolName,
+  )
+    ? dependencies.localBrowser
+    : undefined;
   const registrations = [
     builtInIdeas(dependencies.ideaPrompts),
-    ...dependencies.installedPlugins!.extensions().map((registration) =>
+    ...installedExtensions.map((registration) =>
       dependencies.configurePlugin
         ? dependencies.configurePlugin(registration, config.storage.dataRoot, {
             channels: () => ingestion?.channels,
             opening: () => opening,
+            browserConnection: () => browserConnection,
           })
         : registration,
     ),
@@ -840,6 +851,41 @@ async function startWithProvider(
       )
     : undefined;
   if (compiler && config.memory?.enabled) compiler.prepareRecentMainMessages = true;
+  let gateway: GatewayHandle | undefined;
+  const attentionReads = createAttentionReadReceipts(storage);
+  const browserConnection = browser?.open(config.storage.dataRoot, {
+    storage,
+    secrets: pluginSecrets,
+    browserPluginEnabled: (context) => extensionEnabled(context, browser.id),
+    humanInputsForRun: (ctx, id, runId) => conversations.humanInputsForRun(ctx, id, runId),
+    async enableBrowserPlugin(ctx) {
+      const plugin = (await plugins.list(ctx)).find((p) => p.manifest.id === browser.id);
+      if (plugin?.configurationSource === 'runtime' && !plugin.desiredEnabled)
+        await plugins.enable(ctx, browser.id);
+    },
+    selectionTurns: (ctx, id) => conversations.activeTurns(ctx, id),
+    createTask: goalTasks.createTask,
+    mainConversation: (ctx) => conversations.main(ctx),
+    markViewed: attentionReads.mark,
+    previewRuntimeImage: (root, filename, snapshot) =>
+      nativeRuntime?.previewRuntimeFile(root, filename, snapshot),
+    url: () => gateway!.nativeUrl,
+    authenticate,
+    workspace: async (context) => (await agents.getDefinition(context)).workspace,
+    events: () => processing?.events,
+    memory: () => memoryStore,
+    conversation: (ctx, id) => conversations.get(ctx, id),
+    hasPendingWork: (ctx) =>
+      storage.transaction(
+        ctx,
+        async (tx) =>
+          (await tx.conversationRows({ kind: 'work', nonterminal: true, limit: 1 })).length > 0,
+      ),
+    maintenanceError: (e) =>
+      log.warn('browser_background_work_failed', {
+        errorType: e instanceof Error ? e.name : 'Unknown',
+      }),
+  });
   const skillTools = createSkillToolService({
     read: async (context, name, file, origin) =>
       readSkillDocument(
@@ -890,8 +936,10 @@ async function startWithProvider(
         throw error;
       }
     },
-    async onTaskChanged(context, taskId) {
+    async onTaskChanged(context, taskId, edit) {
       try {
+        if (edit && nativeRuntime)
+          browserConnection?.taskEdited(context, edit, nativeRuntime.outputs);
         await taskNudge?.changed(context, taskId);
       } catch (error) {
         log.error('trigger.registration_failed', {
@@ -991,6 +1039,8 @@ async function startWithProvider(
             workspaceTools,
             languageTool,
           ],
+          ...(browser && { sidechatBrowserTool: browser.toolName }),
+          ...(browserConnection && { taskReceiptKey: browserConnection.taskReceiptKey }),
           registry,
           authorizeDispatch: dependencies.authorizeDispatch ?? authorizeLocal,
         },
@@ -1087,7 +1137,6 @@ async function startWithProvider(
             nativeRuntime?.desktopGoals ??
             createDesktopGoals(storage, conversations, goalWorkspace, goalHooks, goalTasks),
         };
-  let gateway: GatewayHandle | undefined;
   const nativeGrants = new Map<string, { token: string; context: RequestContext }>();
   const nativeWrites = new Map<string, Promise<void>>();
   const preparedBridges = new Set<string>();
@@ -2476,6 +2525,7 @@ async function startWithProvider(
       };
     gateway = await startGateway(config.gateway, {
       conversations,
+      attentionReads,
       ...(nativeRuntime ? { outputs: nativeRuntime.outputs } : {}),
       // A registered read hook can change what the companion may display without a conversation change.
       ...(!registrations.some(
@@ -2497,6 +2547,7 @@ async function startWithProvider(
         ? {
             services: {
               ...desktopGoals,
+              ...(browserConnection && { browserPairing: browserConnection }),
               ...(harnessInstallations ? { harnessInstallations } : {}),
               debugTraces,
               memory: profileFiles,
@@ -2593,6 +2644,7 @@ async function startWithProvider(
         : {
             services: {
               ...desktopGoals,
+              ...(browserConnection && { browserPairing: browserConnection }),
               ...(harnessInstallations ? { harnessInstallations } : {}),
               debugTraces,
               models: modelSettings.api,
@@ -2699,6 +2751,11 @@ async function startWithProvider(
             : 'unconfigured',
       },
     });
+    void browserConnection?.restore().catch((error) =>
+      log.warn('browser_companion_restore_failed', {
+        errorType: error instanceof Error ? error.name : 'Unknown',
+      }),
+    );
     startupPhase(dependencies, 'gateway_listening');
     if (localRuntimes) await dependencies.startLocalRuntimes?.(localRuntimes);
     if (!dependencies.authenticate) {
@@ -2756,6 +2813,7 @@ async function startWithProvider(
           const failures: unknown[] = [];
           for (const [stage, close] of [
             ['external_login', () => externalLogin?.close()],
+            ['browser_companion', () => browserConnection?.close() ?? Promise.resolve()],
             ['gateway', () => gateway!.close()],
             ['diagnostic_reports', () => diagnosticReports?.close()],
             ['ingestion', () => ingestion?.close()],
@@ -2801,6 +2859,7 @@ async function startWithProvider(
     defaultSkillSyncStop.abort();
     externalLogin?.close();
     for (const close of [
+      () => browserConnection?.close() ?? Promise.resolve(),
       () => gateway?.close(),
       () => diagnosticReports?.close(),
       () => ingestion?.close(),

@@ -152,7 +152,12 @@ export async function assembleRuntime(
     authorizeDispatch?(context: RequestContext): Promise<void>;
     onGoalCreated?: NonNullable<GoalToolServiceOptions['onGoalCreated']>;
     onGoalChanged?(context: RequestContext, goalId: string): Promise<void>;
-    onTaskChanged?(context: RequestContext, taskId: string): Promise<void>;
+    sidechatBrowserTool?: string;
+    taskReceiptKey?: (
+      context: RequestContext,
+      task: import('@hh/contracts').Task,
+    ) => Promise<string | undefined>;
+    onTaskChanged?: NonNullable<import('@hh/goals').GoalMutationHooks['onTaskChanged']>;
     memoryEvidence?: import('./memory/memory-read.js').IssuedMemoryEvidence;
     sharedProfiles?: boolean;
     harnessInstallations?: import('../api.js').RuntimeServiceDependencies['harnessInstallations'];
@@ -593,7 +598,11 @@ export async function assembleRuntime(
     bindRuntime: createHarnessRuntime,
     completeInference: runHarnessInference,
     get sidechatToolNames() {
-      return ['set_communication_language', ...(conversationIntegration?.sidechatToolNames ?? [])];
+      return [
+        'set_communication_language',
+        ...(integration?.sidechatBrowserTool ? [integration.sidechatBrowserTool] : []),
+        ...(conversationIntegration?.sidechatToolNames ?? []),
+      ];
     },
     ...(integration?.defaultInference ? { defaultInference: integration.defaultInference } : {}),
     onModelDiscovery: (profileId, timing) =>
@@ -643,21 +652,7 @@ export async function assembleRuntime(
       ? { snapshotData: (...args) => conversationIntegration!.snapshotData(...args) }
       : {}),
     ...(integration?.modelUsage ? { modelUsage: integration.modelUsage } : {}),
-    previewArtifactFile(root, filename, session) {
-      const profile =
-        session?.kind === 'codex'
-          ? config.profiles.find((item) => item.profileId === session.profileId)
-          : undefined;
-      const codexHome =
-        profile?.kind === 'codex'
-          ? (profile.codexHome ?? process.env.CODEX_HOME ?? join(homedir(), '.codex'))
-          : undefined;
-      return previewArtifactFile(
-        root,
-        filename,
-        codexHome && session ? { codexHome, threadId: session.nativeSessionId } : undefined,
-      );
-    },
+    previewArtifactFile: previewRuntimeFile,
     storage: integration?.storage ?? storage,
     runtimes,
     ...(integration?.onRunEvent ? { onRunEvent: integration.onRunEvent } : {}),
@@ -864,6 +859,7 @@ export async function assembleRuntime(
     ...(integration?.authorizeDispatch ? { authorizeDispatch: integration.authorizeDispatch } : {}),
   });
   outputs = createUnifiedOutput({
+    ...(integration?.taskReceiptKey && { taskReceiptKey: integration.taskReceiptKey }),
     ...(integration?.onOutputGate && { onOutputGate: integration.onOutputGate }),
     ...(integration?.reviewModelPriority
       ? { reviewModelPriority: integration.reviewModelPriority }
@@ -922,8 +918,30 @@ export async function assembleRuntime(
     modelUpgrades.set(scope, upgrade);
     return upgrade;
   }
+  function previewRuntimeFile(
+    root: string,
+    filename: string,
+    session?: { kind: string; profileId?: string | undefined; nativeSessionId: string },
+  ) {
+    const profile =
+      session?.kind === 'codex'
+        ? config.profiles.find((item) => item.profileId === session.profileId)
+        : undefined;
+    return previewArtifactFile(
+      root,
+      filename,
+      profile?.kind === 'codex' && session
+        ? {
+            codexHome: profile.codexHome ?? process.env.CODEX_HOME ?? join(homedir(), '.codex'),
+            ...(profile.codexHistoryHome ? { historyHome: profile.codexHistoryHome } : {}),
+            threadId: session.nativeSessionId,
+          }
+        : undefined,
+    );
+  }
   const conversations = bundle.chat;
   return {
+    previewRuntimeFile,
     desktopGoals: createDesktopGoals(
       storage,
       bundle.conversations,

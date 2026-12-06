@@ -1,0 +1,13 @@
+# hi harness for Chrome
+
+hi harness for Chrome connects an installed browser extension to one local hi harness instance. The public distribution selects the package through its plugin catalog. The desktop’s Connections settings approve and revoke access for the selected agent.
+
+Chrome starts the Native Messaging executable and exchanges framed messages on its standard input and output. The executable looks up local instances and forwards a request to the selected instance over its private socket or named pipe. The plugin authenticates the binding and uses the Client SDK for chat, history and artifact requests. Browser-specific operations, page previews, snapshots and task receipts live in this package. The host supplies existing account, workspace, storage, task and event services.
+
+The installed catalog contains the native tool schema. The distribution binds the plugin to the current Runtime Service instance. The plugin registers its tool and checks pairing when the agent lists available tools. The public distribution loads the local connection in the background. Ordinary chat and service shutdown can complete while the browser module is still loading.
+
+A fresh instance starts listening after the user clicks Connect. Previously authorized instances restore their own listeners in the background. Bindings contain grant hashes and scoped secret references. Only paired agents participate in snapshot cleanup and browser task feedback. A task that finishes while the connection is being restored keeps its completion notice. A delegated follow-up uses the agent and principal of the original browser message, including after the desktop user signs in again.
+
+The plugin stores a send’s source before handing the message to chat. If the reply is lost, the matching conversation message confirms the action on the next history read or follow-up.
+
+See the [extension guide](../../../apps/browser-extension/README.md) for installation, accepted browser actions and file access.

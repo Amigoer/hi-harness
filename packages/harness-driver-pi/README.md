@@ -12,6 +12,8 @@ Driver 通过标准输入输出连接外部 Pi CLI 的 RPC。随 Driver 发布�
 
 命令已发出后遇到通信中断或超时，Driver 返回 `unknown`，关闭对应子进程和回调入口，并保留原生会话文件。需要确认现场时可重新读取历史。原生明确拒绝请求时返回 `failed`。
 
+读取旁聊历史时，驱动复用一个只读 Pi 进程。首次读取或会话文件变化后，由 Pi 重新打开文件并建立原生索引。连续翻页沿当前分支读取所需消息，保留各条消息所属的运行和会话当前模型。闲置 20 秒或驱动关闭时释放读取器。
+
 ## 验收
 
 [会话集成](tests/conversation.integration.test.mjs)使用外部 Pi CLI、本地合成模型和私有临时目录，核对文件操作审批及跨实例续聊。[Shell 环境集成](tests/shell-environment.integration.test.mjs)检查批准后注入的环境与释放次数。 独立原生环境与执行命令见 [Harness 共同验收](../harness-adapter/README.md#共同验收)。

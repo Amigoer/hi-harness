@@ -25,6 +25,7 @@ export function conversationRows(
   query: ConversationRowQuery,
 ) {
   const collection = {
+    creations: 'conversation-creations',
     views: 'conversation-views',
     messages: 'conversation-messages',
     work: 'conversation-work',
@@ -45,7 +46,28 @@ export function conversationRows(
   };
 
   switch (query.kind) {
+    case 'creations':
+      add(
+        "json_extract(value,'$') IN (SELECT value FROM json_each(?))",
+        JSON.stringify(query.conversationIds),
+      );
+      break;
     case 'views':
+      if (query.recentSidechats) {
+        const { before, onlyId } = query.recentSidechats;
+        add(
+          "json_extract(value,'$.purpose')='history' AND json_extract(value,'$.sidechatArchived') IS NOT 1 AND json_extract(value,'$.sidechatOrigin') IS NOT 'external'",
+        );
+        if (onlyId) add('id=?', onlyId);
+        if (before)
+          add(
+            created + '<=? AND (' + created + '<? OR id>?)',
+            before.createdAt,
+            before.createdAt,
+            before.id,
+          );
+        order = created + ' DESC, id';
+      }
       if (query.main) {
         add("coalesce(json_extract(value,'$.purpose'),'main') NOT IN ('goal','history')");
       }
@@ -86,6 +108,11 @@ export function conversationRows(
       if (query.cardResponses) {
         add("json_extract(value,'$.cardResponse') IS NOT NULL");
         index = 'records_chat_message_card_response';
+        if (query.cardResponseRunIds)
+          add(
+            "json_extract(value,'$.cardResponse.runId') IN (SELECT value FROM json_each(?))",
+            JSON.stringify(query.cardResponseRunIds),
+          );
       }
       // With ORDER BY seq SQLite otherwise chooses the whole conversation range for sparse lookups.
       if (query.sourceRef !== undefined) {

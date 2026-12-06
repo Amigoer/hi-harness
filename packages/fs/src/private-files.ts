@@ -10,6 +10,22 @@ import { renameAfterUnlock } from './rename.js';
 type MeasureWrite = <T>(stage: string, work: () => Promise<T>) => Promise<T>;
 const directWrite: MeasureWrite = (_stage, work) => work();
 
+// Private OS endpoints and user-approved data files must not follow a directory link.
+export async function ensurePrivateDirectory(directory: string): Promise<void> {
+  if (!isAbsolute(directory)) throw Error('Expected an absolute directory');
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const stat = await lstat(directory);
+  if (
+    !stat.isDirectory() ||
+    (process.platform !== 'win32' && (stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0))
+  )
+    throw Error('unsafe_private_directory');
+}
+export async function writePrivateExecutable(path: string, contents: string): Promise<void> {
+  await writePrivateTextFile(path, contents);
+  if (process.platform !== 'win32') await chmod(path, 0o700);
+}
+
 /** Application-owned files only; callers choose a dedicated data directory. */
 export async function preparePrivateFile(path: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
@@ -277,4 +293,39 @@ export async function assertExistingPrivateFile(path: string): Promise<void> {
 /** Delete a private file; a missing file is already in the intended state. */
 export async function removePrivateFile(path: string): Promise<void> {
   await rm(path, { force: true });
+}
+
+// Automatic snapshots have an immutable body and a last-use time. Share the same lock with expiry.
+export async function retainPrivateSnapshot(path: string, content: string): Promise<void> {
+  await withPrivateFileLock(path, async () => {
+    const current = await readLocalConfigText(path, { optional: true, maxBytes: 1_500_000 });
+    if (current === undefined) {
+      await writePrivateTextFile(path, content);
+      return;
+    }
+    if (current !== content) throw Error('snapshot_content_conflict');
+    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const now = new Date();
+      await handle.utimes(now, now);
+    } finally {
+      await handle.close();
+    }
+  });
+}
+export async function expirePrivateSnapshot(
+  path: string,
+  cutoff: number,
+  owned: (text: string) => boolean,
+): Promise<void> {
+  await withPrivateFileLock(path, async () => {
+    const stat = await lstat(path).catch((e: NodeJS.ErrnoException) => {
+      if (e.code === 'ENOENT') return undefined;
+      throw e;
+    });
+    if (!stat?.isFile() || stat.size > 1_500_000 || Math.max(stat.atimeMs, stat.mtimeMs) >= cutoff)
+      return;
+    const current = await readLocalConfigText(path, { maxBytes: 1_500_000, optional: true });
+    if (current !== undefined && owned(current)) await removePrivateFile(path);
+  });
 }

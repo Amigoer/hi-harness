@@ -1,0 +1,26 @@
+{
+  "name": "@hh/browser-extension",
+  "version": "0.9.3",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --build && node build.mjs",
+    "typecheck": "tsc --build"
+  },
+  "dependencies": {
+    "@hh/contracts": "workspace:*",
+    "defuddle": "0.19.13",
+    "micromark": "4.0.3",
+    "micromark-extension-gfm": "3.0.0"
+  },
+  "devDependencies": {
+    "@hh/design-tokens": "workspace:*",
+    "esbuild": "0.28.2"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  }
+}

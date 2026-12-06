@@ -1,0 +1,82 @@
+.command-menu {
+  margin: 4px 0 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--soft);
+  max-height: 174px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.command-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: var(--control-type);
+  text-align: start;
+  color: var(--ink);
+}
+.command-menu button[aria-selected='true'],
+.command-menu button:hover {
+  background: var(--bg);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 7%);
+}
+.command-menu .aliases {
+  display: inline-grid;
+  grid-template-columns: 3ch 4ch;
+  gap: 8px;
+}
+.command-menu kbd {
+  font:
+    var(--caption-type) / 1.2 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    monospace;
+  color: var(--muted);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .command-menu:not([hidden]) {
+    animation: show-commands 120ms var(--ease);
+  }
+  @keyframes show-commands {
+    from {
+      opacity: 0;
+      transform: translateY(2px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+.command-menu button {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  justify-content: normal;
+  gap: 10px;
+  min-height: 34px;
+}
+.command-menu button svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.command-menu button[aria-selected='true'],
+.command-menu button:hover {
+  background: var(--hover);
+  box-shadow: none;
+}
+.command-menu .command-name {
+  min-width: 0;
+}

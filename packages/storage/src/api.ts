@@ -124,9 +124,11 @@ export const conversationMessageKey = (conversationId: string, seq: number): str
 
 /** Rows retain their insertion order. A message range within one conversation follows seq. */
 export type ConversationRowQuery =
+  | { kind: 'creations'; conversationIds: readonly string[] }
   | {
       kind: 'views';
       main?: boolean;
+      recentSidechats?: { before?: { createdAt: string; id: string }; onlyId?: string };
       goalId?: string;
       history?: { nativeSessionId: string; profileId: string };
       limit?: number;
@@ -149,6 +151,7 @@ export type ConversationRowQuery =
       latestHumanAt?: boolean;
       eventDecision?: boolean;
       cardResponses?: boolean;
+      cardResponseRunIds?: readonly string[];
       from?: string;
       to?: string;
       /** Also include these message IDs when filtering by time (diagnostic evidence). */
@@ -360,6 +363,8 @@ export interface GoalStore {
 }
 
 export interface CreateStoredTaskInput {
+  /** Stable identity supplied by a trusted client for a retryable creation. */
+  operationId?: string;
   /** 归属二选一，由宿主按调用来源绑定；Agent 不指定。 */
   owner: TaskOwner;
   /** 省略时按 agent 处理：已有调用都是 Agent 推进的待办。 */

@@ -5,6 +5,10 @@ const indexes = {
       WHERE collection='conversation-views' AND json_extract(value,'$.goalId') IS NOT NULL`,
   records_chat_history_view: `(tenant,account,agent,json_extract(value,'$.historySession.profileId'),json_extract(value,'$.historySession.nativeSessionId'))
       WHERE collection='conversation-views' AND json_extract(value,'$.purpose')='history'`,
+  records_recent_sidechats: `(tenant,account,agent,json_extract(value,'$.createdAt') DESC,id)
+      WHERE collection='conversation-views' AND json_extract(value,'$.purpose')='history'
+        AND json_extract(value,'$.sidechatArchived') IS NOT 1
+        AND json_extract(value,'$.sidechatOrigin') IS NOT 'external'`,
   records_chat_message_order: `(tenant,account,agent)
       WHERE collection='conversation-messages'`,
   records_chat_message_seq: `(tenant,account,agent,json_extract(value,'$.conversationId'),json_extract(value,'$.seq'),json_extract(value,'$.messageId'))

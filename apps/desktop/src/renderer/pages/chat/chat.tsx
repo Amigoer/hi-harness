@@ -70,7 +70,8 @@ import {
 } from 'react';
 import { client } from '../../host/chat-client.js';
 
-import { modelKey, modelSourceLabel } from '../models/model-catalog.js';
+import { modelKey, modelSourceLabel, reasoningLabel } from '../models/model-catalog.js';
+import { currentModelChoice, runtimeModelChoices, selectRuntimeModel } from '@hh/contracts/model';
 
 import { ChatMessages, type ChatMessagesHandle } from './chat-messages.js';
 import {
@@ -965,9 +966,20 @@ export function ChatView({
   const [sendPending, setSendPending] = useState(false);
   const selectedProfile = profiles.find((profile) => profile.profileId === profileId);
   const activeCatalog = catalog?.profileId === profileId ? catalog : undefined;
-  const models = chat?.kind === 'codex' && activeCatalog?.error ? [] : (activeCatalog?.items ?? []);
-  const selectedModelKey = chat?.model ? modelKey(chat.model) : '';
-  const listedModel = models.find((model) => modelKey(model) === selectedModelKey);
+  const catalogItems =
+    chat?.kind === 'codex' && activeCatalog?.error ? undefined : activeCatalog?.items;
+  const modelLanguage = desktopLanguage();
+  const models = useMemo(
+    () =>
+      historyKind ? runtimeModelChoices(catalogItems ?? [], reasoningLabel) : (catalogItems ?? []),
+    [catalogItems, historyKind, modelLanguage],
+  );
+  const listedModel = currentModelChoice(models, chat?.model);
+  const selectedModelKey = listedModel
+    ? modelKey(listedModel)
+    : chat?.model
+      ? modelKey(chat.model)
+      : '';
   const listedSelection = Boolean(listedModel);
   const canUseModel = Boolean(
     active(chat) ||
@@ -2248,12 +2260,7 @@ export function ChatView({
   const selectModel = async (key: string, reportError: (message: string) => void) => {
     const selected = models.find((model) => modelKey(model) === key);
     if (!selected || selected.available === false) return false;
-    const updated = await open(profileId, reportError, {
-      id: selected.id,
-      ...(selected.provider ? { provider: selected.provider } : {}),
-      ...(selected.configurationId ? { configurationId: selected.configurationId } : {}),
-      ...(selected.accountProviderId ? { accountProviderId: selected.accountProviderId } : {}),
-    });
+    const updated = await open(profileId, reportError, selectRuntimeModel(selected));
     return Boolean(updated);
   };
   const selectionLocked = switching;

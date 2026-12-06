@@ -10,6 +10,10 @@ const identifier = z
 export const modelSelectionSchema = z.strictObject({
   id: identifier,
   provider: identifier.optional(),
+  reasoningEffort: z
+    .string()
+    .regex(/^[a-z][a-z0-9_-]{0,31}$/)
+    .optional(),
 });
 const customSchema = modelSelectionSchema.extend({
   provider: z.string().regex(/^hh-[a-zA-Z0-9_-]{1,100}$/),

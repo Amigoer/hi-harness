@@ -81,6 +81,11 @@
       }
     },
     {
+      "module": "@hh/plugin-hi-harness-chrome",
+      "export": "hiHarnessChromePlugin",
+      "grants": ["tools:register"]
+    },
+    {
       "module": "@hh/plugin-devtools",
       "export": "devtoolsPlugin",
       "grants": [

@@ -90,6 +90,7 @@ for (const entry of composition.packages) {
       module:
         '../node_modules/' + entry.module + '/' + pkg.exports['.'].import.replace(/^\.\//, ''),
       export: entry.export,
+      ...(manifest.kind === 'extension' && value.tools ? { tools: value.tools } : {}),
       ...(manifest.kind === 'channel' ? { configurationKey: value.id } : {}),
       ...(manifest.kind === 'channel' && value.configurationOptional
         ? { configurationOptional: true }
