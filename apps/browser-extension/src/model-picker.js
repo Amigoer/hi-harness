@@ -1,9 +1,5 @@
-import {
-  currentModelChoice,
-  runtimeModelChoices,
-  runtimeModelKey,
-  selectRuntimeModel,
-} from '@hh/contracts/model';
+import { selectRuntimeModel } from '@hh/contracts/model';
+import { currentModelChoice, runtimeModelChoices, runtimeModelKey } from './model-choices.ts';
 
 export function modelPicker(trigger, menu, { t, load, save, changed, error, opening }) {
   let route,

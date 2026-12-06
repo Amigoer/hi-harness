@@ -148,7 +148,13 @@ export async function createHarnessRuntime(
           // remain unchanged and must satisfy the Adapter's inheritance contract.
           if (source.inheritedTools !== undefined) {
             const inherited = new Set(source.inheritedTools.map((tool) => tool.name));
-            toolNames = toolNames.filter((name) => inherited.has(name));
+            // A hi harness side chat resumes with its original declarations. The host
+            // still checks current availability when a native tool call is dispatched.
+            const mounted =
+              input.purpose === 'sidechat' && input.sidechatOrigin === 'hh'
+                ? [...allowed]
+                : toolNames;
+            toolNames = mounted.filter((name) => inherited.has(name));
           }
         }
         const sessionOptions = {

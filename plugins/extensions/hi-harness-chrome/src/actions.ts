@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { setImmediate } from 'node:timers/promises';
 import { ApplicationError } from '@hh/contracts';
 import { isDeepStrictEqual } from 'node:util';
 import type { MessageView, RequestContext, Task, OutputService, ToolOrigin } from '@hh/contracts';
@@ -217,7 +218,7 @@ export function createBrowserActions(storage: Pick<SqliteStorage, 'tasks' | 'tra
     async indexPreviousTasks(ctx: RequestContext, signal?: AbortSignal) {
       const name = bucket(ctx);
       let finished = false;
-      while (!finished && !signal?.aborted)
+      while (!finished && !signal?.aborted) {
         finished = await storage.transaction(ctx, async (tx) => {
           const progress = await tx.get<string | null>(name + '-tasks', 'indexed-task-id-v2');
           if (progress?.value === null) return true;
@@ -233,6 +234,9 @@ export function createBrowserActions(storage: Pick<SqliteStorage, 'tasks' | 'tra
           });
           return !page.nextCursor;
         });
+        // SQLite can finish entirely in microtasks. Let pending requests run between pages.
+        if (!finished) await setImmediate();
+      }
     },
     byTask: (ctx: RequestContext, taskId: string) => linked(ctx, 'task:' + taskId),
     async receipt(ctx: RequestContext, query: { id: string } | { source: Source }) {
