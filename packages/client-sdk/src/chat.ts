@@ -154,10 +154,7 @@ type MemoryEntryPage<T> = Page<T> & {
   total?: number;
   typeCounts?: Record<MemoryEntry['type'], number>;
 };
-export function createChatClient(
-  transport: ChatTransport,
-  options?: { pagedReceipts?: boolean; includeEvents?: boolean },
-) {
+export function createChatClient(transport: ChatTransport, options?: { includeEvents?: boolean }) {
   const subscriptions = new Set<ChatSubscription>();
   let closed = false;
   const request = async <T>(path: string, method: 'GET' | 'POST' = 'GET', body?: unknown) => {
@@ -533,18 +530,14 @@ export function createChatClient(
       quote?: import('@hh/contracts').MessageQuoteInput,
       eventReference?: import('@hh/contracts').MessageEventReference,
     ) =>
-      request<ChatSnapshot>(
-        path(id) + '/messages' + (options?.pagedReceipts ? '?paged=1' : ''),
-        'POST',
-        {
-          text,
-          clientMessageId,
-          ...(displayText === undefined ? {} : { displayText }),
-          ...(eventReference === undefined ? {} : { eventReference }),
-          ...(references === undefined ? {} : { references }),
-          ...(quote ? { quote } : {}),
-        },
-      ),
+      request<ChatSnapshot>(path(id) + '/messages', 'POST', {
+        text,
+        clientMessageId,
+        ...(displayText === undefined ? {} : { displayText }),
+        ...(eventReference === undefined ? {} : { eventReference }),
+        ...(references === undefined ? {} : { references }),
+        ...(quote ? { quote } : {}),
+      }),
     submitCard: (id: string, response: import('@hh/contracts').CardResponse) =>
       request<ChatSnapshot>(path(id) + '/card-response', 'POST', response),
     respondUserInput: (

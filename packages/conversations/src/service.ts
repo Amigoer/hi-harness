@@ -1741,7 +1741,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
               (!view.historySession || creations.has(view.conversationId))
             )
               view.sidechatOrigin = 'hh';
-            return withRuntimeSelection(state, view);
+            return readSelectedRuntime(state.tx, view);
           }),
         );
       }),

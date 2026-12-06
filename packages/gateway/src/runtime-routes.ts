@@ -1172,26 +1172,20 @@ export async function routeRuntime(
   if (parts.length !== 4 || request.method !== 'POST') return false;
   if (parts[3] === 'messages') {
     const v = await input();
-    const paged = url.searchParams.get('paged');
-    if (paged !== null && paged !== '1') throw new ChannelError('invalid_input');
     const references = MessageReferencesSchema.optional().safeParse(v.references);
     if (!references.success) throw new ChannelError('invalid_input');
     send(
-      await conversations.append(
-        context,
-        {
-          conversationId: id,
-          clientMessageId: text(v.clientMessageId),
-          text: text(v.text),
-          ...(v.displayText === undefined ? {} : { displayText: text(v.displayText) }),
-          ...(v.references === undefined ? {} : { references: references.data! }),
-          ...(v.quote !== undefined ? { quote: MessageQuoteInputSchema.parse(v.quote) } : {}),
-          ...(v.eventReference !== undefined
-            ? { eventReference: MessageEventReferenceSchema.parse(v.eventReference) }
-            : {}),
-        },
-        paged === '1',
-      ),
+      await conversations.append(context, {
+        conversationId: id,
+        clientMessageId: text(v.clientMessageId),
+        text: text(v.text),
+        ...(v.displayText === undefined ? {} : { displayText: text(v.displayText) }),
+        ...(v.references === undefined ? {} : { references: references.data! }),
+        ...(v.quote !== undefined ? { quote: MessageQuoteInputSchema.parse(v.quote) } : {}),
+        ...(v.eventReference !== undefined
+          ? { eventReference: MessageEventReferenceSchema.parse(v.eventReference) }
+          : {}),
+      }),
     );
     return true;
   }

@@ -2216,14 +2216,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         'Choose a history source to load earlier native records',
       );
     },
-    async append(context, input, paged) {
+    async append(context, input) {
       await conversations.deliver(context, { ...(await quotedInput(context, input)), wake: 'now' });
-      return (await chat.get(
-        context,
-        input.conversationId,
-        paged ? 60 : undefined,
-        paged ? { paged } : undefined,
-      ))!;
+      return (await snapshot(context, input.conversationId))!;
     },
     async submitCard(context, input) {
       await conversations.submitCard(context, input);

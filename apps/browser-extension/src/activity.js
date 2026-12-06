@@ -1,4 +1,4 @@
-import { browserRecapMinutes } from '@hh/contracts/browser-activity';
+import { browserPageUrlLimit, browserRecapMinutes } from '@hh/contracts/browser-activity';
 import { activityUrl, rankedPages, blockedSite, addPageTime } from './index.ts';
 import { store, session, bindingKey } from './shared.js';
 
@@ -96,17 +96,28 @@ async function clearRows(entries) {
 async function loadWindow(owner, permitted) {
   let { activityLog: log } = await store.get('activityLog');
   if (!log) return;
+  let dirty = false;
   if (log.clearCount) {
     // The worker may have stopped after committing the new window but before retiring the old rows.
     await clearRows(await directory(log.clearCount));
     delete log.clearCount;
-    await store.set({ activityLog: log });
+    dirty = true;
   }
   if (log.owner !== owner) {
     await clearRows(await directory(log.count));
     return;
   }
-  if (!log.totals && !log.spans) return log;
+  // Older workers could retain a report that the host rejected before ingestion.
+  if (log.pending?.pages.some((p) => p.url.length > browserPageUrlLimit)) {
+    const pages = log.pending.pages.filter((p) => permitted(p.url));
+    if (pages.length) log.pending.pages = pages;
+    else delete log.pending;
+    dirty = true;
+  }
+  if (!log.totals && !log.spans) {
+    if (dirty) await store.set({ activityLog: log });
+    return log;
+  }
   const totals = log.totals ?? {};
   if (log.spans) {
     for (const span of log.spans)
@@ -176,7 +187,8 @@ export async function observe(now = Date.now(), inputTab, options = {}) {
     : browserRecapMinutes[0];
   const windowMs = minutes * 60000;
   const permitted = (url) =>
-    !blockedSites.length || !blockedSite(new URL(url).hostname, blockedSites);
+    url.length <= browserPageUrlLimit &&
+    (!blockedSites.length || !blockedSite(new URL(url).hostname, blockedSites));
   let log = current?.owner === owner ? current : await loadWindow(owner, permitted);
   const previous =
     lastSegment === undefined ? (await session.get('activeSegment')).activeSegment : lastSegment;

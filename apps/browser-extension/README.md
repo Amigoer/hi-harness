@@ -57,7 +57,7 @@ Each browser message includes the image delivery instructions, including follow-
 
 ## Optional browsing recap and data use
 
-Browsing recap starts off. Its opt-in is in extension settings, where the reader can also view the qualifying pages and time spent. Enable it only for the local account that should receive summaries. For each reporting window, the extension aggregates foreground time on eligible HTTP(S) sites, combines repeat visits, and retains up to 30 pages with at least 20 seconds each. The reporting interval defaults to 30 minutes. Other choices are 1, 4 or 6 hours, 1 day and 1 week. Changing the interval starts a new reporting window. Quiet and empty windows submit nothing.
+Browsing recap starts off. Its opt-in is in extension settings, where the reader can also view the qualifying pages and time spent. Enable it only for the local account that should receive summaries. For each reporting window, the extension aggregates foreground time on eligible HTTP(S) sites, combines repeat visits, and reports up to 30 pages with at least 20 seconds each. The reporting interval defaults to 30 minutes. Other choices are 1, 4 or 6 hours, 1 day and 1 week. Recap skips URLs longer than 8,192 characters after removing tracking and credential parameters. Changing the interval starts a new reporting window. Quiet and empty windows submit nothing.
 
 The active Chrome window, its current tab, and system idle/lock status determine foreground time. Page input supplies an activity timestamp. The extension does not retain keystrokes, pointer coordinates, or page bodies for this feature. Background tabs, private browsing, and long unobserved sleep gaps are excluded. Chrome can delay timers while asleep. Collection begins when recap is enabled.
 

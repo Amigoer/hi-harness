@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { browserPageUrlLimit } from '@hh/contracts/browser-activity';
 import { execFile } from 'node:child_process';
 import { basename } from 'node:path';
 import { promisify } from 'node:util';
@@ -13,7 +14,7 @@ export type BrowserIdentity = z.infer<typeof browserIdentity>;
 export const pageAddress = z
   .string()
   .url()
-  .max(8192)
+  .max(browserPageUrlLimit)
   .refine((value) => {
     const url = new URL(value);
     if (url.protocol === 'file:')

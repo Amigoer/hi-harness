@@ -1,3 +1,5 @@
+import { browserPageUrlLimit } from '@hh/contracts/browser-activity';
+
 export interface BrowsedPage {
   url: string;
   title: string;
@@ -20,7 +22,7 @@ export function activityUrl(raw: string | undefined): string | null {
     )
       u.searchParams.delete(k);
   if (!/^#\//.test(u.hash)) u.hash = '';
-  return u.href;
+  return u.href.length <= browserPageUrlLimit ? u.href : null;
 }
 type PageTime = { url: string; title: string; ms: number };
 

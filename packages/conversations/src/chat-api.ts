@@ -95,11 +95,7 @@ export interface ChatService {
     limit?: number,
     window?: import('@hh/contracts').ChatHistoryWindow,
   ): Promise<ChatSnapshot | null>;
-  append(
-    context: RequestContext,
-    input: AppendMessageInput,
-    paged?: boolean,
-  ): Promise<ChatSnapshot>;
+  append(context: RequestContext, input: AppendMessageInput): Promise<ChatSnapshot>;
   submitCard(
     context: RequestContext,
     input: import('@hh/contracts').CardResponse & { conversationId: string },

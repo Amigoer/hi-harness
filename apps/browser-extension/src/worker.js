@@ -94,7 +94,7 @@ async function replaceBinding(previous, next) {
   await navigator.locks.request('hi-browser-binding', async () => {
     const { binding } = await store.get('binding');
     if (binding?.grant !== previous?.grant) throw Error('changed');
-    await store.set({ binding: next, destination: next ? main : null, goals: [], recap: false });
+    await store.set({ binding: next, recap: false });
     cleanup = activity(resetActivity);
   });
   await cleanup;
@@ -174,6 +174,7 @@ async function boot() {
     await activity(startActivity);
 }
 chrome.runtime.onInstalled.addListener(async () => {
+  await store.remove(['destination', 'goals']);
   await chrome.contextMenus.removeAll();
   const menuLanguage = language((await store.get('uiLanguage')).uiLanguage);
   for (const [id, key] of [
