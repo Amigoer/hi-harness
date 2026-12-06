@@ -22,6 +22,29 @@ export const keyFor = (b, d) =>
   bindingKey(b) +
   '/' +
   (d.kind === 'goal' ? 'goal/' + d.goalId : d.kind === 'temporary' ? 'temporary/' + d.key : 'main');
+// Compare the fields the conversation UI renders or uses to reconcile optimistic messages.
+export function samePanelMessage(a, b) {
+  return (
+    a === b ||
+    (a.id === b.id &&
+      a.role === b.role &&
+      a.text === b.text &&
+      a.createdAt === b.createdAt &&
+      a.clientMessageId === b.clientMessageId &&
+      a.truncated === b.truncated &&
+      a.selection?.quote === b.selection?.quote &&
+      a.selection?.title === b.selection?.title &&
+      a.selection?.url === b.selection?.url &&
+      a.images?.length === b.images?.length &&
+      (!a.images ||
+        a.images.every((image, i) => {
+          const other = b.images[i];
+          return (
+            image.token === other.token && image.name === other.name && image.src === other.src
+          );
+        })))
+  );
+}
 // Multiple tabs may submit passages to the same conversation while the desktop is offline.
 export async function updateSelectionDraft(slot, id, entry) {
   await navigator.locks.request(slot, async () => {

@@ -1342,7 +1342,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const state = await conversations.snapshot(
       context,
       id,
-      typeof messageWindow === 'number' ? { messageLimit: limit, ...before } : messageWindow,
+      typeof messageWindow === 'number'
+        ? { messageLimit: limit, projectRunCards: true, ...before }
+        : messageWindow,
     );
     const conversation = state.conversations.find((c) => c.conversationId === id);
     if (!conversation) return null;

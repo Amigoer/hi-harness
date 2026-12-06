@@ -38,6 +38,7 @@ function selectionEndRect(range) {
 }
 function install() {
   let siteEnabled = false,
+    selectionMode = 'off',
     host,
     shadow,
     card,
@@ -129,6 +130,15 @@ function install() {
     }
     if (attempt !== sequence || !host) return;
     settings = current;
+    if (
+      current.desktopConnected &&
+      !selectedPassage.locator &&
+      selectedRange?.commonAncestorContainer.isConnected &&
+      location.href === selectedPassage.url &&
+      selectedRange.toString().trim() === selectedPassage.quote
+    ) {
+      selectedPassage.locator = selectionLocator(selectedRange);
+    }
     show(current.desktopConnected ? next : 'connection', true);
   }
   function show(next, focus = false) {
@@ -352,8 +362,8 @@ function install() {
     if (focus) iframe.focus({ preventScroll: true });
     place();
   }
-  async function readSelection() {
-    if (!siteEnabled) return;
+  function readSelection() {
+    if (!siteEnabled || selectionMode === 'off') return;
     const selected = readPublicSelection();
     if (!selected) {
       remove();
@@ -363,22 +373,14 @@ function install() {
     const r = range.getBoundingClientRect();
     if (!r.width && !r.height) return;
     remove();
-    const seq = sequence;
     const selectedAt = new Date().toISOString();
     const passage = {
       url: location.href,
       title: document.title.slice(0, 1000),
       quote,
-      locator: selectionLocator(range),
       selectedAt,
       captureTime: selectedAt,
     };
-    try {
-      settings = await call('prefs');
-    } catch {
-      return;
-    }
-    if (seq !== sequence || settings.mode === 'off') return;
     selectedPassage = passage;
     taskReceipt = undefined;
     selectedRange = range.cloneRange();
@@ -386,13 +388,14 @@ function install() {
     pending = false;
     offset = null;
     mount();
-    await show(settings.mode);
+    show(selectionMode);
   }
   document.addEventListener(
     'pointerup',
     (e) => {
       if (
         siteEnabled &&
+        selectionMode !== 'off' &&
         e.isTrusted &&
         e.target !== host &&
         !e.target?.hasAttribute?.('data-hh-progress') &&
@@ -449,16 +452,25 @@ function install() {
     if (uiLanguage === lang) return;
     uiLanguage = lang;
     marks.relabel();
-    if (!host || !settings) return;
-    settings.lang = lang;
+    if (!host) return;
+    if (settings) settings.lang = lang;
     if (framePort) {
       card.querySelector('iframe').title = t('floatName');
       framePort.postMessage({ lang });
     } else show(stage);
   }
+  function setSelectionMode(mode) {
+    if (selectionMode === mode) return;
+    selectionMode = mode;
+    if (host && (stage === 'bar' || stage === 'dot')) {
+      if (mode === 'off') remove();
+      else show(mode);
+    }
+  }
   async function recheck() {
     try {
-      const p = await call('prefs');
+      const p = await call('selectionPrefs');
+      setSelectionMode(p.mode);
       siteEnabled = true;
       applyLanguage(p.lang);
       arm(p.recap);
@@ -530,6 +542,7 @@ function install() {
       // A fresh selection of the same words elsewhere must not replace the submitted range.
       marks.accept(m, selectedPassage?.selectedAt === m.selectedAt ? selectedRange : undefined);
     }
+    if (m.type === 'selectionMode') setSelectionMode(m.mode);
     if (m.type === 'uiLanguage') applyLanguage(m.lang);
     if (m.type === 'recapChanged') arm(siteEnabled && m.on);
     if (m.type === 'permissionsChanged') {

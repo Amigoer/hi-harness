@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { launchingBrowser } from './browser-state.js';
 import { extensionOrigin } from './identity.js';
 import { instances, socketPath, forgetStopped } from './discovery.js';
-import { frames, writeFrame } from './wire.js';
+import { decodedFrames, frames, writeFrame } from './wire.js';
 import { z } from 'zod';
 const request = z.object({
   id: z.string().max(100),
@@ -41,11 +41,12 @@ const allowed = new Set([
 ]);
 async function relay() {
   const live = new Set<Socket>();
+  const launches = new Map<string, string>();
   let browser: ReturnType<typeof launchingBrowser> | undefined;
   let watch: Socket | undefined;
   let watchGeneration = 0;
   const emit = (v: unknown) => writeFrame(process.stdout, v);
-  async function run(raw: unknown) {
+  async function run(raw: unknown, uploadBody?: Buffer) {
     const parsed = request.safeParse(raw);
     if (!parsed.success) return;
     const req = parsed.data;
@@ -85,6 +86,7 @@ async function relay() {
             ),
           })
           .parse(first.value);
+        launches.set(entry.id, entry.launch);
         return { sock, stream, hello };
       } catch (e) {
         sock.destroy();
@@ -92,8 +94,9 @@ async function relay() {
       }
     }
     try {
-      const entries = await instances();
       if (req.op === 'discover') {
+        const entries = await instances();
+        launches.clear();
         const lists = await Promise.all(
           entries.map(async (entry) => {
             try {
@@ -112,12 +115,23 @@ async function relay() {
       }
       if (!allowed.has(req.op) || !req.instance) throw Error('invalid_request');
       let link: Awaited<ReturnType<typeof open>> | undefined;
-      for (const entry of entries.filter((i) => i.id === req.instance)) {
+      const cached = launches.get(req.instance);
+      if (cached) {
         try {
-          link = await open(entry);
-          break;
+          link = await open({ id: req.instance, launch: cached });
         } catch {
-          /* A stopped runtime may have left a discovery entry. */
+          if (launches.get(req.instance) === cached) launches.delete(req.instance);
+        }
+      }
+      if (!link) {
+        for (const entry of await instances()) {
+          if (entry.id !== req.instance || entry.launch === cached) continue;
+          try {
+            link = await open(entry);
+            break;
+          } catch {
+            /* A stopped runtime may have left a discovery entry. */
+          }
         }
       }
       if (!link) throw Error('offline');
@@ -139,6 +153,10 @@ async function relay() {
           sock,
           browser && needsBrowser ? { ...req, browser: await browser } : req,
           true,
+          // Only forward the original upload when schema validation stripped no fields.
+          uploadBody && Object.keys(raw as object).length === Object.keys(req).length
+            ? uploadBody
+            : undefined,
         );
         for await (const rawReply of stream) {
           const reply = z
@@ -171,9 +189,9 @@ async function relay() {
   }
   const pending = new Set<Promise<void>>();
   try {
-    for await (const raw of frames(process.stdin, true)) {
+    for await (const { value, uploadBody } of decodedFrames(process.stdin, true, true)) {
       if (pending.size >= 24) throw Error('too_many_requests');
-      const task = run(raw);
+      const task = run(value, uploadBody);
       pending.add(task);
       void task.finally(() => pending.delete(task)).catch(() => {});
     }

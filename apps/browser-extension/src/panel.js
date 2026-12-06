@@ -8,6 +8,7 @@ import {
   session,
   bindingKey,
   keyFor,
+  samePanelMessage,
   updateSelectionDraft,
   clipExcerpt,
   main,
@@ -319,6 +320,23 @@ let rendered = new Map(),
   reported = new Set(),
   readTimer,
   sendingRead = false;
+const visibleReplies = new Set();
+const replyObserver = new IntersectionObserver(
+  (entries) => {
+    for (const { target, isIntersecting } of entries) {
+      const id = target.dataset.message;
+      if (isIntersecting && rendered.get(id)?.box === target && !reported.has(id))
+        visibleReplies.add(target);
+      else visibleReplies.delete(target);
+    }
+    if (visibleReplies.size) scheduleRead();
+  },
+  { root: $('messages') },
+);
+function unobserveReply(box) {
+  replyObserver.unobserve(box);
+  visibleReplies.delete(box);
+}
 function scheduleRead(delay = 300) {
   clearTimeout(readTimer);
   readTimer = setTimeout(reportVisible, delay);
@@ -336,24 +354,29 @@ function reading(key) {
 }
 async function reportVisible() {
   const key = viewKey;
-  if (sendingRead || !reading(key)) return;
+  if (sendingRead || !visibleReplies.size || !reading(key)) return;
   sendingRead = true;
   let retry = false;
   try {
     if (!(await chrome.windows.get(windowId)).focused || !reading(key)) return;
     const viewport = $('messages').getBoundingClientRect();
     const ids = [];
-    for (const [id, row] of rendered) {
-      if (row.role !== 'assistant' || reported.has(id)) continue;
-      const bounds = row.box.getBoundingClientRect();
+    for (const box of visibleReplies) {
+      const id = box.dataset.message;
+      const bounds = box.getBoundingClientRect();
       const height = Math.min(viewport.bottom, bounds.bottom) - Math.max(viewport.top, bounds.top);
       if (height >= Math.min(32, bounds.height) && height > 0) ids.push(id);
       if (ids.length === 60) break;
     }
     if (!ids.length) return;
     await call('viewed', { owner, payload: { destination: dest, ids } });
-    if (key === viewKey) for (const id of ids) reported.add(id);
-    retry = true;
+    if (key === viewKey)
+      for (const id of ids) {
+        reported.add(id);
+        const box = rendered.get(id)?.box;
+        if (box) unobserveReply(box);
+      }
+    retry = visibleReplies.size > 0;
   } catch (e) {
     console.warn('Read receipt:', e.message);
     retry = !['forbidden', 'invalid_request', 'unauthenticated', 'changed'].includes(e.message);
@@ -365,7 +388,20 @@ async function reportVisible() {
 $('messages').addEventListener('scroll', () => scheduleRead(), { passive: true });
 document.addEventListener('visibilitychange', () => scheduleRead());
 chrome.windows.onFocusChanged.addListener(() => scheduleRead());
-new ResizeObserver(() => scheduleRead()).observe($('messages'));
+let previousViewportHeight = 0;
+new ResizeObserver(() => {
+  const el = $('messages');
+  const height = el.clientHeight;
+  // A wrapping composer or an image retry button can shrink an already bottom-pinned transcript.
+  if (
+    height &&
+    height < previousViewportHeight &&
+    el.scrollHeight - el.scrollTop - previousViewportHeight < 2
+  )
+    el.scrollTop = el.scrollHeight;
+  previousViewportHeight = height;
+  scheduleRead();
+}).observe($('messages'));
 const progressRow = $('turnProgressTemplate').content.firstElementChild.cloneNode(true);
 const progressLabels = {
   sending: 'progressSending',
@@ -383,6 +419,29 @@ const progressLabels = {
 function fileLinkOpener(bound, destination) {
   return (path) =>
     call('openFileLink', { owner: bound, payload: { destination, path } }).catch(err);
+}
+function progressAnchor() {
+  const indicator = outgoing
+    ? { messageId: outgoing.message.id, state: outgoing.phase }
+    : turnProgress;
+  const anchor = indicator && rendered.get(indicator.messageId)?.box;
+  if (anchor) {
+    const state = online ? indicator.state : 'syncing';
+    if (progressRow.dataset.state !== state) progressRow.dataset.state = state;
+    const label = t(progressLabels[state]);
+    if (progressRow.lastElementChild.textContent !== label)
+      progressRow.lastElementChild.textContent = label;
+  }
+  return anchor;
+}
+function renderProgress() {
+  if ($('conversation').hidden) return;
+  const el = $('messages');
+  const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
+  const anchor = progressAnchor();
+  if (anchor && anchor.nextElementSibling !== progressRow) anchor.after(progressRow);
+  else if (!anchor && progressRow.isConnected) progressRow.remove();
+  if (bottom) el.scrollTop = el.scrollHeight;
 }
 function render(keep = false, preserveMessage = false) {
   if (hasShownSnapshot && $('conversation').hidden) return;
@@ -426,13 +485,9 @@ function render(keep = false, preserveMessage = false) {
     const cached = rendered.get(m.id);
     if (
       cached &&
-      cached.text === m.text &&
-      cached.role === m.role &&
-      cached.truncated === m.truncated &&
+      samePanelMessage(cached.message, m) &&
       cached.lang === prefs.lang &&
-      (!m.recovery || cached.online === online) &&
-      cached.quote === m.selection?.quote &&
-      cached.imageKey === (m.images ?? []).map((i) => i.token).join()
+      (!m.recovery || cached.online === online)
     ) {
       next.set(m.id, cached);
       return cached.box;
@@ -524,31 +579,13 @@ function render(keep = false, preserveMessage = false) {
       }
       box.append(actions);
     }
-    next.set(m.id, {
-      box,
-      online,
-      role: m.role,
-      truncated: m.truncated,
-      text: m.text,
-      lang: prefs.lang,
-      quote: m.selection?.quote,
-      imageKey: (m.images ?? []).map((i) => i.token).join(),
-    });
+    next.set(m.id, { box, message: m, online, lang: prefs.lang });
+    if (m.role === 'assistant' && !reported.has(m.id)) replyObserver.observe(box);
     return box;
   });
   rendered = next;
-  const indicator = outgoing
-    ? { messageId: outgoing.message.id, state: outgoing.phase }
-    : turnProgress;
-  const anchor = indicator && rows.findIndex((m) => m.id === indicator.messageId);
-  if (indicator && anchor >= 0) {
-    const state = online ? indicator.state : 'syncing';
-    progressRow.dataset.state = state;
-    const label = t(progressLabels[state]);
-    if (progressRow.lastElementChild.textContent !== label)
-      progressRow.lastElementChild.textContent = label;
-    nodes.splice(anchor + 1, 0, progressRow);
-  }
+  const anchor = progressAnchor();
+  if (anchor) nodes.splice(nodes.indexOf(anchor) + 1, 0, progressRow);
   // Retain connected bubbles and their animation clock when an intermediate reply arrives.
   // The desktop returns a sliding message window. Rows above the reader may disappear on reconnect.
   let readingAnchor;
@@ -565,7 +602,11 @@ function render(keep = false, preserveMessage = false) {
   }
   const history = $('history'),
     wanted = new Set(nodes);
-  for (const child of [...history.children]) if (!wanted.has(child)) child.remove();
+  for (const child of [...history.children])
+    if (!wanted.has(child)) {
+      unobserveReply(child);
+      child.remove();
+    }
   let before = history.firstElementChild;
   for (const node of nodes) {
     if (node === before) before = before.nextElementSibling;
@@ -577,6 +618,7 @@ function render(keep = false, preserveMessage = false) {
   $('earlier').hidden = !more || !!historyCursor?.chooseSource;
   $('emptyConversation').hidden = !!historySource || rows.length > 0 || !online;
   if (el.clientHeight) {
+    previousViewportHeight = el.clientHeight;
     const retained = readingAnchor && rendered.get(readingAnchor.id)?.box;
     if ((!hasShownSnapshot && online) || (!keep && bottom)) el.scrollTop = el.scrollHeight;
     else if (retained) el.scrollTop += retained.getBoundingClientRect().top - readingAnchor.top;
@@ -601,6 +643,8 @@ function watch() {
     sidechatState = undefined;
     turnProgress = outgoing = undefined;
     closeSessions();
+    replyObserver.disconnect();
+    visibleReplies.clear();
     rendered.clear();
     reported.clear();
     older = [];
@@ -657,6 +701,11 @@ function watch() {
         );
         status(errorText(prefs.lang, m.code));
         if (!['forbidden', 'unauthenticated', 'not_found'].includes(m.code)) reconnect();
+        return;
+      }
+      if (m.type === 'progress') {
+        turnProgress = m.progress;
+        renderProgress();
         return;
       }
       if (m.type === 'snapshot') {

@@ -204,6 +204,8 @@ export interface ConversationService {
       beforeSeq?: number;
       beforeMessageId?: string;
       includeRunDetails?: boolean;
+      /** Limit out-of-window responses to cards in the returned run details. */
+      projectRunCards?: true;
     },
   ): Promise<ConversationSnapshot>;
   /** Cursor and unfinished turns of one conversation, read without messages or cards. */

@@ -2524,6 +2524,50 @@ export function createConversationService(deps: ConversationDependencies): Conve
         const turns = work.map((w) => w.view);
         const included =
           hasEarlier || historical ? turns.flatMap((t) => (t.runId ? [t.runId] : [])) : undefined;
+        const runtimeRuns =
+          options?.includeRunDetails === false
+            ? []
+            : (
+                await getRunDetails(
+                  state.tx,
+                  historical
+                    ? (
+                        await state.tx.getMany<string>('conversation-run-index', [
+                          ...new Set(included!),
+                        ])
+                      )
+                        .filter((row) => row.value === conversationId)
+                        .map((row) => row.id)
+                    : await state.runIds(conversationId, included),
+                )
+              ).map((row) => row.value);
+        let responseMessages = all;
+        if (conversationId && (historical || hasEarlier) && !exact) {
+          const runIds = options?.projectRunCards
+            ? runtimeRuns
+                .filter(({ run }) =>
+                  run.messages.some((m) =>
+                    m.content.some(
+                      (part) =>
+                        part.type === 'tool_result' &&
+                        !part.isError &&
+                        parseCardResult(part.name, part.result ?? part.content),
+                    ),
+                  ),
+                )
+                .map(({ run }) => run.runId)
+            : historical
+              ? included
+              : undefined;
+          responseMessages =
+            runIds?.length === 0
+              ? []
+              : await state.messages({
+                  conversationId,
+                  cardResponses: true,
+                  ...(runIds && { cardResponseRunIds: runIds }),
+                });
+        }
         return {
           cursor: cursor(state),
           conversations: await Promise.all(
@@ -2540,34 +2584,9 @@ export function createConversationService(deps: ConversationDependencies): Conve
               w.view.runId && w.outputIds.length ? [w.view.runId] : [],
             ),
           }),
-          cardResponses: (historical && !included?.length
-            ? []
-            : (historical || hasEarlier) && !exact
-              ? await state.messages({
-                  conversationId: conversationId!,
-                  cardResponses: true,
-                  ...(historical && { cardResponseRunIds: included! }),
-                })
-              : all
-          ).flatMap((m) => (m.cardResponse ? [m.cardResponse] : [])),
+          cardResponses: responseMessages.flatMap((m) => (m.cardResponse ? [m.cardResponse] : [])),
           turns,
-          runtimeRuns:
-            options?.includeRunDetails === false
-              ? []
-              : (
-                  await getRunDetails(
-                    state.tx,
-                    historical
-                      ? (
-                          await state.tx.getMany<string>('conversation-run-index', [
-                            ...new Set(included!),
-                          ])
-                        )
-                          .filter((row) => row.value === conversationId)
-                          .map((row) => row.id)
-                      : await state.runIds(conversationId, included),
-                  )
-                ).map((row) => row.value),
+          runtimeRuns,
           ...(hasEarlier ? { hasEarlier: true } : {}),
         };
       }),

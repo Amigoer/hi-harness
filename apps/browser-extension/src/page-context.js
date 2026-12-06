@@ -72,15 +72,14 @@ export function selectionLocator(range) {
     tail.closest('p,li,pre,td,blockquote,h1,h2,h3,h4,h5,h6,article,section') || tail,
   );
   after.setStart(range.endContainer, range.endOffset);
-  let heading = '';
+  let heading;
   for (const h of document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]')) {
     if (
       h === el ||
       h.contains(el) ||
       h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING
     ) {
-      if (!h.closest(privateElements) && !h.querySelector(privateElements))
-        heading = h.innerText.trim().slice(0, 200);
+      if (!h.closest(privateElements) && !h.querySelector(privateElements)) heading = h;
     } else break;
   }
   const resource = el.closest('[data-file-path],[data-path]'),
@@ -90,7 +89,7 @@ export function selectionLocator(range) {
     end: boundary(range.endContainer, range.endOffset),
     prefix: containsPrivateText(before) ? '' : before.toString().slice(-240),
     suffix: containsPrivateText(after) ? '' : after.toString().slice(0, 240),
-    heading,
+    heading: heading?.innerText.trim().slice(0, 200) ?? '',
     ...(resource
       ? { file: (resource.dataset.filePath || resource.dataset.path || '').slice(0, 512) }
       : {}),
@@ -98,9 +97,12 @@ export function selectionLocator(range) {
   };
 }
 
-export function selectedPassage() {
+export function selectedPassage(includeLocator = true) {
   const selected = readPublicSelection();
   return selected
-    ? { quote: selected.quote, locator: selectionLocator(selected.range) }
+    ? {
+        quote: selected.quote,
+        ...(includeLocator && { locator: selectionLocator(selected.range) }),
+      }
     : { quote: '' };
 }

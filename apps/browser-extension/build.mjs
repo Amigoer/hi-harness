@@ -54,6 +54,7 @@ await build({
     'src/editor.js',
     'src/content.js',
     'src/selection-capture.js',
+    'src/viewport.js',
     'src/extract.js',
   ],
   outdir: out,

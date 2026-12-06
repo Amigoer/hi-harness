@@ -173,7 +173,7 @@ export function createLiveBrowserState(
           .safeParse(response);
         if (unavailable.success)
           return result({ browserId, browser: base.browser, ...unavailable.data });
-        if (operation !== 'read') {
+        if (operation !== 'read' && operation !== 'read_viewport') {
           const parsed =
             operation === 'read_blocks'
               ? blockReply.parse(response)
@@ -200,7 +200,13 @@ export function createLiveBrowserState(
           } as JsonValue);
         }
         const page = stateReply.parse(response);
-        if (args.data.includeContent && !page.snapshot)
+        const captured =
+          operation === 'read_viewport'
+            ? page.viewport
+            : input.includeContent
+              ? page.snapshot
+              : undefined;
+        if ((operation === 'read_viewport' || input.includeContent) && !captured)
           return result({ browserId, browser: base.browser, status: 'capture_unavailable' });
         const data: Record<string, JsonValue> = {
           ...base,
@@ -213,16 +219,16 @@ export function createLiveBrowserState(
             documentId: page.tab.documentId ?? null,
           },
         };
-        if (args.data.includeContent && page.snapshot) {
-          const file = await retainPage(await workspace(ctx), page.tab, page.snapshot);
+        if (input.includeContent && page.snapshot)
+          data.snapshotFile = await retainPage(await workspace(ctx), page.tab, page.snapshot);
+        if (captured) {
           Object.assign(data, {
-            snapshotFile: file,
-            capturedAt: page.snapshot.at,
-            viewport: page.snapshot.viewportText,
-            scrollY: page.snapshot.scrollY,
-            viewportWidth: page.snapshot.width,
-            viewportHeight: page.snapshot.height,
-            truncated: page.snapshot.truncated,
+            capturedAt: captured.at,
+            viewport: captured.viewportText,
+            scrollY: captured.scrollY,
+            viewportWidth: captured.width,
+            viewportHeight: captured.height,
+            truncated: captured.truncated,
             ...(page.selection ? { selection: page.selection } : {}),
           });
         }

@@ -8,6 +8,8 @@ The installed catalog contains the native tool schema. The distribution binds th
 
 A fresh instance starts listening after the user clicks Connect. Previously authorized instances restore their own listeners in the background. Bindings contain grant hashes and scoped secret references. Only paired agents participate in snapshot cleanup and browser task feedback. A task that finishes while the connection is being restored keeps its completion notice. A delegated follow-up uses the agent and principal of the original browser message, including after the desktop user signs in again.
 
+A live native host remembers the last verified launch for each instance. Each request checks the launch and grant again. If the launch stops responding before the request is sent, the host discovers its replacement.
+
 The plugin stores a send’s source before handing the message to chat. If the reply is lost, the matching conversation message confirms the action on the next history read or follow-up.
 
 See the [extension guide](../../../apps/browser-extension/README.md) for installation, accepted browser actions and file access.

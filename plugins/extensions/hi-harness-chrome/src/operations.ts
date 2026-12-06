@@ -14,7 +14,7 @@ import {
   pageAddress,
   type BrowserIdentity,
 } from './browser-state.js';
-import { attachmentLines, browserImage, readImage, uploadImage } from './images.js';
+import { attachmentLines, authorizeImage, browserImage, readImage, uploadImage } from './images.js';
 import { pageSnapshotFile } from './snapshots.js';
 import { watchSelectionTurns, cancelSelectionTurn } from './selection-progress.js';
 import type { BrowserAction, createBrowserActions } from './actions.js';
@@ -145,6 +145,20 @@ const summary = z.object({
     .min(1)
     .max(30),
 });
+function staticPrompt(id: string, version: string) {
+  let pending: Promise<string> | undefined;
+  return () =>
+    (pending ??= createPromptService()
+      .render({ id, version, variables: {} })
+      .then(({ text }) => text.trim())
+      .catch((error) => {
+        pending = undefined;
+        throw error;
+      }));
+}
+const pageInstructions = staticPrompt('browser.page-context', '1.1.0');
+const imageInstructions = staticPrompt('browser.image-delivery', '1.2.0');
+
 const fail = (code: 'conflict' | 'forbidden' | 'not_found' | 'unavailable' | 'invalid_request') =>
   new ApplicationError(code, code);
 function snapshotFileContents(p: z.infer<typeof passage>, markdown: string, note?: string) {
@@ -380,7 +394,7 @@ export async function browserOperation(
     if (d.kind !== 'goal') {
       const main = await chat.mainConversation();
       return {
-        conversationId: main.conversationId,
+        view: main,
         target: { type: 'main_session' as const, id: main.conversationId },
       };
     }
@@ -388,12 +402,12 @@ export async function browserOperation(
     if (goal.ownerPrincipalId !== ctx.principalId) throw fail('forbidden');
     const conv = await chat.goalConversationInfo(goal.goalId);
     return {
-      conversationId: conv.conversationId,
+      view: conv,
       target: { type: 'goal_session' as const, id: goal.goalSessionId },
     };
   }
   async function conversation(d: z.infer<typeof destination>, create = false) {
-    if (d.kind !== 'temporary') return (await resolve(d)).conversationId;
+    if (d.kind !== 'temporary') return (await resolve(d)).view.conversationId;
     const key = browserSessionKey(d.key);
     return ops.actions.session(
       ctx,
@@ -410,6 +424,11 @@ export async function browserOperation(
           }
         : undefined,
     );
+  }
+  async function fileConversation(d: z.infer<typeof destination>) {
+    if (d.kind !== 'temporary') return (await resolve(d)).view;
+    const id = await conversation(d);
+    return id ? ops.conversation(ctx, id) : undefined;
   }
   function browserSessionKey(key: string) {
     if (!browserId) throw fail('forbidden');
@@ -497,7 +516,12 @@ export async function browserOperation(
       return cancelSelectionTurn(gateway, action.conversationId, action.selection, snapshot.turns);
     }
     if (operation === 'todo')
-      return submitBrowserTask(ops, ctx, (await resolve({ kind: 'main' })).conversationId, data);
+      return submitBrowserTask(
+        ops,
+        ctx,
+        (await resolve({ kind: 'main' })).view.conversationId,
+        data,
+      );
     if (operation === 'viewed') {
       const v = z.object({ destination, ids: z.array(identifier).min(1).max(60) }).parse(data);
       const id = await conversation(v.destination);
@@ -555,14 +579,13 @@ export async function browserOperation(
         v.path.split(/[\\/]/).includes('..')
       )
         throw fail('invalid_request');
-      const id = await conversation(v.destination);
-      if (!id) throw fail('not_found');
-      const snapshot = await chat.get(id, 1, { paged: true });
+      const view = await fileConversation(v.destination);
+      if (!view) throw fail('not_found');
+      const workspace = await ops.workspace(ctx);
+      const cwd = view.historySession?.cwd;
+      const roots = cwd ? [cwd, workspace] : [workspace];
       try {
-        const file = await resolveBrowserFile(
-          [...(snapshot.fileRoots ?? []), await ops.workspace(ctx)],
-          v.path,
-        );
+        const file = await resolveBrowserFile(roots, v.path);
         if (file) return { url: pathToFileURL(file).href };
       } catch (error) {
         if (!(error instanceof WorkspaceReadError && error.code === 'invalid_path')) throw error;
@@ -571,26 +594,21 @@ export async function browserOperation(
     }
     if (operation === 'readImage') {
       const v = z.object({ destination, image: browserImage }).parse(data);
-      const id = await conversation(v.destination);
-      const snap = id ? await chat.get(id, 1, { paged: true }) : undefined;
-      const artifact = snap?.artifacts?.find((a) => a.path === v.image.src);
+      const view = await authorizeImage(b, v.image, () => fileConversation(v.destination));
       const workspace = await ops.workspace(ctx);
-      return readImage(
-        [...(snap?.fileRoots ?? []), workspace],
-        b,
-        id,
-        v.image,
-        notify,
-        async () => {
-          if (artifact && id) return chat.previewArtifact(id, artifact.id);
-          return (
-            (snap && (await ops.previewRuntimeImage?.(workspace, v.image.src, snap))) ?? {
-              kind: 'unavailable',
-              reason: 'Image unavailable',
-            }
-          );
-        },
-      );
+      const cwd = view?.historySession?.cwd;
+      return await readImage(cwd ? [cwd, workspace] : [workspace], v.image, notify, async () => {
+        // An upload may also be a published artifact. Resolve that fallback only on a file miss.
+        const id = (view ?? (await fileConversation(v.destination)))?.conversationId;
+        if (id) {
+          const snap = await chat.get(id, 1, { paged: true });
+          const artifact = snap.artifacts?.find((a) => a.path === v.image.src);
+          if (artifact) return chat.previewArtifact(id, artifact.id);
+          const preview = await ops.previewRuntimeImage?.(workspace, v.image.src, snap);
+          if (preview) return preview;
+        }
+        return { kind: 'unavailable', reason: 'Image unavailable' };
+      });
     }
     if (operation === 'send') {
       const v = send.parse(data),
@@ -633,20 +651,8 @@ export async function browserOperation(
         pageDetails = 'Browser context (reference data): ' + JSON.stringify(details);
       } else if (v.pageUnavailable) pageDetails = 'Browser context: no accessible active webpage.';
       if (pageDetails) text += '\n\n' + pageDetails;
-      if (await ops.browserPluginEnabled(ctx)) {
-        const reminder = await createPromptService().render({
-          id: 'browser.page-context',
-          version: '1.1.0',
-          variables: {},
-        });
-        text += '\n\n' + reminder.text.trim();
-      }
-      const delivery = await createPromptService().render({
-        id: 'browser.image-delivery',
-        version: '1.2.0',
-        variables: {},
-      });
-      text += '\n\n' + delivery.text.trim();
+      if (await ops.browserPluginEnabled(ctx)) text += '\n\n' + (await pageInstructions());
+      text += '\n\n' + (await imageInstructions());
       if (text.length > 32000) throw fail('invalid_request');
       const conversationId = (await conversation(v.destination, true))!;
       await snapshotFile?.retain();
@@ -752,7 +758,7 @@ export async function browserOperation(
           command: 'remember',
           source: source(p),
           destination: v.destination.kind === 'goal' ? 'goal' : 'main',
-          conversationId: dest.conversationId,
+          conversationId: dest.view.conversationId,
           note: v.note,
           eventId,
         });

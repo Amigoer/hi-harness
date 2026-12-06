@@ -54,7 +54,7 @@ resume 在存储事务内核对会话控制行的修订号。首次恢复或修�
 
 attentionInput 在同一读取事务里按同步游标定位变动的轮次，读取其输入、回复和相关执行。建立基线或游标过期时读取 Run 正文，仅为等待审批的轮次读取事件。
 
-syncCursor 读取会话控制行的同步游标。changes 按流标识、偏移和保留水位补齐变更。桌面 ChatSnapshot 携带同一事务的游标，供 HTTP 与 WS 衔接。chat.get 默认读取最近 200 条消息，返回相关轮次、未结束轮次及最新轮次，较早历史可继续分页。 可用 includeRunDetails: false 省略执行正文，事件判断只查询所需会话数据。
+syncCursor 读取会话控制行的同步游标。changes 按流标识、偏移和保留水位补齐变更。桌面 ChatSnapshot 携带同一事务的游标，供 HTTP 与 WS 衔接。chat.get 默认读取最近 200 条消息，返回相关轮次、未结束轮次及最新轮次，较早历史可继续分页。分页投影仅为本页展示的运行卡片查找跨页回复。 可用 includeRunDetails: false 省略执行正文，事件判断只查询所需会话数据。
 
 Run 正文（run、session、events）存于 conversation-run-details，原生台账 conversation-runs 保存身份、幂等、绑定和原生条目映射。见 [ADR](../../docs/adr/proposed/20261105-conversation-run-body-dedupe.md)。
 

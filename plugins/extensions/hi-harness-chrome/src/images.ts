@@ -3,7 +3,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { fromMarkdown } from 'mdast-util-from-markdown';
-import { ApplicationError, type ArtifactPreview, type ConversationArtifact } from '@hh/contracts';
+import {
+  ApplicationError,
+  type ArtifactPreview,
+  type ConversationArtifact,
+  type ConversationView,
+} from '@hh/contracts';
 import { attachmentMarkdown } from '@hh/contracts/chat-attachment';
 import {
   canonicalWorkspaceRoot,
@@ -78,8 +83,19 @@ export async function uploadImage(workspace: string, b: Binding, data: unknown) 
     Buffer.byteLength(v.name) > 240
   )
     throw invalid();
-  const bytes = Buffer.from(v.base64, 'base64');
-  if (!bytes.length || bytes.length > limit || bytes.toString('base64') !== v.base64)
+  const encoded = v.base64;
+  const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0;
+  const size = (encoded.length / 4) * 3 - padding;
+  if (
+    encoded.length % 4 ||
+    size > limit ||
+    /[^A-Za-z0-9+/=]/.test(encoded) ||
+    encoded.indexOf('=') !== (padding ? encoded.length - padding : -1)
+  )
+    throw invalid();
+  const bytes = Buffer.from(encoded, 'base64');
+  // Node also accepts nonzero padding bits. Only the final quartet needs a round trip.
+  if (padding && bytes.subarray(-(3 - padding)).toString('base64') !== encoded.slice(-4))
     throw invalid();
   const type = mime(bytes);
   const ext = type === 'image/jpeg' ? 'jpg' : type.slice(6);
@@ -177,26 +193,30 @@ export function artifactImages(
   }
   return images;
 }
+export async function authorizeImage(
+  b: Binding,
+  image: Image,
+  conversation: () => Promise<ConversationView | undefined>,
+) {
+  if (matches(b, 'upload', image)) return undefined;
+  const view = await conversation();
+  if (!view || !matches(b, 'chat/' + view.conversationId, image))
+    throw new ApplicationError('forbidden', 'forbidden');
+  return view;
+}
 export async function readImage(
   roots: readonly string[],
-  b: Binding,
-  conversationId: string | undefined,
   image: Image,
   notify: (v: unknown) => Promise<void>,
-  preview?: () => Promise<ArtifactPreview>,
+  preview: () => Promise<ArtifactPreview>,
 ) {
-  if (
-    !matches(b, 'upload', image) &&
-    !(conversationId && matches(b, 'chat/' + conversationId, image))
-  )
-    throw new ApplicationError('forbidden', 'forbidden');
   let bytes: Buffer | undefined;
   const file = await resolveBrowserFile(roots, image.src);
   if (file) {
     const data = await readPrivateBytesFile(file, limit);
-    if (data) bytes = Buffer.from(data.bytes);
+    if (data) bytes = Buffer.from(data.bytes.buffer, data.bytes.byteOffset, data.bytes.byteLength);
   }
-  if (!bytes && preview) {
+  if (!bytes) {
     const artifact = await preview();
     if (artifact.kind === 'image') bytes = Buffer.from(artifact.base64, 'base64');
   }

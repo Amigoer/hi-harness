@@ -5,15 +5,17 @@ export const blockId = z.string().regex(/^[0-9a-f]{32}$/);
 export const inputSchema = z
   .object({
     operation: z
-      .enum(['read', 'read_blocks', 'preview', 'restore', 'create_task'])
+      .enum(['read', 'read_viewport', 'read_blocks', 'preview', 'restore', 'create_task'])
       .optional()
       .describe(
-        'read: active tab and optional content. read_blocks: paged article text with IDs. preview: display plain text beside those blocks in this document. restore: remove those previews. create_task: on a user request for a durable task or ongoing follow-up in browser chat, send the latest human instruction and its attached page to Main. No selection or arguments needed.',
+        'read: identify the active tab. read_viewport: read what is on screen now. read_blocks: paged article text with IDs. preview: display plain text beside those blocks in this document. restore: remove those previews. create_task: on a user request for a durable task or ongoing follow-up in browser chat, send the latest human instruction and its attached page to Main. No selection or arguments needed.',
       ),
     includeContent: z
       .boolean()
       .optional()
-      .describe('Read viewport and page snapshot with read only.'),
+      .describe(
+        'With read, request a saved full-page snapshot. Use read_viewport for visible content.',
+      ),
     documentId: z.string().min(1).max(128).optional(),
     url: pageAddress.optional(),
     offset: z.number().int().nonnegative().optional(),

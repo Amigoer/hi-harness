@@ -75,15 +75,18 @@ export function imageTile(image, owner, destination, lang, remove) {
   return tile;
 }
 export async function importImage(file, owner, id) {
-  const encoded = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error);
-    reader.onload = () => resolve(reader.result);
-    reader.readAsDataURL(file);
-  });
-  const name = (file.name || 'image').split(/[\\/]/).pop();
-  return call('uploadImage', {
-    owner,
-    payload: { id, name, base64: encoded.slice(encoded.indexOf(',') + 1) },
+  // Other windows wait with a File handle, before allocating base64 or occupying the native port.
+  return navigator.locks.request('hi-browser-image-upload', async () => {
+    const encoded = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(reader.error);
+      reader.onload = () => resolve(reader.result);
+      reader.readAsDataURL(file);
+    });
+    const name = (file.name || 'image').split(/[\\/]/).pop();
+    return call('uploadImage', {
+      owner,
+      payload: { id, name, base64: encoded.slice(encoded.indexOf(',') + 1) },
+    });
   });
 }

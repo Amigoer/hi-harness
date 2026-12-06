@@ -13,17 +13,23 @@ import {
   pageUrl,
 } from './shared.js';
 import { request as nativeRequest, nativeClient } from './native.js';
+import { clearPanelWatches, watchPanel } from './panel-watches.js';
 import { clearSelectionWatches, followSelection } from './selection-watches.js';
 const request = (op, binding, data, update) =>
   stateChannel && binding?.grant && binding.grant === channelGrant
     ? stateChannel.request(op, binding, data, update)
     : nativeRequest(op, binding, data, update);
 import { siteHostname, blockedSite } from './index.ts';
-import { activity, observe, resetActivity, startActivity } from './activity.js';
+import {
+  activity,
+  activitySettingsChanged,
+  closedTab,
+  observe,
+  resetActivity,
+  signal,
+  startActivity,
+} from './activity.js';
 const publish = (b, v) => request('activity', b, v);
-const signal = (tab) => {
-  void activity(() => observe(Date.now(), tab)).catch(() => {});
-};
 let routing = Promise.resolve();
 function browserTarget(binding, change, carryDraft = false) {
   const slot = 'browser-target:' + bindingKey(binding);
@@ -135,9 +141,9 @@ async function assertSite(rawUrl) {
   const { blockedSites = [] } = await store.get('blockedSites');
   if (blockedSite(url.hostname, blockedSites)) throw Error('siteBlocked');
 }
-async function refreshTabs(domain) {
+async function refreshTabs(domain, patterns = pagePatterns) {
   const { blockedSites = [] } = await store.get('blockedSites');
-  const tabs = await chrome.tabs.query({ url: pagePatterns });
+  const tabs = await chrome.tabs.query({ url: patterns });
   await Promise.allSettled(
     tabs.map(async (tab) => {
       const url = pageUrl(tab.url);
@@ -171,13 +177,14 @@ async function boot() {
 }
 chrome.runtime.onInstalled.addListener(async () => {
   await chrome.contextMenus.removeAll();
+  const menuLanguage = language((await store.get('uiLanguage')).uiLanguage);
   for (const [id, key] of [
     ['chat', 'chat'],
     ['remember', 'remember'],
   ])
     chrome.contextMenus.create({
       id,
-      title: translate((await prefs()).lang, key),
+      title: translate(menuLanguage, key),
       contexts: ['selection'],
       documentUrlPatterns: pagePatterns,
     });
@@ -195,17 +202,12 @@ self.addEventListener('languagechange', async () => {
   const { uiLanguage } = await store.get('uiLanguage');
   if (!uiLanguage) await updateLanguage(language());
 });
-chrome.permissions.onAdded.addListener(() => void refreshTabs());
+chrome.permissions.onAdded.addListener(({ origins }) => {
+  if (origins?.length) void refreshTabs(undefined, origins);
+});
 chrome.permissions.onRemoved.addListener((removed) => {
-  void chrome.tabs
-    .query({})
-    .then((tabs) =>
-      Promise.allSettled(
-        tabs
-          .filter((t) => t.id && !t.incognito)
-          .map((t) => chrome.tabs.sendMessage(t.id, { type: 'permissionsChanged' })),
-      ),
-    );
+  // Tabs where host access was just removed may no longer be queryable by URL.
+  if (removed.origins?.length) void sendToPageTabs({ type: 'permissionsChanged' }, {});
   void activity(async () => {
     await resetActivity();
     if (removed.permissions?.includes('idle')) await store.set({ recap: false });
@@ -253,7 +255,6 @@ async function openWithPassage(
       () => true,
       () => false,
     );
-  await assertSite(passage.url);
   if (!(await opening)) throw Error('panelUnavailable');
   const material = await capturePage(tab.id, passage);
   if (!passage.locator && material.currentSelection !== passage.quote) throw Error('selectText');
@@ -290,77 +291,93 @@ async function updateMenuLanguage(lang) {
     ),
   );
 }
-async function updateLanguage(lang) {
-  const tabs = await chrome.tabs.query({ url: pagePatterns });
+async function sendToPageTabs(message, query = { url: pagePatterns }) {
+  const tabs = await chrome.tabs.query(query);
   await Promise.allSettled(
     tabs
       .filter((tab) => tab.id && !tab.incognito)
-      .map((tab) => chrome.tabs.sendMessage(tab.id, { type: 'uiLanguage', lang })),
+      .map((tab) => chrome.tabs.sendMessage(tab.id, message)),
   );
-  await updateMenuLanguage(lang);
+}
+async function updateLanguage(lang) {
+  await Promise.all([sendToPageTabs({ type: 'uiLanguage', lang }), updateMenuLanguage(lang)]);
 }
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
+  activitySettingsChanged(changes);
   if (changes.binding) {
     clearSelectionWatches();
+    const { oldValue, newValue } = changes.binding;
+    if (oldValue?.grant !== newValue?.grant || bindingKey(oldValue) !== bindingKey(newValue))
+      clearPanelWatches();
     void connectStateChannel();
   }
+  if (changes.mode)
+    void sendToPageTabs({ type: 'selectionMode', mode: changes.mode.newValue ?? 'dot' });
   if (changes.uiLanguage) void updateLanguage(language(changes.uiLanguage.newValue));
-  if (!changes.recap) return;
-  void chrome.tabs
-    .query({})
-    .then((tabs) =>
-      Promise.allSettled(
-        tabs
-          .filter((tab) => tab.id && !tab.incognito)
-          .map((tab) =>
-            chrome.tabs.sendMessage(tab.id, { type: 'recapChanged', on: !!changes.recap.newValue }),
-          ),
-      ),
-    );
+  if (changes.recap) void sendToPageTabs({ type: 'recapChanged', on: !!changes.recap.newValue });
 });
 chrome.commands.onCommand.addListener((cmd, tab) => {
   if (cmd === 'open-chat' && tab?.id) void chrome.sidePanel.open({ tabId: tab.id });
 });
-async function capturePage(tabId, passage, includePage = false) {
+const captureScripts = {
+  selection: ['selection-capture.js', 'hiHarnessSelectedPassage'],
+  viewport: ['viewport.js', 'hiHarnessViewport'],
+  document: ['extract.js', 'hiHarnessSnapshot'],
+};
+// Call only after validating the site. Each caller rechecks its own tab or window after capture.
+async function readDocument(tabId, url, scope, includeLocator, documentId) {
+  try {
+    const [file, name] = captureScripts[scope];
+    const read = (target) =>
+      chrome.scripting.executeScript({
+        target,
+        func: (url, name, locate) =>
+          location.href === url ? (globalThis[name]?.(locate) ?? false) : null,
+        args: [url, name, includeLocator],
+      });
+    const target = documentId ? { tabId, documentIds: [documentId] } : { tabId };
+    let [value] = await read(target);
+    if (value?.result === false) {
+      // Load once in this document's isolated world, even across service worker restarts.
+      const target = { tabId, documentIds: [value.documentId] };
+      await chrome.scripting.executeScript({ target, files: [file] });
+      [value] = await read(target);
+    }
+    if (!value || value.result === null) throw Error('changed');
+    if (!value.result) throw Error('captureFailed');
+    return value;
+  } catch (e) {
+    if (e.message === 'changed') throw e;
+    if (documentId) {
+      // An expired document and a failed extraction have distinct outcomes. Check identity only on failure.
+      const [current] = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => null,
+      });
+      if (current?.documentId !== documentId) throw Error('changed');
+    }
+    throw Error('captureFailed');
+  }
+}
+async function capturePage(tabId, passage, scope = 'selection') {
   if (!tabId) throw Error('privateSite');
   const tab = await chrome.tabs.get(tabId);
   if (tab.incognito || tab.url !== passage.url) throw Error('changed');
   await assertSite(tab.url);
-  try {
-    await chrome.scripting.executeScript({
-      target: { tabId },
-      files: [includePage ? 'extract.js' : 'selection-capture.js'],
-    });
-    const [value] = await chrome.scripting.executeScript({
-      target: { tabId },
-      func: (url, full) =>
-        location.href !== url
-          ? null
-          : full
-            ? globalThis.hiHarnessSnapshot()
-            : globalThis.hiHarnessSelectedPassage(),
-      args: [passage.url, includePage],
-    });
-    if (!value?.result) throw Error('captureFailed');
-    if ((await chrome.tabs.get(tabId)).url !== passage.url) throw Error('changed');
-    await assertSite(passage.url);
-    return {
-      ...passage,
-      browserTab: {
-        ...tabInfo(tab),
-        ...(value.documentId ? { documentId: value.documentId } : {}),
-      },
-      currentSelection: (value.result.quote || '').slice(0, 12000),
-      ...(value.result.locator && (value.result.quote === passage.quote || !passage.quote)
-        ? { locator: value.result.locator }
-        : {}),
-      captureTime: value.result.snapshot?.at ?? passage.captureTime ?? new Date().toISOString(),
-      ...(value.result.snapshot ? { snapshot: value.result.snapshot } : {}),
-    };
-  } catch (e) {
-    throw Error('captureFailed');
-  }
+  const { result, documentId } = await readDocument(tabId, passage.url, scope, !passage.locator);
+  if ((await chrome.tabs.get(tabId)).url !== passage.url) throw Error('changed');
+  await assertSite(passage.url);
+  return {
+    ...passage,
+    browserTab: { ...tabInfo(tab), documentId },
+    currentSelection: (result.quote || '').slice(0, 12000),
+    ...(result.locator && (result.quote === passage.quote || !passage.quote)
+      ? { locator: result.locator }
+      : {}),
+    captureTime: result.snapshot?.at ?? passage.captureTime ?? new Date().toISOString(),
+    ...(result.snapshot ? { snapshot: result.snapshot } : {}),
+  };
 }
 function tabInfo(tab) {
   return {
@@ -388,7 +405,7 @@ async function readBrowser(message, binding) {
   if (!tab) return { status: 'no_accessible_page' };
   const info = { ...tabInfo(tab), windowFocused: !!win.focused };
   if (message.url && message.url !== tab.url) return { status: 'page_changed' };
-  if (operation && operation !== 'read') {
+  if (operation && operation !== 'read' && operation !== 'read_viewport') {
     try {
       const documentId = message.documentId;
       const target = {
@@ -402,7 +419,9 @@ async function readBrowser(message, binding) {
           message,
           tab.url,
           bindingKey(binding),
-          translate((await prefs()).lang, 'restoreReading'),
+          operation === 'preview'
+            ? translate(language((await store.get('uiLanguage')).uiLanguage), 'restoreReading')
+            : '',
         ],
       });
       return { ...frame.result, tab: { ...info, documentId: frame.documentId } };
@@ -410,26 +429,24 @@ async function readBrowser(message, binding) {
       return { status: 'page_changed' };
     }
   }
-  if (!includeContent) return { tab: info };
+  if (!includeContent && operation !== 'read_viewport') return { tab: info };
   try {
-    const material = await capturePage(
+    const { result, documentId } = await readDocument(
       tab.id,
-      {
-        url: tab.url,
-        title: info.title,
-        quote: '',
-        selectedAt: info.at,
-        captureTime: info.at,
-      },
-      true,
+      tab.url,
+      operation === 'read_viewport' ? 'viewport' : 'document',
+      false,
+      message.documentId,
     );
     const current = await currentPage(win.id);
     if (!current || current.id !== tab.id || current.url !== tab.url)
       return { status: 'page_changed' };
     return {
-      tab: { ...material.browserTab, windowFocused: !!win.focused },
-      snapshot: material.snapshot,
-      selection: material.currentSelection,
+      tab: { ...info, documentId },
+      ...(operation === 'read_viewport'
+        ? { viewport: result.viewport }
+        : { snapshot: result.snapshot }),
+      selection: result.quote,
     };
   } catch (e) {
     return {
@@ -534,6 +551,7 @@ async function handle(m, s) {
     page &&
     ![
       'prefs',
+      'selectionPrefs',
       'input',
       'sendSelection',
       'remember',
@@ -571,10 +589,15 @@ async function handle(m, s) {
           () => false,
         )
       : null;
-  if (page) await assertSite(s.url);
-  if (m.op === 'input') {
+  if (m.op === 'input' && page) {
+    // The sampler checks the focused tab, blocked sites and origin permission together.
     signal(s.tab.id);
     return;
+  }
+  if (page) await assertSite(s.url);
+  if (m.op === 'selectionPrefs') {
+    const { mode, uiLanguage, recap } = await store.get(['mode', 'uiLanguage', 'recap']);
+    return { mode: mode ?? 'dot', lang: language(uiLanguage), recap: !!recap };
   }
   if (m.op === 'prefs') {
     const active = page
@@ -587,10 +610,9 @@ async function handle(m, s) {
       windowId: active?.windowId ?? d.windowId,
     };
   }
-  const values = await store.get(['binding', 'destination', 'goals', 'recap']);
-  const b = values.binding;
   if (m.op === 'discover') return request('discover');
   if (m.op === 'pair') {
+    const { binding: b } = await store.get('binding');
     const { instance, scope, ticket } = d;
     if (b) {
       if (b.instance === instance && b.grant === ticket) return { state: 'connected' };
@@ -613,6 +635,7 @@ async function handle(m, s) {
     return { state: 'connected' };
   }
   if (m.op === 'disconnect') {
+    const { binding: b } = await store.get('binding');
     if (!b) return { revoked: true };
     if (d.owner !== bindingKey(b)) throw Error('changed');
     await replaceBinding(b, null);
@@ -636,13 +659,18 @@ async function handle(m, s) {
     if (!browserRecapMinutes.includes(d.minutes)) throw Error('invalid_request');
     return activity(async () => {
       await store.set({ recapMinutes: d.minutes });
+      activitySettingsChanged();
       await observe();
     });
   }
   if (m.op === 'toggleRecap') {
-    if (d.on && (!b || !(await chrome.permissions.contains({ permissions: ['idle'] }))))
-      throw Error('pairFirst');
     return activity(async () => {
+      if (
+        d.on &&
+        (!(await store.get('binding')).binding ||
+          !(await chrome.permissions.contains({ permissions: ['idle'] })))
+      )
+        throw Error('pairFirst');
       await resetActivity();
       await store.set({ recap: !!d.on });
       if (d.on) await startActivity();
@@ -652,14 +680,17 @@ async function handle(m, s) {
   if (m.op === 'setSiteBlocked') {
     const domain = typeof d.domain === 'string' && siteHostname(d.domain);
     if (!domain || typeof d.block !== 'boolean') throw Error('invalidSite');
-    await activity(async () => {
+    const changed = await activity(async () => {
       const { blockedSites = [] } = await store.get('blockedSites');
+      if (blockedSites.includes(domain) === d.block) return false;
       const next = blockedSites.filter((site) => site !== domain);
       if (d.block) next.push(domain);
       await store.set({ blockedSites: next.sort() });
-      if ((await store.get('recap')).recap) await observe(Date.now(), undefined, { prune: true });
+      activitySettingsChanged({ blockedSites: { newValue: next } });
+      await observe(Date.now(), undefined, { prune: d.block });
+      return true;
     });
-    await refreshTabs(domain);
+    if (changed) await refreshTabs(domain);
     return;
   }
   if (m.op === 'currentPage') {
@@ -671,6 +702,14 @@ async function handle(m, s) {
     await store.set({ mode: d.mode });
     return;
   }
+  const keys =
+    m.op === 'goals'
+      ? ['binding', 'goals', 'destination']
+      : m.op === 'choose' && d.dest?.kind === 'goal'
+        ? ['binding', 'goals']
+        : 'binding';
+  const values = await store.get(keys);
+  const b = values.binding;
   if (!b) throw Error('pairFirst');
   if (d.owner !== undefined && d.owner !== bindingKey(b)) throw Error('changed');
   if (m.op === 'goals') {
@@ -843,9 +882,8 @@ async function handle(m, s) {
       payload.pageStamp = signature;
       await session.set({ [slot]: payload });
     }
-    if (payload.passage) await assertSite(payload.passage.url);
-    if (payload.tab) await assertSite(payload.tab.url);
-    if (payload.activeTab) await assertSite(payload.activeTab.url);
+    for (const url of new Set([payload.passage?.url, payload.tab?.url, payload.activeTab?.url]))
+      if (url) await assertSite(url);
     const { pageStamp, ...wire } = payload;
     const result = await submitSelection('send', wire);
     const passage = payload.passage;
@@ -899,7 +937,7 @@ async function handle(m, s) {
       id: d.id,
       ...(p ? { passage: p } : d.page ? { page: d.page } : {}),
       note: d.note || '',
-      language: (await prefs()).lang,
+      language: language((await store.get('uiLanguage')).uiLanguage),
     });
   }
   if (m.op === 'remember') {
@@ -912,7 +950,7 @@ async function handle(m, s) {
     if (!pageUrl(p?.url) || !validDest(d.dest) || (page && p.url !== s.tab.url))
       throw Error('changed');
     const tabId = page ? s.tab.id : d.tabId;
-    const material = scope === 'full' && !p.snapshot ? await capturePage(tabId, p, true) : p;
+    const material = scope === 'full' && !p.snapshot ? await capturePage(tabId, p, 'document') : p;
     const { url, quote } = material;
     let sourceTab = saved?.tab ?? material.browserTab;
     if (!sourceTab && tabId) {
@@ -961,42 +999,13 @@ chrome.runtime.onConnect.addListener((port) => {
   )
     return;
   panels.add(port);
-  let native,
-    gen = 0;
-  port.onMessage.addListener(async (m) => {
-    if (m.type !== 'watch' || !validDest(m.dest)) return;
-    const g = ++gen;
-    native?.close();
-    const b = (await store.get('binding')).binding;
-    if (!b || bindingKey(b) !== m.owner || g !== gen) return;
-    const link = nativeClient();
-    native = link;
-    let remembered;
-    try {
-      await link.request('watch', b, { destination: m.dest }, (data) => {
-        if (g !== gen) return;
-        const id = data.sidechat?.conversationId;
-        if (id && remembered !== id && m.dest.kind === 'temporary') {
-          remembered = id;
-          void session.set({ ['sidechat-route:' + m.owner + '/' + id]: m.dest.key });
-        }
-        port.postMessage({ type: 'snapshot', generation: m.generation, data });
-      });
-    } catch (e) {
-      if (g === gen)
-        port.postMessage({ type: 'offline', generation: m.generation, code: e.message });
-    }
-  });
-  port.onDisconnect.addListener(() => {
-    gen++;
-    native?.close();
-    panels.delete(port);
-  });
+  watchPanel(port, validDest);
+  port.onDisconnect.addListener(() => panels.delete(port));
 });
 chrome.tabs.onActivated.addListener(() => signal());
-chrome.tabs.onRemoved.addListener(() => signal());
-chrome.tabs.onUpdated.addListener((id, change) => {
-  if (change.url || change.status === 'complete') signal();
+chrome.tabs.onRemoved.addListener(closedTab);
+chrome.tabs.onUpdated.addListener((_id, change, tab) => {
+  if (tab.active && change.url) signal();
 });
 chrome.windows.onFocusChanged.addListener(() => signal());
 chrome.idle?.onStateChanged.addListener(() => signal());

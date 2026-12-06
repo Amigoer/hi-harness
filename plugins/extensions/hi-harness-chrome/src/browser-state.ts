@@ -41,6 +41,7 @@ export const pageSnapshot = z.object({
 });
 export const stateReply = z.object({
   tab: activeTab,
+  viewport: pageSnapshot.omit({ markdown: true }).optional(),
   snapshot: pageSnapshot.optional(),
   selection: z.string().max(12000).optional(),
 });
