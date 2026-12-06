@@ -111,3 +111,5 @@ Decision 的用户记忆题独立于逐目标路由；单次项目纠正、能�
 发行提供的企业上下文加载器返回已经渲染的 Markdown。公共包负责按作用域刷新、限长和原子落盘。没有加载器时不会创建企业上下文文件。
 
 会话来源通过 searchable 声明查询能力；宿主根据声明展示搜索入口。
+
+Main receives the selected reply style as a host reminder. Each explicit characteristic overrides just that preset default. An unchanged style is omitted from continuations, and clearing the last selection clears the previous reminder. Goal and sidechat inputs do not receive it. Missing or invalid settings inherit their defaults. If the optional read or render fails or exceeds its 100 ms budget, an existing conversation keeps its last known style. Without a prior snapshot, Main uses its usual defaults. A confirmed empty setting clears the old reminder.

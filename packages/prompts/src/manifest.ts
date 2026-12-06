@@ -2,6 +2,13 @@ import type { PromptDescriptor } from './api.js';
 
 export const promptManifest = [
   {
+    id: 'conversation.reply-style',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/conversation/reply-style.v1.md',
+    variables: ['base_style_text', 'effective_trait_instructions'],
+  },
+  {
     id: 'decision.dispatch',
     version: '1.0.0',
     status: 'draft',
@@ -1015,9 +1022,9 @@ export const promptManifest = [
   },
   {
     id: 'conversation.system',
-    version: '1.26.0',
+    version: '1.26.1',
     status: 'draft',
-    templatePath: 'templates/conversation/system.v1.26.md',
+    templatePath: 'templates/conversation/system.v1.26.1.md',
     variables: [],
   },
   {

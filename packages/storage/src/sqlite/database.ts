@@ -62,7 +62,19 @@ export async function openSqliteStorage(
     const tasks = createTaskStore(database, versions);
     const progress = createGoalProgressStore(database);
     const accounts = createAccountStore(database);
+    const readValue = database.prepare(
+      'SELECT value FROM records WHERE tenant=? AND account=? AND agent=? AND collection=? AND id=?',
+    );
     return {
+      readRecordValue(context, collection, id, signal) {
+        assertDataScope(context.scope);
+        return run(async () => {
+          signal?.throwIfAborted(); // Skip reads that expired while waiting in the connection queue.
+          const { tenantId, accountId, agentId } = context.scope;
+          const row = readValue.get(tenantId, accountId, agentId, collection, id);
+          return row ? JSON.parse(String(row['value'])) : undefined;
+        });
+      },
       runSqlite: (operation) =>
         run(async () => {
           const version = () =>

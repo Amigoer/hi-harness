@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import {
   ApplicationError,
+  ReplyStyleSchema,
   assertAccountScope,
   assertDataScope,
   dataScopeKey,
@@ -12,7 +13,7 @@ import {
   type AgentView,
   type JsonValue,
 } from '@hh/contracts';
-import type { StorageService } from '@hh/storage';
+import type { SqliteStorageHandle } from '@hh/storage';
 import type { AgentDirectory } from './api.js';
 interface Directory {
   agents: StoredAgent[];
@@ -25,8 +26,22 @@ interface StoredAgent extends Omit<AgentView, 'usesDefaultName'> {
   nameOverride?: string;
 }
 
+const styleCollection = 'agent_config_variables';
+const styleId = 'agent.main.expression_style';
+
+function storedReplyStyle(raw: unknown): import('@hh/contracts').ReplyStyle {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const entries = [];
+  for (const [key, value] of Object.entries(raw)) {
+    if (!Object.hasOwn(ReplyStyleSchema.shape, key)) continue;
+    const field = ReplyStyleSchema.shape[key as keyof typeof ReplyStyleSchema.shape];
+    if (field.safeParse(value).success) entries.push([key, value]);
+  }
+  return Object.fromEntries(entries);
+}
+
 export function createAgentDirectory(
-  storage: StorageService,
+  storage: Pick<SqliteStorageHandle, 'readRecordValue' | 'transaction' | 'accountTransaction'>,
   provider?: AgentDefineProvider,
   displayLanguage?: { read(): Promise<PersonaLanguage>; readonly current: PersonaLanguage },
 ): AgentDirectory {
@@ -121,6 +136,33 @@ export function createAgentDirectory(
     };
   }
   return {
+    async readReplyStyle(context, signal) {
+      return storedReplyStyle(
+        await storage.readRecordValue(context, styleCollection, styleId, signal),
+      );
+    },
+    changeReplyStyle(context, { key, value }) {
+      return storage.transaction(context, async (tx) => {
+        const record = await tx.get<JsonValue>(styleCollection, styleId);
+        const raw = record?.value ?? {};
+        if (typeof raw !== 'object' || Array.isArray(raw))
+          throw new ApplicationError('conflict', 'Cannot update a malformed reply style record.');
+        // Only touch the requested field; preserve keys written by a newer version.
+        const next: Record<string, JsonValue> = {
+          ...(raw as Readonly<Record<string, JsonValue>>),
+          [key]: value,
+        };
+        if (value === null || (key === 'voice' && value === 'default')) delete next[key];
+        if (Object.keys(next).length)
+          await tx.put(styleCollection, {
+            id: styleId,
+            expectedRevision: record?.revision ?? null,
+            value: next,
+          });
+        else if (record) await tx.delete(styleCollection, styleId);
+        return storedReplyStyle(next);
+      });
+    },
     ensureDefault: async (context) =>
       view(
         context,

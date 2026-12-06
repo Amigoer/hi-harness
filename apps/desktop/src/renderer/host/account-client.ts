@@ -12,6 +12,7 @@ export interface DesktopAccountStatus {
   session: AccountSessionView | null;
   revision: string | null;
   serviceId?: string;
+  replyStyleUnconfirmed?: true;
 }
 let revision: string | null = null;
 export const desktopIdentity = () => revision;
@@ -52,7 +53,7 @@ export function accountRequest(
     | 'changePassword'
     | 'externalLogin',
   input?: unknown,
-): Promise<{ ok: true }>;
+): Promise<{ ok: true; replyStyleUnconfirmed?: true }>;
 export async function accountRequest(
   action:
     | 'session'
@@ -69,7 +70,7 @@ export async function accountRequest(
 ): Promise<
   | DesktopAccountStatus
   | AccountSessionView
-  | { ok: true }
+  | { ok: true; replyStyleUnconfirmed?: true }
   | { items: AccountLoginProvider[]; transferGuest?: string }
 > {
   const native = desktopBridge();

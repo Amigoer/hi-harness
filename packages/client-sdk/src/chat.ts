@@ -677,6 +677,9 @@ export function createChatClient(transport: ChatTransport) {
       }>('/v1/events/batches/' + encodeURIComponent(batchId)),
     /** 主聊记忆文件：agent 为 AGENT.md（关于小嗨），user 为 USER.md（小嗨眼中的我）。 */
     memory: (file: 'agent' | 'user') => request<MemoryDocument>('/v1/chat/memory/' + file),
+    replyStyle: () => request<import('@hh/contracts').ReplyStyle>('/v1/me/reply-style'),
+    changeReplyStyle: (change: import('@hh/contracts').ReplyStyleChange) =>
+      request<import('@hh/contracts').ReplyStyle>('/v1/me/reply-style', 'POST', change),
     saveMemory: (file: 'agent' | 'user', text: string, expectedText?: string) =>
       request<MemoryDocument>('/v1/chat/memory/' + file, 'POST', { text, expectedText }),
     /** 结构化记忆条目（wiki）的分页查询；按 createdAt 倒序，cursor 为偏移量。 */
