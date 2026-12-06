@@ -18,6 +18,7 @@ import { isModelUsagePage } from '../pages/models/model-usage-navigation.js';
 import { LoadingLabel } from '../ui/loading.js';
 import { SessionColumn } from './session-column.js';
 import { NavigationIcon } from './navigation-icon.js';
+import { AssistantStyleSettings } from '../pages/settings/assistant-style.js';
 import { OnboardingGate, OnboardingCard } from '../pages/onboarding/onboarding.js';
 import { onboardingKey, readOnboarding } from '../pages/onboarding/onboarding-state.js';
 import { DeveloperTools } from '../pages/diagnostics/developer-tools.js';
@@ -1598,6 +1599,7 @@ function PersonalAgentApp({
           <SettingsFormGroup className="settings-general-group settings-preferences">
             <AppearanceSettings />
             <LanguageSettings />
+            <AssistantStyleSettings key={connectionScope} />
             <GeneralSettingsFeedback />
             <AutoDownloadUpdateSetting />
             <BuildInfo />

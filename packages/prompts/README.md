@@ -247,7 +247,7 @@ decision.memory@1.3.0 与 decision.criteria@1.3.0 增加独立 record/trash 记�
 
 `memory.organize@1.8.0` 按本人沟通、协作、决策及执行方式抽取偏好与画像证据，区分明确持续偏好、跨会话待确认模式和单次行为。偏好首行是可直接采用的操作摘要，完整条件与证据保存在 Wiki。只有从直接会话获得、适合跨任务复用的明确偏好提议晋升。
 
-交流语言的选择顺序集中在 `conversation.system@1.26.0` §1.3。设备环境分别提供 App 显示语言和系统语言。原生旁聊与运行中追加消息按需携带语言数据。macOS 取当前已生效的界面语言，Windows 取工作区的桌面语言偏好。
+交流语言的选择顺序集中在 `conversation.system@1.26.1` §1.3。设备环境分别提供 App 显示语言和系统语言。原生旁聊与运行中追加消息按需携带语言数据。macOS 取当前已生效的界面语言，Windows 取工作区的桌面语言偏好。
 
 人工待办创建询问通过主聊文本 human_task_proposal 投递，写入主聊后才计为已询问。
 
@@ -256,3 +256,5 @@ decision.memory@1.3.0 与 decision.criteria@1.3.0 增加独立 record/trash 记�
 后台主动性复用预算合并档位，不另按 50%/75% 分档；保守不退回节制，仅恢复正常时发送解除提醒。预算提醒开关默认开启，关闭时不注入预算相关 system-reminder，也不清空最后已确认阶段；不会关闭其他 system-reminder。恢复正常可由时间进度回差触发，未必需要用量降到半额。
 
 共享渲染器可读取调用方提供的模板清单和包内根地址，默认只加载本包的公开模板。
+
+`conversation.reply-style@1.0.0` renders the selected English persona and its effective characteristics for Main. The shared template scopes this tone to conversation and preserves the requested style of written deliverables.

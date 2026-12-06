@@ -52,7 +52,8 @@ import {
   createRuntimeSecretStore,
   prepareIsolatedCodexLogin,
 } from '@hh/credentials';
-import { communicationLanguageTool } from './conversations/communication-language.js';
+import { prepareMainReplyStyle } from './conversations/reply-style.js';
+import { configVariableTool } from './conversations/config-variable.js';
 import { createLocalCodexInference } from '../native-inference.js';
 import { upgradeEventStorage } from '@hh/events';
 import {
@@ -779,32 +780,37 @@ async function startWithProvider(
                       )
                   : undefined;
               const compileAndTransform = async () => {
-                const [agentDefinition, identity, scopedPreferences] = await Promise.all([
-                  observePreparation('context.read_agent', () => agents.getDefinition(context)),
-                  observePreparation('context.read_account', async () => {
-                    const account = await readAccount(context);
-                    return account
-                      ? prompts.render({
-                          id: 'conversation.account-identity',
-                          version: '1.1.0',
-                          variables: {
-                            display_name: account.displayName,
-                            username: account.username,
-                          },
-                        })
-                      : undefined;
-                  }),
-                  !input.background &&
-                  input.conversation.purpose !== 'history' &&
-                  input.trigger.role === 'user' &&
-                  !input.trigger.origin &&
-                  !input.trigger.quote &&
-                  !input.trigger.cardResponse &&
-                  !input.trigger.userInputReply
-                    ? scopedPreferenceRules?.(context, input.trigger.text)
-                    : undefined,
-                ]);
+                const [agentDefinition, identity, scopedPreferences, replyStyleText] =
+                  await Promise.all([
+                    observePreparation('context.read_agent', () => agents.getDefinition(context)),
+                    observePreparation('context.read_account', async () => {
+                      const account = await readAccount(context);
+                      return account
+                        ? prompts.render({
+                            id: 'conversation.account-identity',
+                            version: '1.1.0',
+                            variables: {
+                              display_name: account.displayName,
+                              username: account.username,
+                            },
+                          })
+                        : undefined;
+                    }),
+                    !input.background &&
+                    input.conversation.purpose !== 'history' &&
+                    input.trigger.role === 'user' &&
+                    !input.trigger.origin &&
+                    !input.trigger.quote &&
+                    !input.trigger.cardResponse &&
+                    !input.trigger.userInputReply
+                      ? scopedPreferenceRules?.(context, input.trigger.text)
+                      : undefined,
+                    isMain
+                      ? prepareMainReplyStyle((signal) => agents.readReplyStyle(context, signal))
+                      : undefined,
+                  ]);
                 const {
+                  replyStyleText: _suppliedReplyStyle,
                   userIdentity: _suppliedIdentity,
                   memoryRecall: _suppliedMemoryRecall,
                   recentMainMessages: _recentMainMessages,
@@ -815,6 +821,7 @@ async function startWithProvider(
                   baseCompiler.compile(context, {
                     ...currentInput,
                     agentDefinition: structuredClone(agentDefinition),
+                    ...(replyStyleText !== undefined ? { replyStyleText } : {}),
                     ...(identity ? { userIdentity: identity.text } : {}),
                     ...(scopedPreferences?.length
                       ? { scopedPreferences: scopedPreferences.map(({ content }) => content) }
@@ -897,10 +904,7 @@ async function startWithProvider(
           : {},
       ),
   });
-  const languageTool = communicationLanguageTool(
-    (context) => agents.getDefinition(context),
-    () => conversations,
-  );
+  const configTool = configVariableTool(agents, () => conversations);
   const workspaceTools = createWorkspaceReadToolService({
     read: createWorkspaceReader({
       workspace: async (context) => (await agents.getDefinition(context)).workspace,
@@ -1037,7 +1041,7 @@ async function startWithProvider(
             ...(sourceTools ? [sourceTools] : []),
             skillTools,
             workspaceTools,
-            languageTool,
+            configTool,
           ],
           ...(browser && { sidechatBrowserTool: browser.toolName }),
           ...(browserConnection && { taskReceiptKey: browserConnection.taskReceiptKey }),

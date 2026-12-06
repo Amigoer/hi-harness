@@ -562,7 +562,7 @@ export async function assembleRuntime(
     : undefined;
   const sharedSystem = await createPromptService().render({
     id: 'conversation.system',
-    version: '1.26.0',
+    version: '1.26.1',
     variables: {},
   });
   const mainRules = await createPromptService().render({
@@ -599,7 +599,7 @@ export async function assembleRuntime(
     completeInference: runHarnessInference,
     get sidechatToolNames() {
       return [
-        'set_communication_language',
+        'manage_config_variable',
         ...(integration?.sidechatBrowserTool ? [integration.sidechatBrowserTool] : []),
         ...(conversationIntegration?.sidechatToolNames ?? []),
       ];

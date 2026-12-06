@@ -1,3 +1,5 @@
+import { warnOnboardingStyle } from '../settings/assistant-style.js';
+import type { ReplyVoice } from '@hh/contracts';
 import { Button } from '@heroui/react/button';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { transitionSetup } from './setup-transition.js';
@@ -259,7 +261,10 @@ export function InstalledSetupView() {
   }
   async function signIn(
     action: 'login' | 'register' | 'externalLogin' | 'local',
-    input?: AccountSubmission['input'] | { providerId: string } | { displayName: string },
+    input?:
+      | AccountSubmission['input']
+      | { providerId: string }
+      | { displayName: string; voice?: ReplyVoice },
   ) {
     autoEnterStarted.current = true;
     const result = await call<DesktopAccountStatus>('signIn', {
@@ -267,6 +272,7 @@ export function InstalledSetupView() {
       ...(input ? { input } : {}),
     });
     if (!result.session) throw new Error('unauthenticated');
+    if (result.replyStyleUnconfirmed) warnOnboardingStyle();
     rememberLoginAccount(result.session.account);
     setAccount(result.session);
     setError('');
@@ -424,7 +430,9 @@ export function InstalledSetupView() {
                     : ({ action, input }) => signIn(action, input)
                 }
                 onBusyChange={setSigningIn}
-                submit={(displayName) => signIn('local', { displayName })}
+                submit={(displayName, voice) =>
+                  signIn('local', { displayName, ...(voice ? { voice } : {}) })
+                }
               />
             </div>
           )

@@ -88,6 +88,7 @@ export async function compileConversationContext(
     /** This Run's current native context already received the short steering notice. */
     steeringNoticeSent?: boolean;
     agentDefinition?: AgentDefinition;
+    replyStyleText?: string;
     /** Trusted runtime-selected skill source. */
     additionalSkillWorkspace?: string;
     goalContext?: GoalContext;
@@ -169,6 +170,7 @@ export async function compileConversationContext(
   const name = agent?.name ?? 'hi bot';
   const workspace = agent?.workspace ?? 'not configured';
   // The main chat carries hi bot's persona and user memory; Goal sessions use their own template.
+  const useReplyStyle = (input.conversation.purpose ?? 'main') === 'main';
   const main = input.conversation.purpose !== 'goal';
   const memory = async (file: 'agent' | 'user') =>
     (agent ? (await ensureMemory(agent, file)).slice(0, memoryMaxChars).trim() : '') ||
@@ -225,6 +227,7 @@ export async function compileConversationContext(
   const {
     prompt,
     skillList,
+    replyStyleText,
     enterpriseContext,
     taskBoard,
     contextSnapshot,
@@ -262,6 +265,7 @@ export async function compileConversationContext(
     // Stable text first so new sessions share a cache prefix; per-Goal, per-event and per-turn text last.
     instruction: [
       `<system-reminder>\n${prompt.text.trim()}\n</system-reminder>`,
+      replyStyleText ? hostReminder([replyStyleText]) : undefined,
       skillList ? `<system-reminder>\n${skillList.trim()}\n</system-reminder>` : undefined,
       activeGoals?.text,
       taskBoard ? `<system-reminder>\n${taskBoard.trim()}\n</system-reminder>` : undefined,
@@ -351,6 +355,9 @@ export async function compileConversationContext(
     return { ...messageContext, eventMaterial, turn };
   }
   async function compileSnapshot() {
+    const replyStyleText = useReplyStyle
+      ? (input.replyStyleText ?? input.previousContextSnapshot?.['Reply style'] ?? '')
+      : '';
     const [workspaceContext, taskBoard] = await Promise.all([
       compileWorkspace(),
       renderTaskBoard(),
@@ -367,6 +374,9 @@ export async function compileConversationContext(
                 可用技能: skillList ?? '',
                 ...(main ? { 'AGENT.md': agentMemory, Soul: soul ?? '' } : {}),
               }
+            : {}),
+          ...(useReplyStyle && (replyStyleText || input.previousContextSnapshot?.['Reply style'])
+            ? { 'Reply style': replyStyleText }
             : {}),
           ...(taskBoard ? { 待办: taskBoard } : {}),
           ...(scopedRules.length ? { [scopedKey]: JSON.stringify(scopedRules) } : {}),
@@ -407,7 +417,11 @@ export async function compileConversationContext(
               ? defaultPersonaChanged
               : key !== 'USER.md' && key !== 'Soul' && key !== scopedKey,
           )
-          .map(([key, value]) => `## ${sectionLabels[key] ?? key}\n\n${value || '(cleared)'}`);
+          .map(([key, value]) =>
+            key === 'Reply style' && value
+              ? value
+              : `## ${sectionLabels[key] ?? key}\n\n${value || '(cleared)'}`,
+          );
         const changedFiles = Object.entries(contextSnapshot)
           .filter(
             ([key, value]) =>
@@ -461,6 +475,7 @@ export async function compileConversationContext(
     ]);
     return {
       ...workspaceContext,
+      replyStyleText,
       taskBoard,
       contextSnapshot,
       personaReminder,

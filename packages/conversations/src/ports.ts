@@ -84,6 +84,7 @@ export interface ConversationContextPort {
       background?: BackgroundRunPolicy;
       /** Runtime Service resolves this before compilation; Context owns Soul content loading. */
       agentDefinition?: AgentDefinition;
+      replyStyleText?: string;
       /** Trusted runtime-selected skill source. */
       additionalSkillWorkspace?: string;
       goalContext?: GoalContext;

@@ -55,6 +55,14 @@ export interface IdentityService {
 }
 
 export interface AgentDirectory {
+  readReplyStyle(
+    context: RequestContext,
+    signal?: AbortSignal,
+  ): Promise<import('@hh/contracts').ReplyStyle>;
+  changeReplyStyle(
+    context: RequestContext,
+    change: import('@hh/contracts').ReplyStyleChange,
+  ): Promise<import('@hh/contracts').ReplyStyle>;
   ensureDefault(context: AccountRequestContext): Promise<AgentView>;
   list(context: AccountRequestContext): Promise<readonly AgentView[]>;
   create(context: AccountRequestContext, input: CreateAgentInput): Promise<AgentView>;

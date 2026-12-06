@@ -1,3 +1,5 @@
+import type { ReplyVoice } from '@hh/contracts';
+import { OnboardingStyleField } from '../settings/assistant-style.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { Button } from '@heroui/react/button';
 import { Checkbox } from '@heroui/react/checkbox';
@@ -364,10 +366,11 @@ export function LocalNameForm({
   transferGuest?: string | undefined;
   initialName?: string;
   emailError?: string;
-  submit: (name: string) => Promise<void>;
+  submit: (name: string, voice?: ReplyVoice) => Promise<void>;
   submitEmail: ((value: AccountSubmission) => Promise<void>) | undefined;
   onBusyChange?: (busy: boolean) => void;
 }) {
+  const [voice, setVoice] = useState<ReplyVoice>();
   const [emailMode, setEmailMode] = useState(false);
   const [nickname, setName] = useState<string>();
   const name = nickname ?? initialName ?? t('settings.accountForm.defaultNickname');
@@ -404,7 +407,7 @@ export function LocalNameForm({
         onBusyChange?.(true);
         setError('');
         try {
-          await submit(name.trim());
+          await submit(name.trim(), voice);
         } catch (e) {
           setError(accountErrorText(e));
         } finally {
@@ -434,6 +437,7 @@ export function LocalNameForm({
             onChange={(e) => setName(e.target.value)}
           />
         </label>
+        <OnboardingStyleField disabled={busy} voice={voice ?? 'default'} onChange={setVoice} />
         {submitEmail && (
           <Button
             type="button"

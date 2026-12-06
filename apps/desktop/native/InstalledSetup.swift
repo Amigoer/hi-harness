@@ -209,8 +209,13 @@ private struct InstalledSetupSave: Decodable {
         case "signIn":
             guard !settingsOnly, let input = body["input"] as? [String: Any], let action = input["action"] as? String,
                   ["register", "login", "externalLogin", "local"].contains(action) else { throw BridgeError(code: "invalid_request") }
-            _ = try await account(input)
-            return try await account(["action": "session"])
+            let receipt = try await account(input) as? [String: Any]
+            let session = try await account(["action": "session"])
+            if receipt?["replyStyleUnconfirmed"] as? Bool == true, var status = session as? [String: Any] {
+                status["replyStyleUnconfirmed"] = true
+                return status
+            }
+            return session
         case "signOut":
             guard !settingsOnly else { throw BridgeError(code: "invalid_request") }
             return try await account(["action": "logout", "identity": accounts.identity.revision])

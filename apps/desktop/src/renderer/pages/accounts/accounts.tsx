@@ -1,3 +1,4 @@
+import { warnOnboardingStyle } from '../settings/assistant-style.js';
 import { Input } from '@heroui/react/input';
 import { SetupProgress, WelcomeStory } from '../onboarding/setup-frame.js';
 import { transitionSetup } from '../onboarding/setup-transition.js';
@@ -46,7 +47,8 @@ export async function changeIdentity(
   input?: unknown,
   restartOnboarding = false,
 ) {
-  await accountRequest(action, input);
+  const receipt = await accountRequest(action, input);
+  if (receipt.replyStyleUnconfirmed) warnOnboardingStyle(true);
   try {
     if (
       restartOnboarding ||
@@ -116,7 +118,9 @@ function SignInPage() {
           ? undefined
           : ({ action, input }) => changeIdentity(action, input, restartOnboarding)
       }
-      submit={(displayName) => changeIdentity('local', { displayName }, restartOnboarding)}
+      submit={(displayName, voice) =>
+        changeIdentity('local', { displayName, ...(voice ? { voice } : {}) }, restartOnboarding)
+      }
       onBusyChange={setBusy}
     />
   ) : (

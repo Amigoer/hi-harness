@@ -132,7 +132,7 @@ export async function createHarnessRuntime(
             (!requested || requested.includes(name)) &&
             (input.purpose !== 'sidechat' ||
               input.sidechatOrigin === 'hh' ||
-              name !== 'set_communication_language'),
+              name !== 'manage_config_variable'),
         );
         if (
           nativeSession &&

@@ -37,7 +37,7 @@ The Composio channel installs its CLI on first connection. It supports Windows x
 | `packages/contracts/src/plugin.ts`          | Manifest kinds and capability names.                            |
 | `packages/plugin-sdk/src/api.ts`            | Factory, lifecycle, channel context and registration contracts. |
 | `plugins/extensions/devtools/src/index.ts`  | A small HTTP extension and its returned status body.            |
-| `plugins/channels/feishu/`                  | A channel with separate message and document collection.        |
+| `plugins/channels/feishu/`                  | Chat, document and mail tools with separate collectors.         |
 | `distributions/public/plugin-packages.json` | Plugin selection and host grants in the public build.           |
 
 ## Connect the browser extension

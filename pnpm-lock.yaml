@@ -234,6 +234,9 @@ importers:
 
   packages/prompts:
     dependencies:
+      "@hh/contracts":
+        specifier: workspace:*
+        version: link:../contracts
       "@hh/fs":
         specifier: workspace:*
         version: link:../fs

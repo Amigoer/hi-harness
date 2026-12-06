@@ -90,6 +90,13 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         default: throw BridgeError(code: "invalid_request")
         }
         try identity.save(selected)
+        if action == "local", let voice = body["voice"] as? String {
+            do {
+                _ = try await requestData("/v1/me/reply-style", post: true, body: ["key": "voice", "value": voice], credential: selected, timeout: 2)
+            } catch {
+                return ["ok": true, "replyStyleUnconfirmed": true]
+            }
+        }
         return ["ok": true]
     }
     private func externalLogin(_ providerId: String) async throws -> DesktopCredential {
@@ -127,7 +134,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         return try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
     }
 
-    func requestData(_ path: String, post: Bool, body: Any? = nil, archive: Data? = nil, expectedDigest: String? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false) async throws -> (Data, HTTPURLResponse) {
+    func requestData(_ path: String, post: Bool, body: Any? = nil, archive: Data? = nil, expectedDigest: String? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false, timeout: TimeInterval? = nil) async throws -> (Data, HTTPURLResponse) {
         let version = identity.revision
         var request = CollectorApp.request(config, path)
         var selected = anonymous ? nil : try (credential ?? identity.current())
@@ -141,7 +148,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         }
         request.setValue(selected.map { "Bearer " + $0.token }, forHTTPHeaderField: "Authorization")
         request.setValue(selected?.agentId, forHTTPHeaderField: "X-Agent-Id")
-        request.timeoutInterval = path.hasPrefix("/v1/harness-installations/") ? 1200 : 120
+        request.timeoutInterval = timeout ?? (path.hasPrefix("/v1/harness-installations/") ? 1200 : 120)
         request.httpMethod = post ? "POST" : "GET"
         if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body); request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if let archive {
