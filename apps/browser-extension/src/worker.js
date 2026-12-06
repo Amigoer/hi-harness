@@ -1,4 +1,3 @@
-import { mainCommand } from './commands.js';
 import { readingPreview } from './page-preview.js';
 import { browserRecapMinutes } from '@hh/contracts/browser-activity';
 import {
@@ -31,10 +30,13 @@ import {
 } from './activity.js';
 const publish = (b, v) => request('activity', b, v);
 let routing = Promise.resolve();
-function browserTarget(binding, change, carryDraft = false) {
+function browserTarget(binding, change, carryDraft = false, from) {
   const slot = 'browser-target:' + bindingKey(binding);
   const result = routing.then(async () => {
     const previous = (await session.get(slot))[slot];
+    // A delayed receipt must respect a conversation the user chose while the message was in flight.
+    if (from && previous && keyFor(binding, previous.dest) !== keyFor(binding, from))
+      return previous;
     let temporary = previous?.temporary ?? { kind: 'temporary', key: crypto.randomUUID() };
     const updates = {};
     if (change?.kind === 'resume') {
@@ -583,12 +585,13 @@ async function handle(m, s) {
       d.command,
     );
   const opening =
-    page && m.op === 'sendSelection' && !mainCommand(d.payload?.command?.id ?? d.payload?.command)
-      ? chrome.sidePanel.open({ windowId: s.tab.windowId }).then(
+    page && m.op === 'sendSelection'
+      ? d.panelOpened === true ||
+        chrome.sidePanel.open({ windowId: s.tab.windowId }).then(
           () => true,
           () => false,
         )
-      : null;
+      : false;
   if (m.op === 'input' && page) {
     // The sampler checks the focused tab, blocked sites and origin permission together.
     signal(s.tab.id);
@@ -695,7 +698,9 @@ async function handle(m, s) {
   }
   if (m.op === 'currentPage') {
     const tab = await currentPage(d.windowId);
-    return tab ? { ...tabInfo(tab), host: new URL(tab.url).hostname } : null;
+    return tab
+      ? { ...tabInfo(tab), host: new URL(tab.url).hostname, favIconUrl: tab.favIconUrl }
+      : null;
   }
   if (m.op === 'mode') {
     if (!['dot', 'bar', 'off'].includes(d.mode)) throw Error('invalid_request');
@@ -735,7 +740,7 @@ async function handle(m, s) {
       (d.dest.kind === 'goal' && !values.goals?.some((g) => g.id === d.dest.goalId))
     )
       throw Error('not_found');
-    return browserTarget(b, d.dest, page);
+    return browserTarget(b, d.dest, page, validDest(d.from) ? d.from : undefined);
   }
   if (surface && d.owner === bindingKey(b) && m.op === 'sidechats')
     return request('sidechats', b, { cursor: d.cursor });
@@ -834,9 +839,24 @@ async function handle(m, s) {
     if (!validDest(input?.destination)) throw Error('changed');
     const slot = 'send:' + bindingKey(b) + ':' + input.id;
     const lastPage = 'page:' + keyFor(b, input.destination);
-    const stored = await session.get([slot, lastPage]);
+    const routeSlot = 'browser-target:' + bindingKey(b);
+    const stored = await session.get(page ? [slot, lastPage, routeSlot] : [slot, lastPage]);
+    async function showAcceptedSelection(receipt) {
+      if (!page) return receipt;
+      try {
+        const from = stored[routeSlot]?.dest;
+        const move = from && keyFor(b, from) !== keyFor(b, input.destination);
+        const route = await browserTarget(b, move ? input.destination : undefined, false, from);
+        if ((await opening) && keyFor(b, route.dest) === keyFor(b, input.destination))
+          await stage(s.tab, undefined, input.destination, 'sent', '', d.owner);
+      } catch {
+        // The desktop already accepted this message. Opening its view cannot make it retryable.
+        console.warn('Could not show the accepted selection in the side panel.');
+      }
+      return receipt;
+    }
     let payload = stored[slot];
-    if (payload?.receipt) return payload.receipt;
+    if (payload?.receipt) return showAcceptedSelection(payload.receipt);
     if (!payload) {
       if (
         input.destination?.kind === 'temporary' &&
@@ -921,11 +941,9 @@ async function handle(m, s) {
         .catch(() => {});
     }
     if (input.destination.kind === 'temporary') announce('sent');
-    if (opening && keyFor(b, (await browserTarget(b)).dest) === keyFor(b, input.destination))
-      await stage(s.tab, undefined, input.destination, 'sent', '', d.owner);
-    return result;
+    return showAcceptedSelection(result);
   }
-  if (mainCommand(m.op)) {
+  if (m.op === 'todo' || m.op === 'remember') {
     // A persisted request might already have taken effect in an older desktop. Only check its receipt.
     if (!d.id || (page && d.passage?.url !== s.url)) throw Error('changed');
     try {

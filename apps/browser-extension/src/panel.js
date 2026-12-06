@@ -112,16 +112,47 @@ function blank() {
 let selectionDrafts = [],
   selectionDraftSlot;
 let currentTab,
-  tabRevision = 0;
+  tabRevision = 0,
+  attemptedIcon = '';
+const pageIcon = $('pageIcon');
+pageIcon.onload = () => {
+  pageIcon.hidden = !(pageIcon.naturalWidth && pageIcon.currentSrc === pageIcon.src);
+};
+pageIcon.onerror = () => {
+  pageIcon.hidden = true;
+};
+function pageChip() {
+  const chip = $('currentPage');
+  chip.hidden = !currentTab || !!draft?.omitPage || !!draft?.passage;
+  const src = chip.hidden ? '' : currentTab.favIconUrl || '';
+  if (src === attemptedIcon) return;
+  attemptedIcon = src;
+  pageIcon.hidden = true;
+  pageIcon.removeAttribute('src');
+  if (!src) return;
+  // Inline icons are bounded and only rendered by the browser's image decoder.
+  if (/^https?:\/\//i.test(src) && URL.canParse(src)) {
+    const url = new URL(src);
+    if (!url.username && !url.password) pageIcon.src = src;
+  } else if (
+    src.length <= 256 * 1024 &&
+    (/^data:image\/(?:png|gif|jpeg|webp|avif|x-icon|vnd\.microsoft\.icon);base64,[a-z0-9+/]+={0,2}$/i.test(
+      src,
+    ) ||
+      /^data:image\/svg\+xml(?:;charset=utf-8|;utf8)?(?:;base64)?,./i.test(src))
+  ) {
+    pageIcon.src = src;
+  }
+}
 async function updateTab() {
   const own = ++tabRevision;
   const tab = await call('currentPage', { windowId });
   if (tabRevision !== own) return;
   currentTab = tab;
-  $('currentPage').hidden = !tab || !!draft?.omitPage || !!draft?.passage;
   $('pageTitle').textContent = tab?.title || '';
   $('currentPage').title = tab?.host || '';
   if (draft && prefs) editor();
+  else pageChip();
 }
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.binding) {
@@ -156,17 +187,35 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 chrome.tabs.onActivated.addListener((info) => {
   if (info.windowId === windowId) {
+    if (currentTab?.tabId !== info.tabId) {
+      currentTab = null;
+      pageChip();
+    }
     if (prefs) prefs.tabId = info.tabId;
     void updateTab().catch(err);
   }
 });
-chrome.tabs.onUpdated.addListener((_id, change, tab) => {
-  if (
-    tab.active &&
-    tab.windowId === windowId &&
-    (change.url || change.title || change.status === 'complete')
-  )
+chrome.tabs.onUpdated.addListener((id, change, tab) => {
+  if (!tab.active || tab.windowId !== windowId) return;
+  const samePage = currentTab?.tabId === id && currentTab.url === tab.url;
+  if (samePage && !change.url && change.status !== 'complete') {
+    if ('title' in change) {
+      currentTab.title = tab.title || '';
+      $('pageTitle').textContent = currentTab.title;
+    }
+    if ('favIconUrl' in change) {
+      currentTab.favIconUrl = tab.favIconUrl;
+      pageChip();
+    }
+    return;
+  }
+  if (change.url || change.title || change.status === 'complete') {
+    if (currentTab && !samePage) {
+      currentTab = null;
+      pageChip();
+    }
     void updateTab().catch(err);
+  }
 });
 $('omitPage').onclick = () => {
   if (draft) {
@@ -272,7 +321,7 @@ function editor() {
     dest.kind === 'temporary' && !!owner && !draftCommand(draft),
     online && !draft?.pending && !draft?.sending,
   );
-  $('currentPage').hidden = !currentTab || !!draft?.omitPage || !!draft?.passage;
+  pageChip();
   const command = draftCommand(draft);
   $('commandTarget').hidden = !command || mainCommand(command);
   $('commandTarget').value = commandTarget(draft).kind;
@@ -801,13 +850,13 @@ async function earlier() {
   }
 }
 let carrySelection;
-async function switchTo(next, carry = false) {
+async function switchTo(next, carry = false, from) {
   const bound = owner;
   const request = carry ? { draft, next } : null;
   carrySelection = request;
   try {
     await writing;
-    const route = await call('choose', { owner: bound, dest: next });
+    const route = await call('choose', { owner: bound, dest: next, from });
     if (owner === bound) {
       const slot = 'browser-target:' + bound;
       const current = (await session.get(slot))[slot];
@@ -1209,7 +1258,7 @@ $('composer').onsubmit = async (e) => {
   if ($('submit').disabled) return;
   const current = draft,
     scope = owner,
-    g = generation;
+    from = dest;
   if (!current.pending) {
     const id = crypto.randomUUID();
     current.pending = {
@@ -1263,9 +1312,17 @@ $('composer').onsubmit = async (e) => {
     if (owner === scope && draft === current) {
       draft = blank();
       if (mainCommand(sent.op)) draft.images = current.images;
+      const cleared = draft;
       await saveDraft();
+      if (owner !== scope || draft !== cleared) return;
       editor();
-      if (to && !same) status(t(to.kind === 'main' ? 'sentToMain' : 'sentToSide'));
+      if (to && !same && !settingsOpen && !showingActions) {
+        // Delivery has succeeded. Navigation must never put this message back in the outbox.
+        await switchTo(to, false, from).catch(() => {
+          if (owner === scope && draft === cleared)
+            status(t(to.kind === 'main' ? 'sentToMain' : 'sentToSide'));
+        });
+      }
     } else {
       const saved = (await session.get(sourceSlot))[sourceSlot],
         previous = saved?.pending;

@@ -12,7 +12,9 @@ export async function invokeBrowserTool(
     throw new ApplicationError(
       'invalid_request',
       typeof result.output === 'object' && result.output && 'error' in result.output
-        ? String(result.output.error)
+        ? [result.output.error, result.output.hint]
+            .filter((part) => typeof part === 'string')
+            .join(' · ')
         : 'Browser operation failed',
     );
   return result.output;

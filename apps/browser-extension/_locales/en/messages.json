@@ -622,5 +622,17 @@
   },
   "legacy_action": {
     "message": "This action was started in an earlier version. Check your history before sending it again."
+  },
+  "agentTodo": {
+    "message": "Task for Agent"
+  },
+  "agentTodoHint": {
+    "message": "What should the agent do?"
+  },
+  "humanTodo": {
+    "message": "Task for me"
+  },
+  "humanTodoHint": {
+    "message": "What do you need to do?"
   }
 }

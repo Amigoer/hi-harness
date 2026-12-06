@@ -1,4 +1,13 @@
-import { choices, selected, translate, errorText, labelSend } from './shared.js';
+import {
+  bindingKey,
+  choices,
+  selected,
+  session,
+  translate,
+  errorText,
+  keyFor,
+  labelSend,
+} from './shared.js';
 import { commandMenu, commandDestination, mainCommand } from './commands.js';
 import { renderTaskReceipt } from './task-receipt.js';
 const el = (id) => document.getElementById(id);
@@ -13,6 +22,10 @@ window.addEventListener('message', function connect(e) {
   window.removeEventListener('message', connect);
   const port = e.ports[0],
     { prefs, quote, focus, save } = e.data;
+  function fitViewport(height) {
+    if (height > 0) document.documentElement.style.setProperty('--page-height', height + 'px');
+  }
+  fitViewport(e.data.viewportHeight);
   const t = (k) => translate(prefs.lang, k),
     input = el('input');
   el('close').onclick = () => port.postMessage({ op: 'close' });
@@ -107,8 +120,9 @@ window.addEventListener('message', function connect(e) {
     const op = retry ?? {
       op: 'submit',
       id: crypto.randomUUID(),
+      from: prefs.dest,
       command:
-        legacyPage && command !== 'send'
+        (legacyPage || prefs.binding) && command !== 'send'
           ? { id: command, language: prefs.lang, label: t(command) }
           : command,
       text: note,
@@ -119,11 +133,7 @@ window.addEventListener('message', function connect(e) {
     retry = op;
     pending = true;
     buttons();
-    if (
-      chrome.sidePanel?.open &&
-      prefs.windowId !== undefined &&
-      (!prefs.binding || (!mainCommand(command) && op.dest.kind === prefs.dest.kind))
-    )
+    if (chrome.sidePanel?.open && prefs.windowId !== undefined)
       chrome.sidePanel.open({ windowId: prefs.windowId }).then(
         () => port.postMessage({ ...op, panelOpened: true }),
         () => port.postMessage(op),
@@ -187,7 +197,8 @@ window.addEventListener('message', function connect(e) {
       : t(result.done === 'temporary' ? 'sentToSide' : 'sentToMain');
     status.hidden = false;
   }
-  port.onmessage = ({ data }) => {
+  port.onmessage = async ({ data }) => {
+    if (data.viewportHeight) return fitViewport(data.viewportHeight);
     if (data.receipt) {
       receipt = data.receipt;
       paintReceipt();
@@ -214,6 +225,7 @@ window.addEventListener('message', function connect(e) {
       input.readOnly = true;
       document.querySelector('footer').hidden = true;
     } else if (data.error) {
+      if (result?.done) return;
       if (choosing) {
         choices(dest, prefs.goals, prefs.dest, prefs.lang, prefs.temporary);
         choosing = false;
@@ -226,6 +238,20 @@ window.addEventListener('message', function connect(e) {
       result = { done: data.done };
       showResult();
       input.hidden = document.querySelector('footer').hidden = el('commands').hidden = true;
+      // An older worker can acknowledge the send before this frame hears about a manual switch.
+      const binding = prefs.binding;
+      if (!retry || !binding) return;
+      const from = keyFor(binding, retry.from);
+      if (from === keyFor(binding, prefs.dest) && from !== keyFor(binding, retry.dest)) {
+        const slot = 'browser-target:' + bindingKey(binding);
+        try {
+          const saved = (await session.get(slot))[slot];
+          if (saved && keyFor(binding, saved.dest) === from)
+            port.postMessage({ op: 'choose', dest: retry.dest, from: retry.from });
+        } catch {
+          console.warn('Could not show the accepted selection in the side panel.');
+        }
+      }
     }
   };
   new ResizeObserver(() =>

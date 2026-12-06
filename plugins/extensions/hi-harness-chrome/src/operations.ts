@@ -88,9 +88,22 @@ const passage = z.object({
   selectedAt: z.string().datetime(),
   captureTime: z.string().datetime(),
 });
-const commandName = z.enum(['translate', 'polish', 'explain', 'todo', 'remember']);
+const commandName = z.enum([
+  'translate',
+  'polish',
+  'explain',
+  'todo',
+  'agentTodo',
+  'humanTodo',
+  'remember',
+]);
 const commandLanguage = z.enum(['en', 'zh-CN']);
 const commandLabel = z.string().trim().min(1).max(64);
+const commandDescriptor = z.object({
+  id: commandName,
+  language: commandLanguage,
+  label: commandLabel,
+});
 const send = z
   .object({
     destination,
@@ -102,15 +115,10 @@ const send = z
     activeTab: activeTab.optional(),
     tab: activeTab.optional(),
     samePage: z.boolean().optional(),
-    command: z
-      .union([
-        z.literal('send'),
-        commandName,
-        z.object({ id: commandName, language: commandLanguage, label: commandLabel }),
-      ])
-      .optional(),
+    command: z.union([z.literal('send'), commandName, commandDescriptor]).optional(),
     language: commandLanguage.optional(),
-    commandLabel: commandLabel.optional(),
+    // The previous page script echoes an unfamiliar descriptor in the label field.
+    commandLabel: z.union([commandLabel, commandDescriptor.transform((c) => c.label)]).optional(),
     pageUnavailable: z.boolean().optional(),
   })
   // An already-open page can relay a command through a previous extension worker.
@@ -128,7 +136,7 @@ const send = z
   )
   .refine(
     (v) =>
-      !['todo', 'remember'].includes(v.command ?? '') ||
+      !['todo', 'agentTodo', 'humanTodo', 'remember'].includes(v.command ?? '') ||
       (!!v.commandLabel && v.destination.kind === 'main'),
   );
 const summary = z.object({
@@ -159,7 +167,7 @@ function staticPrompt(id: string, version: string) {
 }
 const pageInstructions = staticPrompt('browser.page-context', '1.2.0');
 const previousPageInstructions = staticPrompt('browser.page-context', '1.1.0');
-const commandInstructions = staticPrompt('browser.command-reminders', '1.0.0');
+const commandInstructions = staticPrompt('browser.command-reminders', '1.1.0');
 let commandReminders: Record<string, string> | undefined;
 export async function withCommandReminder(text: string, command: BrowserAction['command']) {
   const reminders = (commandReminders ??= JSON.parse(await commandInstructions()) as Record<

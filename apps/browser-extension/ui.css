@@ -894,7 +894,17 @@ button:disabled:not(.send-action) {
   border-radius: 999px;
   background: transparent;
 }
+#pageIcon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  object-fit: contain;
+}
+#pageIcon:not([hidden]) + .source-globe {
+  display: none;
+}
 .source-globe {
+  flex: none;
   display: block;
   width: 14px;
   height: 14px;

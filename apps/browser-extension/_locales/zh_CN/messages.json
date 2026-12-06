@@ -622,5 +622,17 @@
   },
   "legacy_action": {
     "message": "这是旧版本发起的操作。请先核对历史记录，再决定是否重新发送。"
+  },
+  "agentTodo": {
+    "message": "给 Agent 记待办"
+  },
+  "agentTodoHint": {
+    "message": "补充希望 Agent 完成的事项"
+  },
+  "humanTodo": {
+    "message": "给我记待办"
+  },
+  "humanTodoHint": {
+    "message": "补充你要亲自做的事"
   }
 }

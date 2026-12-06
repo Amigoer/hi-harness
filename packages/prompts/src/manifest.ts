@@ -518,9 +518,9 @@ export const promptManifest = [
 
   {
     id: 'browser.command-reminders',
-    version: '1.0.0',
+    version: '1.1.0',
     status: 'draft',
-    templatePath: 'templates/runtime/browser-command-reminders.v1.json',
+    templatePath: 'templates/runtime/browser-command-reminders.v1.1.json',
     variables: [],
   },
   {

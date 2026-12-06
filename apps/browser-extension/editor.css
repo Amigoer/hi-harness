@@ -10,6 +10,14 @@ body {
 main {
   padding: 14px 14px 9px;
 }
+main:has(#commands:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  max-height: var(--page-height, none);
+}
+main > :not(#commands) {
+  flex-shrink: 0;
+}
 header,
 footer,
 .actions {

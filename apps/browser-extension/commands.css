@@ -3,9 +3,18 @@
   padding: 4px;
   border-radius: 12px;
   background: var(--soft);
-  max-height: 174px;
-  overflow: auto;
+  max-height: 216px;
+  overflow: hidden auto;
   overscroll-behavior: contain;
+}
+.command-menu::-webkit-scrollbar {
+  width: 7px;
+}
+.command-menu::-webkit-scrollbar-thumb {
+  border: 1.5px solid transparent;
+  border-radius: 999px;
+  background: var(--muted);
+  background-clip: padding-box;
 }
 .command-menu button {
   display: flex;

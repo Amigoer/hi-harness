@@ -234,6 +234,7 @@ function install() {
           key,
           prefs: settings,
           messageCommands: true,
+          viewportHeight: innerHeight - 12,
           quote: selectedPassage.quote,
           focus,
           save: next === 'save',
@@ -290,7 +291,11 @@ function install() {
         if (data.op === 'choose' || data.op === 'readRoute') {
           const result =
             data.op === 'choose'
-              ? await call('choose', { dest: data.dest, owner: bindingKey(settings.binding) })
+              ? await call('choose', {
+                  dest: data.dest,
+                  from: data.from,
+                  owner: bindingKey(settings.binding),
+                })
               : await call('prefs');
           if (host !== surface) return;
           if (
@@ -307,7 +312,8 @@ function install() {
         }
         if (data.op !== 'submit' || pending) return;
         pending = true;
-        const destination = mainCommand(data.command)
+        const command = data.command?.id ?? data.command;
+        const destination = mainCommand(command)
           ? { kind: 'main' }
           : (data.dest ?? data.destination);
         const note = data.note ?? data.text;
@@ -317,20 +323,21 @@ function install() {
             dest: destination,
             action: 'chat',
             text: note,
-            command: data.command,
+            command,
             panelOpened: data.panelOpened,
           });
         } else {
           await call('sendSelection', {
+            panelOpened: data.panelOpened,
             note,
             owner: bindingKey(settings.binding),
             payload: {
               id: data.id,
               destination,
               text: note,
-              command: data.command,
-              ...(data.command !== 'send' ? { commandLabel: t(data.command) } : {}),
-              language: settings.lang,
+              command,
+              ...(command !== 'send' ? { commandLabel: data.command?.label ?? t(command) } : {}),
+              language: data.command?.language ?? settings.lang,
               passage: selectedPassage,
             },
           });
@@ -338,8 +345,7 @@ function install() {
         if (host !== surface) return;
         if (
           settings.binding &&
-          (mainCommand(data.command) ||
-            (data.command !== 'send' && destination.kind !== settings.dest.kind))
+          (mainCommand(command) || (command !== 'send' && destination.kind !== settings.dest.kind))
         )
           channel.port1.postMessage({ done: destination.kind });
         else remove();
@@ -421,7 +427,10 @@ function install() {
     },
     { capture: true, passive: true },
   );
-  window.addEventListener('resize', place);
+  window.addEventListener('resize', () => {
+    framePort?.postMessage({ viewportHeight: innerHeight - 12 });
+    place();
+  });
   const authorized = new Set(['pointerdown', 'keydown', 'wheel', 'touchstart']);
   function input(e) {
     if (

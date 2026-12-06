@@ -16,8 +16,24 @@ export function readingPreview(request, url, owner, restoreLabel) {
     clear();
     return { status: 'restored' };
   }
-  const excluded =
-    'form, input, textarea, select, button, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [hidden], [aria-hidden="true"], [data-hh-browser], [data-hh-progress]';
+  const protectedElements =
+    'form, input, textarea, select, button, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [data-hh-browser], [data-hh-progress]';
+  const hidden = '[hidden], [aria-hidden="true"]';
+  const excluded = protectedElements + ', ' + hidden;
+  function readableText(el) {
+    if (
+      !el.isConnected ||
+      el.closest(excluded) ||
+      !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) ||
+      el.querySelector(protectedElements)
+    )
+      return '';
+    // innerText omits display:none descendants. Visually rendered aria-hidden text must stay private.
+    for (const child of el.querySelectorAll(hidden)) {
+      if (child.textContent.trim() && getComputedStyle(child).display !== 'none') return '';
+    }
+    return el.innerText.trim();
+  }
   if (request.operation === 'read_blocks') {
     if (!view) {
       view = globalThis[slot] = {
@@ -38,31 +54,35 @@ export function readingPreview(request, url, owner, restoreLabel) {
         options,
       );
     }
-    const article =
-      document.querySelector('article') || document.querySelector('main') || document.body;
     const blocks = [];
-    // The cursor is the position in this document's element list. Read text only on this page.
-    if (!request.offset)
-      view.elements = article.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,blockquote,figcaption');
+    // A landing page can have its title before the first article, and several articles below it.
+    if (!request.offset) {
+      view.truncated = false;
+      view.elements = document.body.querySelectorAll(
+        'h1,h2,h3,h4,h5,h6,p,li,blockquote,figcaption',
+      );
+    }
     if (!view.elements) return { status: 'page_changed' };
     let length = 0;
+    let nextOffset;
     const start = request.offset ?? 0;
     for (let index = start; index < view.elements.length; index++) {
-      if (blocks.length === 20 || index - start === 128)
-        return { status: 'available', blocks, nextOffset: index };
+      if (blocks.length === 20 || index - start === 128) {
+        nextOffset = index;
+        break;
+      }
       const el = view.elements[index];
-      if (!el.isConnected) continue;
-      if (
-        el.closest(excluded) ||
-        el.querySelector(excluded) ||
-        el.querySelector('p,li,blockquote') ||
-        !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
-      )
+      if (el.querySelector('p,li,blockquote')) continue;
+      const text = readableText(el);
+      if (!text) continue;
+      if (text.length > 8000) {
+        view.truncated = true;
         continue;
-      const text = el.innerText.trim();
-      if (!text || text.length > 8000) continue;
-      if (blocks.length && length + text.length > 12000)
-        return { status: 'available', blocks, nextOffset: index };
+      }
+      if (blocks.length && length + text.length > 12000) {
+        nextOffset = index;
+        break;
+      }
       let id = view.ids.get(el);
       if (!id || view.blocks.get(id)?.text !== text) {
         if (id) view.blocks.delete(id);
@@ -75,18 +95,17 @@ export function readingPreview(request, url, owner, restoreLabel) {
       length += text.length;
       blocks.push({ id, text });
     }
-    return { status: 'available', blocks };
+    return {
+      status: 'available',
+      blocks,
+      ...(nextOffset !== undefined && { nextOffset }),
+      ...(view.truncated && { truncated: true }),
+    };
   }
   if (request.operation !== 'preview' || !view) return { status: 'page_changed' };
   for (const { id } of request.edits) {
     const block = view.blocks.get(id);
-    if (
-      !block?.el.isConnected ||
-      block.el.closest(excluded) ||
-      block.el.querySelector(excluded) ||
-      block.el.innerText.trim() !== block.text
-    )
-      return { status: 'page_changed' };
+    if (!block || readableText(block.el) !== block.text) return { status: 'page_changed' };
   }
   for (const { id, text } of request.edits) {
     const { el } = view.blocks.get(id);
@@ -114,5 +133,9 @@ export function readingPreview(request, url, owner, restoreLabel) {
     }
     entry.preview.textContent = text;
   }
-  return { status: 'previewed', count: request.edits.length };
+  return {
+    status: 'previewed',
+    count: request.edits.length,
+    ...(view.truncated && { truncated: true }),
+  };
 }

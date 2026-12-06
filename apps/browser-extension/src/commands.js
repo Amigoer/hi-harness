@@ -6,28 +6,33 @@ const commandPaths = {
   polish: 'M4 20l4.1-.9L19 8.2l-3.2-3.3L4.9 15.8 4 20zm9.9-13.2 3.3 3.3M18 3l3 3',
   explain:
     'M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm2.5 5H17m-9.5 4H13',
+  humanTodo: 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-9 10v-2a6 6 0 0 1 6-6h4m2 5 2 2 4-5',
   remember: 'M6 20V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v15l-6-4-6 4z',
-  todo: 'M7 3.5h10a3.5 3.5 0 0 1 3.5 3.5v10a3.5 3.5 0 0 1-3.5 3.5H7a3.5 3.5 0 0 1-3.5-3.5V7A3.5 3.5 0 0 1 7 3.5zm.5 8.5 3 3 6-6',
+  agentTodo:
+    'M7 3.5h10a3.5 3.5 0 0 1 3.5 3.5v10a3.5 3.5 0 0 1-3.5 3.5H7a3.5 3.5 0 0 1-3.5-3.5V7A3.5 3.5 0 0 1 7 3.5zm.5 8.5 3 3 6-6',
 };
 export const commands = [
   {
-    id: 'todo',
-    pinyin: 'db',
-    aliases: ['td', 'todo', 'task', 'db', 'daiban', '待办', '记为待办', '创建任务'],
+    id: 'agentTodo',
+    aliases: ['td', 'db', 'todo', 'task', 'daiban', '待办', '记为待办', '创建任务', '给它记待办'],
+  },
+  {
+    id: 'humanTodo',
+    aliases: ['me', '我', 'wd', 'wo', 'mytask', 'human', 'wodedaiban', '我的待办', '给我记待办'],
   },
   {
     id: 'remember',
-    pinyin: 'jxl',
-    aliases: ['sv', 'save', 'remember', 'jxl', 'jixialai', '记下来'],
+    aliases: ['sv', 'jxl', 'save', 'remember', 'jixialai', '记下来'],
   },
-  { id: 'explain', pinyin: 'js', aliases: ['ex', 'explain', 'js', 'jieshi', '解释'] },
-  { id: 'polish', pinyin: 'rs', aliases: ['pl', 'polish', 'rs', 'runse', '润色'] },
-  { id: 'translate', pinyin: 'fy', aliases: ['tr', 'translate', 'fy', 'fanyi', '翻译'] },
+  { id: 'explain', aliases: ['ex', 'js', 'explain', 'jieshi', '解释'] },
+  { id: 'polish', aliases: ['pl', 'rs', 'polish', 'runse', '润色'] },
+  { id: 'translate', aliases: ['tr', 'fy', 'translate', 'fanyi', '翻译'] },
 ];
 
 const commandInput = /^\s*([\\/@])([^\s\\/@]*)(?:[ \t]+([\s\S]*))?$/u;
 
-export const mainCommand = (command) => command === 'todo' || command === 'remember';
+export const mainCommand = (command) =>
+  ['agentTodo', 'humanTodo', 'todo', 'remember'].includes(command);
 
 export function commandDestination(command, current, temporary, choice) {
   if (!command || command === 'send') return current;
@@ -52,10 +57,20 @@ export function commandMenu(input, list, trigger, t, run, addImages) {
     trigger.setAttribute('aria-expanded', 'false');
     input.removeAttribute('aria-activedescendant');
   }
-  function select(i) {
+  function select(i, reveal = false) {
     index = i;
     [...list.children].forEach((b, n) => b.setAttribute('aria-selected', String(n === index)));
-    if (list.children[index]) input.setAttribute('aria-activedescendant', list.children[index].id);
+    const row = list.children[index];
+    input.setAttribute('aria-activedescendant', row.id);
+    // Scroll the list only. Scrolling the row into view can also move the page behind the editor.
+    if (reveal && list.scrollHeight > list.clientHeight) {
+      const bounds = list.getBoundingClientRect();
+      const item = row.getBoundingClientRect();
+      if (item.top < bounds.top + list.clientTop)
+        list.scrollTop += item.top - bounds.top - list.clientTop;
+      else if (item.bottom > bounds.top + list.clientTop + list.clientHeight)
+        list.scrollTop += item.bottom - bounds.top - list.clientTop - list.clientHeight;
+    }
   }
   function show(prefix, query, withImages = false) {
     const q = query.toLowerCase().trim();
@@ -86,7 +101,7 @@ export function commandMenu(input, list, trigger, t, run, addImages) {
         glyph.append(line);
         row.append(glyph, label);
         hints.className = 'aliases';
-        for (const alias of c.aliases.length ? [c.aliases[0], c.pinyin] : []) {
+        for (const alias of c.aliases.slice(0, 2)) {
           const key = document.createElement('kbd');
           key.textContent = prefix + alias;
           hints.append(key);
@@ -102,6 +117,7 @@ export function commandMenu(input, list, trigger, t, run, addImages) {
     );
     list.hidden = false;
     trigger.setAttribute('aria-expanded', 'true');
+    list.scrollTop = 0;
     select(0);
   }
   function invoke(i) {
@@ -161,7 +177,8 @@ export function commandMenu(input, list, trigger, t, run, addImages) {
       e.stopImmediatePropagation();
       if (e.key === 'Escape') close();
       else if (e.key === 'Enter') invoke(index);
-      else select((index + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length);
+      else
+        select((index + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length, true);
     },
     true,
   );
@@ -180,7 +197,7 @@ export function commandMenu(input, list, trigger, t, run, addImages) {
     },
     toggle() {
       if (list.hidden || (addImages && matches[0]?.id !== 'addImages')) {
-        input.focus();
+        input.focus({ preventScroll: true });
         show('/', '', true);
       } else close();
     },

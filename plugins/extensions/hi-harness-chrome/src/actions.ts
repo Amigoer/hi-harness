@@ -5,7 +5,15 @@ import type { MessageView, RequestContext, Task, OutputService, ToolOrigin } fro
 import type { SqliteStorage, StorageTransaction, StoredRecord } from '@hh/storage';
 import { pageAddress } from './browser-state.js';
 
-export type BrowserCommand = 'send' | 'translate' | 'polish' | 'explain' | 'remember' | 'todo';
+export type BrowserCommand =
+  | 'send'
+  | 'translate'
+  | 'polish'
+  | 'explain'
+  | 'remember'
+  | 'todo'
+  | 'agentTodo'
+  | 'humanTodo';
 export interface BrowserAction {
   id: string;
   at: string;
