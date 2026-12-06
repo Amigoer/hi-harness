@@ -42,6 +42,8 @@ const instructions = {
     less: 'Use a calm, measured tone, including when sharing good news.',
   },
   emoji: {
+    every_sentence:
+      'Include at least one relevant emoji in every conversational reply. Aim for one in each sentence, including technical explanations. Keep code, exact quotations, and requested output formats intact.',
     more: 'Use emoji more often when they suit the conversation.',
     less: 'Use emoji sparingly.',
   },

@@ -65,7 +65,7 @@ function characteristicOptions(trait: ReplyTrait) {
       },
     ];
   }
-  return (['more', 'default', 'less'] as const).map((value) =>
+  const options = (['more', 'default', 'less'] as const).map((value) =>
     value === 'default'
       ? defaultOption
       : {
@@ -74,6 +74,14 @@ function characteristicOptions(trait: ReplyTrait) {
           detail: t(`agentStyle.${trait}.${value}`),
         },
   );
+  if (trait === 'emoji') {
+    options.unshift({
+      value: 'every_sentence',
+      label: t('agentStyle.emoji.everySentenceLabel'),
+      detail: t('agentStyle.emoji.everySentenceHint'),
+    });
+  }
+  return options;
 }
 
 export function OnboardingStyleField({

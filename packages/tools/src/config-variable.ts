@@ -91,7 +91,19 @@ const catalog: Setting[] = [
       name,
       key,
       meaning,
-      options: [{ value: 'more', meaning: more }, { value: 'less', meaning: less }, follow],
+      options: [
+        ...(name === 'emoji'
+          ? [
+              {
+                value: 'every_sentence',
+                meaning: 'Use emoji in every conversational reply, aiming for one per sentence.',
+              },
+            ]
+          : []),
+        { value: 'more', meaning: more },
+        { value: 'less', meaning: less },
+        follow,
+      ],
     };
   }),
 ];
