@@ -1094,9 +1094,6 @@ importers:
         version: 22.20.5
   plugins/extensions/hi-harness-chrome:
     dependencies:
-      '@hh/goals':
-        specifier: workspace:*
-        version: link:../../../packages/goals
       "@hh/client-sdk":
         specifier: workspace:*
         version: link:../../../packages/client-sdk
@@ -1112,9 +1109,6 @@ importers:
       "@hh/fs":
         specifier: workspace:*
         version: link:../../../packages/fs
-      "@hh/memory":
-        specifier: workspace:*
-        version: link:../../../packages/memory
       "@hh/plugin-sdk":
         specifier: workspace:*
         version: link:../../../packages/plugin-sdk

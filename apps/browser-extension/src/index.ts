@@ -1,9 +1,3 @@
-export interface ForegroundSpan {
-  url: string;
-  title: string;
-  start: number;
-  end: number;
-}
 export interface BrowsedPage {
   url: string;
   title: string;
@@ -39,17 +33,6 @@ export function addPageTime(
   const row = (totals[page.url] ??= { url: page.url, title: page.title, ms: 0 });
   row.ms += ms;
   row.title = page.title;
-}
-
-export function summarize(spans: ForegroundSpan[], inputs: number[], end: number): BrowsedPage[] {
-  const start = end - 1800000;
-  if (!inputs.some((t) => t >= start && t < end)) return [];
-  const rows: Record<string, PageTime> = Object.create(null);
-  for (const p of spans) {
-    const overlap = Math.max(0, Math.min(end, p.end) - Math.max(start, p.start));
-    addPageTime(rows, p, overlap);
-  }
-  return rankedPages(Object.values(rows));
 }
 
 export function rankedPages(rows: Iterable<PageTime>): BrowsedPage[] {

@@ -47,18 +47,6 @@
   "localDisconnectOnly": {
     "message": "本浏览器已断开。原桌面端的授权撤销尚未确认，可在原桌面的「连接器」中撤销「浏览器侧聊」的授权。"
   },
-  "imagesChatOnly": {
-    "message": "请在聊天中发送图片。「记下来」和「创建待办」支持文字。"
-  },
-  "removeActionImages": {
-    "message": "移除图片后可以继续，或按 Esc 返回聊天发送图片。"
-  },
-  "imagesPendingTextAction": {
-    "message": "上次提交的请求只含文字。重试后，图片会保留在聊天草稿中。"
-  },
-  "imagesRetained": {
-    "message": "文字请求已收到，图片已保留在聊天草稿中。"
-  },
   "disconnect": {
     "message": "断开连接"
   },
@@ -316,18 +304,6 @@
   },
   "shortcutHint": {
     "message": "问小嗨，按 / 或 @ 选命令"
-  },
-  "translateRequest": {
-    "message": "翻译所选文字。如果我没有指定目标语言，请结合原文和对话判断。"
-  },
-  "polishRequest": {
-    "message": "润色这段引文，保留原意和原文语言，给出改好的版本。"
-  },
-  "explainRequest": {
-    "message": "用通俗的话解释这段引文。"
-  },
-  "taskSaved": {
-    "message": "已记为待办，主聊负责跟进"
   },
   "actionHistory": {
     "message": "操作历史"

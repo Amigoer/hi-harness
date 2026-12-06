@@ -47,18 +47,6 @@
   "localDisconnectOnly": {
     "message": "This browser is disconnected. To confirm access was revoked, open Connections on the previous desktop and revoke access for Browser Side Chat."
   },
-  "imagesChatOnly": {
-    "message": "Send images in chat. Remember and Create task accept text."
-  },
-  "removeActionImages": {
-    "message": "Remove the images to continue, or press Esc to send them in chat."
-  },
-  "imagesPendingTextAction": {
-    "message": "This pending request contains text only. Retrying will keep the images in your chat draft."
-  },
-  "imagesRetained": {
-    "message": "Text request accepted. Your images are still in the chat draft."
-  },
   "disconnect": {
     "message": "Disconnect"
   },
@@ -316,18 +304,6 @@
   },
   "shortcutHint": {
     "message": "Ask Hi (/ or @ for commands)"
-  },
-  "translateRequest": {
-    "message": "Translate the selected text. If I haven’t specified a target language, infer it from the passage and our conversation."
-  },
-  "polishRequest": {
-    "message": "Polish the quoted passage in its original language. Preserve its meaning and return the revised text."
-  },
-  "explainRequest": {
-    "message": "Explain the quoted passage in plain language."
-  },
-  "taskSaved": {
-    "message": "Task saved for Main Chat to follow up"
   },
   "actionHistory": {
     "message": "Action history"

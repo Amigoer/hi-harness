@@ -55,19 +55,6 @@ export async function updateSelectionDraft(slot, id, entry) {
     else await session.remove(slot);
   });
 }
-// A quote-only clip retains its document anchors, not the surrounding prose or page snapshot.
-export function clipExcerpt({ url, title, quote, selectedAt, captureTime, locator }) {
-  return {
-    url,
-    title,
-    quote,
-    selectedAt,
-    captureTime,
-    ...(locator
-      ? { locator: { start: locator.start, end: locator.end, prefix: '', suffix: '', heading: '' } }
-      : {}),
-  };
-}
 export function pageUrl(value) {
   try {
     const u = new URL(value);

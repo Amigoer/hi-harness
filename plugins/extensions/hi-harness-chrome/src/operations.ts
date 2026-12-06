@@ -233,24 +233,14 @@ export async function browserOperation(
     },
     { pagedReceipts: true },
   );
-  async function resolve(d: z.infer<typeof destination>) {
-    if (d.kind !== 'goal') {
-      const main = await chat.mainConversation();
-      return {
-        view: main,
-        target: { type: 'main_session' as const, id: main.conversationId },
-      };
-    }
+  async function conversationView(d: Exclude<z.infer<typeof destination>, { kind: 'temporary' }>) {
+    if (d.kind === 'main') return chat.mainConversation();
     const goal = await chat.goal(d.goalId);
     if (goal.ownerPrincipalId !== ctx.principalId) throw fail('forbidden');
-    const conv = await chat.goalConversationInfo(goal.goalId);
-    return {
-      view: conv,
-      target: { type: 'goal_session' as const, id: goal.goalSessionId },
-    };
+    return chat.goalConversationInfo(goal.goalId);
   }
   async function conversation(d: z.infer<typeof destination>, create = false) {
-    if (d.kind !== 'temporary') return (await resolve(d)).view.conversationId;
+    if (d.kind !== 'temporary') return (await conversationView(d)).conversationId;
     const key = browserSessionKey(d.key);
     return ops.actions.session(
       ctx,
@@ -269,7 +259,7 @@ export async function browserOperation(
     );
   }
   async function fileConversation(d: z.infer<typeof destination>) {
-    if (d.kind !== 'temporary') return (await resolve(d)).view;
+    if (d.kind !== 'temporary') return conversationView(d);
     const id = await conversation(d);
     return id ? ops.conversation(ctx, id) : undefined;
   }
@@ -375,22 +365,11 @@ export async function browserOperation(
       return { accepted: true };
     }
     if (operation === 'goals') {
-      const query = z
+      const { paged } = z
         .object({ paged: z.boolean().optional(), cursor: identifier.optional() })
         .parse(data);
-      if (query.paged) {
-        const { items, nextCursor } = await chat.goals(query.cursor, 20);
-        return { items: items.map((g) => ({ id: g.goalId, title: g.title })), nextCursor };
-      }
-      // Installed older extensions expect a single list.
-      const list = [];
-      let cursor: string | undefined;
-      do {
-        const result = await chat.goals(cursor, 100);
-        list.push(...result.items.map((g) => ({ id: g.goalId, title: g.title })));
-        cursor = result.nextCursor;
-      } while (cursor);
-      return list;
+      // Older clients use either a flat list or a page for the retired Goal picker.
+      return paged ? { items: [] } : [];
     }
     if (operation === 'activity') {
       const v = summary.parse(data),

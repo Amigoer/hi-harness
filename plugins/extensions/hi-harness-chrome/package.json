@@ -29,14 +29,12 @@
     "@hh/contracts": "workspace:*",
     "@hh/events": "workspace:*",
     "@hh/fs": "workspace:*",
-    "@hh/memory": "workspace:*",
     "@hh/plugin-sdk": "workspace:*",
     "@hh/prompts": "workspace:*",
     "@hh/storage": "workspace:*",
     "@hh/credentials": "workspace:*",
     "mdast-util-from-markdown": "2.0.2",
-    "zod": "4.1.12",
-    "@hh/goals": "workspace:*"
+    "zod": "4.1.12"
   },
   "devDependencies": {
     "@types/node": "22.20.5"

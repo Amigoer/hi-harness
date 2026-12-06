@@ -370,8 +370,6 @@ export interface GoalStore {
 }
 
 export interface CreateStoredTaskInput {
-  /** Stable identity supplied by a trusted client for a retryable creation. */
-  operationId?: string;
   /** 归属二选一，由宿主按调用来源绑定；Agent 不指定。 */
   owner: TaskOwner;
   /** 省略时按 agent 处理：已有调用都是 Agent 推进的待办。 */

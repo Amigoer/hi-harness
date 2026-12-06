@@ -1,6 +1,6 @@
 import type { GoalListVersions } from './goal-versions.js';
 import { scopeValues } from './scope.js';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 import {
   type DataScope,
@@ -164,22 +164,7 @@ export function createTaskStore(database: DatabaseSync, versions: GoalListVersio
         // 依赖只在同一 Goal 内有意义；会话任务不能有前置。
         if (goalId === null ? dependsOn.length > 0 : !validDependencies(goalId, null, dependsOn))
           return { status: 'invalid_dependency' } as const;
-        const taskId = input.operationId
-          ? createHash('sha256')
-              .update(
-                JSON.stringify([
-                  scopeValues(scope),
-                  callingPrincipal,
-                  input.owner,
-                  input.operationId,
-                ]),
-              )
-              .digest('hex')
-          : randomUUID();
-        if (input.operationId) {
-          const existing = find.get(...scopeValues(scope), taskId);
-          if (existing) return { status: 'created', task: fromRow(existing) } as const;
-        }
+        const taskId = randomUUID();
         const now = new Date().toISOString();
         database
           .prepare(

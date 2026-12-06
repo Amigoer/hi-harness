@@ -22,9 +22,6 @@
       "path": "../../../packages/fs"
     },
     {
-      "path": "../../../packages/memory"
-    },
-    {
       "path": "../../../packages/plugin-sdk"
     },
     {
@@ -35,9 +32,6 @@
     },
     {
       "path": "../../../packages/credentials"
-    },
-    {
-      "path": "../../../packages/goals"
     }
   ]
 }
