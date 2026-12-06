@@ -37,3 +37,9 @@ The desktop connection is a private JSON file. Set `url` to the service address 
 ## Serve the Runtime over HTTPS
 
 For direct TLS termination, set `gateway.host` to the listening address, `gateway.port` to the service port, and `gateway.publicUrl` to the HTTPS origin. Set `gateway.tls.certFile` and `gateway.tls.keyFile` to the server certificate and private key paths. Provide explicit account credentials on the service host and keep the desktop connection file private.
+
+## Assistant reply preferences
+
+In **Settings → General → Agent response style**, choose a base voice and override individual characteristics. **Follow base style** removes that override. Settings persist for the selected PA and change its Main replies. For example, selecting Professional and then choosing more emoji keeps the professional voice.
+
+A managed agent can call `manage_config_variable`. Start with `{"action":"list"}` to see the top-level namespaces, then pass a dotted `prefix` such as `agent.main` to see its immediate children. Use `{"action":"get","key":"agent.main.expression_style.emoji"}` for the stored value and its allowed options. To save a lasting preference, use `set` with the key, value, and the user's exact request in `userQuote`. A null emoji value restores the base style. The same tool uses `user.communication.reply_language` for a standing language preference.

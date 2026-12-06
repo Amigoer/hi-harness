@@ -1,6 +1,6 @@
 # @hh/tools
 
-`set_communication_language` records or clears the user's explicitly requested lasting language. Supply the language (null clears it) and the user's verbatim instruction from the current run. Main, Goal, and HH-managed Codex/Pi sidechats can submit the change through the host. One-off translations, inferred habits, UI settings, and forwarded reports do not authorize a write.
+`manage_config_variable` supports three actions. Use `list` without a prefix for root namespaces. Pass `prefix` to list immediate child namespaces and keys; get one key for its value options and meanings. Invalid paths return the nearest valid level. Use `get` with a key to read its configured value (null on a trait means follow the base). Use `set` with key, value and userQuote for one explicit lasting request in the current run. Invalid values return the selected key’s choices and meanings. Main, Goal, and HH-managed native sidechats use the same host-verified quote check. Reply language updates the existing PA profile files. Main response style uses the same scoped settings store as the desktop, with null clearing a trait override and voice=`default` resetting the base.
 
 定义 Goal / Task / 进展及协调工具，并提供可执行入口 `createGoalToolService(storage, options)`。默认注册 11 个存储工具；装配 advance、notify 后增加 `goals_advance({goalId,instruction})` 和 `goals_notify({summary})`。入参以 `goalToolInputs`（Zod）为唯一定义，`goalToolDefinitions` 的 JSON Schema 由它生成。工具名只用字母、数字和下划线，满足模型 API 与 Harness SDK 的命名限制。
 

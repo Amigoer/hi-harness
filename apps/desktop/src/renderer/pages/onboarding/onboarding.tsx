@@ -310,12 +310,14 @@ function AccountStep({
               : undefined
           }
           onBusyChange={onBusyChange}
-          submit={async (displayName) => {
+          submit={async (displayName, voice) => {
             const identity = desktopIdentity();
             const updated =
               displayName === session.account.displayName
                 ? session
                 : await accountRequest('updateProfile', { displayName });
+            if (desktopIdentity() !== identity) throw new Error('identity_changed');
+            if (voice) await client.changeReplyStyle({ key: 'voice', value: voice });
             if (desktopIdentity() !== identity) throw new Error('identity_changed');
             onEnter(updated);
           }}

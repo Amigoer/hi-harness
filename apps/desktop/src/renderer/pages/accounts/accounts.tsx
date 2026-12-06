@@ -116,7 +116,9 @@ function SignInPage() {
           ? undefined
           : ({ action, input }) => changeIdentity(action, input, restartOnboarding)
       }
-      submit={(displayName) => changeIdentity('local', { displayName }, restartOnboarding)}
+      submit={(displayName, voice) =>
+        changeIdentity('local', { displayName, ...(voice ? { voice } : {}) }, restartOnboarding)
+      }
       onBusyChange={setBusy}
     />
   ) : (

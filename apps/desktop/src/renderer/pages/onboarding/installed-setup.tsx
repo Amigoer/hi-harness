@@ -424,7 +424,9 @@ export function InstalledSetupView() {
                     : ({ action, input }) => signIn(action, input)
                 }
                 onBusyChange={setSigningIn}
-                submit={(displayName) => signIn('local', { displayName })}
+                submit={(displayName, voice) =>
+                  signIn('local', { displayName, ...(voice ? { voice } : {}) })
+                }
               />
             </div>
           )

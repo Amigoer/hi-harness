@@ -32,3 +32,9 @@
 ## 让运行服务直接提供 HTTPS
 
 将 `gateway.host` 设为监听地址，`gateway.port` 设为服务端口，`gateway.publicUrl` 设为对外的 HTTPS 源地址。用 `gateway.tls.certFile` 和 `gateway.tls.keyFile` 指定服务器证书与私钥路径。在服务主机上显式配置账号凭据，并妥善保管桌面连接文件。
+
+## 助手回复偏好
+
+在「设置 → 通用 → 助手表达风格」选择基础风格，也可以单独调整细项。选择「跟随基础风格」会清除该细项的覆盖值。配置按当前 PA 保存，影响主聊回复。例如，选择「专业可靠」后单独增强表情，基础语气仍是专业可靠。
+
+托管会话里的 Agent 可以调用 `manage_config_variable`。用 `{"action":"list"}` 查看顶层命名空间，再传 `agent.main` 等点分隔的 `prefix` 逐层查询。用 `{"action":"get","key":"agent.main.expression_style.emoji"}` 查询已保存的值和合法取值。保存长期偏好时使用 `set`，传入键、值及用户原话 `userQuote`。表情值设为 `null` 即恢复跟随基础风格。长期交流语言使用同一工具的 `user.communication.reply_language` 键。

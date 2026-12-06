@@ -83,6 +83,9 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
             if !current.local { _ = try await request("/v1/auth/logout", post: true, body: [:], credential: current) }
         case "local":
             selected = identity.local
+            if let voice = body["voice"] as? String {
+                _ = try await request("/v1/me/reply-style", post: true, body: ["key": "voice", "value": voice], credential: selected)
+            }
             if let name = body["displayName"] as? String {
                 _ = try await request("/v1/auth/profile", post: true, body: ["displayName": name], credential: selected)
             }

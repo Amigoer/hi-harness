@@ -1,4 +1,5 @@
 import {
+  ReplyStyleChangeSchema,
   OutputSettingsUpdateSchema,
   OutputPresenceSchema,
   OutputReceiptSchema,
@@ -334,6 +335,22 @@ export class ConversationController {
     const context = await this.deps.agents.resolve(request.context, agent.agentId);
     await this.deps.conversations.main(context);
     return agent;
+  }
+  @Get('me/reply-style')
+  async replyStyle(@Req() request: GatewayRequest) {
+    if (!this.deps.agents)
+      throw new ApplicationError('not_implemented', 'Agent directory is not configured');
+    return this.deps.agents.readReplyStyle(request.context);
+  }
+  @Post('me/reply-style')
+  @HttpCode(200)
+  async changeReplyStyle(@Req() request: GatewayRequest) {
+    if (!this.deps.agents)
+      throw new ApplicationError('not_implemented', 'Agent directory is not configured');
+    const result = ReplyStyleChangeSchema.safeParse(await body(request));
+    if (!result.success)
+      throw new ApplicationError('invalid_request', 'Invalid reply style setting');
+    return this.deps.agents.changeReplyStyle(request.context, result.data);
   }
   @Get('conversations/main') main(@Req() request: GatewayRequest) {
     return this.deps.conversations.main(request.context);

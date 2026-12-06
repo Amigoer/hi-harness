@@ -30,6 +30,7 @@
     "typecheck": "tsc --build --pretty false"
   },
   "dependencies": {
+    "@hh/contracts": "workspace:*",
     "@hh/fs": "workspace:*"
   },
   "devDependencies": {

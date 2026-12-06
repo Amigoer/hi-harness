@@ -32,6 +32,13 @@ export interface SqliteStorageOptions {
 
 /** Goal 与事件共用同一数据库、生命周期和操作队列。 */
 export interface SqliteStorageHandle extends StorageService {
+  /** Scoped point read, without opening a write transaction. */
+  readRecordValue(
+    context: RequestContext,
+    collection: string,
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<JsonValue | undefined>;
   /** Service identity records; never exposed through Agent KV or plugin hooks. */
   accounts: AccountStore;
   goals: GoalStore;
