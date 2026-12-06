@@ -1,4 +1,5 @@
 import { button, element, showFeedback } from './dom.js';
+import { mountPermissions } from './permissions.js';
 import { mountMessagePriority } from './message-priority.js';
 
 const messages = {
@@ -60,6 +61,8 @@ export function mount(host, context) {
   style.rel = 'stylesheet';
   style.href = new URL('./watch.css', import.meta.url).href;
   root.append(style);
+  if (context.contributionId === 'tool-permissions')
+    return mountPermissions(root, context, request);
   if (context.contributionId === 'message-priority')
     return mountMessagePriority(root, context, request);
   const watch = element('section', 'watch');
