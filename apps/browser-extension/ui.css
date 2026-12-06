@@ -1190,6 +1190,7 @@ hh-browser-image .remove-image {
 #link {
   padding: 0;
 }
+.secondary-pill,
 #connectionState {
   display: inline-flex;
   align-items: center;
