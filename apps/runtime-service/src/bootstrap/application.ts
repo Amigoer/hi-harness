@@ -810,7 +810,7 @@ async function startWithProvider(
                   baseCompiler.compile(context, {
                     ...currentInput,
                     agentDefinition: structuredClone(agentDefinition),
-                    ...(replyStyleText ? { replyStyleText } : {}),
+                    ...(replyStyleText !== undefined ? { replyStyleText } : {}),
                     ...(identity ? { userIdentity: identity.text } : {}),
                     ...(scopedPreferences?.length
                       ? { scopedPreferences: scopedPreferences.map(({ content }) => content) }

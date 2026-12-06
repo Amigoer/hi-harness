@@ -355,7 +355,9 @@ export async function compileConversationContext(
     return { ...messageContext, eventMaterial, turn };
   }
   async function compileSnapshot() {
-    const replyStyleText = useReplyStyle ? (input.replyStyleText ?? '') : '';
+    const replyStyleText = useReplyStyle
+      ? (input.replyStyleText ?? input.previousContextSnapshot?.['Reply style'] ?? '')
+      : '';
     const [workspaceContext, taskBoard] = await Promise.all([
       compileWorkspace(),
       renderTaskBoard(),

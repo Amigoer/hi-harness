@@ -1,3 +1,4 @@
+import { warnOnboardingStyle } from '../settings/assistant-style.js';
 import { Button } from '@heroui/react/button';
 import { useResultToast, FeedbackToast } from '../../ui/result-toast.js';
 import { prefetchOnboardingConnections } from '../connections/connections.js';
@@ -317,8 +318,11 @@ function AccountStep({
                 ? session
                 : await accountRequest('updateProfile', { displayName });
             if (desktopIdentity() !== identity) throw new Error('identity_changed');
-            if (voice) await client.changeReplyStyle({ key: 'voice', value: voice });
-            if (desktopIdentity() !== identity) throw new Error('identity_changed');
+            if (voice) {
+              void client.changeReplyStyle({ key: 'voice', value: voice }).catch(() => {
+                if (desktopIdentity() === identity) warnOnboardingStyle();
+              });
+            }
             onEnter(updated);
           }}
         />

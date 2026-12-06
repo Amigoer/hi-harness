@@ -62,7 +62,7 @@ export function desktopAccounts(
       return null;
     }
   }
-  async function upstream(identity, path, method = 'GET', body) {
+  async function upstream(identity, path, method = 'GET', body, signal) {
     const response = await fetch(new URL(path, connection.url), {
       method,
       headers: {
@@ -73,13 +73,15 @@ export function desktopAccounts(
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       redirect: 'error',
-      signal: AbortSignal.timeout(
-        method === 'POST' && path.startsWith('/v1/harness-installations/')
-          ? 1_200_000
-          : method === 'POST' && path.endsWith('/reconnect')
-            ? 600_000
-            : 120_000,
-      ),
+      signal:
+        signal ??
+        AbortSignal.timeout(
+          method === 'POST' && path.startsWith('/v1/harness-installations/')
+            ? 1_200_000
+            : method === 'POST' && path.endsWith('/reconnect')
+              ? 600_000
+              : 120_000,
+        ),
     });
     const value = await response.json();
     if (!response.ok)
@@ -473,6 +475,7 @@ export function desktopAccounts(
           return;
         }
         let nextIdentity;
+        let replyStyleUnconfirmed = false;
         if (action === 'externalStart') {
           const flow = await upstream(null, '/v1/auth/external/start', 'POST', body);
           response.setHeader(
@@ -520,18 +523,25 @@ export function desktopAccounts(
           if (!identity.local) await upstream(identity, '/v1/auth/logout', 'POST', {});
           nextIdentity = null;
         } else if (action === 'local' && allowLocal) {
-          if (body?.voice !== undefined) {
-            await upstream(initial, '/v1/me/reply-style', 'POST', {
-              key: 'voice',
-              value: body.voice,
-            });
-            if (!active || generation !== requestedGeneration) throw error('identity_changed', 409);
-          }
           if (typeof body?.displayName === 'string') {
             await upstream(initial, '/v1/auth/profile', 'POST', { displayName: body.displayName });
             if (!active || generation !== requestedGeneration) throw error('identity_changed', 409);
           }
           nextIdentity = initial;
+          if (body?.voice !== undefined) {
+            try {
+              await upstream(
+                initial,
+                '/v1/me/reply-style',
+                'POST',
+                { key: 'voice', value: body.voice },
+                AbortSignal.timeout(2000),
+              );
+            } catch {
+              replyStyleUnconfirmed = true;
+            }
+            if (!active || generation !== requestedGeneration) throw error('identity_changed', 409);
+          }
         } else if (action === 'selectAgent') {
           thisIdentity();
           if (typeof body?.agentId !== 'string' || !/^[A-Za-z0-9_.:-]{1,160}$/.test(body.agentId))
@@ -549,7 +559,12 @@ export function desktopAccounts(
             : cookie(nextIdentity),
         );
         onChange();
-        send(200, action === 'externalComplete' ? { status: 'ready' } : { ok: true });
+        send(
+          200,
+          action === 'externalComplete'
+            ? { status: 'ready' }
+            : { ok: true, ...(replyStyleUnconfirmed ? { replyStyleUnconfirmed: true } : {}) },
+        );
       } catch (failure) {
         if (response.headersSent) {
           response.destroy();

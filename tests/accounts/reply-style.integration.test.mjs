@@ -60,7 +60,12 @@ test('style overrides survive base changes and restarts and are delivered only t
       conversation: { conversationId: purpose, purpose },
       messages: [message],
       trigger: message,
-      replyStyleText: Object.keys(style).length ? await renderReplyStyle(style) : undefined,
+      replyStyleText:
+        style === undefined
+          ? undefined
+          : Object.keys(style).length
+            ? await renderReplyStyle(style)
+            : '',
       previousContextSnapshot: previous,
     });
   assert.deepEqual(await api.replyStyle(), {});
@@ -88,6 +93,13 @@ test('style overrides survive base changes and restarts and are delivered only t
   assert.match(pack.instruction, /exacting AI consultant/);
   assert.match(pack.continuation, /Use emoji more often/);
   assert.doesNotMatch(pack.instruction, /Use emoji sparingly/);
+  const unavailable = await compile(undefined, pack.contextSnapshot);
+  assert.equal(unavailable.contextSnapshot['Reply style'], pack.contextSnapshot['Reply style']);
+  assert.doesNotMatch(unavailable.continuation, /Reply style/);
+  assert.doesNotMatch(
+    (await compile(options, unavailable.contextSnapshot)).continuation,
+    /Reply style/,
+  );
   assert.doesNotMatch(
     (await compile(options, pack.contextSnapshot)).continuation,
     /### Reply style/,
@@ -168,7 +180,7 @@ test('optional style falls back on failure or timeout; a later turn can recover'
     await prepareMainReplyStyle(async () => {
       throw new Error('read failed');
     }),
-    '',
+    undefined,
   );
   const pending = Promise.withResolvers();
   let signal;
@@ -177,7 +189,7 @@ test('optional style falls back on failure or timeout; a later turn can recover'
     return pending.promise;
   });
   assert.ok(signal.aborted);
-  assert.equal(timed, '');
+  assert.equal(timed, undefined);
   pending.reject(new Error('read failed after deadline'));
   await new Promise((resolve) => setImmediate(resolve));
   assert.match(

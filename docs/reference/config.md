@@ -40,6 +40,6 @@ For direct TLS termination, set `gateway.host` to the listening address, `gatewa
 
 ## Assistant reply preferences
 
-In **Settings → General → Agent response style**, choose a base voice and override individual characteristics. **Follow base style** removes that override. Settings persist for the selected PA and change its Main replies. For example, selecting Professional and then choosing more emoji keeps the professional voice.
+In **Settings → General → Agent response style**, choose a base voice and override individual characteristics. **Follow base style** removes that override. Settings persist for the selected PA and change its Main replies. For example, selecting Professional and then choosing more emoji keeps the professional voice. If the service cannot confirm the style during onboarding, setup continues and a warning directs you to check it in Settings.
 
 A managed agent can call `manage_config_variable`. Start with `{"action":"list"}` to see the top-level namespaces, then pass a dotted `prefix` such as `agent.main` to see its immediate children. Use `{"action":"get","key":"agent.main.expression_style.emoji"}` for the stored value and its allowed options. To save a lasting preference, use `set` with the key, value, and the user's exact request in `userQuote`. A null emoji value restores the base style. The same tool uses `user.communication.reply_language` for a standing language preference.

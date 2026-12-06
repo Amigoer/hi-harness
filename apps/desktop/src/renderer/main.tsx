@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { OnboardingStyleNotice } from './pages/settings/assistant-style.js';
 import './vendor/heroui-3.2.8.min.css';
 import { reportRendererError } from './host/monitoring.js';
 import { initializeDesktopColorMode, isWorkbenchPagePreview } from './app/desktop-color-mode.js';
@@ -79,6 +80,7 @@ if (import.meta.env.DEV && location.hash === '#ui-workbench') {
   desktopRoot.render(
     <StrictMode>
       <PetProvider>
+        <OnboardingStyleNotice />
         {['#setup', '#setup-settings'].includes(location.hash) ? <InstalledSetupView /> : <App />}
       </PetProvider>
       <DesktopToastLayer />

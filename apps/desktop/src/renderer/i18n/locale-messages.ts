@@ -45,6 +45,7 @@ export const zhCN = {
   'agentStyle.hint.visual': '图示或互动说明的使用偏好',
   'agentStyle.trait.headings': '标题和列表',
   'agentStyle.hint.headings': '使用分节、列表或自然段落的偏好',
+  'agentStyle.unconfirmed': '未能确认回复风格已保存，可以稍后在设置中查看。',
   'agentStyle.error': '无法读取或保存表达风格，请重新打开设置后重试。',
   'agentStyle.level.default': '跟随基础风格',
   'agentStyle.level.more': '增强',
@@ -2863,6 +2864,8 @@ export const en = {
   'agentStyle.hint.visual': 'Preference for visual explanations',
   'agentStyle.trait.headings': 'Headings and lists',
   'agentStyle.hint.headings': 'Preference for headings, lists, or paragraphs',
+  'agentStyle.unconfirmed':
+    'Your reply style could not be confirmed. You can check it later in Settings.',
   'agentStyle.error': 'Could not load or save this style. Reopen settings to try again.',
   'agentStyle.level.default': 'Follow base style',
   'agentStyle.level.more': 'More',

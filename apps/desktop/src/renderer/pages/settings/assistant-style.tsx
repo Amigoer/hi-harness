@@ -17,6 +17,30 @@ import { SettingsListRow } from './settings-list-row.js';
 import { SettingsFormGroup, SettingsFormLabel, SettingsFormRow } from './settings-form-row.js';
 import './assistant-style.css';
 
+const onboardingStyleWarning = 'hh-onboarding-style-unconfirmed';
+
+export function warnOnboardingStyle(afterReload = false) {
+  if (afterReload) sessionStorage.setItem(onboardingStyleWarning, '1');
+  else window.dispatchEvent(new Event(onboardingStyleWarning));
+}
+
+export function OnboardingStyleNotice() {
+  const [visible, setVisible] = useState(
+    () => sessionStorage.getItem(onboardingStyleWarning) === '1',
+  );
+  useEffect(() => {
+    sessionStorage.removeItem(onboardingStyleWarning);
+    const show = () => setVisible(true);
+    window.addEventListener(onboardingStyleWarning, show);
+    return () => window.removeEventListener(onboardingStyleWarning, show);
+  }, []);
+  return visible ? (
+    <FeedbackToast tone="danger" onDismiss={() => setVisible(false)}>
+      {t('agentStyle.unconfirmed')}
+    </FeedbackToast>
+  ) : null;
+}
+
 function voiceOptions() {
   return replyVoices.map((value) => ({
     value,

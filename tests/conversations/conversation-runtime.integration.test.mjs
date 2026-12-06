@@ -1,3 +1,4 @@
+import { compileConversationContext } from '../../packages/context/dist/index.js';
 import { testDirectory } from '../support/test-directory.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -427,3 +428,36 @@ for (const [shutdown, persisted] of [
     },
   );
 }
+
+test('first Main turn sends the reply style once to the runtime adapter', async (t) => {
+  const workspace = await directory(t);
+  const storage = await openSqliteStorage({ dataRoot: workspace });
+  const runtimes = fakeRuntimes();
+  const style = '### Reply style\n\nUse the configured professional voice.';
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+    context: {
+      compile: (ctx, input) =>
+        compileConversationContext(ctx, {
+          ...input,
+          agentDefinition: { scope: ctx.scope, name: 'Test PA', workspace },
+          replyStyleText: style,
+        }),
+    },
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const chat = await bundle.conversations.main(owner);
+  await bundle.conversations.send(owner, {
+    conversationId: chat.conversationId,
+    clientMessageId: randomUUID(),
+    text: 'Hello',
+  });
+  const call = await eventually(() => runtimes.calls[0]);
+  assert.equal(call.context.instruction.split(style).length - 1, 1);
+});

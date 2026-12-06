@@ -7,7 +7,7 @@ const log = createLogger('runtime-service');
 // Optional personalization shares one wait budget across the scoped read and template render.
 export async function prepareMainReplyStyle(
   read: (signal: AbortSignal) => Promise<ReplyStyle>,
-): Promise<string> {
+): Promise<string | undefined> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -32,7 +32,7 @@ export async function prepareMainReplyStyle(
           ? error.name
           : 'read_or_render_error',
     });
-    return '';
+    return undefined;
   } finally {
     clearTimeout(timer);
   }
