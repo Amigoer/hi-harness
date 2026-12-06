@@ -9,8 +9,6 @@ const labels = {
     '当前助手可以查看会话、消息和文档。以下权限仅对本助手生效。关闭开关会停止使用该功能，账号授权仍保留。',
     'This assistant can read chats, messages and documents. These switches apply to this assistant only. Turning one off keeps your account authorization.',
   ],
-  enable: ['开启', 'Enable'],
-  disable: ['关闭', 'Disable'],
   verify: ['前往飞书授权', 'Authorize in Feishu'],
   copy: ['复制授权链接', 'Copy authorization link'],
   copied: ['已复制，在浏览器中打开链接。', 'Copied. Open the link in your browser.'],
@@ -34,16 +32,24 @@ export function mountPermissions(root, context, request) {
   const retry = button(t('retry'), 'text-action', () => update());
   retry.hidden = true;
   const rows = new Map();
+  let enabled = [];
   root.append(element('p', 'description', t('hint')));
   for (const feature of ['docSearch', 'chatSend', 'mailRead', 'mailSend']) {
     const row = element('header');
-    const toggle = button('', 'text-action', () =>
-      update({ feature, enabled: toggle.getAttribute('aria-checked') !== 'true' }),
-    );
-    toggle.setAttribute('role', 'switch');
-    toggle.setAttribute('aria-label', t(feature));
-    row.append(element('span', '', t(feature)), toggle);
-    rows.set(feature, toggle);
+    // Keep the desktop switch in the light DOM so it inherits the shared control styles.
+    const slot = element('slot');
+    slot.name = feature;
+    const control = element('span');
+    control.slot = feature;
+    const input = element('input');
+    input.type = 'checkbox';
+    input.disabled = true;
+    input.setAttribute('aria-label', t(feature));
+    input.onchange = () => update({ feature, enabled: input.checked });
+    control.append(input);
+    root.host.append(control);
+    row.append(element('span', '', t(feature)), slot);
+    rows.set(feature, { input, view: context.mountSwitch?.(input, t(feature)) });
     root.append(row);
   }
   const link = element('a', 'text-action', t('verify'));
@@ -66,19 +72,22 @@ export function mountPermissions(root, context, request) {
     if (context.showFeedback) context.showFeedback(status, message, 'danger', true);
     else status.textContent = message;
   }
+  function render(disabled) {
+    for (const [feature, { input, view }] of rows) {
+      input.checked = enabled.includes(feature);
+      input.disabled = disabled;
+      view?.update();
+    }
+  }
   async function update(change) {
     retry.hidden = true;
-    for (const toggle of rows.values()) toggle.disabled = true;
+    render(true);
     try {
       const data = await request(change ? '/permissions/set' : '/permissions', change);
       if (context.signal.aborted) return;
       status.textContent = '';
-      for (const [feature, toggle] of rows) {
-        const enabled = data.enabled.includes(feature);
-        toggle.setAttribute('aria-checked', String(enabled));
-        toggle.textContent = t(enabled ? 'disable' : 'enable');
-        toggle.disabled = !!data.authorizationUrl;
-      }
+      enabled = data.enabled;
+      render(!!data.authorizationUrl);
       actions.hidden = !data.authorizationUrl;
       if (data.authorizationUrl) {
         link.href = data.authorizationUrl;
@@ -97,6 +106,8 @@ export function mountPermissions(root, context, request) {
   return {
     unmount() {
       clearTimeout(timer);
+      for (const { view } of rows.values()) view?.unmount();
+      root.host.replaceChildren();
       root.replaceChildren();
     },
   };

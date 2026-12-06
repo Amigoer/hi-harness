@@ -2,6 +2,7 @@ import { FeedbackToast } from '../../ui/result-toast.js';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { UiSelect } from '../../ui/ui-select.js';
+import { UiSwitch } from '../../ui/ui-switch.js';
 import { desktopBridge } from '../../host/desktop-bridge.js';
 import { Tabs } from '@heroui/react/tabs';
 import { desktopLanguage, t } from '../../i18n/locale.js';
@@ -50,6 +51,31 @@ export function mountPluginSelect(select: HTMLSelectElement, label: string) {
     unmount() {
       root.unmount();
       container.remove();
+    },
+  };
+}
+
+function mountPluginSwitch(input: HTMLInputElement, label: string) {
+  const container = document.createElement('span');
+  input.after(container);
+  input.hidden = true;
+  const root = createRoot(container);
+  const update = () =>
+    root.render(
+      <UiSwitch
+        aria-label={label}
+        checked={input.checked}
+        aria-disabled={input.disabled}
+        onClick={() => input.click()}
+      />,
+    );
+  update();
+  return {
+    update,
+    unmount() {
+      queueMicrotask(() => root.unmount());
+      container.remove();
+      input.hidden = false;
     },
   };
 }
@@ -227,6 +253,7 @@ export function PluginSurface({
         const initialChat = chatRef.current;
         const instance = await module.mount(element, {
           mountSelect: mountPluginSelect,
+          mountSwitch: mountPluginSwitch,
           showFeedback(source, message, tone, persistent = false) {
             if (stop.signal.aborted || !message || desktopIdentity() !== identity) return;
             const host = source.closest('dialog') ?? surface;
