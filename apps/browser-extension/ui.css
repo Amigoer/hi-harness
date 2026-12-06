@@ -1007,8 +1007,7 @@ hh-browser-image .remove-image {
   white-space: nowrap;
   border-radius: 999px;
 }
-.session-switch button[aria-pressed='true'],
-.session-switch .selected {
+.session-switch button[aria-pressed='true'] {
   background: var(--bg);
   color: var(--ink-selected);
   box-shadow: 0 1px 5px rgb(0 0 0 / 12%);
@@ -1016,11 +1015,6 @@ hh-browser-image .remove-image {
 #moreSessions {
   gap: 5px;
   padding: 0 9px;
-}
-#activeGoal {
-  max-width: clamp(38px, 14vw, 95px);
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .chevron {
   display: inline-block;

@@ -28,9 +28,6 @@ let showingActions = false,
   recentChats = [],
   recentCursor,
   recentRevision = 0,
-  goalCursor,
-  goalRevision = 0,
-  goalLoading = false,
   recentState = '',
   historyRevision = 0,
   actionCursor,
@@ -44,7 +41,6 @@ let scanTimer,
   owner = '',
   windowId,
   dest = main,
-  goals = [],
   instances = [],
   socket,
   generation = 0,
@@ -1016,7 +1012,6 @@ async function refresh() {
   }
   clearInterval(scanTimer);
   dest = prefs.dest || main;
-  goals = prefs.goals || [];
   $('pairing').hidden = true;
   $('conversation').hidden = $('thread').hidden = settingsOpen || showingActions;
   $('return').hidden = !(settingsOpen || showingActions);
@@ -1035,14 +1030,6 @@ $('historySource').onchange = (event) => void selectHistorySource(event.target.v
 function renderSessions(current) {
   $('sideChat').setAttribute('aria-pressed', String(current.kind === 'temporary'));
   $('mainChat').setAttribute('aria-pressed', String(current.kind === 'main'));
-  const active = $('activeGoal');
-  active.hidden = current.kind !== 'goal';
-  active.textContent =
-    current.kind === 'goal' ? goals.find((g) => g.id === current.goalId)?.title || t('goals') : '';
-  $('moreSessions').classList.toggle('selected', current.kind === 'goal');
-  $('moreSessions').ariaLabel = active.textContent
-    ? active.textContent + ' · ' + t('moreSessions')
-    : t('moreSessions');
   if (!$('sessionMenu').hidden) paintSessions();
 }
 function paintSessions() {
@@ -1068,7 +1055,7 @@ function paintSessions() {
     b.title = text;
     b.onclick = () => {
       closeSessions(true);
-      void switchTo(route, route.kind === 'goal').catch(err);
+      void switchTo(route).catch(err);
     };
     return b;
   };
@@ -1105,39 +1092,8 @@ function paintSessions() {
           : !recentChats.length
             ? [note(t('noSidechats'))]
             : []),
-    ...(goals.length
-      ? [
-          note(t('goals')),
-          ...goals.map((g) =>
-            option(
-              g.title,
-              { kind: 'goal', goalId: g.id },
-              dest.kind === 'goal' && dest.goalId === g.id,
-            ),
-          ),
-        ]
-      : []),
-    ...(goalCursor && !goalLoading ? [more('moreGoals', () => void loadGoals(true))] : []),
   );
   if (focus) [...menu.querySelectorAll('button')].find((b) => b.dataset.route === focus)?.focus();
-}
-async function loadGoals(append = false) {
-  const revision = ++goalRevision,
-    bound = owner;
-  goalLoading = true;
-  try {
-    const page = await call('goals', { owner: bound, ...(append && { cursor: goalCursor }) });
-    if (revision !== goalRevision || bound !== owner) return;
-    goals = page.goals;
-    goalCursor = page.nextCursor;
-  } catch (e) {
-    if (revision === goalRevision && bound === owner) err(e);
-  } finally {
-    if (revision === goalRevision) {
-      goalLoading = false;
-      renderSessions(dest);
-    }
-  }
 }
 async function loadRecent(append = false) {
   const rev = ++recentRevision,
@@ -1171,7 +1127,6 @@ async function loadRecent(append = false) {
 }
 function closeSessions(focus = false) {
   recentRevision++;
-  goalRevision++;
   $('sessionMenu').hidden = true;
   $('moreSessions').setAttribute('aria-expanded', 'false');
   if (focus) $('moreSessions').focus();
@@ -1193,8 +1148,6 @@ $('moreSessions').onclick = () => {
   picker.close();
   menu.hidden = false;
   $('moreSessions').setAttribute('aria-expanded', 'true');
-  goalCursor = undefined;
-  void loadGoals();
   void loadRecent();
 };
 $('newSidechat').onclick = () => {

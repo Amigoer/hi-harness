@@ -280,14 +280,6 @@ function install() {
           await call('followTask', { id: taskReceipt.id, owner: bindingKey(settings.binding) });
           return;
         }
-        if (data.op === 'goals' && settings.binding) {
-          const page = await call('goals', {
-            owner: bindingKey(settings.binding),
-            cursor: data.cursor,
-          });
-          if (host === surface) channel.port1.postMessage({ goalPage: page });
-          return;
-        }
         if (data.op === 'choose' || data.op === 'readRoute') {
           const result =
             data.op === 'choose'

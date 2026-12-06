@@ -109,7 +109,6 @@ export function labelPage(lang) {
 }
 export function choices(
   select,
-  goals,
   dest,
   lang,
   temporary = dest.kind === 'temporary' ? dest : undefined,
@@ -117,19 +116,8 @@ export function choices(
   select.replaceChildren();
   if (temporary) select.add(new Option(translate(lang, 'temporary'), 'temporary:' + temporary.key));
   select.add(new Option(translate(lang, 'main'), 'main'));
-  if (goals.length) {
-    const group = document.createElement('optgroup');
-    group.label = translate(lang, 'goals');
-    for (const g of goals) group.append(new Option(g.title, 'goal:' + g.id));
-    select.append(group);
-  }
   if (temporary) select.add(new Option(translate(lang, 'newSidechat'), 'new:' + temporary.key));
-  select.value =
-    dest.kind === 'goal'
-      ? 'goal:' + dest.goalId
-      : dest.kind === 'temporary'
-        ? 'temporary:' + dest.key
-        : 'main';
+  select.value = dest.kind === 'temporary' ? 'temporary:' + dest.key : 'main';
   if (!select.value) {
     const missing = new Option(translate(lang, 'not_found'), 'missing', true, true);
     missing.disabled = true;
@@ -140,5 +128,5 @@ export function selected(value) {
   if (value === 'main') return main;
   if (value.startsWith('temporary:')) return { kind: 'temporary', key: value.slice(10) };
   if (value.startsWith('new:')) return { kind: 'new', key: value.slice(4) };
-  return { kind: 'goal', goalId: value.slice(5) };
+  throw Error('not_found');
 }

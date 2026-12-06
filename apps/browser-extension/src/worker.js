@@ -33,11 +33,16 @@ let routing = Promise.resolve();
 function browserTarget(binding, change, carryDraft = false, from) {
   const slot = 'browser-target:' + bindingKey(binding);
   const result = routing.then(async () => {
-    const previous = (await session.get(slot))[slot];
+    let previous = (await session.get(slot))[slot];
+    let temporary = previous?.temporary ?? { kind: 'temporary', key: crypto.randomUUID() };
+    if (previous?.dest.kind === 'goal') {
+      // Return to the shared side chat without moving or resending the old Goal's draft.
+      previous = { temporary, dest: temporary };
+      await session.set({ [slot]: previous });
+    }
     // A delayed receipt must respect a conversation the user chose while the message was in flight.
     if (from && previous && keyFor(binding, previous.dest) !== keyFor(binding, from))
       return previous;
-    let temporary = previous?.temporary ?? { kind: 'temporary', key: crypto.randomUUID() };
     const updates = {};
     if (change?.kind === 'resume') {
       // Keep the original draft slot when a browser-created chat is reopened in this session.
@@ -95,15 +100,7 @@ async function replaceBinding(previous, next) {
   await cleanup;
 }
 const prefs = async (tabId, checkDesktop = false) => {
-  const v = await store.get([
-    'binding',
-    'mode',
-    'destination',
-    'recap',
-    'goals',
-    'uiLanguage',
-    'recapMinutes',
-  ]);
+  const v = await store.get(['binding', 'mode', 'recap', 'uiLanguage', 'recapMinutes']);
   return {
     ...(checkDesktop && { desktopConnected: await selectionDesktopConnected(v.binding) }),
     binding: v.binding
@@ -124,13 +121,12 @@ const prefs = async (tabId, checkDesktop = false) => {
     recapMinutes: browserRecapMinutes.includes(v.recapMinutes)
       ? v.recapMinutes
       : browserRecapMinutes[0],
-    goals: v.goals || [],
+    goals: [], // Older selection editors expect this field.
   };
 };
 const validDest = (d) =>
   d?.kind === 'main' ||
-  (d?.kind === 'temporary' && typeof d.key === 'string' && /^[a-f\d-]{36}$/i.test(d.key)) ||
-  (d?.kind === 'goal' && typeof d.goalId === 'string' && d.goalId.length <= 160);
+  (d?.kind === 'temporary' && typeof d.key === 'string' && /^[a-f\d-]{36}$/i.test(d.key));
 const pagePatterns = ['http://*/*', 'https://*/*', 'file:///*'];
 const publicTab = (s) => s.tab && s.frameId === 0 && !s.tab.incognito && pageUrl(s.url);
 async function assertSite(rawUrl) {
@@ -549,6 +545,7 @@ async function handle(m, s) {
   const page = !!s.tab && !s.url?.startsWith(chrome.runtime.getURL(''));
   const surface = !page && s.url === chrome.runtime.getURL('panel.html');
   if (s.id !== chrome.runtime.id || (!surface && !publicTab(s))) throw Error('forbidden');
+  if (m.op === 'goals') return { goals: [] }; // Older panels and selection editors.
   if (
     page &&
     ![
@@ -707,27 +704,9 @@ async function handle(m, s) {
     await store.set({ mode: d.mode });
     return;
   }
-  const keys =
-    m.op === 'goals'
-      ? ['binding', 'goals', 'destination']
-      : m.op === 'choose' && d.dest?.kind === 'goal'
-        ? ['binding', 'goals']
-        : 'binding';
-  const values = await store.get(keys);
-  const b = values.binding;
+  const { binding: b } = await store.get('binding');
   if (!b) throw Error('pairFirst');
   if (d.owner !== undefined && d.owner !== bindingKey(b)) throw Error('changed');
-  if (m.op === 'goals') {
-    const response = await request('goals', b, { paged: true, cursor: d.cursor });
-    const page = Array.isArray(response) ? { items: response } : response;
-    if (bindingKey((await store.get('binding')).binding) !== bindingKey(b)) throw Error('changed');
-    const existing = d.cursor
-      ? (values.goals ?? [])
-      : (values.goals ?? []).filter((g) => g.id === values.destination?.goalId);
-    const goals = [...new Map([...existing, ...page.items].map((g) => [g.id, g])).values()];
-    await store.set({ goals });
-    return { goals, nextCursor: page.nextCursor };
-  }
   if (m.op === 'choose') {
     if (
       !(
@@ -736,8 +715,7 @@ async function handle(m, s) {
           d.dest?.kind === 'resume' &&
           validDest({ kind: 'temporary', key: d.dest.id })) ||
         (d.dest?.kind === 'new' && validDest({ kind: 'temporary', key: d.dest.key }))
-      ) ||
-      (d.dest.kind === 'goal' && !values.goals?.some((g) => g.id === d.dest.goalId))
+      )
     )
       throw Error('not_found');
     return browserTarget(b, d.dest, page, validDest(d.from) ? d.from : undefined);

@@ -1,7 +1,4 @@
 {
-  "moreGoals": {
-    "message": "More Goals"
-  },
   "restoreReading": {
     "message": "Restore original"
   },
@@ -19,9 +16,6 @@
   },
   "main": {
     "message": "Main Chat"
-  },
-  "goals": {
-    "message": "Goal conversations"
   },
   "destination": {
     "message": "Conversation"
@@ -245,9 +239,6 @@
   "whole": {
     "message": "Full page"
   },
-  "noGoals": {
-    "message": "No Goals"
-  },
   "duration": {
     "message": "Foreground time"
   },
@@ -354,7 +345,7 @@
     "message": "Quick commands"
   },
   "temporary_unavailable": {
-    "message": "This runtime does not support temporary chats. Choose Main Chat or a Goal."
+    "message": "This runtime does not support temporary chats. Choose Main Chat."
   },
   "invalidSite": {
     "message": "Enter a website or domain name."
@@ -385,9 +376,6 @@
   },
   "sideChat": {
     "message": "Side chat"
-  },
-  "moreSessions": {
-    "message": "More conversations"
   },
   "followBrowser": {
     "message": "Browser default"

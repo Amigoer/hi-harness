@@ -1,7 +1,4 @@
 {
-  "moreGoals": {
-    "message": "更多 Goal"
-  },
   "restoreReading": {
     "message": "恢复原文"
   },
@@ -19,9 +16,6 @@
   },
   "main": {
     "message": "主聊"
-  },
-  "goals": {
-    "message": "Goal 会话"
   },
   "destination": {
     "message": "会话"
@@ -245,9 +239,6 @@
   "whole": {
     "message": "整页"
   },
-  "noGoals": {
-    "message": "暂无 Goal"
-  },
   "duration": {
     "message": "前台时长"
   },
@@ -354,7 +345,7 @@
     "message": "快捷命令"
   },
   "temporary_unavailable": {
-    "message": "此运行时不支持临时会话。请选择主聊或 Goal。"
+    "message": "此运行时不支持临时会话。请选择主聊。"
   },
   "invalidSite": {
     "message": "请输入网址或域名。"
@@ -385,9 +376,6 @@
   },
   "sideChat": {
     "message": "旁聊"
-  },
-  "moreSessions": {
-    "message": "更多会话"
   },
   "followBrowser": {
     "message": "跟随浏览器"

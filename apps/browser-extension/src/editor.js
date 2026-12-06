@@ -32,8 +32,6 @@ window.addEventListener('message', function connect(e) {
   const excerpt = el('excerpt'),
     toggle = el('toggleExcerpt');
   excerpt.textContent = quote;
-  let requestedGoals = false,
-    goalCursor;
   function excerptLabel() {
     const expanded = toggle.getAttribute('aria-expanded') === 'true';
     toggle.textContent = t(expanded ? 'collapseQuote' : 'expandQuote');
@@ -81,8 +79,7 @@ window.addEventListener('message', function connect(e) {
     el('taskTarget').hidden = !dest.hidden;
     el('taskTarget').textContent = t('sendToMain');
     if (kind === 'send') {
-      choices(dest, prefs.goals, prefs.dest, prefs.lang, prefs.temporary);
-      if (goalCursor) dest.add(new Option(t('moreGoals'), 'more-goals'));
+      choices(dest, prefs.dest, prefs.lang, prefs.temporary);
     } else if (!dest.hidden) {
       dest.replaceChildren(
         new Option(t('sendToSide'), 'temporary'),
@@ -165,20 +162,9 @@ window.addEventListener('message', function connect(e) {
       buttons();
     } else if (e.key === 'Escape') port.postMessage({ op: 'close' });
   };
-  dest.onfocus = () => {
-    if (kind === 'send' && !requestedGoals && prefs.binding) {
-      requestedGoals = true;
-      port.postMessage({ op: 'goals' });
-    }
-  };
   dest.onchange = () => {
     if (kind !== 'send') {
       choice = dest.value;
-      return;
-    }
-    if (dest.value === 'more-goals') {
-      labels();
-      port.postMessage({ op: 'goals', cursor: goalCursor });
       return;
     }
     choosing = true;
@@ -209,10 +195,6 @@ window.addEventListener('message', function connect(e) {
       menu.relabel();
       buttons();
       showResult();
-    } else if (data.goalPage) {
-      prefs.goals = data.goalPage.goals;
-      goalCursor = data.goalPage.nextCursor;
-      labels();
     } else if (data.route) {
       if (!data.chosen && choosing) return;
       Object.assign(prefs, data.route);
@@ -227,7 +209,7 @@ window.addEventListener('message', function connect(e) {
     } else if (data.error) {
       if (result?.done) return;
       if (choosing) {
-        choices(dest, prefs.goals, prefs.dest, prefs.lang, prefs.temporary);
+        choices(dest, prefs.dest, prefs.lang, prefs.temporary);
         choosing = false;
       }
       pending = false;
