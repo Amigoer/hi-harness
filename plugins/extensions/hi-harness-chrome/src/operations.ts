@@ -229,7 +229,7 @@ export async function browserOperation(
   const chat = createChatClient(
     {
       request: (path, method = 'GET', body) => gateway.request(method, path, body),
-      connect: (o) => gateway.connect(o),
+      connect: (o) => gateway.connect({ ...o, mode: 'invalidate' }),
     },
     { pagedReceipts: true },
   );
@@ -247,9 +247,7 @@ export async function browserOperation(
       key,
       create
         ? async () => {
-            const { profileId: profile, model } = await mainSettings();
-            if (!(await chat.historySources()).some((s) => s.profileId === profile))
-              throw new ApplicationError('invalid_request', 'temporary_unavailable');
+            const { profileId: profile, model } = await sidechatSettings(undefined, true);
             const draft = await chat.createHistoryDraft(profile, 'browser-' + key);
             if (model && !draft.model)
               await chat.selectRuntime(draft.conversationId, { profileId: profile, model });
@@ -269,12 +267,22 @@ export async function browserOperation(
       .update(JSON.stringify([browserId, key]))
       .digest('hex');
   }
-  async function mainSettings() {
-    const main = await chat.mainConversation();
-    return chat.get(main.conversationId, 1);
-  }
   function modelState(s: ChatSnapshot) {
     return { profileId: s.profileId, kind: s.kind, ...(s.model ? { model: s.model } : {}) };
+  }
+  async function sidechatSettings(id?: string, requireHistory = false) {
+    const view = id ? await ops.conversation(ctx, id) : await chat.mainConversation();
+    const sources = await chat.historySources();
+    const profile = sources.find((s) => s.profileId === view.runtimeProfileId);
+    if (profile && !view.runtimeModel?.configurationId)
+      return { ...profile, ...(view.runtimeModel && { model: view.runtimeModel }) };
+    // Chat resolves inherited profiles and saved model configurations.
+    const settings = modelState(
+      await chat.get(view.conversationId, 1, { paged: true, source: 'conversation' }),
+    );
+    if (requireHistory && !sources.some((s) => s.profileId === settings.profileId))
+      throw new ApplicationError('invalid_request', 'temporary_unavailable');
+    return settings;
   }
   try {
     if (operation === 'sidechats') {
@@ -302,10 +310,8 @@ export async function browserOperation(
     if (operation === 'sidechatModels') {
       const { destination: route } = z.object({ destination: temporary }).parse(data);
       const id = await conversation(route);
-      const s = id ? await chat.get(id, 1, { paged: true }) : await mainSettings();
-      if (!id && !(await chat.historySources()).some((p) => p.profileId === s.profileId))
-        throw new ApplicationError('invalid_request', 'temporary_unavailable');
-      return { ...modelState(s), items: await chat.models(s.profileId) };
+      const settings = await sidechatSettings(id, !id);
+      return { ...settings, items: await chat.models(settings.profileId) };
     }
     if (operation === 'selectSidechatModel') {
       const v = z
@@ -537,7 +543,7 @@ export async function browserOperation(
         const empty = {
           messages: [],
           hasEarlier: false,
-          sidechat: modelState(await mainSettings()),
+          sidechat: await sidechatSettings(),
         };
         if (operation === 'watch') await notify(empty);
         return empty;

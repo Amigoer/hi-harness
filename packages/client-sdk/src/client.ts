@@ -111,11 +111,13 @@ export function createGatewayClient(configuration: GatewayClientOptions) {
           encodeURIComponent(turnId) +
           '/reconcile',
       ),
-    connect(syncOptions: SyncOptions): SyncConnection {
+    /** Invalidate mode signals which conversations changed so clients can fetch their own view. */
+    connect(syncOptions: SyncOptions & { mode?: 'invalidate' }): SyncConnection {
       return createSyncConnection(
         webSocketTransport(baseUrl.replace(/^http/, 'ws') + '/v1/sync', {
           token: options.token,
           ...(options.agentId ? { agentId: options.agentId } : {}),
+          ...(syncOptions.mode ? { mode: syncOptions.mode } : {}),
         }),
         syncOptions,
       );

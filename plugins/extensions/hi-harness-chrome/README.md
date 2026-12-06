@@ -14,4 +14,6 @@ A live native host remembers the last verified launch for each instance. Each re
 
 The plugin stores a send’s source before handing the message to chat. If the reply is lost, the matching conversation message confirms the action on the next history read or follow-up.
 
+The sidebar subscribes to changed conversation IDs and refreshes the displayed chat. Selection progress uses turn events. The model picker reads the conversation’s saved selection directly when its history profile and model are already known.
+
 See the [extension guide](../../../apps/browser-extension/README.md) for installation, accepted browser actions and file access.
