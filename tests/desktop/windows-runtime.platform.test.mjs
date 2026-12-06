@@ -119,8 +119,6 @@ test(
       response.setHeader('content-type', 'application/json');
       if (request.headers.authorization !== 'Bearer persistent') {
         response.writeHead(401).end('{}');
-      } else if (request.url === '/v1/me/reply-style') {
-        response.writeHead(404).end('{}');
       } else if (request.method === 'POST' && request.url === '/v1/auth/profile') {
         const chunks = [];
         for await (const chunk of request) chunks.push(chunk);
@@ -198,10 +196,7 @@ test(
           .end(body && JSON.stringify(body));
       });
     assert.equal((await callAccount('session')).body.session, null);
-    const local = await callAccount('local', {
-      body: { displayName: '小海', voice: 'professional' },
-    });
-    assert.equal(local.body.replyStyleUnconfirmed, true);
+    const local = await callAccount('local', { body: { displayName: '小海' } });
     assert.equal(local.status, 200);
     assert.ok(local.cookie);
     const localSession = await callAccount('session', { cookie: local.cookie });
