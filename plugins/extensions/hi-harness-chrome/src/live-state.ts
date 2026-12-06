@@ -38,7 +38,7 @@ export function createLiveBrowserState(
   workspace: (ctx: RequestContext) => Promise<string>,
   paired: (ctx: RequestContext) => boolean,
   allowedConversation: (ctx: RequestContext, conversationId: string) => Promise<boolean>,
-  taskFromMessage: (ctx: RequestContext, origin: ToolOrigin) => Promise<JsonValue>,
+  forwardToMain: (ctx: RequestContext, origin: ToolOrigin) => Promise<JsonValue>,
 ) {
   const connections = new Map<string, Connection>(),
     pending = new Map<string, Pending>();
@@ -118,10 +118,10 @@ export function createLiveBrowserState(
             input.edits.reduce((n, e) => n + e.text.length, 0) > 32000))
       )
         return result({ error: 'invalid_request' }, true);
-      if (operation === 'create_task') {
+      if (operation === 'send_to_main') {
         if (Object.keys(input).some((k) => k !== 'operation'))
           return result({ error: 'invalid_request' }, true);
-        return result(await taskFromMessage(ctx, call.origin));
+        return result(await forwardToMain(ctx, call.origin));
       }
       const scope = key(ctx);
       const peers = [...connections].filter(([, peer]) => peer.scope === scope);

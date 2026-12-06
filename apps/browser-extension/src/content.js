@@ -1,3 +1,4 @@
+import { mainCommand } from './commands.js';
 import { call, translate, bindingKey } from './shared.js';
 import { readPublicSelection, selectionLocator } from './page-context.js';
 import { locate, selectionMarks } from './selection-marks.js';
@@ -232,6 +233,7 @@ function install() {
         {
           key,
           prefs: settings,
+          messageCommands: true,
           quote: selectedPassage.quote,
           focus,
           save: next === 'save',
@@ -305,51 +307,41 @@ function install() {
         }
         if (data.op !== 'submit' || pending) return;
         pending = true;
-        const clip = data.command === 'remember',
-          todo = data.command === 'todo';
+        const destination = mainCommand(data.command)
+          ? { kind: 'main' }
+          : (data.dest ?? data.destination);
+        const note = data.note ?? data.text;
         if (!settings.binding) {
           await call('pairUI', {
             passage: selectedPassage,
-            dest: data.dest,
-            action: todo ? 'todo' : clip ? 'remember' : 'chat',
-            text: data.note ?? data.text,
+            dest: destination,
+            action: 'chat',
+            text: note,
             command: data.command,
             panelOpened: data.panelOpened,
           });
-        } else if (clip || todo) {
-          await call(clip ? 'remember' : 'todo', {
-            owner: bindingKey(settings.binding),
-            id: data.id,
-            dest: data.dest,
-            passage: selectedPassage,
-            note: data.text,
-            scope: data.scope,
-          });
-          if (todo && host === surface) {
-            const receipt = await call('taskReceipt', {
-              owner: bindingKey(settings.binding),
-              id: data.id,
-            }).catch(() => null);
-            if (receipt && host === surface) {
-              taskReceipt = receipt;
-              channel.port1.postMessage({ receipt, expand: true });
-            }
-          }
         } else {
           await call('sendSelection', {
-            note: data.note,
+            note,
             owner: bindingKey(settings.binding),
             payload: {
               id: data.id,
-              destination: data.dest,
-              text: data.text,
+              destination,
+              text: note,
               command: data.command,
+              ...(data.command !== 'send' ? { commandLabel: t(data.command) } : {}),
+              language: settings.lang,
               passage: selectedPassage,
             },
           });
         }
         if (host !== surface) return;
-        if (settings.binding && (clip || todo)) channel.port1.postMessage({ done: data.command });
+        if (
+          settings.binding &&
+          (mainCommand(data.command) ||
+            (data.command !== 'send' && destination.kind !== settings.dest.kind))
+        )
+          channel.port1.postMessage({ done: destination.kind });
         else remove();
       } catch (e) {
         if (host === surface) channel.port1.postMessage({ error: e.message || 'offline' });

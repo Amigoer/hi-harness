@@ -9,7 +9,7 @@ import { GatewayClientError } from '@hh/client-sdk';
 import { writePrivateTextFile, removePrivateFile } from '@hh/fs';
 import { parsePairingFile, readPairingFile } from './pairing-file.js';
 import { hash, installChromeHost, publishInstance } from './discovery.js';
-import { browserOperation, submitBrowserTask, type BrowserOperations } from './operations.js';
+import { browserOperation, withCommandReminder, type BrowserOperations } from './operations.js';
 import { browserIdentity } from './browser-state.js';
 import { createLiveBrowserState } from './live-state.js';
 import { day, pruneBrowserSnapshots } from './snapshots.js';
@@ -90,42 +90,54 @@ export function createBrowserCompanion(
       const message = messages.at(-1);
       const action = message ? await ops.actions.fromMessage(ctx, message) : undefined;
       if (
+        !message ||
         !action ||
         action.command !== 'send' ||
         action.conversationId !== origin.conversationId ||
         !action.note.trim()
       )
         return { status: 'browser_message_required' };
-      if (action.note.length > 4000) return { status: 'task_note_too_long' };
+      const mainId = (await ops.mainConversation(ctx)).conversationId;
+      if (origin.conversationId === mainId)
+        return {
+          status: 'already_in_main',
+          hint: 'Use the regular task tools in this conversation.',
+        };
       const peer = peers.find((p) => p.scope === key(ctx) && usable(p) && p.grants.length);
       if (!peer) return { status: 'browser_not_connected' };
       // A browser send ID is UUIDv4. A UUIDv8 in the same scope identifies its single follow-up,
       // independently of model call IDs and retries.
       const id = action.id.slice(0, 14) + '8' + action.id.slice(15);
-      const source = action.source;
-      const task = await submitBrowserTask(
-        ops,
-        ctx,
-        (await ops.mainConversation(ctx)).conversationId,
-        {
-          id,
-          note: action.note,
-          language: peer.language,
-          ...(source?.quote
-            ? {
-                passage: {
-                  ...source,
-                  locator: source.location,
-                  selectedAt: source.selectedAt ?? action.at,
-                  captureTime: action.at,
-                },
-              }
-            : source
-              ? { page: { url: source.url, title: source.title, at: action.at } }
-              : {}),
-        },
-      );
-      return { status: 'created', ...task };
+      const prior = await ops.actions.get(ctx, id);
+      if (prior?.taskId) return { status: 'already_created', taskId: prior.taskId };
+      if (
+        prior?.command === 'todo' &&
+        prior.conversationId === mainId &&
+        !('pendingTextHash' in prior)
+      )
+        return { status: 'sent_to_main' };
+      const label = action.language === 'zh-CN' ? '创建任务' : 'Create task';
+      const text = await withCommandReminder(message.text, 'todo');
+      const displayText = [label, message.displayText ?? action.note].filter(Boolean).join(' · ');
+      const forwarded = {
+        id,
+        at: action.at,
+        command: 'todo' as const,
+        conversationId: mainId,
+        destination: 'main' as const,
+        note: action.note,
+        ...(action.source ? { source: action.source } : {}),
+        ...(action.language ? { language: action.language } : {}),
+      };
+      await ops.actions.prepareSend(ctx, forwarded, text);
+      await ops.deliverMessage(ctx, {
+        conversationId: mainId,
+        clientMessageId: id,
+        text,
+        displayText,
+      });
+      await ops.actions.record(ctx, forwarded);
+      return { status: 'sent_to_main' };
     },
   );
   const tracked = new Map<string, RequestContext>();
@@ -382,7 +394,6 @@ export function createBrowserCompanion(
             req.data,
             (v) => writeFrame(socket, { id: req.id, ok: true, update: true, data: v }),
             abort.signal,
-            req.browser,
             hash('browser-state/' + digest).slice(0, 16),
           );
         }

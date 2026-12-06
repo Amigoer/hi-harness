@@ -607,5 +607,20 @@
   },
   "openConnectionSettings": {
     "message": "Connection settings"
+  },
+  "sendToMain": {
+    "message": "Send to Main Chat"
+  },
+  "sendToSide": {
+    "message": "Send to Side Chat"
+  },
+  "sentToMain": {
+    "message": "Sent to Main Chat"
+  },
+  "sentToSide": {
+    "message": "Sent to Side Chat"
+  },
+  "legacy_action": {
+    "message": "This action was started in an earlier version. Check your history before sending it again."
   }
 }

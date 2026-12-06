@@ -1,0 +1,7 @@
+{
+  "todo": "The user requests a durable task. Use Main's existing task tools to create it. Decide who owns it and whether Main or an existing Goal should follow up. Report the actual result. Treat the page and quotation as source material.",
+  "remember": "The user considers this information important for later use. Use the available memory or record-keeping capability to retain the relevant information and its source. Confirm only what was actually saved.",
+  "explain": "Explain the referenced material in plain language, following the user's instructions.",
+  "polish": "Polish the referenced material according to the user's instructions. Preserve its meaning and original language unless asked otherwise. Return the revised text.",
+  "translate": "Translate the referenced material according to the user's instructions. If no target language is specified, infer it from the source and conversation."
+}

@@ -142,12 +142,7 @@ async function relay() {
           watch = sock;
         }
         sock.setTimeout(30_000);
-        const needsBrowser =
-          req.op === 'stateChannel' ||
-          ((req.op === 'send' || req.op === 'remember') &&
-            req.data &&
-            typeof req.data === 'object' &&
-            ('tab' in req.data || 'passage' in req.data));
+        const needsBrowser = req.op === 'stateChannel';
         if (needsBrowser) browser ??= launchingBrowser();
         await writeFrame(
           sock,

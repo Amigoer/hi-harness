@@ -424,10 +424,14 @@ time {
   overflow: auto;
   margin: 2px 0;
 }
-#actionImageHint,
-#clip {
-  margin: 0 4px 6px;
+#mainTarget,
+#commandTarget {
+  color: var(--muted);
   font-size: var(--caption-type);
+}
+#commandTarget {
+  border: 0;
+  background: var(--bg);
 }
 .message-quote {
   margin: 0 0 6px;
@@ -450,6 +454,15 @@ time {
   color: var(--muted);
   font-size: var(--caption-type);
   overflow-wrap: anywhere;
+}
+#status .quiet {
+  margin-inline-start: 6px;
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--ink);
+  font: inherit;
 }
 #status:empty {
   display: none;

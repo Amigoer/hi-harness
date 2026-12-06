@@ -517,11 +517,11 @@ export const promptManifest = [
   },
 
   {
-    id: 'browser.task-followup',
-    version: '1.1.0',
+    id: 'browser.command-reminders',
+    version: '1.0.0',
     status: 'draft',
-    templatePath: 'templates/runtime/browser-task-followup.v1.1.md',
-    variables: ['taskId'],
+    templatePath: 'templates/runtime/browser-command-reminders.v1.json',
+    variables: [],
   },
   {
     id: 'browser.image-delivery',
@@ -535,6 +535,14 @@ export const promptManifest = [
     version: '1.1.0',
     status: 'draft',
     templatePath: 'templates/runtime/browser-page-context.v1.1.md',
+    variables: [],
+  },
+
+  {
+    id: 'browser.page-context',
+    version: '1.2.0',
+    status: 'draft',
+    templatePath: 'templates/runtime/browser-page-context.v1.2.md',
     variables: [],
   },
   {

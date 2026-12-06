@@ -871,8 +871,8 @@ async function startWithProvider(
         await plugins.enable(ctx, browser.id);
     },
     selectionTurns: (ctx, id) => conversations.activeTurns(ctx, id),
-    createTask: goalTasks.createTask,
     mainConversation: (ctx) => conversations.main(ctx),
+    deliverMessage: (ctx, message) => conversations.deliver(ctx, { ...message, wake: 'now' }),
     markViewed: attentionReads.mark,
     previewRuntimeImage: (root, filename, snapshot) =>
       nativeRuntime?.previewRuntimeFile(root, filename, snapshot),
@@ -880,7 +880,6 @@ async function startWithProvider(
     authenticate,
     workspace: async (context) => (await agents.getDefinition(context)).workspace,
     events: () => processing?.events,
-    memory: () => memoryStore,
     conversation: (ctx, id) => conversations.get(ctx, id),
     hasPendingWork: (ctx) =>
       storage.transaction(

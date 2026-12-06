@@ -32,6 +32,16 @@ function prefix(text: string, length: number) {
   return Buffer.from(text.slice(0, end)).toString('utf8');
 }
 
+export function quoteCaption(source: { title: string; quote: string }) {
+  const excerpt = source.quote.replace(/\s+/gu, ' ').trim();
+  return (
+    '\n\n“' +
+    prefix(excerpt, 240) +
+    (excerpt.length > 240 ? '…' : '') +
+    '” · ' +
+    prefix(source.title, 160)
+  );
+}
 function inputText(text: string) {
   // JSON can use up to six bytes per code unit (an escaped control character).
   if (text.length < maxPageBytes / 6) return text;
@@ -126,8 +136,10 @@ export function createBrowserHistoryPage(
           ? [...group.files.values()]
           : [];
       const selection = prev?.selection ?? found?.get(m.id);
-      const raw = prev?.raw === m.text ? prev.raw : inputText(m.text);
-      const clipped = raw.length < m.text.length || !!group?.overflow;
+      const caption = selection && quoteCaption(selection);
+      const body = caption && m.text.endsWith(caption) ? m.text.slice(0, -caption.length) : m.text;
+      const raw = prev?.raw === body ? prev.raw : inputText(body);
+      const clipped = raw.length < body.length || !!group?.overflow;
       let prepared = prev;
       if (
         !prepared ||

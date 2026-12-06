@@ -54,7 +54,10 @@ export interface BrowserHostServices {
     ctx: RequestContext,
     conversationId: string,
   ): Promise<{ cursor: string; turns: import('@hh/contracts').TurnView[] }>;
-  createTask: import('@hh/goals').GoalTaskService['createTask'];
+  deliverMessage(
+    ctx: RequestContext,
+    message: { conversationId: string; clientMessageId: string; text: string; displayText: string },
+  ): Promise<unknown>;
   mainConversation(ctx: RequestContext): Promise<{ conversationId: string }>;
   url(): string;
   authenticate(bearer: string, agentId: string): Promise<RequestContext>;
@@ -65,7 +68,6 @@ export interface BrowserHostServices {
     snapshot: import('@hh/contracts').ChatSnapshot,
   ): Promise<import('@hh/contracts').ArtifactPreview> | undefined;
   events(): import('@hh/events').EventService | undefined;
-  memory(): import('@hh/memory').MemoryService | undefined;
   markViewed(ctx: RequestContext, conversationId: string, ids: string[]): Promise<void>;
   hasPendingWork(ctx: RequestContext): Promise<boolean>;
   conversation(ctx: RequestContext, id: string): Promise<import('@hh/contracts').ConversationView>;

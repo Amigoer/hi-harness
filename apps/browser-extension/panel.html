@@ -108,7 +108,6 @@
             hidden
           />
           <div id="imageTray" class="image-tray" hidden></div>
-          <p id="actionImageHint" role="status" hidden></p>
           <div id="currentPage" class="page-chip" hidden>
             <svg class="source-globe" viewBox="0 0 24 24" aria-hidden="true">
               <circle cx="12" cy="12" r="9" />
@@ -124,11 +123,6 @@
             <button type="button" class="icon" id="remove" data-label="removeQuote">
               <span class="cross" aria-hidden="true"></span>
             </button>
-          </div>
-          <div id="clip" hidden>
-            <label
-              ><input type="checkbox" id="full" checked /> <span data-i18n="full"></span
-            ></label>
           </div>
           <textarea
             id="text"
@@ -151,6 +145,11 @@
             >
               <span class="plus" aria-hidden="true"></span>
             </button>
+            <span id="mainTarget" data-i18n="sendToMain" hidden></span>
+            <select id="commandTarget" data-label="destination" hidden>
+              <option value="temporary" data-i18n="sendToSide"></option>
+              <option value="main" data-i18n="sendToMain"></option>
+            </select>
             <button type="button" id="discard" class="quiet" data-i18n="cancel" hidden></button
             ><button
               id="modelPicker"

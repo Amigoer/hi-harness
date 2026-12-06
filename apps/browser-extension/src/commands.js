@@ -10,24 +10,37 @@ const commandPaths = {
   todo: 'M7 3.5h10a3.5 3.5 0 0 1 3.5 3.5v10a3.5 3.5 0 0 1-3.5 3.5H7a3.5 3.5 0 0 1-3.5-3.5V7A3.5 3.5 0 0 1 7 3.5zm.5 8.5 3 3 6-6',
 };
 export const commands = [
-  { id: 'translate', pinyin: 'fy', aliases: ['tr', 'translate', 'fy', 'fanyi', '翻译'] },
-  { id: 'polish', pinyin: 'rs', aliases: ['pl', 'polish', 'rs', 'runse', '润色'] },
-  { id: 'explain', pinyin: 'js', aliases: ['ex', 'explain', 'js', 'jieshi', '解释'] },
+  {
+    id: 'todo',
+    pinyin: 'db',
+    aliases: ['td', 'todo', 'task', 'db', 'daiban', '待办', '记为待办', '创建任务'],
+  },
   {
     id: 'remember',
     pinyin: 'jxl',
     aliases: ['sv', 'save', 'remember', 'jxl', 'jixialai', '记下来'],
   },
-  { id: 'todo', pinyin: 'db', aliases: ['td', 'todo', 'task', 'db', 'daiban', '待办', '记为待办'] },
+  { id: 'explain', pinyin: 'js', aliases: ['ex', 'explain', 'js', 'jieshi', '解释'] },
+  { id: 'polish', pinyin: 'rs', aliases: ['pl', 'polish', 'rs', 'runse', '润色'] },
+  { id: 'translate', pinyin: 'fy', aliases: ['tr', 'translate', 'fy', 'fanyi', '翻译'] },
 ];
 
 const commandInput = /^\s*([\\/@])([^\s\\/@]*)(?:[ \t]+([\s\S]*))?$/u;
 
-export function commandRequest(command, note, t) {
-  const text = note.trim();
-  return ['translate', 'polish', 'explain'].includes(command)
-    ? [t(command + 'Request'), text].filter(Boolean).join('\n\n')
-    : text;
+export const mainCommand = (command) => command === 'todo' || command === 'remember';
+
+export function commandDestination(command, current, temporary, choice) {
+  if (!command || command === 'send') return current;
+  return mainCommand(command) || choice === 'main' || !temporary ? { kind: 'main' } : temporary;
+}
+
+export function commandPayload(command, note, destination, t) {
+  return {
+    destination,
+    text: note.trim(),
+    command: command || 'send',
+    ...(command && command !== 'send' ? { commandLabel: t(command) } : {}),
+  };
 }
 
 export function commandMenu(input, list, trigger, t, run, addImages) {

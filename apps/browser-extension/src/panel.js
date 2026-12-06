@@ -10,7 +10,6 @@ import {
   keyFor,
   samePanelMessage,
   updateSelectionDraft,
-  clipExcerpt,
   main,
   pageUrl,
 } from './shared.js';
@@ -18,7 +17,7 @@ import { refreshSettings } from './settings.js';
 import { imageTile, importImage } from './images.js';
 import { renderMarkdown } from './markdown.js';
 import { renderTaskReceipt } from './task-receipt.js';
-import { commandMenu, commandRequest } from './commands.js';
+import { commandMenu, commandDestination, commandPayload, mainCommand } from './commands.js';
 import { modelPicker } from './model-picker.js';
 let settingsOpen = false,
   pairWaiting = false;
@@ -64,10 +63,26 @@ let scanTimer,
   latest = [],
   draft,
   writing = Promise.resolve();
-const t = (k) => translate(prefs?.lang, k),
-  status = (s) => ($('status').textContent = s || '');
+const t = (k) => translate(prefs?.lang, k);
+function status(text, connectionLink = false) {
+  const box = $('status');
+  box.textContent = text || '';
+  if (connectionLink && owner && !settingsOpen) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'quiet';
+    button.textContent = t('openConnectionSettings');
+    button.onclick = () => void openConnectionSettings().catch(err);
+    box.append(button);
+  }
+}
 function err(e) {
-  status(errorText(prefs?.lang, e.message));
+  status(
+    errorText(prefs?.lang, e.message),
+    ['offline', 'connection_lost', 'native_missing', 'unauthenticated', 'forbidden'].includes(
+      e.message,
+    ),
+  );
 }
 const picker = modelPicker($('modelPicker'), $('modelMenu'), {
   t,
@@ -92,7 +107,7 @@ function saveDraft() {
   return writing;
 }
 function blank() {
-  return { text: '', scope: 'full', intent: 'chat' };
+  return { text: '' };
 }
 let selectionDrafts = [],
   selectionDraftSlot;
@@ -106,6 +121,7 @@ async function updateTab() {
   $('currentPage').hidden = !tab || !!draft?.omitPage || !!draft?.passage;
   $('pageTitle').textContent = tab?.title || '';
   $('currentPage').title = tab?.host || '';
+  if (draft && prefs) editor();
 }
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.binding) {
@@ -160,8 +176,11 @@ $('omitPage').onclick = () => {
   }
 };
 let uploading, trayKey, preparing;
-function textOnlyAction(intent) {
-  return intent === 'todo' || intent === 'remember';
+function draftCommand(d) {
+  return d?.command ?? (mainCommand(d?.intent) ? d.intent : undefined);
+}
+function commandTarget(d) {
+  return commandDestination(draftCommand(d), dest, prefs.temporary, d?.commandTarget);
 }
 function paintImages() {
   const images = draft?.images ?? [];
@@ -198,10 +217,6 @@ async function addImages(files) {
   const current = draft,
     bound = owner;
   if (!current || !bound || !files.length) return;
-  if (textOnlyAction(current.intent)) {
-    status(t('imagesChatOnly'));
-    return;
-  }
   if (current.pending || uploading) return;
   if (
     (current.images?.length ?? 0) + files.length > 8 ||
@@ -245,8 +260,7 @@ $('composer').addEventListener('paste', (e) => {
     .map((i) => i.getAsFile())
     .filter(Boolean);
   if (files.length) {
-    if (!textOnlyAction(draft?.intent) || !e.clipboardData.getData('text/plain'))
-      e.preventDefault();
+    e.preventDefault();
     void addImages(files);
   }
 });
@@ -255,24 +269,17 @@ function editor() {
   picker.update(
     viewKey,
     sidechatState,
-    dest.kind === 'temporary' && !!owner,
+    dest.kind === 'temporary' && !!owner && !draftCommand(draft),
     online && !draft?.pending && !draft?.sending,
   );
   $('currentPage').hidden = !currentTab || !!draft?.omitPage || !!draft?.passage;
-  const clip = draft?.intent === 'remember';
-  const command = draft?.intent === 'todo' || clip ? draft.intent : draft?.command;
-  const heldImages = textOnlyAction(draft?.intent) && !!draft?.images?.length;
-  $('actionImageHint').hidden = !heldImages;
-  if (heldImages)
-    $('actionImageHint').textContent = t(
-      draft.pending ? 'imagesPendingTextAction' : 'removeActionImages',
-    );
-  $('clip').hidden = !clip;
-  $('full').checked = draft?.scope !== 'quote';
+  const command = draftCommand(draft);
+  $('commandTarget').hidden = !command || mainCommand(command);
+  $('commandTarget').value = commandTarget(draft).kind;
+  $('commandTarget').disabled = !!draft?.pending || !!draft?.sending;
+  $('mainTarget').hidden = !mainCommand(command);
   if ($('text').value !== (draft?.text || '')) $('text').value = draft?.text || '';
   $('text').placeholder = t(command ? command + 'Hint' : 'message');
-  $('text').maxLength =
-    clip || command === 'todo' ? 4000 : command ? 24000 - t(command + 'Request').length - 2 : 24000;
   $('attached').hidden = !draft?.passage && !draft?.taskReference;
   $('quote').textContent =
     draft?.taskReference?.title || draft?.passage?.quote || draft?.passage?.title || '';
@@ -290,17 +297,14 @@ function editor() {
     preparing?.draft === draft ||
     (uploading && uploading === draft) ||
     !online ||
-    (heldImages && !draft?.pending) ||
-    (command === 'todo'
-      ? !draft?.passage?.quote && !draft?.text?.trim()
-      : command
-        ? !draft?.passage?.quote
-        : !draft?.text?.trim() && !draft?.images?.length) ||
-    (command && draft?.text?.length > $('text').maxLength);
-  $('text').disabled =
-    $('full').disabled =
-    $('remove').disabled =
-      !!draft?.pending || !!draft?.sending;
+    (!draft?.pending &&
+      !draft?.text?.trim() &&
+      !draft?.images?.length &&
+      !(
+        command &&
+        (draft?.passage?.quote || (mainCommand(command) && currentTab && !draft?.omitPage))
+      ));
+  $('text').disabled = $('remove').disabled = !!draft?.pending || !!draft?.sending;
   $('discard').hidden = !draft?.pending;
 }
 async function loadDraft() {
@@ -660,7 +664,7 @@ function watch() {
   updateConnection('waiting');
   render();
   editor();
-  status(t('restoring'));
+  status(t('restoring'), hasShownSnapshot);
   if (!socket) {
     const port = chrome.runtime.connect({ name: 'conversation' });
     socket = port;
@@ -672,7 +676,7 @@ function watch() {
       render(true);
       editor();
       updateConnection('offline');
-      status(t('offline'));
+      status(t('offline'), true);
       reconnect();
     });
     port.onMessage.addListener((m) => {
@@ -699,7 +703,7 @@ function watch() {
             ? 'offline'
             : 'online',
         );
-        status(errorText(prefs.lang, m.code));
+        err(Error(m.code));
         if (!['forbidden', 'unauthenticated', 'not_found'].includes(m.code)) reconnect();
         return;
       }
@@ -833,7 +837,8 @@ async function reflectRoute({ dest: next, temporary }) {
   if (moving) {
     delete draft.passage;
     delete draft.command;
-    draft.intent = 'chat';
+    delete draft.intent;
+    delete draft.commandTarget;
     if (!(dest.kind === 'temporary' && carrySelection.next.kind === 'new')) void saveDraft();
   }
   const view = keyFor(prefs.binding, next);
@@ -859,7 +864,9 @@ async function consumeIncoming() {
   )
     return;
   await session.remove(slot);
-  const next = incoming.dest || prefs.dest;
+  const incomingCommand = mainCommand(incoming.action) ? incoming.action : incoming.command;
+  const next =
+    incomingCommand && incomingCommand !== 'send' ? prefs.dest : incoming.dest || prefs.dest;
   if (
     incoming.action === 'sent' &&
     keyFor(prefs.binding, next) !== keyFor(prefs.binding, prefs.dest)
@@ -875,10 +882,9 @@ async function consumeIncoming() {
   if (incoming.text) draft.text = incoming.text;
   draft.passage = incoming.passage;
   draft.tabId = incoming.tabId;
-  draft.intent = ['remember', 'todo'].includes(incoming.action) ? incoming.action : 'chat';
-  draft.command = ['translate', 'polish', 'explain'].includes(incoming.command)
-    ? incoming.command
-    : undefined;
+  delete draft.intent;
+  draft.command = incomingCommand === 'send' ? undefined : incomingCommand;
+  delete draft.commandTarget;
   await saveDraft();
   editor();
   $('text').focus();
@@ -1176,16 +1182,18 @@ $('text').oninput = (e) => {
   void saveDraft();
   editor();
 };
-$('full').onchange = (e) => {
-  draft.scope = e.target.checked ? 'full' : 'quote';
+$('commandTarget').onchange = () => {
+  draft.commandTarget = $('commandTarget').value;
   void saveDraft();
+  editor();
 };
 $('remove').onclick = () => {
   preparing = undefined;
   delete draft.taskReference;
   delete draft.passage;
   delete draft.command;
-  draft.intent = 'chat';
+  delete draft.intent;
+  delete draft.commandTarget;
   void saveDraft();
   editor();
 };
@@ -1204,54 +1212,31 @@ $('composer').onsubmit = async (e) => {
     g = generation;
   if (!current.pending) {
     const id = crypto.randomUUID();
-    current.pending =
-      current.intent === 'remember' || current.intent === 'todo'
-        ? {
-            op: current.intent,
-            data: {
-              id,
-              owner,
-              dest,
-              passage: current.passage,
-              ...(current.intent === 'todo' && !current.passage && !current.omitPage && currentTab
-                ? { page: currentTab }
-                : {}),
-              tabId: current.tabId,
-              note: current.text,
-              scope: current.scope,
-            },
-          }
-        : {
-            op: 'send',
-            data: {
-              owner,
-              windowId,
-              sourceTabId: prefs.tabId,
-              tabId: current.tabId,
-              includePage: !current.omitPage,
-              payload: {
-                id,
-                destination: dest,
-                text: commandRequest(current.command, current.text, t),
-                ...(current.taskReference ? { taskActionId: current.taskReference.id } : {}),
-                ...(current.images?.length ? { images: current.images } : {}),
-                command: current.command ?? 'send',
-                ...(current.passage ? { passage: current.passage } : {}),
-              },
-            },
-          };
+    current.pending = {
+      op: 'send',
+      data: {
+        owner,
+        windowId,
+        sourceTabId: prefs.tabId,
+        tabId: current.tabId,
+        includePage: !current.omitPage,
+        payload: {
+          id,
+          language: prefs.lang,
+          ...commandPayload(draftCommand(current), current.text, commandTarget(current), t),
+          ...(current.taskReference ? { taskActionId: current.taskReference.id } : {}),
+          ...(current.images?.length ? { images: current.images } : {}),
+          ...(current.passage ? { passage: current.passage } : {}),
+        },
+      },
+    };
   }
   current.sending = true;
   const sourceSlot = 'draft:' + keyFor(prefs.binding, dest);
   const sent = current.pending;
-  if (sent.op === 'remember' && sent.data.scope === 'quote' && sent.data.passage) {
-    const original = sent.data.passage;
-    current.passage = sent.data.passage = {
-      ...clipExcerpt(original),
-      ...(original.browserTab ? { browserTab: original.browserTab } : {}),
-    };
-  }
-  if (sent.op === 'send') {
+  const to = sent.data.payload?.destination;
+  const same = to && keyFor(prefs.binding, to) === keyFor(prefs.binding, dest);
+  if (sent.op === 'send' && same) {
     const payload = sent.data.payload;
     outgoing = {
       phase: 'sending',
@@ -1259,7 +1244,7 @@ $('composer').onsubmit = async (e) => {
         id: 'sending:' + payload.id,
         clientMessageId: payload.id,
         role: 'user',
-        text: payload.text,
+        text: [payload.commandLabel, payload.text].filter(Boolean).join(' · '),
         createdAt: new Date().toISOString(),
         ...(current.images?.length ? { images: current.images } : {}),
         ...(current.passage ? { selection: current.passage } : {}),
@@ -1276,24 +1261,11 @@ $('composer').onsubmit = async (e) => {
       render(true);
     }
     if (owner === scope && draft === current) {
-      const wasClip = current.intent === 'remember';
-      const wasTask = current.intent === 'todo';
       draft = blank();
-      // Legacy text-only requests may already have run. Retry the same ID and keep
-      // any unsent pictures in the conversation's draft.
-      if (wasClip || wasTask) draft.images = current.images;
+      if (mainCommand(sent.op)) draft.images = current.images;
       await saveDraft();
       editor();
-      if (wasClip)
-        status(
-          t('queued') +
-            ' · ' +
-            (dest.kind === 'goal'
-              ? (goals.find((g) => g.id === dest.goalId)?.title ?? t('goals'))
-              : t('main')),
-        );
-      if (wasTask) status(t('taskSaved'));
-      if ((wasTask || wasClip) && draft.images?.length) status(t('imagesRetained'));
+      if (to && !same) status(t(to.kind === 'main' ? 'sentToMain' : 'sentToSide'));
     } else {
       const saved = (await session.get(sourceSlot))[sourceSlot],
         previous = saved?.pending;
@@ -1301,7 +1273,7 @@ $('composer').onsubmit = async (e) => {
         previous?.op === sent.op &&
         (previous.data.payload?.id ?? previous.data.id) === (sent.data.payload?.id ?? sent.data.id)
       ) {
-        if (textOnlyAction(sent.op) && saved.images?.length)
+        if (mainCommand(sent.op) && saved.images?.length)
           await session.set({ [sourceSlot]: { ...blank(), images: saved.images } });
         else await session.remove(sourceSlot);
       }
@@ -1312,28 +1284,20 @@ $('composer').onsubmit = async (e) => {
       render(true);
     }
     current.sending = false;
-    if (ex.message === 'captureFailed') {
-      delete current.pending;
-      current.scope = 'quote';
-    }
     if (draft === current) {
       await saveDraft();
       editor();
-      status(errorText(prefs.lang, ex.message));
+      err(ex);
     }
   }
 };
 $('text').onkeydown = (e) => {
   if (e.isComposing || e.keyCode === 229) return;
-  if (
-    e.key === 'Escape' &&
-    !draft?.pending &&
-    draft &&
-    (draft.command || draft.intent !== 'chat')
-  ) {
+  if (e.key === 'Escape' && !draft?.pending && draft && draftCommand(draft)) {
     preparing = undefined;
     delete draft.command;
-    draft.intent = 'chat';
+    delete draft.intent;
+    delete draft.commandTarget;
     void saveDraft();
     editor();
     return;
@@ -1444,8 +1408,7 @@ const palette = commandMenu(
   (command, note) => void runShortcut(command, note).catch(err),
   () => {
     if (!draft?.pending && !uploading) {
-      if (textOnlyAction(draft?.intent)) status(t('imagesChatOnly'));
-      else $('imagePicker').click();
+      $('imagePicker').click();
     }
   },
 );
@@ -1458,13 +1421,14 @@ async function runShortcut(command, note) {
   const request = { draft: current };
   preparing = request;
   current.text = note;
-  current.intent = ['todo', 'remember'].includes(command) ? command : 'chat';
-  current.command = current.intent === 'chat' ? command : undefined;
+  delete current.intent;
+  delete current.commandTarget;
+  current.command = command;
   editor();
   $('text').focus();
   try {
-    if (!current.passage?.quote && !(command === 'todo' && current.omitPage)) {
-      const selected = await call('selection', { owner, windowId, optional: command === 'todo' });
+    if (!current.passage?.quote && !current.omitPage) {
+      const selected = await call('selection', { owner, windowId, optional: true });
       if (preparing !== request || draft !== current || owner !== bound || prefs.tabId !== tab)
         return;
       if (selected) {

@@ -1,3 +1,4 @@
+import { mainCommand } from './commands.js';
 import { readingPreview } from './page-preview.js';
 import { browserRecapMinutes } from '@hh/contracts/browser-activity';
 import {
@@ -8,7 +9,6 @@ import {
   bindingKey,
   keyFor,
   updateSelectionDraft,
-  clipExcerpt,
   main,
   pageUrl,
 } from './shared.js';
@@ -583,7 +583,7 @@ async function handle(m, s) {
       d.command,
     );
   const opening =
-    page && m.op === 'sendSelection'
+    page && m.op === 'sendSelection' && !mainCommand(d.payload?.command?.id ?? d.payload?.command)
       ? chrome.sidePanel.open({ windowId: s.tab.windowId }).then(
           () => true,
           () => false,
@@ -831,6 +831,7 @@ async function handle(m, s) {
   }
   if (m.op === 'send' || m.op === 'sendSelection') {
     const input = d.payload;
+    if (!validDest(input?.destination)) throw Error('changed');
     const slot = 'send:' + bindingKey(b) + ':' + input.id;
     const lastPage = 'page:' + keyFor(b, input.destination);
     const stored = await session.get([slot, lastPage]);
@@ -849,11 +850,7 @@ async function handle(m, s) {
       const currentInfo = current ? tabInfo(current) : undefined;
       let source = explicit?.browserTab;
       if (explicit) {
-        if (
-          !pageUrl(explicit.url) ||
-          (page && (explicit.url !== s.url || !validDest(input.destination)))
-        )
-          throw Error('changed');
+        if (!pageUrl(explicit.url) || (page && explicit.url !== s.url)) throw Error('changed');
         await assertSite(explicit.url);
         const { snapshot: _oldSnapshot, ...reference } = explicit;
         const material = reference.browserTab
@@ -928,48 +925,17 @@ async function handle(m, s) {
       await stage(s.tab, undefined, input.destination, 'sent', '', d.owner);
     return result;
   }
-  if (m.op === 'todo') {
-    const p = d.passage;
-    if (!d.id || (page && (!p || p.url !== s.url || d.page))) throw Error('changed');
-    const source = p || d.page;
-    if (source) await assertSite(source.url);
-    return submitSelection('todo', {
-      id: d.id,
-      ...(p ? { passage: p } : d.page ? { page: d.page } : {}),
-      note: d.note || '',
-      language: language((await store.get('uiLanguage')).uiLanguage),
-    });
-  }
-  if (m.op === 'remember') {
-    const pendingKey = 'clip:' + bindingKey(b) + ':' + d.id;
-    await assertSite(d.passage?.url);
-    const saved = (await session.get(pendingKey))[pendingKey];
-    if (saved?.receipt) return saved.receipt;
-    const scope = saved?.scope ?? (d.scope === 'full' ? 'full' : 'quote');
-    const p = saved?.passage ?? d.passage;
-    if (!pageUrl(p?.url) || !validDest(d.dest) || (page && p.url !== s.tab.url))
-      throw Error('changed');
-    const tabId = page ? s.tab.id : d.tabId;
-    const material = scope === 'full' && !p.snapshot ? await capturePage(tabId, p, 'document') : p;
-    const { url, quote } = material;
-    let sourceTab = saved?.tab ?? material.browserTab;
-    if (!sourceTab && tabId) {
-      const tab = await chrome.tabs.get(tabId).catch(() => null);
-      if (tab && !tab.incognito && tab.url === url) sourceTab = tabInfo(tab);
+  if (mainCommand(m.op)) {
+    // A persisted request might already have taken effect in an older desktop. Only check its receipt.
+    if (!d.id || (page && d.passage?.url !== s.url)) throw Error('changed');
+    try {
+      const action = await request(m.op, b, { id: d.id });
+      if (!action?.eventId) throw Error('legacy_action');
+      return action;
+    } catch (error) {
+      if (['invalid_request', 'conflict'].includes(error.message)) throw Error('legacy_action');
+      throw error;
     }
-    const payload = {
-      id: d.id,
-      destination: saved?.destination ?? d.dest,
-      scope,
-      passage: scope === 'full' ? material : clipExcerpt(material),
-      ...(sourceTab ? { tab: sourceTab } : {}),
-      note: saved?.note ?? d.note ?? '',
-      markdown: scope === 'full' ? (saved?.markdown ?? material.snapshot.markdown) : quote,
-    };
-    await session.set({ [pendingKey]: payload });
-    const result = await submitSelection('remember', payload);
-    await session.set({ [pendingKey]: { receipt: result } });
-    return result;
   }
   throw Error('invalid_request');
 }

@@ -1,41 +1,21 @@
-import { browserHistory, createBrowserHistoryPage } from './history.js';
+import { browserHistory, createBrowserHistoryPage, quoteCaption } from './history.js';
 import { browserRecapMinutes } from '@hh/contracts/browser-activity';
 import { createHash } from 'node:crypto';
 import { selectRuntimeModel } from '@hh/contracts/model';
-import { isDeepStrictEqual } from 'node:util';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { resolveBrowserFile } from './files.js';
 import { z } from 'zod';
-import {
-  activeTab,
-  pageSnapshot,
-  webAddress,
-  pageAddress,
-  type BrowserIdentity,
-} from './browser-state.js';
+import { activeTab, pageSnapshot, webAddress, pageAddress } from './browser-state.js';
 import { attachmentLines, authorizeImage, browserImage, readImage, uploadImage } from './images.js';
 import { pageSnapshotFile } from './snapshots.js';
 import { watchSelectionTurns, cancelSelectionTurn } from './selection-progress.js';
 import type { BrowserAction, createBrowserActions } from './actions.js';
 import { createChatClient, createGatewayClient } from '@hh/client-sdk';
 import { createPromptService } from '@hh/prompts';
-import {
-  ApplicationError,
-  type ChatSnapshot,
-  type RequestContext,
-  type Event,
-} from '@hh/contracts';
-import { eventIdFromRequestId } from '@hh/contracts/event-id';
+import { ApplicationError, type ChatSnapshot, type RequestContext } from '@hh/contracts';
 import type { EventService } from '@hh/events';
-import type { MemoryService } from '@hh/memory';
-import {
-  canonicalWorkspaceRoot,
-  prepareAgentWorkspace,
-  WorkspaceReadError,
-  ensurePrivateDirectory,
-  updatePrivateTextFile,
-} from '@hh/fs';
+import { WorkspaceReadError } from '@hh/fs';
 
 export interface BrowserOperations {
   secrets: import('@hh/credentials').SecretStore;
@@ -46,13 +26,16 @@ export interface BrowserOperations {
     conversationId: string,
     runId: string,
   ): Promise<readonly import('@hh/contracts').MessageView[]>;
+  deliverMessage(
+    ctx: RequestContext,
+    message: { conversationId: string; clientMessageId: string; text: string; displayText: string },
+  ): Promise<unknown>;
   mainConversation(ctx: RequestContext): Promise<{ conversationId: string }>;
   actions: ReturnType<typeof createBrowserActions>;
   selectionTurns(
     ctx: RequestContext,
     conversationId: string,
   ): Promise<{ cursor: string; turns: import('@hh/contracts').TurnView[] }>;
-  createTask: import('@hh/goals').GoalTaskService['createTask'];
   url(): string;
   authenticate(bearer: string, agentId: string): Promise<RequestContext>;
   workspace(ctx: RequestContext): Promise<string>;
@@ -62,7 +45,6 @@ export interface BrowserOperations {
     snapshot: ChatSnapshot,
   ): Promise<import('@hh/contracts').ArtifactPreview> | undefined;
   events(): EventService | undefined;
-  memory(): MemoryService | undefined;
   markViewed(ctx: RequestContext, conversationId: string, ids: string[]): Promise<void>;
   hasPendingWork(ctx: RequestContext): Promise<boolean>;
   conversation(ctx: RequestContext, id: string): Promise<import('@hh/contracts').ConversationView>;
@@ -106,6 +88,9 @@ const passage = z.object({
   selectedAt: z.string().datetime(),
   captureTime: z.string().datetime(),
 });
+const commandName = z.enum(['translate', 'polish', 'explain', 'todo', 'remember']);
+const commandLanguage = z.enum(['en', 'zh-CN']);
+const commandLabel = z.string().trim().min(1).max(64);
 const send = z
   .object({
     destination,
@@ -117,19 +102,35 @@ const send = z
     activeTab: activeTab.optional(),
     tab: activeTab.optional(),
     samePage: z.boolean().optional(),
-    command: z.enum(['send', 'translate', 'polish', 'explain']).optional(),
+    command: z
+      .union([
+        z.literal('send'),
+        commandName,
+        z.object({ id: commandName, language: commandLanguage, label: commandLabel }),
+      ])
+      .optional(),
+    language: commandLanguage.optional(),
+    commandLabel: commandLabel.optional(),
     pageUnavailable: z.boolean().optional(),
   })
-  .refine((v) => v.text.length > 0 || !!v.images?.length);
-const clip = z.object({
-  destination,
-  scope: z.enum(['quote', 'full']).optional(),
-  id: z.string().uuid(),
-  passage,
-  note: z.string().max(4000),
-  markdown: z.string().min(1).max(256000),
-  tab: activeTab.optional(),
-});
+  // An already-open page can relay a command through a previous extension worker.
+  .transform(({ command, ...input }) =>
+    command && typeof command !== 'string'
+      ? { ...input, command: command.id, commandLabel: command.label, language: command.language }
+      : { ...input, command },
+  )
+  .refine((v) => !v.commandLabel || (v.command && v.command !== 'send'))
+  .refine(
+    (v) =>
+      v.text.length > 0 ||
+      !!v.images?.length ||
+      (!!v.commandLabel && !!(v.passage?.quote || v.tab)),
+  )
+  .refine(
+    (v) =>
+      !['todo', 'remember'].includes(v.command ?? '') ||
+      (!!v.commandLabel && v.destination.kind === 'main'),
+  );
 const summary = z.object({
   id: z.string().uuid(),
   start: z.string().datetime(),
@@ -156,64 +157,21 @@ function staticPrompt(id: string, version: string) {
         throw error;
       }));
 }
-const pageInstructions = staticPrompt('browser.page-context', '1.1.0');
+const pageInstructions = staticPrompt('browser.page-context', '1.2.0');
+const previousPageInstructions = staticPrompt('browser.page-context', '1.1.0');
+const commandInstructions = staticPrompt('browser.command-reminders', '1.0.0');
+let commandReminders: Record<string, string> | undefined;
+export async function withCommandReminder(text: string, command: BrowserAction['command']) {
+  const reminders = (commandReminders ??= JSON.parse(await commandInstructions()) as Record<
+    string,
+    string
+  >);
+  return text + '\n\n<system-reminder>\n' + reminders[command] + '\n</system-reminder>';
+}
 const imageInstructions = staticPrompt('browser.image-delivery', '1.2.0');
 
 const fail = (code: 'conflict' | 'forbidden' | 'not_found' | 'unavailable' | 'invalid_request') =>
   new ApplicationError(code, code);
-function snapshotFileContents(p: z.infer<typeof passage>, markdown: string, note?: string) {
-  if (!p.snapshot && !p.locator) {
-    // Existing clips use this representation for their immutable file and idempotency hash.
-    return (
-      '# ' +
-      p.title +
-      '\n\n' +
-      p.url +
-      '\n\n' +
-      p.selectedAt +
-      '\n\n> ' +
-      p.quote.replaceAll('\n', '\n> ') +
-      '\n\n' +
-      (note ? note + '\n\n' : '') +
-      markdown
-    );
-  }
-  const s = p.snapshot;
-  return [
-    '# ' + p.title,
-    p.url,
-    'Selected: ' + p.selectedAt,
-    'Captured: ' + p.captureTime,
-    ...(p.quote ? ['## Selection', p.quote] : []),
-    ...(p.locator ? ['## Selection location', JSON.stringify(p.locator, null, 2)] : []),
-    ...(note ? ['## User note', note] : []),
-    ...(s
-      ? [
-          '## Visible in the tab',
-          s.width + ' × ' + s.height + ' CSS pixels, scrollY ' + s.scrollY,
-          s.viewportText,
-          ...(s.truncated ? ['Capture reached its text limit.'] : []),
-        ]
-      : []),
-    markdown,
-  ].join('\n\n');
-}
-async function saveSnapshot(workspace: string, id: string, content: string) {
-  await prepareAgentWorkspace(workspace);
-  const root = await canonicalWorkspaceRoot(workspace),
-    directory = join(root, 'browser-clips'),
-    file = join(directory, id + '.md');
-  await ensurePrivateDirectory(directory);
-  await updatePrivateTextFile(
-    file,
-    (previous) => {
-      if (previous !== undefined && previous !== content) throw fail('conflict');
-      return content;
-    },
-    1_500_000,
-  );
-  return file;
-}
 export function browserTurnProgress(snapshot: ChatSnapshot) {
   const run = snapshot.runId ? snapshot.runs?.find((r) => r.runId === snapshot.runId) : undefined;
   const state = run?.endedAt ? run.status : snapshot.status;
@@ -242,128 +200,6 @@ const source = (p: z.infer<typeof passage>) => ({
   ...(p.locator ? { location: p.locator } : {}),
 });
 
-export async function submitBrowserTask(
-  ops: BrowserOperations,
-  ctx: RequestContext,
-  mainId: string,
-  data: unknown,
-) {
-  const v = z
-    .object({
-      id: z.string().uuid(),
-      passage: passage.optional(),
-      page: activeTab.optional(),
-      note: z.string().max(4000),
-      language: z.enum(['en', 'zh-CN']).optional(),
-    })
-    .refine((v) => !(v.page && v.passage) && Boolean(v.note.trim() || v.passage?.quote.trim()))
-    .parse(data);
-  const dest = { conversationId: mainId, target: { type: 'main_session' as const, id: mainId } },
-    p = v.passage;
-  const reference = p
-    ? source(p)
-    : v.page
-      ? { url: v.page.url, title: v.page.title, quote: '' }
-      : undefined;
-  const quote = reference?.quote ?? '';
-  const saved = await ops.actions.get(ctx, v.id);
-  if (saved) {
-    if (
-      saved.command !== 'todo' ||
-      saved.note !== v.note ||
-      saved.source?.url !== reference?.url ||
-      (saved.source?.quote ?? '') !== quote
-    )
-      throw fail('conflict');
-  }
-  const events = ops.events();
-  if (!events) throw fail('unavailable');
-  const title = (v.note.trim() || quote).slice(0, 160);
-  let taskId = saved?.taskId;
-  if (!taskId) {
-    const result = await ops.createTask(ctx, {
-      owner: { conversationId: dest.conversationId },
-      operationId: v.id,
-      worker: 'agent',
-      title,
-      description: [v.note, quote, reference?.title, reference?.url].filter(Boolean).join('\n\n'),
-    });
-    if (result.status !== 'created') throw fail('conflict');
-    taskId = result.task.taskId;
-  }
-  const requestId = 'browser-task:' + v.id,
-    eventId = eventIdFromRequestId(requestId);
-  // Save the link before waking Main: even a very short task can finish during event delivery.
-  const stored = await ops.actions.record(ctx, {
-    id: v.id,
-    at: new Date().toISOString(),
-    command: 'todo',
-    conversationId: dest.conversationId,
-    destination: 'main',
-    note: v.note,
-    ...(reference ? { source: reference } : {}),
-    taskId,
-    eventId,
-    ...(v.language ? { language: v.language } : {}),
-  });
-  if (
-    stored.command !== 'todo' ||
-    stored.taskId !== taskId ||
-    stored.note !== v.note ||
-    stored.source?.url !== reference?.url ||
-    (stored.source?.quote ?? '') !== quote
-  )
-    throw fail('conflict');
-  const previous = await events.get(ctx, eventId);
-  if (previous) {
-    const old = previous.received.event;
-    if (
-      old.client.app !== 'hi-chrome' ||
-      !isDeepStrictEqual(old.target, dest.target) ||
-      !z
-        .object({
-          kind: z.literal('browser.task.created'),
-          taskId: z.literal(taskId),
-          note: z.literal(v.note),
-          quote: z.literal(quote),
-          url: reference ? z.literal(reference.url) : z.undefined(),
-        })
-        .safeParse(old.body).success
-    )
-      throw fail('conflict');
-    return { taskId, eventId };
-  }
-  const followup = await createPromptService().render({
-    id: 'browser.task-followup',
-    version: '1.1.0',
-    variables: { taskId },
-  });
-  const entry: Event & { target: typeof dest.target } = {
-    request_id: requestId,
-    timestamp: p?.captureTime ?? v.page?.at ?? stored.at,
-    target: dest.target,
-    client: { os: 'browser', app: 'hi-chrome', detail: {} },
-    context: { followup: followup.text.trim() },
-    body: {
-      kind: 'browser.task.created',
-      taskId,
-      note: v.note,
-      quote,
-      ...(reference ? { title: reference.title, url: reference.url } : {}),
-      ...(p?.locator
-        ? {
-            location: {
-              ...p.locator,
-              file: p.locator.file ?? null,
-              line: p.locator.line ?? null,
-            },
-          }
-        : {}),
-    },
-  };
-  const receipt = await events.submitToTarget(ctx, entry);
-  return { taskId, eventId: receipt.eventId };
-}
 export async function browserOperation(
   ops: BrowserOperations,
   b: Binding,
@@ -371,7 +207,6 @@ export async function browserOperation(
   data: unknown,
   notify: (value: unknown) => Promise<void>,
   signal: AbortSignal,
-  browser: BrowserIdentity = { name: 'Unknown browser' },
   browserId?: string,
 ) {
   const ctx = await ops.authenticate(b.bearer, b.agent);
@@ -515,13 +350,16 @@ export async function browserOperation(
       const snapshot = await ops.selectionTurns(ctx, action.conversationId);
       return cancelSelectionTurn(gateway, action.conversationId, action.selection, snapshot.turns);
     }
-    if (operation === 'todo')
-      return submitBrowserTask(
-        ops,
-        ctx,
-        (await resolve({ kind: 'main' })).view.conversationId,
-        data,
-      );
+    // Old clients may be retrying an operation that already ran. Only replay a confirmed receipt.
+    if (operation === 'todo' || operation === 'remember') {
+      const { id } = z.object({ id: z.string().uuid() }).parse(data);
+      const saved = await ops.actions.get(ctx, id);
+      if (!saved || saved.command !== operation || !saved.eventId) throw fail('conflict');
+      return {
+        eventId: saved.eventId,
+        ...(saved.taskId ? { taskId: saved.taskId } : { status: 'duplicate' }),
+      };
+    }
     if (operation === 'viewed') {
       const v = z.object({ destination, ids: z.array(identifier).min(1).max(60) }).parse(data);
       const id = await conversation(v.destination);
@@ -615,8 +453,10 @@ export async function browserOperation(
         p = v.passage;
       let snapshotFile: ReturnType<typeof pageSnapshotFile> | undefined;
       const attached = attachmentLines(b, v.images ?? []);
-      const display = [v.text, attached].filter(Boolean).join('\n\n');
-      let text = display;
+      const visible = [v.commandLabel, v.text].filter(Boolean).join(' · ');
+      let text = [visible, attached].filter(Boolean).join('\n\n');
+      const display = v.commandLabel && p?.quote ? text + quoteCaption(p) : text;
+      if (v.commandLabel && v.command) text = await withCommandReminder(text, v.command);
       if (v.taskActionId) {
         const action = await ops.actions.get(ctx, v.taskActionId);
         if (
@@ -630,7 +470,7 @@ export async function browserOperation(
       let pageDetails = '';
       if (p || v.tab) {
         const tab = v.tab ?? { url: p!.url, title: p!.title, at: p!.captureTime };
-        const same = !p && v.samePage;
+        const same = !p && v.samePage && !v.commandLabel;
         const target = v.activeTab ?? tab;
         const details = {
           ...(browserId ? { browserId } : {}),
@@ -639,6 +479,7 @@ export async function browserOperation(
           title: target.title.slice(0, 220),
           ...(same ? { samePage: true } : { url: target.url }),
           ...(p?.quote ? { selectedText: p.quote } : {}),
+          ...(v.commandLabel && p?.locator ? { location: p.locator } : {}),
           ...(p && p.url !== target.url ? { selectionUrl: p.url } : {}),
         };
         if (p?.snapshot) {
@@ -651,7 +492,15 @@ export async function browserOperation(
         pageDetails = 'Browser context (reference data): ' + JSON.stringify(details);
       } else if (v.pageUnavailable) pageDetails = 'Browser context: no accessible active webpage.';
       if (pageDetails) text += '\n\n' + pageDetails;
-      if (await ops.browserPluginEnabled(ctx)) text += '\n\n' + (await pageInstructions());
+      // Old clients omit the language. Only an existing pre-upgrade send needs its original
+      // prompt for idempotent replay. New messages use the operations offered by this desktop.
+      let language = v.language;
+      if (!language) {
+        const prior = await ops.actions.get(ctx, v.id);
+        language = prior ? prior.language : 'en';
+      }
+      if (await ops.browserPluginEnabled(ctx))
+        text += '\n\n' + (await (language ? pageInstructions : previousPageInstructions)());
       text += '\n\n' + (await imageInstructions());
       if (text.length > 32000) throw fail('invalid_request');
       const conversationId = (await conversation(v.destination, true))!;
@@ -663,6 +512,7 @@ export async function browserOperation(
         conversationId,
         destination: v.destination.kind,
         note: v.text || (v.images ?? []).map((i) => i.name).join(', '),
+        ...(language ? { language } : {}),
       };
       if (p) action.source = source(p);
       else if (v.tab) action.source = { title: v.tab.title, url: v.tab.url, quote: '' };
@@ -677,111 +527,6 @@ export async function browserOperation(
         };
       const saved = await ops.actions.record(ctx, action);
       return { accepted: true, ...(saved.selection ? { selection: saved.selection } : {}) };
-    }
-    if (operation === 'remember') {
-      const v = clip.parse(data);
-      // Earlier extension versions marked selection-only clips by sending the quote as Markdown.
-      const quoteOnly = v.scope ? v.scope === 'quote' : v.markdown === v.passage.quote;
-      if (quoteOnly && !v.passage.quote.trim()) throw fail('invalid_request');
-      const { url, title, quote, selectedAt, captureTime, locator } = v.passage;
-      const p: z.infer<typeof passage> = quoteOnly
-        ? {
-            url,
-            title,
-            quote,
-            selectedAt,
-            captureTime,
-            ...(locator
-              ? {
-                  locator: {
-                    start: locator.start,
-                    end: locator.end,
-                    prefix: '',
-                    suffix: '',
-                    heading: '',
-                  },
-                }
-              : {}),
-          }
-        : v.passage;
-      const dest = await resolve(v.destination);
-      const events = ops.events(),
-        memory = ops.memory();
-      if (!events) throw fail('unavailable');
-      const content = snapshotFileContents(p, quoteOnly ? p.quote : v.markdown, v.note);
-      const file = await saveSnapshot(await ops.workspace(ctx), v.id, content);
-      const entry: Event & { target: typeof dest.target } = {
-        request_id: 'chrome-clip:' + v.id,
-        timestamp: p.captureTime,
-        target: dest.target,
-        client: { os: 'browser', app: 'hi-chrome', detail: {} },
-        body: {
-          kind: 'browser.clip.remember',
-          ...(v.tab
-            ? {
-                browser: {
-                  name: browser.name,
-                  pid: browser.pid ?? null,
-                  bundleId: browser.bundleId ?? null,
-                },
-                sourceTab: {
-                  tabId: v.tab.tabId ?? null,
-                  windowId: v.tab.windowId ?? null,
-                  documentId: v.tab.documentId ?? null,
-                },
-              }
-            : {}),
-          file,
-          sha256: createHash('sha256').update(content).digest('hex'),
-          quote: p.quote,
-          title: p.title,
-          url: p.url,
-          ...(p.locator
-            ? {
-                locator: {
-                  ...p.locator,
-                  file: p.locator.file ?? null,
-                  line: p.locator.line ?? null,
-                },
-              }
-            : {}),
-          selectedAt: p.selectedAt,
-          capturedAt: p.captureTime,
-          note: v.note,
-        },
-      };
-      const previous = await events.get(ctx, eventIdFromRequestId(entry.request_id));
-      const recordClip = (eventId: string) =>
-        ops.actions.record(ctx, {
-          id: v.id,
-          at: new Date().toISOString(),
-          command: 'remember',
-          source: source(p),
-          destination: v.destination.kind === 'goal' ? 'goal' : 'main',
-          conversationId: dest.view.conversationId,
-          note: v.note,
-          eventId,
-        });
-      if (previous) {
-        if (!isDeepStrictEqual(previous.received.event, entry)) throw fail('conflict');
-        await recordClip(previous.eventId);
-        return { eventId: previous.eventId, status: 'duplicate' };
-      }
-      await memory?.upsert(ctx, {
-        memoryId: 'browser-clip-' + v.id,
-        operationId: v.id,
-        expectedRevision: null,
-        title: p.title || new URL(p.url).hostname,
-        content,
-        format: 'markdown',
-        source: { kind: 'browser-clip', id: v.id, uri: p.url, occurredAt: p.captureTime },
-        tags: ['browser-clip'],
-        buildGraph: false,
-        ...(v.destination.kind === 'goal' ? { goalId: v.destination.goalId } : {}),
-      });
-      const receipt = await events.submitToTarget(ctx, entry);
-      await recordClip(receipt.eventId);
-      return receipt;
     }
     if (operation === 'history' || operation === 'watch') {
       const v = z

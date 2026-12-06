@@ -321,7 +321,7 @@
     "message": "解释"
   },
   "todo": {
-    "message": "记为待办"
+    "message": "创建任务"
   },
   "shortcutHint": {
     "message": "问小嗨，按 / 或 @ 选命令"
@@ -531,7 +531,7 @@
     "message": "收起引文"
   },
   "confirmTodo": {
-    "message": "创建待办"
+    "message": "创建任务"
   },
   "task_open": {
     "message": "待办已创建"
@@ -607,5 +607,20 @@
   },
   "openConnectionSettings": {
     "message": "连接设置"
+  },
+  "sendToMain": {
+    "message": "发给主聊"
+  },
+  "sendToSide": {
+    "message": "发给旁聊"
+  },
+  "sentToMain": {
+    "message": "已发送到主聊"
+  },
+  "sentToSide": {
+    "message": "已发送到旁聊"
+  },
+  "legacy_action": {
+    "message": "这是旧版本发起的操作。请先核对历史记录，再决定是否重新发送。"
   }
 }

@@ -1,5 +1,5 @@
-import { choices, selected, translate, errorText, labelSend, main } from './shared.js';
-import { commandMenu, commandRequest } from './commands.js';
+import { choices, selected, translate, errorText, labelSend } from './shared.js';
+import { commandMenu, commandDestination, mainCommand } from './commands.js';
 import { renderTaskReceipt } from './task-receipt.js';
 const el = (id) => document.getElementById(id);
 window.addEventListener('message', function connect(e) {
@@ -64,18 +64,19 @@ window.addEventListener('message', function connect(e) {
     input.ariaLabel = t('askSelection');
     el('options').ariaLabel = el('options').title = t('commands');
     dest.ariaLabel = t('destination');
-    dest.hidden = kind === 'todo';
+    dest.hidden = mainCommand(kind);
     el('taskTarget').hidden = !dest.hidden;
-    el('taskTarget').textContent = t('main');
-    const saving = kind === 'remember';
-    choices(
-      dest,
-      prefs.goals,
-      saving && prefs.dest.kind === 'temporary' ? main : prefs.dest,
-      prefs.lang,
-      saving ? null : prefs.temporary,
-    );
-    if (goalCursor) dest.add(new Option(t('moreGoals'), 'more-goals'));
+    el('taskTarget').textContent = t('sendToMain');
+    if (kind === 'send') {
+      choices(dest, prefs.goals, prefs.dest, prefs.lang, prefs.temporary);
+      if (goalCursor) dest.add(new Option(t('moreGoals'), 'more-goals'));
+    } else if (!dest.hidden) {
+      dest.replaceChildren(
+        new Option(t('sendToSide'), 'temporary'),
+        new Option(t('sendToMain'), 'main'),
+      );
+      dest.value = commandDestination(kind, prefs.dest, prefs.temporary, choice).kind;
+    }
     dest.title = dest.selectedOptions[0]?.textContent ?? '';
     excerptLabel();
     paintReceipt();
@@ -85,15 +86,9 @@ window.addEventListener('message', function connect(e) {
     choosing = false,
     retry,
     result,
-    quoteOnly = false;
+    choice;
   function buttons() {
-    const action = quoteOnly
-      ? 'only'
-      : retry && !pending
-        ? 'retry'
-        : kind === 'todo'
-          ? 'confirmTodo'
-          : kind;
+    const action = retry && !pending ? 'retry' : kind;
     labelSend(el('send'), t(action), action !== 'send');
     el('send').disabled = choosing || pending || (!retry && kind === 'send' && !input.value.trim());
     el('options').disabled = choosing || pending || !!retry;
@@ -103,16 +98,23 @@ window.addEventListener('message', function connect(e) {
   function submit(command) {
     if (pending || choosing) return;
     const note = input.value.trim();
-    const text = commandRequest(command, note, t);
-    if (!retry && command === 'send' && !text) return;
+    if (!retry && command === 'send' && !note) return;
+    // Older page scripts route the bare strings "todo" and "remember" to retired operations.
+    // Their ordinary send path forwards a command descriptor and the original quote unchanged.
+    const legacyPage = !e.data.messageCommands;
+    const destination = commandDestination(command, prefs.dest, prefs.temporary, choice);
+    // An existing tab can keep its content script while loading the new editor.
     const op = retry ?? {
       op: 'submit',
       id: crypto.randomUUID(),
-      command,
-      text,
+      command:
+        legacyPage && command !== 'send'
+          ? { id: command, language: prefs.lang, label: t(command) }
+          : command,
+      text: note,
       note,
-      dest: command === 'todo' ? main : selected(dest.value),
-      scope: quoteOnly ? 'quote' : 'full',
+      dest: destination,
+      ...(legacyPage ? { destination } : {}),
     };
     retry = op;
     pending = true;
@@ -120,7 +122,7 @@ window.addEventListener('message', function connect(e) {
     if (
       chrome.sidePanel?.open &&
       prefs.windowId !== undefined &&
-      (command === 'send' || ['translate', 'polish', 'explain'].includes(command) || !prefs.binding)
+      (!prefs.binding || (!mainCommand(command) && op.dest.kind === prefs.dest.kind))
     )
       chrome.sidePanel.open({ windowId: prefs.windowId }).then(
         () => port.postMessage({ ...op, panelOpened: true }),
@@ -132,7 +134,7 @@ window.addEventListener('message', function connect(e) {
     if (retry || pending) return;
     kind = command;
     input.value = note;
-    quoteOnly = false;
+    choice = undefined;
     labels();
     buttons();
     input.focus();
@@ -154,12 +156,16 @@ window.addEventListener('message', function connect(e) {
     } else if (e.key === 'Escape') port.postMessage({ op: 'close' });
   };
   dest.onfocus = () => {
-    if (!requestedGoals && prefs.binding) {
+    if (kind === 'send' && !requestedGoals && prefs.binding) {
       requestedGoals = true;
       port.postMessage({ op: 'goals' });
     }
   };
   dest.onchange = () => {
+    if (kind !== 'send') {
+      choice = dest.value;
+      return;
+    }
     if (dest.value === 'more-goals') {
       labels();
       port.postMessage({ op: 'goals', cursor: goalCursor });
@@ -178,9 +184,7 @@ window.addEventListener('message', function connect(e) {
     const status = el('status');
     status.textContent = result.error
       ? errorText(prefs.lang, result.error)
-      : result.done === 'todo'
-        ? t('taskSaved')
-        : t('queued') + ' · ' + (result.goalTitle ?? t('main'));
+      : t(result.done === 'temporary' ? 'sentToSide' : 'sentToMain');
     status.hidden = false;
   }
   port.onmessage = ({ data }) => {
@@ -215,23 +219,11 @@ window.addEventListener('message', function connect(e) {
         choosing = false;
       }
       pending = false;
-      if (data.error === 'captureFailed' && retry?.command === 'remember') {
-        retry = undefined;
-        quoteOnly = true;
-        kind = 'remember';
-      }
       result = data;
       showResult();
       buttons();
     } else if (data.done) {
-      const target = retry.dest;
-      result = {
-        done: data.done,
-        goalTitle:
-          target.kind === 'goal'
-            ? (prefs.goals.find((g) => g.id === target.goalId)?.title ?? target.goalId)
-            : undefined,
-      };
+      result = { done: data.done };
       showResult();
       input.hidden = document.querySelector('footer').hidden = el('commands').hidden = true;
     }
