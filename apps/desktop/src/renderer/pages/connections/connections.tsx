@@ -978,8 +978,8 @@ export function ConnectionsPanel({
         className={onboarding ? 'channel-account-list' : 'settings-group connection-list'}
         data-keyboard-navigation={isFocusVisible || undefined}
       >
+        {accountRows?.filter(localDevice).map(accountRow)}
         {!onboarding && <BrowserPairingRow />}
-        {onboarding && accountRows?.filter(localDevice).map(accountRow)}
         {onboarding && suggestionsFailed && !catalogError && (
           <Button className="pill" variant="secondary" onPress={() => setRevision((n) => n + 1)}>
             {t('market.retry')}
@@ -1025,7 +1025,7 @@ export function ConnectionsPanel({
                 />
               );
             })}
-        {accountRows?.filter((item) => !onboarding || !localDevice(item)).map(accountRow)}
+        {accountRows?.filter((item) => !localDevice(item)).map(accountRow)}
         {onboarding && (
           <SettingsListRow
             name="Composio"
