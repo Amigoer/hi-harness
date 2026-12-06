@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { ApplicationError } from '@hh/contracts';
 import {
@@ -6,6 +7,21 @@ import {
   readPrivateBytesFile,
   updatePrivateBytesFile,
 } from '@hh/fs';
+
+const peersSchema = z.array(
+  z.object({
+    scope: z.string(),
+    tenant: z.string(),
+    account: z.string(),
+    agent: z.string(),
+    principal: z.string(),
+    label: z.string(),
+    language: z.enum(['en', 'zh-CN']),
+    toolPluginInitialized: z.literal(true).optional(),
+    grants: z.array(z.object({ hash: z.string(), bearer: z.string().optional() })),
+  }),
+);
+export type Peer = z.infer<typeof peersSchema>[number];
 
 const limit = 1_048_576;
 
@@ -22,15 +38,15 @@ export async function readPairingFile(file: string) {
   return (await readPrivateBytesFile(file, limit))?.bytes;
 }
 
-export function parsePairingFile(contents: Uint8Array | string): unknown {
+export function parsePairingFile(contents: Uint8Array | string): Peer[] {
   try {
     const text =
       typeof contents === 'string'
         ? contents
         : new TextDecoder('utf-8', { fatal: true }).decode(contents);
-    return JSON.parse(text);
+    return peersSchema.parse(JSON.parse(text));
   } catch (error) {
-    if (error instanceof SyntaxError || error instanceof TypeError)
+    if (error instanceof SyntaxError || error instanceof TypeError || error instanceof z.ZodError)
       throw new CorruptPairingFileError();
     throw error;
   }

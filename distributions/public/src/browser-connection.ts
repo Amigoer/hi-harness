@@ -8,6 +8,22 @@ import { join } from 'node:path';
 import { ApplicationError, type RequestContext, type Task } from '@hh/contracts';
 
 type BrowserConnection = ReturnType<LocalBrowserContribution['open']>;
+// Match the extension's native request budget, including loading the local backend.
+const browserRequestTimeoutMs = 35_000;
+
+async function waitForBrowser<T>(signal: AbortSignal, operation: () => T | Promise<T>): Promise<T> {
+  if (signal.aborted) throw new ApplicationError('unavailable', 'Browser connection unavailable');
+  let stop!: () => void;
+  const stopped = new Promise<never>((_, reject) => {
+    stop = () => reject(new ApplicationError('unavailable', 'Browser connection unavailable'));
+    signal.addEventListener('abort', stop, { once: true });
+  });
+  try {
+    return await Promise.race([operation(), stopped]);
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
+}
 
 /** Load this distribution's optional package independently of the Runtime's tool catalog. */
 export function openBrowserConnection(
@@ -24,15 +40,15 @@ export function openBrowserConnection(
     | undefined;
   const pairingFile = join(root, 'browser', 'hi-harness-chrome.json');
   let saved: Promise<boolean> | undefined;
-  let closed = false;
+  const shutdown = new AbortController();
   function hasSavedPairing() {
     return (saved ??= fileModifiedAt(pairingFile).then((time) => time !== null));
   }
   function open() {
-    if (closed) return Promise.resolve(undefined);
+    if (shutdown.signal.aborted) return Promise.resolve(undefined);
     return (loading ??= load()
       .then((plugin) => {
-        if (!closed) backend = plugin.open(root, ports, pairingFile);
+        if (!shutdown.signal.aborted) backend = plugin.open(root, ports, pairingFile);
         return backend;
       })
       .catch((error) => {
@@ -41,49 +57,85 @@ export function openBrowserConnection(
         return undefined;
       }));
   }
-  async function requireBackend() {
-    const connection = await open();
-    if (!connection || closed)
+  // Gateway drains outstanding requests on shutdown. Release browser-only callers even
+  // when an OS operation cannot be cancelled, without dispatching a delayed mutation.
+  async function request<T>(run: (connection: BrowserConnection) => Promise<T>) {
+    const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(browserRequestTimeoutMs)]);
+    const connection = await waitForBrowser(signal, open);
+    if (!connection || signal.aborted)
       throw new ApplicationError('unavailable', 'Browser connection unavailable');
-    return connection;
+    try {
+      return await waitForBrowser(signal, () => run(connection));
+    } catch (error) {
+      if (signal.aborted)
+        throw new ApplicationError(
+          'unknown_outcome',
+          'Browser operation interrupted; check its outcome before retrying',
+        );
+      throw error;
+    }
   }
-  async function taskReceiptKey(ctx: RequestContext, task: Task) {
-    if (closed) return;
+  async function readTaskReceiptKey(ctx: RequestContext, task: Task) {
+    if (shutdown.signal.aborted) return;
     if (backend) return backend.taskReceiptKey(ctx, task);
     // A task may finish before the local browser module opens. Its durable source is
     // sufficient to deduplicate output; no browser or pairing restoration is needed.
     try {
-      if (!(await hasSavedPairing()) || closed) return;
+      if (!(await hasSavedPairing()) || shutdown.signal.aborted) return;
       // A broken installation should report the missing package once, even if many tasks finish.
       receipts ??= import('@hh/plugin-hi-harness-chrome/task-receipts').catch((error) => {
         ports.maintenanceError?.(error);
         return undefined;
       });
       const reader = await receipts;
-      if (reader && !closed) return await reader.browserTaskReceiptKey(ports.storage, ctx, task);
+      if (reader && !shutdown.signal.aborted)
+        return await reader.browserTaskReceiptKey(ports.storage, ctx, task);
     } catch (error) {
       ports.maintenanceError?.(error);
     }
   }
   return {
-    paired: (ctx) => backend?.paired(ctx) ?? false,
-    invoke: async (ctx, call) => (await requireBackend()).invoke(ctx, call),
+    paired(ctx) {
+      if (shutdown.signal.aborted) return false;
+      try {
+        return backend?.paired(ctx) ?? false;
+      } catch (error) {
+        ports.maintenanceError?.(error);
+        return false;
+      }
+    },
+    invoke: (ctx, call) => request((connection) => connection.invoke(ctx, call)),
     async state(ctx) {
-      const connection = await open();
+      const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(3000)]);
+      const connection = await waitForBrowser(signal, open);
       return connection
-        ? connection.state(ctx)
+        ? waitForBrowser(signal, () => connection.state(ctx))
         : { available: false, waiting: false, ready: false, connected: false };
     },
-    issue: async (...args) => (await requireBackend()).issue(...args),
-    revoke: async (...args) => (await requireBackend()).revoke(...args),
+    issue: (...args) => request((connection) => connection.issue(...args)),
+    revoke: (...args) => request((connection) => connection.revoke(...args)),
     async restore() {
       if (await hasSavedPairing()) await (await open())?.restore();
     },
-    taskReceiptKey,
+    async taskReceiptKey(ctx, task) {
+      // Optional deduplication must not hold up an ordinary task result.
+      try {
+        return await waitForBrowser(
+          AbortSignal.any([shutdown.signal, AbortSignal.timeout(250)]),
+          () => readTaskReceiptKey(ctx, task),
+        );
+      } catch (error) {
+        if (!shutdown.signal.aborted) ports.maintenanceError?.(error);
+      }
+    },
     taskEdited(ctx, edit, outputs) {
-      if (closed) return;
+      if (shutdown.signal.aborted) return;
       if (backend) {
-        backend.taskEdited(ctx, edit, outputs);
+        try {
+          backend.taskEdited(ctx, edit, outputs);
+        } catch (error) {
+          ports.maintenanceError?.(error);
+        }
         return;
       }
       if (
@@ -92,18 +144,25 @@ export function openBrowserConnection(
         !['done', 'awaiting_confirmation'].includes(edit.task.state)
       )
         return;
-      void taskReceiptKey(ctx, edit.task)
+      void readTaskReceiptKey(ctx, edit.task)
         .then(async (key) => {
-          if (key && !closed) {
+          if (key && !shutdown.signal.aborted) {
             const connection = await open();
-            if (!closed) connection?.taskEdited(ctx, edit, outputs);
+            if (!shutdown.signal.aborted) connection?.taskEdited(ctx, edit, outputs);
           }
         })
         .catch((error) => ports.maintenanceError?.(error));
     },
     async close() {
-      closed = true;
-      await backend?.close();
+      shutdown.abort();
+      if (backend) {
+        const connection = backend;
+        try {
+          await waitForBrowser(AbortSignal.timeout(2000), () => connection.close());
+        } catch (error) {
+          ports.maintenanceError?.(error);
+        }
+      }
     },
   };
 }
@@ -125,8 +184,19 @@ export const configureBrowserPlugin: NonNullable<RuntimeServiceDependencies['con
     definition: {
       ...registration.definition,
       async create(api) {
-        const { hiHarnessChromePlugin } = await import('@hh/plugin-hi-harness-chrome');
-        return hiHarnessChromePlugin.create(api, services.browserConnection);
+        // Other tools share this activation path. The reviewed catalog already holds
+        // the browser schema; loading the optional backend belongs to the connection.
+        const tool = registration.definition.tools?.find((t) => t.name === localBrowser.toolName);
+        if (!tool) return;
+        api.tools.register(
+          tool,
+          (call) => {
+            const connection = services.browserConnection?.();
+            if (!connection) throw new ApplicationError('forbidden', 'Pairing required');
+            return connection.invoke(api.request, call);
+          },
+          async () => services.browserConnection?.()?.paired(api.request) ?? false,
+        );
       },
     },
   };

@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { ApplicationError, type RequestContext } from '@hh/contracts';
 import { GatewayClientError } from '@hh/client-sdk';
 import { writePrivateTextFile, removePrivateFile } from '@hh/fs';
-import { parsePairingFile, readPairingFile } from './pairing-file.js';
+import { parsePairingFile, readPairingFile, type Peer } from './pairing-file.js';
 import { hash, installChromeHost, publishInstance } from './discovery.js';
 import { browserOperation, withCommandReminder, type BrowserOperations } from './operations.js';
 import { browserIdentity } from './browser-state.js';
@@ -15,20 +15,6 @@ import { createLiveBrowserState } from './live-state.js';
 import { day, pruneBrowserSnapshots } from './snapshots.js';
 import { frames, writeFrame } from './wire.js';
 
-const peersSchema = z.array(
-  z.object({
-    scope: z.string(),
-    tenant: z.string(),
-    account: z.string(),
-    agent: z.string(),
-    principal: z.string(),
-    label: z.string(),
-    language: z.enum(['en', 'zh-CN']),
-    toolPluginInitialized: z.literal(true).optional(),
-    grants: z.array(z.object({ hash: z.string(), bearer: z.string().optional() })),
-  }),
-);
-type Peer = z.infer<typeof peersSchema>[number];
 const key = (ctx: RequestContext) =>
   hash(
     JSON.stringify([ctx.scope.tenantId, ctx.scope.accountId, ctx.scope.agentId, ctx.principalId]),
@@ -436,11 +422,12 @@ export function createBrowserCompanion(
   }
   function cancelRestore() {
     shutdown.abort();
+    for (const socket of sockets.keys()) socket.destroy();
   }
   async function restorePeers(saved?: Uint8Array | string, authorizationRead?: () => void) {
     const contents = saved ?? (await readPairingFile(file));
     if (shutdown.signal.aborted) return;
-    if (contents !== undefined) peers = peersSchema.parse(parsePairingFile(contents));
+    if (contents !== undefined) peers = parsePairingFile(contents);
     const authorized = peers.filter((p) => p.grants.length);
     let migrated = false;
     for (const peer of authorized) suspended.add(peer.scope);
@@ -470,9 +457,15 @@ export function createBrowserCompanion(
     if (migrated) await recoverStep(save(peers));
     if (shutdown.signal.aborted) return;
     if (authorized.some(usable)) {
-      await recoverStep(installChromeHost(shutdown.signal));
-      if (shutdown.signal.aborted) return;
-      await recoverStep(listen());
+      try {
+        await recoverStep(installChromeHost(shutdown.signal));
+        if (shutdown.signal.aborted) return;
+        await recoverStep(listen());
+      } catch (error) {
+        // A valid grant can still be revoked when the native host cannot start.
+        if (shutdown.signal.aborted) return;
+        ops.maintenanceError?.(error);
+      }
     }
     if (shutdown.signal.aborted) return;
     for (const p of authorized.filter(usable)) track(contextFor(p));
@@ -572,7 +565,6 @@ export function createBrowserCompanion(
       approvals.clear();
       bearerCache.clear();
       pending = undefined;
-      for (const socket of sockets.keys()) socket.destroy();
       if (server) await new Promise<void>((done) => server!.close(() => done()));
       server = undefined;
       await entry?.remove();

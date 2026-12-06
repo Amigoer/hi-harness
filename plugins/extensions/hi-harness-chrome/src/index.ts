@@ -1,17 +1,6 @@
-import {
-  ApplicationError,
-  type JsonValue,
-  type RequestContext,
-  type ToolInvocation,
-} from '@hh/contracts';
-import type { PluginDefinition, PluginHostContext } from '@hh/plugin-sdk';
+import type { PluginDefinition } from '@hh/plugin-sdk';
 import { browserToolDefinition } from './definition.js';
 export { browserToolDefinition };
-// The local distribution binds the installed manifest to the companion for its own service instance.
-interface BrowserToolConnection {
-  paired(context: RequestContext): boolean;
-  invoke(context: RequestContext, call: ToolInvocation): Promise<JsonValue>;
-}
 export const hiHarnessChromePlugin = {
   manifest: {
     id: 'hi-harness-chrome',
@@ -33,15 +22,6 @@ export const hiHarnessChromePlugin = {
     capabilities: ['tools:register'],
   },
   tools: [browserToolDefinition],
-  async create(api: PluginHostContext, current?: () => BrowserToolConnection | undefined) {
-    api.tools.register(
-      browserToolDefinition,
-      (call) => {
-        const connection = current?.();
-        if (!connection) throw new ApplicationError('forbidden', 'Pairing required');
-        return connection.invoke(api.request, call);
-      },
-      async () => current?.()?.paired(api.request) ?? false,
-    );
-  },
+  // The distribution binds the declared tool to its local connection when one is installed.
+  async create() {},
 } satisfies PluginDefinition;
