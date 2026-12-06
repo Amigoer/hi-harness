@@ -331,7 +331,8 @@ export function createBrowserActions(storage: Pick<SqliteStorage, 'tasks' | 'tra
       messages: { id: string; role: string; clientMessageId?: string | undefined }[],
     ) {
       const user = messages.filter((m) => m.role === 'user' && m.clientMessageId);
-      if (!user.length) return new Map<string, NonNullable<BrowserAction['source']>>();
+      const quotes = new Map<string, Source | null>();
+      if (!user.length) return quotes;
       return storage.transaction(ctx, async (tx) => {
         const entries = new Map(
           (
@@ -341,13 +342,12 @@ export function createBrowserActions(storage: Pick<SqliteStorage, 'tasks' | 'tra
             )
           ).map((r) => [r.id, r]),
         );
-        const quotes = new Map<string, NonNullable<BrowserAction['source']>>();
         const old = [];
         for (const m of user) {
           const action = entries.get(m.clientMessageId!)?.value;
           if (!action || action.pendingTextHash) old.push(m.id);
-          else if (action.conversationId === conversationId && action.source?.quote)
-            quotes.set(m.id, action.source);
+          else if (action.conversationId === conversationId)
+            quotes.set(m.id, action.source?.quote ? action.source : null);
         }
         if (old.length)
           for (const { value: m } of await tx.conversationRows<MessageView>({
@@ -356,10 +356,17 @@ export function createBrowserActions(storage: Pick<SqliteStorage, 'tasks' | 'tra
             messageIds: old,
           })) {
             const entry = m.clientMessageId ? entries.get(m.clientMessageId) : undefined;
-            const q = entry
-              ? (await actionForMessage(tx, bucket(ctx), entry, m))?.source
-              : legacySelection(m);
-            if (q?.quote) quotes.set(m.messageId, q);
+            if (entry) {
+              const action = await actionForMessage(tx, bucket(ctx), entry, m);
+              if (action) quotes.set(m.messageId, action.source?.quote ? action.source : null);
+            } else {
+              const q = legacySelection(m);
+              if (q) quotes.set(m.messageId, q);
+              // A selection send has separate display text and browser context in its stored input.
+              // An ordinary message cannot acquire a selection from a late browser action.
+              else if (!m.displayText || !m.text.includes('\nBrowser context'))
+                quotes.set(m.messageId, null);
+            }
           }
         return quotes;
       });

@@ -77,12 +77,13 @@ export async function pruneBrowserSnapshots(
       if (signal?.aborted || (await busy())) return;
       idle = true;
     }
-    await expirePrivateSnapshot(
-      file,
-      cutoff,
-      (text) =>
-        text.startsWith(header + '\n') ||
-        /^# [^\n]*\n\nhttps?:\/\/[^\n]+\n\n(?:Selected: )?\d{4}-\d\d-\d\dT/.test(text),
-    );
+    await expirePrivateSnapshot(file, cutoff, (text) => {
+      if (text.startsWith(header + '\n')) return true;
+      if (!text.startsWith('# ')) return false;
+      // A legacy title or URL can be longer than the prefix.
+      if (/^# [^\n]*\n\nhttps?:\/\/[^\n]+\n\n(?:Selected: )?\d{4}-\d\d-\d\dT/.test(text))
+        return true;
+      return text.split('\n', 6).length < 6 ? undefined : false;
+    });
   }
 }

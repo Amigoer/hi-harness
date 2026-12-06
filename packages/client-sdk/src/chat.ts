@@ -154,7 +154,10 @@ type MemoryEntryPage<T> = Page<T> & {
   total?: number;
   typeCounts?: Record<MemoryEntry['type'], number>;
 };
-export function createChatClient(transport: ChatTransport, options?: { pagedReceipts?: boolean }) {
+export function createChatClient(
+  transport: ChatTransport,
+  options?: { pagedReceipts?: boolean; includeEvents?: boolean },
+) {
   const subscriptions = new Set<ChatSubscription>();
   let closed = false;
   const request = async <T>(path: string, method: 'GET' | 'POST' = 'GET', body?: unknown) => {
@@ -163,6 +166,19 @@ export function createChatClient(transport: ChatTransport, options?: { pagedRece
   };
   const path = (id: string) => '/v1/chat/conversations/' + encodeURIComponent(id);
   const goalPath = (id: string) => '/v1/goals/' + encodeURIComponent(id);
+  const get = (id: string, limit?: number, before?: import('@hh/contracts').ChatHistoryWindow) => {
+    const query = new URLSearchParams();
+    if (limit) query.set('limit', String(limit));
+    if (options?.includeEvents === false) query.set('events', '0');
+    if (before) {
+      if (before.beforeSeq !== undefined) query.set('beforeSeq', String(before.beforeSeq));
+      if (before.beforeMessageId) query.set('beforeMessageId', before.beforeMessageId);
+      if (before.paged) query.set('paged', '1');
+      if (before.nativeCursor) query.set('nativeCursor', before.nativeCursor);
+      if (before.source) query.set('source', before.source);
+    }
+    return request<ChatSnapshot>(path(id) + (query.size ? '?' + query : ''));
+  };
   return {
     goalDraft: (id: string) => request<{ text: string }>(goalPath(id) + '/edit-draft'),
     goalAttentionDraft: (
@@ -221,7 +237,9 @@ export function createChatClient(transport: ChatTransport, options?: { pagedRece
       request<import('@hh/contracts').DiagnosticArchive>('/v1/diagnostics/export', 'POST', input),
     watch(id: string, options: ChatWatchOptions): ChatSubscription {
       if (closed) throw new Error('Chat client is closed');
-      const watching = watchChat(transport, id, options);
+      const watching = watchChat(transport, id, options, () =>
+        get(id, options.limit?.(), options.paged ? { paged: true } : undefined),
+      );
       const subscription = {
         refresh: watching.refresh,
         close() {
@@ -503,18 +521,7 @@ export function createChatClient(transport: ChatTransport, options?: { pagedRece
     /** 读取或创建 Goal 会话元数据，保留已选或实际使用过的 Runtime。 */
     goalConversationInfo: (goalId: string) =>
       request<ConversationView>(goalPath(goalId) + '/conversation'),
-    get: (id: string, limit?: number, before?: import('@hh/contracts').ChatHistoryWindow) => {
-      const query = new URLSearchParams();
-      if (limit) query.set('limit', String(limit));
-      if (before) {
-        if (before.beforeSeq !== undefined) query.set('beforeSeq', String(before.beforeSeq));
-        if (before.beforeMessageId) query.set('beforeMessageId', before.beforeMessageId);
-        if (before.paged) query.set('paged', '1');
-        if (before.nativeCursor) query.set('nativeCursor', before.nativeCursor);
-        if (before.source) query.set('source', before.source);
-      }
-      return request<ChatSnapshot>(path(id) + (query.size ? '?' + query : ''));
-    },
+    get,
     run: (id: string, runId: string) =>
       request<ConversationRun>(path(id) + '/runs/' + encodeURIComponent(runId)),
     send: (

@@ -5,7 +5,7 @@
 
 `createChatClient().send` 的可选 displayText 用于简短消息展示，text 保留完整模型输入。
 
-浏览器通过 `get(id, limit, { paged: true })` 与 `watch(..., { paged: true })` 按窗口读取会话。旧页沿用服务端返回的消息序号或原生游标。混合旁聊也可通过 `source: "conversation" | "native"` 单独读取会话记录或原生助手回复。`createChatClient(transport, { pagedReceipts: true })` 让消息发送回执也只返回最近窗口。
+浏览器通过 `get(id, limit, { paged: true })` 与 `watch(..., { paged: true })` 按窗口读取会话。旧页沿用服务端返回的消息序号或原生游标。混合旁聊也可通过 `source: "conversation" | "native"` 单独读取会话记录或原生助手回复。只展示聊天的客户端可设置 `includeEvents: false`，此时初次读取及订阅刷新的 `events` 均返回空数组。使用 `pagedReceipts: true` 的客户端发送消息时只返回最近窗口。
 
 `createChatClient(...).pets()` 读取版本化的可用 Pet 目录；应用本机选择属于桌面原生桥，不是账号 API。
 

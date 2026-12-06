@@ -29,7 +29,7 @@ export interface BrowserOperations {
   deliverMessage(
     ctx: RequestContext,
     message: { conversationId: string; clientMessageId: string; text: string; displayText: string },
-  ): Promise<unknown>;
+  ): Promise<{ message: Pick<import('@hh/contracts').MessageView, 'messageId' | 'steering'> }>;
   mainConversation(ctx: RequestContext): Promise<{ conversationId: string }>;
   actions: ReturnType<typeof createBrowserActions>;
   selectionTurns(
@@ -231,7 +231,7 @@ export async function browserOperation(
       request: (path, method = 'GET', body) => gateway.request(method, path, body),
       connect: (o) => gateway.connect({ ...o, mode: 'invalidate' }),
     },
-    { pagedReceipts: true },
+    { includeEvents: false },
   );
   async function conversationView(d: Exclude<z.infer<typeof destination>, { kind: 'temporary' }>) {
     if (d.kind === 'main') return chat.mainConversation();
@@ -432,7 +432,7 @@ export async function browserOperation(
         // An upload may also be a published artifact. Resolve that fallback only on a file miss.
         const id = (view ?? (await fileConversation(v.destination)))?.conversationId;
         if (id) {
-          const snap = await chat.get(id, 1, { paged: true });
+          const snap = await chat.get(id, 1, { paged: true, source: 'conversation' });
           const artifact = snap.artifacts?.find((a) => a.path === v.image.src);
           if (artifact) return chat.previewArtifact(id, artifact.id);
           const preview = await ops.previewRuntimeImage?.(workspace, v.image.src, snap);
@@ -510,12 +510,19 @@ export async function browserOperation(
       if (p) action.source = source(p);
       else if (v.tab) action.source = { title: v.tab.title, url: v.tab.url, quote: '' };
       await ops.actions.prepareSend(ctx, action, text);
-      const sent = await chat.send(conversationId, text, v.id, display);
-      const message =
-        p?.quote && p.locator ? sent.messages.find((m) => m.clientMessageId === v.id) : undefined;
-      if (message && (!message.steering || message.steering.receipt.status === 'accepted'))
+      const { message } = await ops.deliverMessage(ctx, {
+        conversationId,
+        clientMessageId: v.id,
+        text,
+        displayText: display,
+      });
+      if (
+        p?.quote &&
+        p.locator &&
+        (!message.steering || message.steering.receipt.status === 'accepted')
+      )
         action.selection = {
-          messageId: message.id,
+          messageId: message.messageId,
           ...(message.steering ? { runId: message.steering.runId } : {}),
         };
       const saved = await ops.actions.record(ctx, action);

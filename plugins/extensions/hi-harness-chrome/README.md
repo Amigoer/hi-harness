@@ -2,7 +2,7 @@
 
 hi harness for Chrome connects an installed browser extension to one local hi harness instance. The public distribution selects the package through its plugin catalog. The desktop’s Connections settings approve and revoke access for the selected agent.
 
-Chrome starts the Native Messaging executable and exchanges framed messages on its standard input and output. The executable looks up local instances and forwards a request to the selected instance over its private socket or named pipe. The plugin authenticates the binding and uses the Client SDK for chat, history and artifact requests. The plugin owns command routing, source records, page previews and snapshots. Commands add a model-only reminder to an ordinary chat message. Main receives task and memory requests and uses its existing tools to act on them. The host supplies scoped conversation, workspace and storage services.
+Chrome starts the Native Messaging executable and exchanges framed messages on its standard input and output. The executable looks up local instances and forwards a request to the selected instance over its private socket or named pipe. The plugin authenticates the binding, sends messages through the host conversation service, and uses the Client SDK for history and artifact requests. The plugin owns command routing, source records, page previews and snapshots. Commands add a model-only reminder to an ordinary chat message. Main receives task and memory requests and uses its existing tools to act on them. The host supplies scoped conversation, workspace and storage services.
 
 Browser Side Chat registers one native tool, `get_browser_state`. Codex checks its original name, description and input schema when resuming an existing conversation. The public distribution registers the schema from the installed catalog and checks pairing when the agent lists available tools. A saved pairing or a browser request loads the connection. A previously paired Codex side chat can resume after revocation with its original tool schema. The host rejects browser calls until the user pairs again. Main chat can start even if that module is missing or still loading. Shutdown releases outstanding browser requests and allows up to two seconds for browser cleanup. An interrupted browser operation with an unknown outcome requires checking its result before retrying.
 
@@ -14,6 +14,6 @@ A live native host remembers the last verified launch for each instance. Each re
 
 The plugin stores a send’s source before handing the message to chat. If the reply is lost, the matching conversation message confirms the action on the next history read or follow-up.
 
-The sidebar subscribes to changed conversation IDs and refreshes the displayed chat. Selection progress uses turn events. The model picker reads the conversation’s saved selection directly when its history profile and model are already known.
+Sending returns the saved message receipt. The sidebar subscribes to changed conversation IDs and reads chat pages without execution traces. Selection progress uses turn events. The model picker reads the conversation’s saved selection directly when its history profile and model are already known.
 
 See the [extension guide](../../../apps/browser-extension/README.md) for installation, accepted browser actions and file access.

@@ -53,7 +53,7 @@ function inputText(text: string) {
 export function createBrowserHistoryPage(
   b: Binding,
   conversationId: string,
-  quotes: (rows: Message[]) => Promise<Map<string, Source>>,
+  quotes: (rows: Message[]) => Promise<Map<string, Source | null>>,
 ) {
   type Cached = {
     raw: string;
@@ -62,9 +62,12 @@ export function createBrowserHistoryPage(
     selection: Source | undefined;
     row: Row;
     bytes: number;
-    checkedAt: number;
   };
   let cache = new Map<string, Cached>();
+  let quoteCache = new Map<
+    string,
+    { clientId: string; selection: Source | null | undefined; checkedAt: number }
+  >();
   function previous(m: Message) {
     const value = cache.get(m.id);
     return value && value.row.role === m.role && value.row.clientMessageId === m.clientMessageId
@@ -106,24 +109,31 @@ export function createBrowserHistoryPage(
     const end = before ? display.findIndex((m) => m.id === before) : display.length;
     if (end < 0) throw new ApplicationError('conflict', 'conflict');
     const candidates = display.slice(Math.max(0, end - limit), end);
-    const now = Date.now(),
-      checked = new Set<string>();
-    const missing = candidates.filter((m) => {
-      const prev = previous(m);
-      if (
-        m.role !== 'user' ||
-        !m.clientMessageId ||
-        prev?.selection ||
-        (prev && !refreshQuotes && now - prev.checkedAt < 500)
-      )
-        return false;
-      checked.add(m.id);
-      return true;
-    });
-    // The action may commit after its chat message. Recheck misses on the next update.
-    const found = missing.length ? await quotes(missing) : undefined;
-    let bytes = 2;
+    const now = Date.now();
+    const nextQuotes: typeof quoteCache = new Map();
+    const missing: Message[] = [];
+    for (const m of candidates) {
+      if (m.role !== 'user' || !m.clientMessageId) continue;
+      const cached = quoteCache.get(m.id);
+      if (cached?.clientId === m.clientMessageId) {
+        nextQuotes.set(m.id, cached);
+        if (cached.selection !== undefined || (!refreshQuotes && now - cached.checkedAt < 500))
+          continue;
+      }
+      missing.push(m);
+    }
     let newUnresolved = false;
+    if (missing.length) {
+      const found = await quotes(missing);
+      for (const m of missing) {
+        const selection = found.get(m.id);
+        if (selection === undefined && !nextQuotes.has(m.id)) newUnresolved = true;
+        nextQuotes.set(m.id, { clientId: m.clientMessageId!, selection, checkedAt: now });
+      }
+    }
+    // Keep lookup results for this page even when its byte budget trims some rendered rows.
+    quoteCache = nextQuotes;
+    let bytes = 2;
     const accepted: Row[] = [];
     const retained = new Map<string, Cached>();
     for (let i = candidates.length - 1; i >= 0; i--) {
@@ -135,7 +145,7 @@ export function createBrowserHistoryPage(
         : group
           ? [...group.files.values()]
           : [];
-      const selection = prev?.selection ?? found?.get(m.id);
+      const selection = quoteCache.get(m.id)?.selection ?? undefined;
       const caption = selection && quoteCaption(selection);
       const body = caption && m.text.endsWith(caption) ? m.text.slice(0, -caption.length) : m.text;
       const raw = prev?.raw === body ? prev.raw : inputText(body);
@@ -198,16 +208,13 @@ export function createBrowserHistoryPage(
           selection,
           row,
           bytes: size,
-          checkedAt: prev?.checkedAt ?? 0,
         };
       }
-      if (checked.has(m.id)) prepared.checkedAt = now;
       retained.set(m.id, prepared); // Reuse the overflow boundary row on the next live refresh too.
       const cost = prepared.bytes + Number(accepted.length > 0);
       if (bytes + cost > maxPageBytes) break;
       bytes += cost;
       accepted.push(prepared.row);
-      if (!prev && m.role === 'user' && m.clientMessageId && !selection) newUnresolved = true;
     }
     cache = retained;
     const messages = accepted.reverse();

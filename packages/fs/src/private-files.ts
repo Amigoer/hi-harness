@@ -3,6 +3,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { randomUUID } from 'node:crypto';
 import lockfile from 'proper-lockfile';
 import { readLocalFileChunks } from './private-stream.js';
+import { openRegular } from './open-regular.js';
 import { constants } from 'node:fs';
 import { fileRevision, localFileRevision, readLocalConfigText } from './local.js';
 import { renameAfterUnlock } from './rename.js';
@@ -316,16 +317,38 @@ export async function retainPrivateSnapshot(path: string, content: string): Prom
 export async function expirePrivateSnapshot(
   path: string,
   cutoff: number,
-  owned: (text: string) => boolean,
+  owned: (prefix: string) => boolean | undefined,
 ): Promise<void> {
   await withPrivateFileLock(path, async () => {
-    const stat = await lstat(path).catch((e: NodeJS.ErrnoException) => {
+    const file = await openRegular(path).catch((e: NodeJS.ErrnoException) => {
       if (e.code === 'ENOENT') return undefined;
       throw e;
     });
-    if (!stat?.isFile() || stat.size > 1_500_000 || Math.max(stat.atimeMs, stat.mtimeMs) >= cutoff)
-      return;
-    const current = await readLocalConfigText(path, { maxBytes: 1_500_000, optional: true });
-    if (current !== undefined && owned(current)) await removePrivateFile(path);
+    if (!file) return;
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile() || stat.size > 1_500_000 || Math.max(stat.atimeMs, stat.mtimeMs) >= cutoff)
+        return;
+      // Read the full snapshot only if its ownership header extends past the first KiB.
+      for (const size of [Math.min(stat.size, 1024), stat.size]) {
+        const bytes = Buffer.allocUnsafe(size);
+        let length = 0;
+        while (length < size) {
+          const { bytesRead } = await file.read(bytes, length, size - length, length);
+          if (!bytesRead) return;
+          length += bytesRead;
+        }
+        const complete = length === stat.size;
+        const prefix = new TextDecoder('utf-8', { fatal: true }).decode(bytes, {
+          stream: !complete,
+        });
+        const result = owned(prefix);
+        if (result) break;
+        if (result === false || complete) return;
+      }
+    } finally {
+      await file.close();
+    }
+    await removePrivateFile(path);
   });
 }

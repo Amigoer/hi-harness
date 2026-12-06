@@ -1128,7 +1128,8 @@ export async function routeRuntime(
       anchor = url.searchParams.get('beforeMessageId'),
       nativeCursor = url.searchParams.get('nativeCursor'),
       source = url.searchParams.get('source'),
-      paged = url.searchParams.get('paged');
+      paged = url.searchParams.get('paged'),
+      events = url.searchParams.get('events');
     if (
       (seq !== null &&
         (!Number.isSafeInteger(Number(seq)) ||
@@ -1142,6 +1143,7 @@ export async function routeRuntime(
           (source !== 'conversation' && source !== 'native') ||
           (source === 'conversation' && nativeCursor !== null) ||
           (source === 'native' && (seq !== null || anchor !== null)))) ||
+      (events !== null && events !== '0') ||
       (paged !== null && paged !== '1') ||
       ((seq !== null || anchor !== null || paged !== null) && limit > 200)
     )
@@ -1157,7 +1159,8 @@ export async function routeRuntime(
           })
         : await conversations.get(context, id, limit);
     response.writeHead(value ? 200 : 404);
-    response.end(JSON.stringify(value ?? { error: 'not_found' }));
+    const result = value && events === '0' ? { ...value, events: [] } : value;
+    response.end(JSON.stringify(result ?? { error: 'not_found' }));
     return true;
   }
   if (parts.length === 5 && parts[3] === 'runs' && request.method === 'GET') {

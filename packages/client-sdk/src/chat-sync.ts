@@ -36,6 +36,7 @@ export function watchChat(
   transport: ChatTransport,
   id: string,
   options: ChatWatchOptions,
+  read: () => Promise<ChatSnapshot>,
 ): ChatSubscription {
   if (!transport.connect) throw new Error('Chat sync transport is not configured');
   let closed = false;
@@ -62,12 +63,7 @@ export function watchChat(
     dirty = false;
     const version = projectionVersion;
     try {
-      const snapshot = (await transport.request(
-        '/v1/chat/conversations/' +
-          encodeURIComponent(id) +
-          (options.limit ? '?limit=' + options.limit() : '') +
-          (options.paged ? (options.limit ? '&' : '?') + 'paged=1' : ''),
-      )) as ChatSnapshot;
+      const snapshot = await read();
       if (!closed && !halted && version === projectionVersion) options.onSnapshot(snapshot);
       retries = 0;
     } catch (error) {

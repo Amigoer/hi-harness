@@ -57,7 +57,7 @@ export interface BrowserHostServices {
   deliverMessage(
     ctx: RequestContext,
     message: { conversationId: string; clientMessageId: string; text: string; displayText: string },
-  ): Promise<unknown>;
+  ): Promise<{ message: Pick<import('@hh/contracts').MessageView, 'messageId' | 'steering'> }>;
   mainConversation(ctx: RequestContext): Promise<{ conversationId: string }>;
   url(): string;
   authenticate(bearer: string, agentId: string): Promise<RequestContext>;
