@@ -1,4 +1,24 @@
 export const zhCN = {
+  'desktop.task.historyRevisionRequested': '反馈并调整',
+  'desktop.task.historyApproved': '确认并继续',
+  'desktop.task.confirmationHistory': '任务「{title}」：{decision}{feedbackSuffix}',
+  'desktop.items.helpDraftGoalId': '目标编号：{value}',
+  'desktop.items.helpDraftTaskId': '任务编号：{value}',
+  'desktop.items.helpDraftTitle': '任务：{value}',
+  'desktop.items.helpDraftIntro': '请协助处理下面这条任务，仍由我负责完成。',
+  'settings.modelUsage.taskGroupCount': '{count} 个任务组',
+  'settings.modelUsage.oneTaskGroup': '{count} 个任务组',
+  'settings.modelUsage.chatCount': '{count} 个会话',
+  'settings.modelUsage.oneChat': '{count} 个会话',
+  'settings.modelUsage.modelCount': '{count} 个模型',
+  'settings.modelUsage.oneModel': '{count} 个模型',
+  'settings.modelUsage.tokenCount': '{count} Token',
+  'settings.modelUsage.oneToken': '{count} Token',
+  'settings.skills.installationUnconfirmed': '未能确认安装结果。请先核对技能列表再试。',
+  'desktop.memory.entryUnavailable': '这条记忆已不可用。请刷新列表。',
+  'settings.schedules.everyHour': '每小时',
+  'settings.schedules.everyDay': '每天',
+  'settings.App.endGoalDescription': '结束「{title}」的持续跟进？已有进展和会话会保留。',
   'agentStyle.entryHint': '选择基础语气，微调回复方式',
   'agentStyle.characteristics': '表达细节',
   'agentStyle.levelHint.default': '沿用所选基础风格的设置',
@@ -1622,9 +1642,9 @@ export const zhCN = {
   'settings.diagnostics.feedbackUploadProgress': '反馈上传进度',
   'settings.diagnostics.theTaskContinuesIfYou': '可关闭此面板，任务会继续。请保持应用运行。',
   'settings.diagnostics.feedbackUploaded': '反馈已上传',
-  'settings.diagnostics.feedbackId': '反馈编号',
+  'settings.diagnostics.feedbackId': '反馈编号：{id}',
   'settings.diagnostics.refreshStatus': '刷新状态',
-  'settings.diagnostics.exported': '已导出',
+  'settings.diagnostics.exported': '已导出：{filename}',
   'settings.diagnostics.theArchiveExceeds200Mb': '压缩包超过 200 MB，请缩短时间范围后重试。',
   'settings.diagnostics.feedbackIsAlreadyBeingProcessed': '已有反馈任务正在进行，请稍后查看。',
   'settings.diagnostics.yourAccountChangedOrYour': '账号已切换或登录已失效，请重新打开后操作。',
@@ -1864,8 +1884,6 @@ export const zhCN = {
   'settings.App.loadingPluginPage': '正在读取插件页面…',
   'settings.App.openSession': '进入会话',
   'settings.App.endGoal': '结束目标',
-  'settings.App.end': '结束「',
-  'settings.App.andStopFollowingItIts': '」的持续跟进？已有进展和会话会保留。',
   'settings.App.back': '返回',
   'settings.App.ending': '正在结束…',
   'settings.memoryGraph.graphModelNotSelected': '请在模型设置中选择并连接可用模型。',
@@ -1984,7 +2002,7 @@ export const zhCN = {
   'desktop.items.statusUnconfirmed': '有 {count} 项任务未确认更新结果，请核对最新状态后处理。',
   'desktop.items.standalone': '独立任务',
   'desktop.task.linkedGoal': '关联目标',
-  'desktop.items.select': '选择任务：',
+  'desktop.items.select': '选择任务：{title}',
   'desktop.task.assistant': 'hi harness 负责',
   'desktop.task.mine': '我负责',
   'desktop.items.askForHelp': '请{name}协助',
@@ -2844,6 +2862,29 @@ export function isMessageKey(key: string): key is MessageKey {
 }
 
 export const en = {
+  'desktop.task.historyRevisionRequested': 'Changes requested',
+  'desktop.task.historyApproved': 'Confirmed',
+  'desktop.task.confirmationHistory': 'Task “{title}” · {decision}{feedbackSuffix}',
+  'desktop.items.helpDraftGoalId': 'Goal ID: {value}',
+  'desktop.items.helpDraftTaskId': 'Task ID: {value}',
+  'desktop.items.helpDraftTitle': 'Task: {value}',
+  'desktop.items.helpDraftIntro':
+    'Help me with this task. I’m still responsible for completing it.',
+  'settings.modelUsage.taskGroupCount': '{count} task groups',
+  'settings.modelUsage.oneTaskGroup': '{count} task group',
+  'settings.modelUsage.chatCount': '{count} chats',
+  'settings.modelUsage.oneChat': '{count} chat',
+  'settings.modelUsage.modelCount': '{count} models',
+  'settings.modelUsage.oneModel': '{count} model',
+  'settings.modelUsage.tokenCount': '{count} tokens',
+  'settings.modelUsage.oneToken': '{count} token',
+  'settings.skills.installationUnconfirmed':
+    'Couldn’t confirm installation. Check the skill list before trying again.',
+  'desktop.memory.entryUnavailable': 'This memory is no longer available. Refresh the list.',
+  'settings.schedules.everyHour': 'Every hour',
+  'settings.schedules.everyDay': 'Every day',
+  'settings.App.endGoalDescription':
+    'End {title}? This stops follow-ups. Your progress and chats will be kept.',
   'agentStyle.entryHint': 'Choose a voice and fine-tune replies',
   'agentStyle.characteristics': 'Characteristics',
   'agentStyle.levelHint.default': 'Use the selected base style’s setting',
@@ -4304,7 +4345,7 @@ export const en = {
   'settings.modelUsage.totalsIncludeReportedUsageMissing':
     'Totals include reported usage. Missing values appear as —. Dates use this device’s current UTC offset.',
   'settings.skills.fileNamesMayContainAscii':
-    'File names may contain ASCII letters, numbers, hyphens, and underscores: {path}',
+    'Use only ASCII letters, numbers, periods, hyphens, and underscores in file and folder names: {path}',
   'settings.skills.skillFilesMustTotal1': 'Skill files must total 1 MiB or less.',
   'settings.skills.theFolderIsMissingSkill': 'The folder is missing SKILL.md.',
   'settings.skills.builtIn': 'Built-in',
@@ -4319,7 +4360,8 @@ export const en = {
   'settings.skills.cancel': 'Cancel',
   'settings.skills.deleting': 'Deleting…',
   'settings.skills.confirmDeletion': 'Confirm deletion',
-  'settings.skills.theActionIsUnconfirmedCheck': 'The action is unconfirmed. Check the skill list.',
+  'settings.skills.theActionIsUnconfirmedCheck':
+    'Couldn’t confirm the change. Check the skill list before trying again.',
   'settings.skills.couldNotLoadTheSkill2': 'Could not load the skill list.',
   'settings.skills.couldNotRefreshSkillsCheck': 'Could not refresh skills. Check your connection.',
   'settings.skills.couldNotReadFilesChoose': 'Could not read files. Choose them again.',
@@ -4359,9 +4401,10 @@ export const en = {
   'settings.storageSpace.removeInstallersThatAreNo': 'Remove installers that are no longer used',
   'settings.storageSpace.removedFiles': 'Removed {removed} files.',
   'settings.storageSpace.someFilesCouldNotBe': 'Some files could not be removed.',
-  'settings.storageSpace.theCleanupResultIsUnconfirmed': 'The cleanup result is unconfirmed.',
+  'settings.storageSpace.theCleanupResultIsUnconfirmed':
+    'Couldn’t confirm the cleanup. Refresh storage usage to check before trying again.',
   'settings.storageSpace.couldNotReadStorageUsage':
-    'Could not read storage usage. Refresh and try again.',
+    'Couldn’t read storage usage. Refresh to check again.',
   'settings.storageSpace.calculatingStorageUsage': 'Calculating storage usage…',
   'settings.storageSpace.cleanUp': 'Clean up',
   'settings.storageSpace.noFilesToRemove': 'No files to remove',
@@ -4554,7 +4597,7 @@ export const en = {
   'settings.accounts.theNewPasswordsDoNot': 'The new passwords do not match.',
   'settings.accounts.theNewPasswordCanBe': 'The new password can be up to 256 bytes.',
   'settings.accounts.ifTheUpdateIsUnconfirmed':
-    'If the update is unconfirmed, try signing in again with the new password.',
+    'Couldn’t confirm the change. Try signing in with your new password.',
   'settings.accounts.currentPassword': 'Current password',
   'settings.accounts.newPassword': 'New password',
   'settings.accounts.confirmNewPassword': 'Confirm new password',
@@ -4620,9 +4663,9 @@ export const en = {
   'settings.diagnostics.theTaskContinuesIfYou':
     'The task continues if you close this panel. Keep hi harness running.',
   'settings.diagnostics.feedbackUploaded': 'Feedback uploaded',
-  'settings.diagnostics.feedbackId': 'Feedback ID',
+  'settings.diagnostics.feedbackId': 'Feedback ID: {id}',
   'settings.diagnostics.refreshStatus': 'Refresh status',
-  'settings.diagnostics.exported': 'Exported',
+  'settings.diagnostics.exported': 'Exported: {filename}',
   'settings.diagnostics.theArchiveExceeds200Mb':
     'The archive exceeds 200 MB. Select a shorter period and try again.',
   'settings.diagnostics.feedbackIsAlreadyBeingProcessed':
@@ -4630,7 +4673,7 @@ export const en = {
   'settings.diagnostics.yourAccountChangedOrYour':
     'Your account changed or your sign-in expired. Reopen the panel to continue.',
   'settings.diagnostics.theUploadIsUnconfirmedShare':
-    'The upload is unconfirmed. Share the feedback ID with the person investigating.',
+    'Couldn’t confirm the upload. Reopen this panel to check the status before uploading again. If you have a feedback ID, share it with support.',
   'settings.diagnostics.feedbackDidNotCompleteTry': 'Feedback did not complete. Try again later.',
   'settings.installedSetup.openTheHhDesktopApp':
     'Open the hi harness desktop app to complete setup.',
@@ -4644,7 +4687,7 @@ export const en = {
   'settings.installedSetup.workWithYourAgentTo':
     'Work with your agent to make progress on your goals.',
   'settings.installedSetup.signInOrRegister': 'Sign in or register',
-  'settings.installedSetup.setUpYourAgent': 'Set up your agent',
+  'settings.installedSetup.setUpYourAgent': 'Set up a runtime',
   'settings.installedSetup.01GetToKnowEach': '01 Get started',
   'settings.installedSetup.02ChooseARuntime': '02 Choose a runtime',
   'settings.installedSetup.preparingSignIn': 'Preparing sign-in…',
@@ -4683,7 +4726,7 @@ export const en = {
   'settings.installedSetup.saveSettings': 'Save settings',
   'settings.installedSetup.runtimeLogs': 'Runtime logs',
   'settings.onboarding.couldNotVerifyAgentStatus':
-    'Could not verify agent status. Check again or enter hi harness and connect from Settings later.',
+    'Couldn’t verify runtime availability. Check again or finish setup later in Settings → Runtime.',
   'settings.onboarding.setupIsUnconfirmedCheckThe':
     'Setup is unconfirmed. Check the current status before trying again.',
   'settings.onboarding.couldNotOpenConfigurationEnter':
@@ -4696,16 +4739,16 @@ export const en = {
   'settings.onboarding.talkThroughWhatSHappening':
     'Talk through what’s happening and keep track of what matters.',
   'settings.onboarding.workWithYourAgentTo': 'Work with your agent to make progress on your goals.',
-  'settings.onboarding.selectAnAgent': 'Select an agent',
+  'settings.onboarding.selectAnAgent': 'Choose a runtime',
   'settings.onboarding.01GetToKnowEach': '01 Welcome',
-  'settings.onboarding.02ChooseARuntime': '02 Agent',
-  'settings.onboarding.chooseYourMainChatAgent': 'Choose your Main Chat agent',
-  'settings.onboarding.checkingAvailableAgents': 'Checking available agents…',
+  'settings.onboarding.02ChooseARuntime': '02 Runtime',
+  'settings.onboarding.chooseYourMainChatAgent': 'Choose what powers Main Chat',
+  'settings.onboarding.checkingAvailableAgents': 'Checking available runtimes…',
   'settings.onboarding.foundReadyAgentsChooseOne':
-    'Found {length} ready agents. Choose one for Main Chat.',
+    'Runtimes ready: {length}. Choose one for Main Chat.',
   'settings.onboarding.noAgentIsReadyYet':
-    'No agent is ready yet. Enter hi harness and connect an agent later.',
-  'settings.onboarding.mainChatAgent': 'Main Chat agent',
+    'No runtime is ready yet. You can finish setup later in Settings → Runtime.',
+  'settings.onboarding.mainChatAgent': 'Main Chat runtime',
   'settings.onboarding.codexCliVersion': 'CLI version',
   'settings.onboarding.chooseCodexCliFile': 'Choose Codex CLI file',
   'settings.onboarding.invalidCodexCli':
@@ -4729,9 +4772,9 @@ export const en = {
   'settings.onboarding.connecting': 'Connecting…',
   'settings.onboarding.connect': 'Connect',
   'settings.onboarding.otherConnectedAgentsStayAvailable':
-    'Other connected agents stay available. You can change the Main Chat agent in Settings → Runtime.',
+    'Your other runtimes stay available. You can change the Main Chat runtime in Settings → Runtime.',
   'settings.onboarding.someLocalAgentsCouldNot':
-    'Some local agents could not be verified. Check again or select an agent that’s ready.',
+    'Couldn’t verify some local runtimes. Check again or choose one that’s ready.',
   'settings.onboarding.savingSelection': 'Saving selection…',
   'settings.onboarding.openHh': 'Open hi harness',
   'settings.onboarding.checkAgain': 'Check again',
@@ -4889,9 +4932,6 @@ export const en = {
   'settings.App.loadingPluginPage': 'Loading plugin page…',
   'settings.App.openSession': 'Open session',
   'settings.App.endGoal': 'End goal',
-  'settings.App.end': 'End',
-  'settings.App.andStopFollowingItIts':
-    'and stop following it? Its progress and sessions will remain.',
   'settings.App.back': 'Back',
   'settings.App.ending': 'Ending…',
   'settings.memoryGraph.graphModelNotSelected': 'Choose and connect an available model in Models.',
@@ -5019,7 +5059,7 @@ export const en = {
     'Updates to {count} tasks are unconfirmed. Check their current status before taking further action.',
   'desktop.items.standalone': 'Standalone task',
   'desktop.task.linkedGoal': 'Linked goal',
-  'desktop.items.select': 'Select task:',
+  'desktop.items.select': 'Select task: {title}',
   'desktop.task.assistant': 'Assigned to hi harness',
   'desktop.task.mine': 'Assigned to me',
   'desktop.items.askForHelp': 'Ask {name} for help',
@@ -5090,7 +5130,8 @@ export const en = {
   'desktop.memory.pagination': 'Memory pages',
   'desktop.memory.previous': 'Previous',
   'desktop.memory.next': 'Next',
-  'desktop.memory.deleteFailed': 'Could not delete the memory',
+  'desktop.memory.deleteFailed':
+    'Couldn’t delete this memory. Refresh the list before trying again.',
   'desktop.memory.edit': 'Edit memory',
   'desktop.memory.openNamed': 'Memory: {title}',
   'desktop.memory.close': 'Close',
@@ -5121,7 +5162,8 @@ export const en = {
   'desktop.memory.requiredFields': 'Enter a title and content.',
   'desktop.memory.changed':
     'The memory changed elsewhere. Close and reopen it before trying again.',
-  'desktop.memory.saveFailed': 'Could not save the memory',
+  'desktop.memory.saveFailed':
+    'Couldn’t save this memory. Check the memory list before trying again.',
   'desktop.memory.name': 'Title',
   'desktop.memory.titlePlaceholder': 'Memory title',
   'desktop.memory.type': 'Type',
@@ -5580,15 +5622,15 @@ export const en = {
   'desktop.chat.oncePermissionHint':
     'Codex can view and interact with this app. One-time access expires when this run ends.',
   'desktop.chat.alwaysPermissionHint':
-    'Always Allow is saved for this account, agent, and runtime. Revoke it in Connections.',
+    '“Always allow” saves access for this account, assistant, and runtime. To remove it, go to Settings → General → Local app permissions.',
   'desktop.chat.continueAfterApproval': 'The run will continue after approval.',
   'desktop.chat.waitingForDecision': 'Waiting for your decision.',
   'desktop.chat.deny': 'Deny',
   'desktop.chat.allowOnce': 'Allow once',
   'desktop.chat.allowContinue': 'Allow and continue',
-  'desktop.chat.approveOnce': 'Approve once',
+  'desktop.chat.approveOnce': 'Allow once',
   'desktop.chat.allowThisApp': 'Always allow this app',
-  'desktop.chat.allowThisSession': 'Always allow in this conversation',
+  'desktop.chat.allowThisSession': 'Always allow in this chat',
   'desktop.chat.steerPreparing': 'Preparing. You can add instructions once the run starts.',
   'desktop.chat.steerRunning':
     'Sending now adds instructions to the current run. Check the assistant’s receipt for delivery.',

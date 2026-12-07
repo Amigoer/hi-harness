@@ -188,17 +188,16 @@ export function SkillsPanel() {
     setItems((await client.skills()).items);
   }
   const defaultFailure = t('settings.skills.theActionIsUnconfirmedCheck');
-  async function change(run: () => Promise<unknown>, failure = defaultFailure) {
+  async function change(
+    run: () => Promise<unknown>,
+    onFailure: (error: unknown) => string = () => defaultFailure,
+  ) {
     setBusy(true);
     setError('');
     try {
       await run();
     } catch (error) {
-      setError(
-        failure === defaultFailure && error instanceof Error && error.message
-          ? error.message
-          : failure,
-      );
+      setError(onFailure(error));
     } finally {
       try {
         await refresh();
@@ -211,7 +210,10 @@ export function SkillsPanel() {
   async function syncSkills() {
     if (busy || !synced) return;
     setNotice('');
-    await change(async () => setNotice(await synced.sync(client, setupHost())));
+    await change(
+      async () => setNotice(await synced.sync(client, setupHost())),
+      (error) => (error instanceof Error && error.message ? error.message : defaultFailure),
+    );
   }
   async function install(readFiles: () => Promise<SkillFile[]>) {
     if (busy) return;
@@ -232,7 +234,10 @@ export function SkillsPanel() {
     }
     await change(
       () => client.installSkill(pkg),
-      t('settings.skills.installationFailedStartSkillMd'),
+      (error) =>
+        error instanceof Error && error.message === 'invalid_request'
+          ? t('settings.skills.installationFailedStartSkillMd')
+          : t('settings.skills.installationUnconfirmed'),
     );
   }
   function drop(event: DragEvent<HTMLDivElement>) {
