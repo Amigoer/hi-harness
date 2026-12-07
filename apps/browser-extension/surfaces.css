@@ -1,0 +1,257 @@
+:root,
+:host > section {
+  color-scheme: light dark;
+  --body-type: 16px;
+  --control-type: 15px;
+  --caption-type: 13px;
+  --heading-type: 20px;
+  --black: #000;
+  --bg: #fff;
+  --soft: #f4f3f2;
+  --muted: #686866;
+  --line: rgb(30 29 27 / 13%);
+  --hover: color-mix(in srgb, var(--ink) 6%, transparent);
+  --pressed: color-mix(in srgb, var(--ink) 11%, transparent);
+  --focus: #286bcc;
+  --quote-rule: #82aaf0;
+  --primary: var(--ink-selected);
+  --on-primary: var(--bg);
+  --shadow-float: 0 2px 5px -2px rgb(27 24 20 / 13%), 0 10px 28px -7px rgb(27 24 20 / 20%);
+  --ease: cubic-bezier(0.2, 0.7, 0.25, 1);
+  font:
+    var(--body-type) / 1.5 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  color: var(--ink);
+}
+@media (prefers-color-scheme: dark) {
+  :root,
+  :host > section {
+    --bg: #242426;
+    --soft: #303032;
+    --muted: #aaa9ad;
+    --line: rgb(255 255 255 / 14%);
+    --focus: #92b8ff;
+    --quote-rule: #638cc7;
+    --shadow-float:
+      inset 0 1px rgb(255 255 255 / 4%), 0 2px 6px rgb(0 0 0 / 22%),
+      0 12px 32px -8px rgb(0 0 0 / 48%);
+  }
+}
+/* Chromium sets its own smaller body font in extension documents. */
+body {
+  font: inherit;
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+button,
+select,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button,
+select,
+summary {
+  cursor: pointer;
+}
+button:disabled,
+select:disabled {
+  cursor: default;
+}
+button {
+  border: 0;
+  background: transparent;
+}
+:where(button, select, input, textarea, summary, a):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+:where(button):not(:disabled):hover {
+  background: var(--hover);
+}
+:where(button):not(:disabled):active {
+  background: var(--pressed);
+}
+.icon,
+.command-trigger,
+.send-action {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 32px;
+  block-size: 32px;
+  flex: none;
+  padding: 0;
+  border-radius: 9px;
+  color: var(--muted);
+}
+.icon svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.command-trigger kbd {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid color-mix(in srgb, currentColor 57%, transparent);
+  border-radius: 4px;
+  font:
+    500 11px/1 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    monospace;
+}
+.send-action {
+  position: relative;
+  isolation: isolate;
+  border-radius: 50%;
+  color: var(--on-primary);
+}
+.send-action::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 2px;
+  border-radius: inherit;
+  background: var(--primary);
+}
+.send-action:is(:hover, :active) {
+  background: transparent;
+}
+.send-action:disabled::before {
+  background: color-mix(in srgb, var(--ink) 9%, var(--bg));
+}
+.send-action:disabled {
+  color: var(--muted);
+}
+.send-action.labeled {
+  inline-size: auto;
+  border-radius: 999px;
+  padding-inline: 14px;
+  font-size: var(--caption-type);
+  white-space: nowrap;
+}
+.send-action:not(.labeled) .action-label,
+.send-action.labeled .arrow-up {
+  display: none;
+}
+.arrow-up,
+.cross,
+.back-chevron {
+  display: inline-block;
+  position: relative;
+  inline-size: 16px;
+  block-size: 16px;
+}
+.arrow-up::before,
+.arrow-up::after,
+.cross::before,
+.cross::after,
+.back-chevron::after {
+  content: '';
+  position: absolute;
+  box-sizing: border-box;
+}
+.arrow-up::before {
+  inset: 2px auto auto 4px;
+  width: 8px;
+  height: 8px;
+  border: solid currentColor;
+  border-width: 1.6px 1.6px 0 0;
+  transform: rotate(-45deg);
+}
+.arrow-up::after {
+  inset: 2px auto 2px 7.2px;
+  width: 1.6px;
+  background: currentColor;
+  border-radius: 2px;
+}
+.cross::before,
+.cross::after {
+  inset: 7.25px 2px auto;
+  height: 1.5px;
+  background: currentColor;
+  border-radius: 2px;
+  transform: rotate(45deg);
+}
+.cross::after {
+  transform: rotate(-45deg);
+}
+.back-chevron::after {
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 0 1.5px 1.5px;
+  transform: rotate(45deg);
+  inset: 4.5px auto auto 6px;
+}
+.destination {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 9px;
+}
+.destination select {
+  appearance: none;
+  field-sizing: content;
+  min-width: 0;
+  max-width: 100%;
+  height: 32px;
+  line-height: 1.35;
+  padding: 0 24px 0 8px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  text-overflow: ellipsis;
+}
+.destination::after {
+  content: '';
+  position: absolute;
+  inset-inline-end: 10px;
+  top: calc(50% - 4px);
+  width: 5px;
+  height: 5px;
+  box-sizing: content-box;
+  border: solid currentColor;
+  border-width: 0 1.4px 1.4px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.destination:has(select:not(:disabled):hover) {
+  background: var(--hover);
+}
+@media (prefers-reduced-motion: no-preference) {
+  button,
+  .destination {
+    transition:
+      background-color 110ms var(--ease),
+      color 110ms var(--ease);
+  }
+  .send-action::before {
+    transition:
+      transform 120ms var(--ease),
+      background-color 120ms var(--ease);
+  }
+  .send-action:not(:disabled):hover::before {
+    transform: scale(1.05);
+  }
+  .send-action:not(:disabled):active::before {
+    transform: scale(0.94);
+  }
+}

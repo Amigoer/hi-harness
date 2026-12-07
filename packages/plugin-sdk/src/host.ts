@@ -669,7 +669,26 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
             return [structuredClone(tool.definition)];
           }),
         );
-        return listed.flat().sort((a, b) => a.name.localeCompare(b.name));
+        const result = listed.flat();
+        if (catalog === 'registered') {
+          // Native sessions fix their schema at startup. Keeping a declaration here
+          // does not make an inactive or unavailable handler callable.
+          const names = new Set(result.map((tool) => tool.name));
+          for (const { definition, grants } of registrations.values()) {
+            if (
+              !definition.tools ||
+              !grants.includes('tools:register') ||
+              !definition.manifest.capabilities?.includes('tools:register')
+            )
+              continue;
+            for (const tool of definition.tools)
+              if (!names.has(tool.name)) {
+                names.add(tool.name);
+                result.push(structuredClone(tool));
+              }
+          }
+        }
+        return result.sort((a, b) => a.name.localeCompare(b.name));
       },
       async invoke(context, call) {
         await initialize(context);

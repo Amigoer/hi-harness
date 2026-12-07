@@ -3,12 +3,29 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { randomUUID } from 'node:crypto';
 import lockfile from 'proper-lockfile';
 import { readLocalFileChunks } from './private-stream.js';
+import { openRegular } from './open-regular.js';
 import { constants } from 'node:fs';
 import { fileRevision, localFileRevision, readLocalConfigText } from './local.js';
 import { renameAfterUnlock } from './rename.js';
 
 type MeasureWrite = <T>(stage: string, work: () => Promise<T>) => Promise<T>;
 const directWrite: MeasureWrite = (_stage, work) => work();
+
+// Private OS endpoints and user-approved data files must not follow a directory link.
+export async function ensurePrivateDirectory(directory: string): Promise<void> {
+  if (!isAbsolute(directory)) throw Error('Expected an absolute directory');
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const stat = await lstat(directory);
+  if (
+    !stat.isDirectory() ||
+    (process.platform !== 'win32' && (stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0))
+  )
+    throw Error('unsafe_private_directory');
+}
+export async function writePrivateExecutable(path: string, contents: string): Promise<void> {
+  await writePrivateTextFile(path, contents);
+  if (process.platform !== 'win32') await chmod(path, 0o700);
+}
 
 /** Application-owned files only; callers choose a dedicated data directory. */
 export async function preparePrivateFile(path: string): Promise<void> {
@@ -277,4 +294,61 @@ export async function assertExistingPrivateFile(path: string): Promise<void> {
 /** Delete a private file; a missing file is already in the intended state. */
 export async function removePrivateFile(path: string): Promise<void> {
   await rm(path, { force: true });
+}
+
+// Automatic snapshots have an immutable body and a last-use time. Share the same lock with expiry.
+export async function retainPrivateSnapshot(path: string, content: string): Promise<void> {
+  await withPrivateFileLock(path, async () => {
+    const current = await readLocalConfigText(path, { optional: true, maxBytes: 1_500_000 });
+    if (current === undefined) {
+      await writePrivateTextFile(path, content);
+      return;
+    }
+    if (current !== content) throw Error('snapshot_content_conflict');
+    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const now = new Date();
+      await handle.utimes(now, now);
+    } finally {
+      await handle.close();
+    }
+  });
+}
+export async function expirePrivateSnapshot(
+  path: string,
+  cutoff: number,
+  owned: (prefix: string) => boolean | undefined,
+): Promise<void> {
+  await withPrivateFileLock(path, async () => {
+    const file = await openRegular(path).catch((e: NodeJS.ErrnoException) => {
+      if (e.code === 'ENOENT') return undefined;
+      throw e;
+    });
+    if (!file) return;
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile() || stat.size > 1_500_000 || Math.max(stat.atimeMs, stat.mtimeMs) >= cutoff)
+        return;
+      // Read the full snapshot only if its ownership header extends past the first KiB.
+      for (const size of [Math.min(stat.size, 1024), stat.size]) {
+        const bytes = Buffer.allocUnsafe(size);
+        let length = 0;
+        while (length < size) {
+          const { bytesRead } = await file.read(bytes, length, size - length, length);
+          if (!bytesRead) return;
+          length += bytesRead;
+        }
+        const complete = length === stat.size;
+        const prefix = new TextDecoder('utf-8', { fatal: true }).decode(bytes, {
+          stream: !complete,
+        });
+        const result = owned(prefix);
+        if (result) break;
+        if (result === false || complete) return;
+      }
+    } finally {
+      await file.close();
+    }
+    await removePrivateFile(path);
+  });
 }

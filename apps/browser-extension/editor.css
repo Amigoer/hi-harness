@@ -1,0 +1,162 @@
+@import url('surfaces.css');
+@import url('commands.css');
+:root {
+  background: var(--bg);
+  font-size: var(--control-type);
+}
+body {
+  margin: 0;
+}
+main {
+  padding: 14px 14px 9px;
+}
+main:has(#commands:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  max-height: var(--page-height, none);
+}
+main > :not(#commands) {
+  flex-shrink: 0;
+}
+header,
+footer,
+.actions {
+  display: flex;
+  align-items: center;
+}
+header {
+  align-items: flex-start;
+  gap: 8px;
+  cursor: grab;
+}
+header:active {
+  cursor: grabbing;
+}
+.excerpt-box {
+  min-width: 0;
+  flex: 1;
+  margin: 1px 0 2px;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--quote-rule);
+}
+#excerpt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  margin: 0;
+  color: color-mix(in srgb, var(--muted) 78%, var(--ink));
+  font-size: 14px;
+  line-height: 20px;
+  cursor: text;
+}
+#excerpt.expanded {
+  display: block;
+  max-height: 140px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+#toggleExcerpt {
+  padding: 1px 3px;
+  margin: 2px 0 0 -3px;
+  border-radius: 4px;
+  color: var(--focus);
+  font-size: var(--caption-type);
+  line-height: 20px;
+}
+#close {
+  margin-block-start: -2px;
+}
+#close .cross {
+  width: 14px;
+  height: 14px;
+}
+#input {
+  display: block;
+  width: 100%;
+  field-sizing: content;
+  min-height: 44px;
+  max-height: 106px;
+  margin-top: 9px;
+  padding: 2px 0;
+  border: 0;
+  resize: none;
+  background: transparent;
+  color: var(--ink-selected);
+  caret-color: var(--focus);
+  font-size: var(--body-type);
+  line-height: 24px;
+}
+#input::placeholder {
+  color: color-mix(in srgb, var(--muted) 94%, var(--bg));
+  opacity: 1;
+}
+#input:focus-visible {
+  outline: none;
+}
+main:has(#input:focus-visible) {
+  box-shadow: inset 2px 0 0 var(--hover);
+}
+footer {
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+}
+footer .destination {
+  margin-inline-start: -8px;
+  color: var(--muted);
+  font-size: 14px;
+  max-width: 65%;
+}
+footer .destination::after {
+  color: var(--muted);
+}
+footer .destination:has(select[hidden])::after {
+  display: none;
+}
+#taskTarget {
+  padding-inline: 8px;
+  color: var(--muted);
+}
+#send.labeled {
+  font-size: 14px;
+  font-weight: 550;
+}
+.actions {
+  gap: 4px;
+}
+#status {
+  font-size: var(--caption-type);
+  color: var(--muted);
+  padding: 4px 2px;
+  overflow-wrap: anywhere;
+}
+#taskReceipt {
+  margin-top: 8px;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+#taskReceipt summary {
+  color: var(--ink);
+  cursor: pointer;
+}
+.task-receipt {
+  max-height: 170px;
+  overflow: auto;
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+}
+.task-receipt p {
+  margin: 5px 0;
+}
+.task-receipt a,
+#receiptChat {
+  color: var(--focus);
+}
+#receiptChat {
+  padding: 4px 0;
+}

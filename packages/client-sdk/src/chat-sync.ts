@@ -5,6 +5,8 @@ import type { ChatTransport } from './chat.js';
 export interface ChatWatchOptions {
   /** Resume directly from the initial HTTP projection instead of downloading another baseline. */
   cursor?: string;
+  /** Ask for bounded native history on each live refresh. */
+  paged?: boolean;
   /** 每次读快照时取值：包含的最近消息条数，默认 200。 */
   limit?: () => number;
   onSnapshot(snapshot: ChatSnapshot): void;
@@ -34,6 +36,7 @@ export function watchChat(
   transport: ChatTransport,
   id: string,
   options: ChatWatchOptions,
+  read: () => Promise<ChatSnapshot>,
 ): ChatSubscription {
   if (!transport.connect) throw new Error('Chat sync transport is not configured');
   let closed = false;
@@ -60,11 +63,7 @@ export function watchChat(
     dirty = false;
     const version = projectionVersion;
     try {
-      const snapshot = (await transport.request(
-        '/v1/chat/conversations/' +
-          encodeURIComponent(id) +
-          (options.limit ? '?limit=' + options.limit() : ''),
-      )) as ChatSnapshot;
+      const snapshot = await read();
       if (!closed && !halted && version === projectionVersion) options.onSnapshot(snapshot);
       retries = 0;
     } catch (error) {

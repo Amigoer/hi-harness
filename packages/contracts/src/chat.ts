@@ -62,6 +62,15 @@ export interface ChatMessage {
     batchId?: string;
   };
 }
+export interface ChatHistoryWindow {
+  beforeSeq?: number;
+  beforeMessageId?: string;
+  /** Opt in to bounded native reads and locally verified user text in HH side chats. */
+  paged?: boolean;
+  nativeCursor?: string;
+  /** Read one history source when the native and durable timelines cannot be aligned. */
+  source?: 'conversation' | 'native';
+}
 export interface ChatSnapshot {
   /** Data attached by installed conversation integrations, keyed by integration ID. */
   extensions?: Record<string, import('./common.js').JsonValue>;
@@ -99,6 +108,8 @@ export interface ChatSnapshot {
   canSend: boolean;
   /** The original Codex thread is currently held by an external writer. */
   writerBlocked?: true;
+  /** Trigger of the turn represented by status, including queued turns without a Run ID. */
+  turnMessageId?: string;
   /** Queued automatic work is waiting for admission; user input remains available. */
   backgroundPause?: import('./background-budget.js').BackgroundPause;
   /** Compatibility with clients that only display a budget-exhausted banner. */
@@ -106,7 +117,11 @@ export interface ChatSnapshot {
   sessions?: ConversationSession[];
   /** 按开始时间排列；完整消息通过 Run 详情读取。 */
   runs?: ConversationRunSummary[];
-  /** 只含最近 messageLimit 条消息时为 true；更早的需加大 limit 重读。 */
+  /** Physical bounds of a local chat page, including hidden rows. Independent of the live sync cursor. */
+  messageWindow?: { firstSeq: number; lastSeq: number };
+  /** Provider page cursor once all local rows in the window are accounted for. */
+  nativeWindow?: { start?: string; next?: string };
+  /** A previous message window exists. */
   hasEarlier?: boolean;
 }
 

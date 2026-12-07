@@ -5,6 +5,8 @@
 
 `createChatClient().send` 的可选 displayText 用于简短消息展示，text 保留完整模型输入。
 
+浏览器通过 `get(id, limit, { paged: true })` 与 `watch(..., { paged: true })` 按窗口读取会话。旧页沿用服务端返回的消息序号或原生游标。混合旁聊也可通过 `source: "conversation" | "native"` 单独读取会话记录或原生助手回复。只展示聊天的客户端可设置 `includeEvents: false`，此时初次读取及订阅刷新的 `events` 均返回空数组。
+
 `createChatClient(...).pets()` 读取版本化的可用 Pet 目录；应用本机选择属于桌面原生桥，不是账号 API。
 
 `respondUserInput(conversationId,runId,requestId,answers)` 回答或跳过原生提问，返回 ChatSnapshot；不发送普通聊天、不自动重试。交付状态以 userInputReply.receipt 为准。
@@ -75,6 +77,8 @@ addGoalRule、createTask、updateTask、deleteTask 沿桌面专用路由保存�
 `humanTasks(cursor?, state?)` 按页读取用户待办，可指定五种 Task 状态。分页时沿用同一个状态筛选。
 
 decisionSettings、decisionProviders、saveDecisionSettings 和 testDecisionSettings 管理当前 PA 的事件判断配置，沿用可信 Transport。
+
+侧栏按需调用 `sidechats({limit, before})` 翻页读取未归档旁聊，`nextCursor` 是下一页的锚点；`sidechats({limit: 1, onlyId})` 读取指定旁聊。
 
 sidechats() / manageSidechats(command) 读取及管理 hi harness 旁聊、逻辑文件夹和归档状态。createHistoryDraft 先保存 hi harness 草稿，首轮再绑定原生会话。旧 codexWorkspace、historySessions 和 openHistorySession 产品接口已移除。见 [旁聊 API](../../docs/api/sidechats.md)。
 

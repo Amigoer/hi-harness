@@ -39,3 +39,7 @@ The Composio channel installs its CLI on first connection. It supports Windows x
 | `plugins/extensions/devtools/src/index.ts`  | A small HTTP extension and its returned status body.            |
 | `plugins/channels/feishu/`                  | Chat, document and mail tools with separate collectors.         |
 | `distributions/public/plugin-packages.json` | Plugin selection and host grants in the public build.           |
+
+## Connect the browser extension
+
+The public distribution includes the optional hi harness for Chrome connection. On first use, choose **Settings → Connections → Browser Side Chat → Connect** on the Mac, then select that instance in the extension. This gives the selected agent one tool, `get_browser_state`. Use `read` for the active tab, `read_viewport` for the visible text, and `read` with `includeContent: true` for a saved full-page snapshot. Chrome starts a Native Messaging helper to reach the selected instance. The plugin sends messages through the host conversation service. The sidebar reads history through the Client SDK and Gateway. The plugin handles browser grants, page capture and task feedback. A previously paired instance restores access in the background. Native runtimes read the tool schema from the installed catalog. Starting or stopping the desktop service and opening Main Chat do not wait for the browser connection.

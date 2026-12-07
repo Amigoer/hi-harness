@@ -65,7 +65,10 @@ export interface ConversationModelUpgrade {
 }
 
 export interface ConversationService {
-  sidechatConversations(context: RequestContext): Promise<ConversationView[]>;
+  sidechatConversations(
+    context: RequestContext,
+    page?: { limit: number; before?: string; onlyId?: string },
+  ): Promise<ConversationView[]>;
   setSidechatOrigin(
     context: RequestContext,
     conversationId: string,
@@ -195,8 +198,21 @@ export interface ConversationService {
   snapshot(
     context: RequestContext,
     conversationId?: string,
-    options?: { messageLimit?: number; messageId?: string; includeRunDetails?: boolean },
+    options?: {
+      messageLimit?: number;
+      messageId?: string;
+      beforeSeq?: number;
+      beforeMessageId?: string;
+      includeRunDetails?: boolean;
+      /** Limit out-of-window responses to cards in the returned run details. */
+      projectRunCards?: true;
+    },
   ): Promise<ConversationSnapshot>;
+  /** Cursor and unfinished turns of one conversation, read without messages or cards. */
+  activeTurns(
+    context: RequestContext,
+    conversationId: string,
+  ): Promise<Pick<ConversationSnapshot, 'cursor' | 'turns'>>;
   /** Session controls need metadata and unfinished turns. Preparing an idle session also needs its messages. */
   runtimeState(
     context: RequestContext,

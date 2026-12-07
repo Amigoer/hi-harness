@@ -128,9 +128,9 @@ export function createSyncConnection(
 /** Browser WebSocket transport; native shells may provide the same protocol via a bridge. */
 export function webSocketTransport(
   url: string,
-  identity: { token?: string; agentId?: string },
+  options: { token?: string; agentId?: string; mode?: 'invalidate' },
 ): SyncTransport {
-  const auth = { ...identity };
+  const auth = { ...options };
   return (cursor, receiver) => {
     const socket = new WebSocket(url);
     socket.onopen = () =>

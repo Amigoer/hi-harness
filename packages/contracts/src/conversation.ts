@@ -122,6 +122,8 @@ export interface ConversationSnapshot {
   runtimeRuns?: ConversationRunDetail[];
   /** Persisted submissions independent of the message display window. */
   cardResponses?: import('./cards.js').CardResponse[];
+  /** Runs in a historical window with an already persisted output (possibly on a newer page). */
+  recordedOutputRunIds?: string[];
   /** messageLimit cut off older messages. */
   hasEarlier?: boolean;
 }

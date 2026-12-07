@@ -1,4 +1,4 @@
-import type { RequestContext, Schedule } from '@hh/contracts';
+import type { RequestContext, Schedule, Task, ToolOrigin } from '@hh/contracts';
 import { createLogger } from '@hh/observability';
 const log = createLogger('goals');
 
@@ -12,7 +12,11 @@ export interface GoalMutationHooks {
   >>;
   /** Called after persistence; a notification failure adds a warning, not a failed mutation. */
   onGoalChanged?(context: RequestContext, goalId: string): Promise<void>;
-  onTaskChanged?(context: RequestContext, taskId: string): Promise<void>;
+  onTaskChanged?(
+    context: RequestContext,
+    taskId: string,
+    edit?: { before: Task; task: Task; origin: ToolOrigin },
+  ): Promise<void>;
 }
 
 /** Once the business transaction commits, a slow or failed downstream effect cannot undo it.

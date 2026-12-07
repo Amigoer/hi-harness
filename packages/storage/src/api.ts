@@ -131,9 +131,11 @@ export const conversationMessageKey = (conversationId: string, seq: number): str
 
 /** Rows retain their insertion order. A message range within one conversation follows seq. */
 export type ConversationRowQuery =
+  | { kind: 'creations'; conversationIds: readonly string[] }
   | {
       kind: 'views';
       main?: boolean;
+      recentSidechats?: { before?: { createdAt: string; id: string }; onlyId?: string };
       goalId?: string;
       history?: { nativeSessionId: string; profileId: string };
       limit?: number;
@@ -156,6 +158,7 @@ export type ConversationRowQuery =
       latestHumanAt?: boolean;
       eventDecision?: boolean;
       cardResponses?: boolean;
+      cardResponseRunIds?: readonly string[];
       from?: string;
       to?: string;
       /** Also include these message IDs when filtering by time (diagnostic evidence). */

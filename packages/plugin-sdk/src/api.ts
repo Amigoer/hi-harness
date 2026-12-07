@@ -163,13 +163,14 @@ export interface PluginDefinition<
   C = T extends ChannelAdapter ? ChannelPluginContext : PluginHostContext,
 > {
   manifest: PluginManifest;
+  /** Static tool schemas for native catalogs that are fixed when a runtime starts. */
+  tools?: readonly ToolDefinition[];
   create(context: C): Promise<T>;
 }
 /** Definitions are available before connecting; execution belongs to the connected adapter. */
 export interface ChannelPluginDefinition extends PluginDefinition<ChannelAdapter> {
   /** Static Direct tools keep their names in the model catalog. Defaults to Discovery. */
   toolExposure?: 'direct' | 'discovery';
-  tools?: readonly ToolDefinition[];
   presentation?: ChannelPresentation;
 }
 

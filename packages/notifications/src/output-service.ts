@@ -42,6 +42,8 @@ interface Record extends OutputResult {
   reservedAt?: string;
 }
 export interface OutputFacts {
+  /** A single user-visible receipt for this verified item revision in the current run. */
+  receiptKey?: string;
   sourceFact?: { timestamp: string; body: JsonValue };
   deadline?: string;
   denialCode?: 'goal_background_contact';
@@ -1425,38 +1427,42 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         }
         facts.direct = true;
       }
-      const fingerprint = hash([
-        // Without a trusted subject, identical wording can refer to different calls in one batch.
-        ...(!facts.direct &&
-        input.reason === 'update' &&
-        !input.itemRef &&
-        !facts.sourceKey &&
-        !input.recheck
-          ? [id]
-          : []),
-        ...(input.reason || input.recheck
-          ? [
-              input.reason,
-              input.recheck?.method,
-              input.recheck?.sourceApp,
-              input.recheck?.eventId,
-              input.recheck?.messageId,
-              input.reason === 'mention_needs_reply' && !input.itemRef && !input.recheck?.eventId
-                ? call.origin.trigger
-                : null,
-            ]
-          : []),
-        ...(input.actions ||
-        input.latestUsefulAt ||
-        input.changeSummary ||
-        input.evidenceRefs?.length
-          ? [input.actions, input.latestUsefulAt, input.changeSummary, input.evidenceRefs]
-          : []),
-        ...(facts.sourceKey && !input.itemRef ? [facts.sourceKey] : []),
-        input.itemRef ?? call.origin.conversationId,
-        facts.obligationKey ?? input.content,
-        facts.obligationKey ? null : hash(facts.evidence),
-      ]);
+      const fingerprint = facts.receiptKey
+        ? hash(['item-receipt', call.origin.runId, facts.receiptKey])
+        : hash([
+            // Without a trusted subject, identical wording can refer to different calls in one batch.
+            ...(!facts.direct &&
+            input.reason === 'update' &&
+            !input.itemRef &&
+            !facts.sourceKey &&
+            !input.recheck
+              ? [id]
+              : []),
+            ...(input.reason || input.recheck
+              ? [
+                  input.reason,
+                  input.recheck?.method,
+                  input.recheck?.sourceApp,
+                  input.recheck?.eventId,
+                  input.recheck?.messageId,
+                  input.reason === 'mention_needs_reply' &&
+                  !input.itemRef &&
+                  !input.recheck?.eventId
+                    ? call.origin.trigger
+                    : null,
+                ]
+              : []),
+            ...(input.actions ||
+            input.latestUsefulAt ||
+            input.changeSummary ||
+            input.evidenceRefs?.length
+              ? [input.actions, input.latestUsefulAt, input.changeSummary, input.evidenceRefs]
+              : []),
+            ...(facts.sourceKey && !input.itemRef ? [facts.sourceKey] : []),
+            input.itemRef ?? call.origin.conversationId,
+            facts.obligationKey ?? input.content,
+            facts.obligationKey ? null : hash(facts.evidence),
+          ]);
       const { record, inserted } = await tx(context, async (t) => {
         const existing = await t.get<Record>(collection, id);
         if (existing) return { record: existing.value, inserted: false };

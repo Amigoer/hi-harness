@@ -29,6 +29,7 @@ export function createSyncHandler(options: GatewayOptions, deps: GatewayDependen
     const openedAt = performance.now();
     log.info('ws.connected', { connectionId: requestId, state: 'unauthenticated' });
     let context: RequestContext | undefined;
+    let stopReadUpdates: (() => void) | undefined;
     let token = '';
     let cursor = '';
     let announcedCursor = '';
@@ -192,6 +193,14 @@ export function createSyncHandler(options: GatewayOptions, deps: GatewayDependen
               send({ type: 'snapshot', snapshot });
             }
             context = authenticatedContext;
+            if (invalidateOnly && ws.readyState === WebSocket.OPEN && deps.attentionReads) {
+              stopReadUpdates = deps.attentionReads.subscribe(context, () =>
+                send({ type: 'invalidate', cursor, conversationIds: [] }),
+              );
+              // Cover a receipt that arrived between the initial HTTP read and subscription.
+              if (typeof input['cursor'] === 'string')
+                send({ type: 'invalidate', cursor, conversationIds: [] });
+            }
             clearTimeout(authTimeout);
             await deps.conversations.resume(context);
             await pump();
@@ -208,6 +217,7 @@ export function createSyncHandler(options: GatewayOptions, deps: GatewayDependen
         durationMs: Math.round(performance.now() - openedAt),
       });
       clients.delete(ws);
+      stopReadUpdates?.();
       clearTimeout(authTimeout);
       clearInterval(polling);
       clearInterval(heartbeat);

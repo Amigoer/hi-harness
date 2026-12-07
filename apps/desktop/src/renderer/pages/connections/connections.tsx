@@ -139,6 +139,148 @@ export function prefetchOnboardingConnections() {
   return snapshot;
 }
 
+type BrowserPairing = Awaited<ReturnType<typeof client.browserPairingState>>;
+function browserPairingAction(state: BrowserPairing) {
+  if (state.corrupt) return 'repair';
+  if (state.authorized && !state.connected) return 'revoke';
+  if (state.waiting) return 'connect';
+  if (state.connected) return 'revoke';
+  return state.ready ? 'wait' : 'connect';
+}
+
+function BrowserPairingRow() {
+  const [state, setState] = useState<BrowserPairing>({
+    available: true,
+    connected: false,
+    waiting: false,
+    ready: false,
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<'read' | 'action'>();
+  const [details, setDetails] = useState(false);
+  useEffect(() => {
+    if (busy) return;
+    let active = true;
+    let reading = false;
+    async function refresh() {
+      if (reading || document.visibilityState !== 'visible') return;
+      reading = true;
+      try {
+        const next = await client.browserPairingState();
+        if (active) {
+          setState({ available: true, ...next });
+          setError((previous) => (previous === 'read' ? undefined : previous));
+        }
+      } catch {
+        if (active) setError((previous) => previous ?? 'read');
+      } finally {
+        reading = false;
+      }
+    }
+    void refresh();
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    const timer =
+      state.ready || state.waiting ? window.setInterval(() => void refresh(), 3000) : undefined;
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('focus', refresh);
+      window.clearInterval(timer);
+    };
+  }, [busy, state.ready, state.waiting]);
+  if (state.available === false) return null;
+
+  const action = browserPairingAction(state);
+  const restoreFailed = state.authorized && !state.connected;
+  async function activate() {
+    if (busy || action === 'wait') return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      // A stale Connect button must not authorize a different action. A known broken
+      // connection can always be revoked without first restoring or refreshing it.
+      if (!restoreFailed) {
+        const latest = await client.browserPairingState();
+        if (latest.available === false || browserPairingAction(latest) !== action) {
+          setState(latest);
+          return;
+        }
+      }
+      if (action === 'revoke' || action === 'repair') {
+        await client.revokeBrowsers(action === 'repair');
+      } else {
+        await client.pairBrowser(desktopLanguage());
+      }
+      setState({ available: true, ...(await client.browserPairingState()) });
+    } catch {
+      setError('action');
+    } finally {
+      setBusy(false);
+    }
+  }
+  const [status, instructions] = error
+    ? [t('browser.connectionIssue'), t('browser.error')]
+    : state.corrupt
+      ? [t('browser.corruptLabel'), t('browser.corrupt')]
+      : restoreFailed
+        ? [t('browser.restoreFailedLabel'), t('browser.restoreFailed')]
+        : state.waiting
+          ? [t('browser.awaitingApproval'), t('browser.waiting')]
+          : state.connected
+            ? [t('browser.paired')]
+            : action === 'wait'
+              ? [t('browser.pending'), t('browser.hint')]
+              : [];
+  const title = t('browser.sideChat');
+  const scope = t('browser.scope');
+  const actionLabel = t(
+    busy
+      ? action === 'repair'
+        ? 'browser.repairing'
+        : action === 'revoke'
+          ? 'browser.revoking'
+          : 'settings.connections.connecting'
+      : action === 'repair'
+        ? 'browser.repair'
+        : action === 'wait'
+          ? 'browser.pending'
+          : action === 'revoke'
+            ? 'browser.revoke'
+            : 'settings.connections.connect',
+  );
+  const button = (
+    <Button
+      className="channel-connect"
+      variant="ghost"
+      size="sm"
+      isDisabled={busy || action === 'wait'}
+      onPress={() => void activate()}
+    >
+      {actionLabel}
+    </Button>
+  );
+  return (
+    <>
+      <SettingsListRow
+        name={title}
+        logo="./chrome.svg"
+        description={status ? `${status} · ${scope}` : scope}
+        ready={state.connected && !state.waiting}
+        action={button}
+        onOpen={() => setDetails(true)}
+      />
+      {details && (
+        <Drawer title={title} onClose={() => setDetails(false)}>
+          <p>{t('browser.scopeDetail')}</p>
+          <p>{instructions ?? status ?? t('browser.instructions')}</p>
+          <div className="channel-detail-footer">{button}</div>
+        </Drawer>
+      )}
+    </>
+  );
+}
+
 export function ConnectionsPanel({
   cache,
   authorization,
@@ -836,7 +978,8 @@ export function ConnectionsPanel({
         className={onboarding ? 'channel-account-list' : 'settings-group connection-list'}
         data-keyboard-navigation={isFocusVisible || undefined}
       >
-        {onboarding && accountRows?.filter(localDevice).map(accountRow)}
+        {accountRows?.filter(localDevice).map(accountRow)}
+        {!onboarding && <BrowserPairingRow />}
         {onboarding && suggestionsFailed && !catalogError && (
           <Button className="pill" variant="secondary" onPress={() => setRevision((n) => n + 1)}>
             {t('market.retry')}
@@ -882,7 +1025,7 @@ export function ConnectionsPanel({
                 />
               );
             })}
-        {accountRows?.filter((item) => !onboarding || !localDevice(item)).map(accountRow)}
+        {accountRows?.filter((item) => !localDevice(item)).map(accountRow)}
         {onboarding && (
           <SettingsListRow
             name="Composio"

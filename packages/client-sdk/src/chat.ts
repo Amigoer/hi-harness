@@ -154,7 +154,7 @@ type MemoryEntryPage<T> = Page<T> & {
   total?: number;
   typeCounts?: Record<MemoryEntry['type'], number>;
 };
-export function createChatClient(transport: ChatTransport) {
+export function createChatClient(transport: ChatTransport, options?: { includeEvents?: boolean }) {
   const subscriptions = new Set<ChatSubscription>();
   let closed = false;
   const request = async <T>(path: string, method: 'GET' | 'POST' = 'GET', body?: unknown) => {
@@ -163,6 +163,19 @@ export function createChatClient(transport: ChatTransport) {
   };
   const path = (id: string) => '/v1/chat/conversations/' + encodeURIComponent(id);
   const goalPath = (id: string) => '/v1/goals/' + encodeURIComponent(id);
+  const get = (id: string, limit?: number, before?: import('@hh/contracts').ChatHistoryWindow) => {
+    const query = new URLSearchParams();
+    if (limit) query.set('limit', String(limit));
+    if (options?.includeEvents === false) query.set('events', '0');
+    if (before) {
+      if (before.beforeSeq !== undefined) query.set('beforeSeq', String(before.beforeSeq));
+      if (before.beforeMessageId) query.set('beforeMessageId', before.beforeMessageId);
+      if (before.paged) query.set('paged', '1');
+      if (before.nativeCursor) query.set('nativeCursor', before.nativeCursor);
+      if (before.source) query.set('source', before.source);
+    }
+    return request<ChatSnapshot>(path(id) + (query.size ? '?' + query : ''));
+  };
   return {
     goalDraft: (id: string) => request<{ text: string }>(goalPath(id) + '/edit-draft'),
     goalAttentionDraft: (
@@ -221,7 +234,9 @@ export function createChatClient(transport: ChatTransport) {
       request<import('@hh/contracts').DiagnosticArchive>('/v1/diagnostics/export', 'POST', input),
     watch(id: string, options: ChatWatchOptions): ChatSubscription {
       if (closed) throw new Error('Chat client is closed');
-      const watching = watchChat(transport, id, options);
+      const watching = watchChat(transport, id, options, () =>
+        get(id, options.limit?.(), options.paged ? { paged: true } : undefined),
+      );
       const subscription = {
         refresh: watching.refresh,
         close() {
@@ -315,7 +330,17 @@ export function createChatClient(transport: ChatTransport) {
         'POST',
         input,
       ),
-    sidechats: () => request<import('@hh/contracts').SidechatWorkspace>('/v1/chat/sidechats'),
+    sidechats: (page?: { limit: number; before?: string; onlyId?: string }) => {
+      const query = new URLSearchParams();
+      if (page) {
+        query.set('limit', String(page.limit));
+        if (page.before) query.set('before', page.before);
+        if (page.onlyId) query.set('id', page.onlyId);
+      }
+      return request<import('@hh/contracts').SidechatWorkspace>(
+        '/v1/chat/sidechats' + (page ? '?' + query : ''),
+      );
+    },
     manageSidechats: (command: import('@hh/contracts').SidechatCommand) =>
       request<void>('/v1/chat/sidechats', 'POST', command),
     historySources: () =>
@@ -466,6 +491,20 @@ export function createChatClient(transport: ChatTransport) {
       request<AgentView>('/v1/agents', 'POST', { name, clientAgentId }),
     renameAgent: (agentId: string, name: string) =>
       request<AgentView>('/v1/agents/' + encodeURIComponent(agentId) + '/name', 'POST', { name }),
+    /** A saved grant may still be revocable when the local connection cannot be restored. */
+    browserPairingState: () =>
+      request<{
+        available?: boolean;
+        corrupt?: boolean;
+        waiting: boolean;
+        connected: boolean;
+        authorized?: boolean;
+        ready: boolean;
+      }>('/v1/browser/pairing'),
+    pairBrowser: (language: 'en' | 'zh-CN') =>
+      request<{ state: 'connected' | 'ready' }>('/v1/browser/pairing', 'POST', { language }),
+    revokeBrowsers: (repair = false) =>
+      request<{ revoked: boolean }>('/v1/browser/revoke', 'POST', repair ? { repair } : {}),
     /** 读取持久主聊及其已选 Runtime，不切换 Runtime。 */
     mainConversation: () => request<ConversationView>('/v1/chat/conversations/main'),
     create: (profileId: string) =>
@@ -479,8 +518,7 @@ export function createChatClient(transport: ChatTransport) {
     /** 读取或创建 Goal 会话元数据，保留已选或实际使用过的 Runtime。 */
     goalConversationInfo: (goalId: string) =>
       request<ConversationView>(goalPath(goalId) + '/conversation'),
-    get: (id: string, limit?: number) =>
-      request<ChatSnapshot>(path(id) + (limit ? '?limit=' + limit : '')),
+    get,
     run: (id: string, runId: string) =>
       request<ConversationRun>(path(id) + '/runs/' + encodeURIComponent(runId)),
     send: (

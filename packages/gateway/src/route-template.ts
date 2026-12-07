@@ -1,6 +1,7 @@
 /** Templates for middleware routes, which do not populate Express request.route. */
 const routes: Record<string, readonly string[]> = {
   GET: [
+    '/v1/browser/pairing',
     '/v1/background-budget',
     '/v1/model-usage',
     '/v1/model-usage/prompt-settings',
@@ -61,6 +62,8 @@ const routes: Record<string, readonly string[]> = {
   ],
   POST: [
     '/v1/runtime-profiles/codex/default-connection',
+    '/v1/browser/pairing',
+    '/v1/browser/revoke',
     '/v1/background-budget',
     '/v1/model-usage/operations',
     '/v1/model-usage/prompt-settings',

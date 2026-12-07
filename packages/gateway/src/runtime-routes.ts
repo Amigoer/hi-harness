@@ -912,7 +912,23 @@ export async function routeRuntime(
   const conversations = services.conversations;
   if (!conversations) return false;
   if (url.pathname === '/v1/sidechats' && request.method === 'GET') {
-    send(await conversations.sidechats(context));
+    const count = url.searchParams.get('limit');
+    const before = url.searchParams.get('before'),
+      onlyId = url.searchParams.get('id');
+    if (
+      (count !== null && (!/^\d{1,3}$/.test(count) || Number(count) < 1 || Number(count) > 100)) ||
+      (before !== null && (before.length > 160 || !before)) ||
+      (onlyId !== null && (onlyId.length > 160 || !onlyId))
+    )
+      throw new ChannelError('invalid_input');
+    send(
+      await conversations.sidechats(
+        context,
+        count === null
+          ? undefined
+          : { limit: Number(count), ...(before ? { before } : {}), ...(onlyId ? { onlyId } : {}) },
+      ),
+    );
     return true;
   }
   if (url.pathname === '/v1/sidechats' && request.method === 'POST') {
@@ -1039,8 +1055,14 @@ export async function routeRuntime(
       const m = v.model as Record<string, JsonValue>;
       if (
         Object.keys(m).some(
-          (k) => !['id', 'provider', 'configurationId', 'accountProviderId'].includes(k),
+          (k) =>
+            !['id', 'provider', 'configurationId', 'accountProviderId', 'reasoningEffort'].includes(
+              k,
+            ),
         ) ||
+        (m.reasoningEffort !== undefined &&
+          (typeof m.reasoningEffort !== 'string' ||
+            !/^[a-z][a-z0-9_-]{0,31}$/.test(m.reasoningEffort))) ||
         typeof m.id !== 'string' ||
         !m.id.trim() ||
         m.id.length > 256 ||
@@ -1067,6 +1089,7 @@ export async function routeRuntime(
       )
         throw new ChannelError('invalid_input');
       model = {
+        ...(typeof m.reasoningEffort === 'string' ? { reasoningEffort: m.reasoningEffort } : {}),
         ...(typeof m.configurationId === 'string' ? { configurationId: m.configurationId } : {}),
         ...(typeof m.accountProviderId === 'string'
           ? { accountProviderId: m.accountProviderId }
@@ -1101,9 +1124,43 @@ export async function routeRuntime(
       response.end(JSON.stringify({ error: 'invalid_input' }));
       return true;
     }
-    const value = await conversations.get(context, id, limit);
+    const seq = url.searchParams.get('beforeSeq'),
+      anchor = url.searchParams.get('beforeMessageId'),
+      nativeCursor = url.searchParams.get('nativeCursor'),
+      source = url.searchParams.get('source'),
+      paged = url.searchParams.get('paged'),
+      events = url.searchParams.get('events');
+    if (
+      (seq !== null &&
+        (!Number.isSafeInteger(Number(seq)) ||
+          Number(seq) < 1 ||
+          anchor !== null ||
+          nativeCursor !== null)) ||
+      (anchor !== null && (!anchor || anchor.length > 1024)) ||
+      (nativeCursor !== null && (paged !== '1' || !nativeCursor || nativeCursor.length > 4096)) ||
+      (source !== null &&
+        (paged !== '1' ||
+          (source !== 'conversation' && source !== 'native') ||
+          (source === 'conversation' && nativeCursor !== null) ||
+          (source === 'native' && (seq !== null || anchor !== null)))) ||
+      (events !== null && events !== '0') ||
+      (paged !== null && paged !== '1') ||
+      ((seq !== null || anchor !== null || paged !== null) && limit > 200)
+    )
+      throw new ApplicationError('invalid_request', 'Invalid history cursor');
+    const value =
+      seq !== null || anchor || paged
+        ? await conversations.get(context, id, limit, {
+            ...(seq !== null && { beforeSeq: Number(seq) }),
+            ...(anchor && { beforeMessageId: anchor }),
+            ...(paged && { paged: true }),
+            ...(nativeCursor && { nativeCursor }),
+            ...((source === 'conversation' || source === 'native') && { source }),
+          })
+        : await conversations.get(context, id, limit);
     response.writeHead(value ? 200 : 404);
-    response.end(JSON.stringify(value ?? { error: 'not_found' }));
+    const result = value && events === '0' ? { ...value, events: [] } : value;
+    response.end(JSON.stringify(result ?? { error: 'not_found' }));
     return true;
   }
   if (parts.length === 5 && parts[3] === 'runs' && request.method === 'GET') {

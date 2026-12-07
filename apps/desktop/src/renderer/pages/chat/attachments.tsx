@@ -89,24 +89,7 @@ async function uploadWindowsFiles(files: File[], identity: string | null): Promi
   return saved;
 }
 
-export function attachmentMarkdown(file: Attachment) {
-  const name = file.name.replace(/[\[\]\\]/g, '\\$&');
-  const segments = file.path.split('/');
-  return (
-    (file.kind === 'image' ? '!' : '') +
-    '[' +
-    name +
-    '](<' +
-    segments
-      .map((part, index) =>
-        index === 0 && /^[A-Za-z]:$/.test(part)
-          ? part
-          : encodeURIComponent(part).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16)),
-      )
-      .join('/') +
-    '>)'
-  );
-}
+export { attachmentMarkdown } from '@hh/contracts/chat-attachment';
 export function attachmentSummary(text: string): string {
   return text.replace(
     /(!?)\[((?:\\.|[^\]\\])*)\]\(<((?:\/|[A-Za-z]:\/)[^>\r\n]+)>\)/g,

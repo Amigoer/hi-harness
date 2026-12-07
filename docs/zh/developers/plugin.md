@@ -39,3 +39,9 @@ Composio 渠道在首次连接时安装 CLI，支持 Windows x64，以及 macOS 
 | `plugins/extensions/devtools/src/index.ts`  | 简单 HTTP 扩展及其状态返回体。         |
 | `plugins/channels/feishu/`                  | 消息、文档与邮件工具及各自的采集任务。 |
 | `distributions/public/plugin-packages.json` | 公版选择的插件和宿主授权。             |
+
+## 连接浏览器扩展
+
+公开发行包提供可选的 Chrome 连接。首次使用时，在 Mac 的「设置 → 连接器 → 浏览器侧聊」点「连接」，再在扩展里选中对应实例。配对成功后，该 Agent 可以使用一个工具 `get_browser_state`。用 `read` 查看当前标签页，用 `read_viewport` 读取屏幕上的文字。保存全文快照时，对 `read` 指定 `includeContent: true`。Chrome 启动 Native Messaging 助手连接目标实例。插件通过宿主会话服务发送消息，侧栏通过 Client SDK 和 Gateway 读取历史。浏览器授权、页面采集和任务回执由插件处理。已配对实例在后台恢复连接。
+
+原生 Runtime 从已安装插件清单读取工具声明。桌面服务启动、退出和打开主聊都能在浏览器连接尚未就绪时完成。

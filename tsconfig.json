@@ -2,6 +2,9 @@
   "files": [],
   "references": [
     {
+      "path": "./apps/browser-extension"
+    },
+    {
       "path": "./apps/desktop"
     },
     {
@@ -118,6 +121,7 @@
     {
       "path": "./plugins/decisions/llm"
     },
+    { "path": "./plugins/extensions/hi-harness-chrome" },
     {
       "path": "./plugins/extensions/devtools"
     },

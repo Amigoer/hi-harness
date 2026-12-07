@@ -517,6 +517,35 @@ export const promptManifest = [
   },
 
   {
+    id: 'browser.command-reminders',
+    version: '1.1.0',
+    status: 'draft',
+    templatePath: 'templates/runtime/browser-command-reminders.v1.1.json',
+    variables: [],
+  },
+  {
+    id: 'browser.image-delivery',
+    version: '1.2.0',
+    status: 'draft',
+    templatePath: 'templates/runtime/browser-image-delivery.v1.2.md',
+    variables: [],
+  },
+  {
+    id: 'browser.page-context',
+    version: '1.1.0',
+    status: 'draft',
+    templatePath: 'templates/runtime/browser-page-context.v1.1.md',
+    variables: [],
+  },
+
+  {
+    id: 'browser.page-context',
+    version: '1.2.0',
+    status: 'draft',
+    templatePath: 'templates/runtime/browser-page-context.v1.2.md',
+    variables: [],
+  },
+  {
     id: 'runtime.delegation-support',
     version: '1.1.0',
     status: 'draft',

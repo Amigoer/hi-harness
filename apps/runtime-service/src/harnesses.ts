@@ -22,13 +22,19 @@ function nativeCodexOptions(
   driver: Extract<RuntimeProfileConfiguration['driver'], { kind: 'codex' }>,
 ) {
   const args = driver.options.commandArgs ?? [];
+  const home = driver.historyHome ?? process.env['CODEX_HOME'] ?? join(homedir(), '.codex');
+  const sameHome = home === driver.options.env?.CODEX_HOME;
   return {
     ...(driver.options.command ? { command: driver.options.command } : {}),
     cwd: driver.options.cwd,
     env: {
       ...(driver.options.env ?? process.env),
-      CODEX_HOME: driver.historyHome ?? process.env['CODEX_HOME'] ?? join(homedir(), '.codex'),
+      CODEX_HOME: home,
     },
+    ...(sameHome && driver.options.readChatgptLogin
+      ? { readChatgptLogin: driver.options.readChatgptLogin }
+      : {}),
+    ...(sameHome && driver.options.model ? { model: driver.options.model } : {}),
     commandArgs: args.includes('--no-daemon') ? args : [...args, '--no-daemon'],
   };
 }

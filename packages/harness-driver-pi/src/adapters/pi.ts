@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import type { Usage } from '@earendil-works/pi-ai';
-import type { HistoryPage } from '../pi-extension.js';
+import { PiHistoryReader } from './pi-history-reader.js';
 import type {
   ControlReceipt,
   CustomModel,
@@ -91,6 +91,7 @@ export class PiDriver implements DriverPort {
   private readonly custom: CustomModel[];
   private readonly sessions = new Map<string, PiSession>();
 
+  private historyReader?: PiHistoryReader;
   private disposed = false;
   private probing?: Promise<string | undefined>;
   private readonly starting = new Set<Promise<unknown>>();
@@ -151,7 +152,7 @@ export class PiDriver implements DriverPort {
     };
   }
 
-  private async queryHistory<T>(id?: string, messages?: HistoryPage['messages']): Promise<T> {
+  private async queryHistory<T>(id?: string): Promise<T> {
     if (this.disposed) throw new Error('Driver disposed');
     const directory = this.options.sessionDir;
     if (!directory) throw new Error('Pi history requires a session directory');
@@ -166,10 +167,9 @@ export class PiDriver implements DriverPort {
             models: [],
             tools: [],
             shell: false,
-            history: { cwd: this.options.cwd, directory, id, read: Boolean(messages) },
+            history: { cwd: this.options.cwd, directory, id },
           };
-        if (method === 'messages' && messages) messages.push(...(data as HistoryPage['messages']));
-        else if (method === 'history') result = data as T;
+        if (method === 'history') result = data as T;
         else if (method !== 'ready') throw new Error('Unexpected Pi history call');
       },
     );
@@ -179,12 +179,10 @@ export class PiDriver implements DriverPort {
     return result;
   }
 
-  async readHistorySession(nativeId: string) {
-    const messages: HistoryPage['messages'] = [];
-    const metadata = await this.track(
-      this.queryHistory<Omit<HistoryPage, 'messages'>>(nativeId, messages),
-    );
-    return { ...metadata, messages };
+  async readHistorySession(nativeId: string, cursor?: string, limit?: number) {
+    if (this.disposed) throw new Error('Driver disposed');
+    this.historyReader ??= new PiHistoryReader(this.options);
+    return this.track(this.historyReader.read(nativeId, cursor, limit));
   }
 
   sessionVersion(nativeId: string): string | undefined {
@@ -280,9 +278,10 @@ export class PiDriver implements DriverPort {
       ? undefined
       : sessions.length
         ? sessions.find((s) => s.rpc.alive)?.version
-        : await (this.probing ??= this.probe().finally(() => {
+        : (this.historyReader?.activeVersion ??
+          (await (this.probing ??= this.probe().finally(() => {
             delete this.probing;
-          }));
+          }))));
     return {
       name: this.name,
       version: version ?? 'unknown',
@@ -733,7 +732,10 @@ export class PiDriver implements DriverPort {
     if (this.disposed) return;
     this.disposed = true;
     try {
-      await Promise.allSettled([...this.starting, ...(this.probing ? [this.probing] : [])]);
+      await Promise.all([
+        this.historyReader?.close(),
+        Promise.allSettled([...this.starting, ...(this.probing ? [this.probing] : [])]),
+      ]);
       await Promise.all(Array.from(this.sessions.keys(), (id) => this.close(id)));
     } finally {
       await this.options.shellEnvironment?.dispose();

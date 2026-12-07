@@ -21,6 +21,10 @@ export {
 } from './workspace-read.js';
 export { readLogWindow, streamLogWindow } from './log-window.js';
 export {
+  retainPrivateSnapshot,
+  expirePrivateSnapshot,
+  ensurePrivateDirectory,
+  writePrivateExecutable,
   archivePrivateFiles,
   assertExistingPrivateFile,
   preparePrivateFile,

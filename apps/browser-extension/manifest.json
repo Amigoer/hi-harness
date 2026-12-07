@@ -1,0 +1,54 @@
+{
+  "manifest_version": 3,
+  "name": "__MSG_name__",
+  "description": "__MSG_description__",
+  "version": "0.9.3",
+  "minimum_chrome_version": "120",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2FkDGO7mD4WiyIxiON4TaKCtE9QaNF6IsKKPPa13q5L097wcuFQjB1czydXI2mZoMsU97/ucOd3zW/rnAFCU5fTtQLx2fqNu/ihJnY9tcGjWJmyTSZt5GWjjCom262e7K6T/6MHwWLEkJ/PHSZgRkiDecsoclbGyS8zVN3iJfLzttw1/uMV57FQzvpRexjoOOgoP5nTthUgjV756pEE3QHNvU7Zu4sEZ7HuIha5Q6w8CXvoQDGNSVlUaWMyZ1E5mHuzR2uLXIu6CBf1tLEJaum0VTwOK/g4EA3Y3FB6zIpd9uZSGUHGJbjETH6YiZa5eOJ/tswU8uGV15Yk9gWEdWQIDAQAB",
+  "default_locale": "en",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "nativeMessaging",
+    "storage",
+    "sidePanel",
+    "contextMenus",
+    "alarms"
+  ],
+  "optional_permissions": ["idle"],
+  "action": {
+    "default_title": "__MSG_name__"
+  },
+  "icons": {
+    "16": "icons/hi.png",
+    "32": "icons/hi.png",
+    "48": "icons/hi.png",
+    "128": "icons/hi.png"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "commands": {
+    "open-chat": {
+      "description": "__MSG_chat__"
+    }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["editor.html"],
+      "matches": ["http://*/*", "https://*/*", "file:///*"]
+    }
+  ],
+  "incognito": "not_allowed",
+  "host_permissions": ["http://*/*", "https://*/*", "file:///*"],
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*", "file:///*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

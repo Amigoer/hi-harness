@@ -3,6 +3,7 @@ export { notifyGoal } from './goal-notification.js';
 export { createGoalUpdateService, type GoalUpdateService } from './goal-updates.js';
 
 export { createAttentionReader } from './checkpoint.js';
+export { createAttentionReadReceipts } from './read-receipts.js';
 export { projectAttention } from './attention.js';
 export {
   createOutputService,

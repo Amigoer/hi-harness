@@ -36,6 +36,9 @@
       "path": "../../plugins/channels/dingtalk"
     },
     {
+      "path": "../../plugins/extensions/hi-harness-chrome"
+    },
+    {
       "path": "../../plugins/extensions/devtools"
     },
     {
@@ -58,6 +61,12 @@
     },
     {
       "path": "../../plugins/models/openai-tts"
+    },
+    {
+      "path": "../../packages/contracts"
+    },
+    {
+      "path": "../../packages/fs"
     }
   ]
 }

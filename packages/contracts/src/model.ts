@@ -8,6 +8,8 @@ export interface RuntimeModelSelection {
   provider?: string;
   configurationId?: string;
   accountProviderId?: string;
+  /** A native reasoning level explicitly selected for this conversation. */
+  reasoningEffort?: string;
 }
 export interface RuntimeModel extends RuntimeModelSelection {
   name: string;
@@ -15,6 +17,8 @@ export interface RuntimeModel extends RuntimeModelSelection {
   sourceName?: string;
   isDefault?: boolean;
   source: 'native' | 'custom';
+  reasoningEfforts?: readonly string[];
+  defaultReasoningEffort?: string;
   available?: boolean;
   unavailableReason?: string;
   unavailableJumpText?: string;
@@ -29,6 +33,22 @@ export interface RuntimeModel extends RuntimeModelSelection {
   levelLabel?: string;
   vendor?: string;
   consumptionLabel?: string;
+}
+
+/** Keep display metadata out of the conversation's persisted execution selection. */
+export function selectRuntimeModel(
+  model: { id: string } & {
+    [K in Exclude<keyof RuntimeModelSelection, 'id'>]?: string | undefined;
+  },
+): RuntimeModelSelection {
+  const { id, provider, configurationId, accountProviderId, reasoningEffort } = model;
+  return {
+    id,
+    ...(provider && { provider }),
+    ...(configurationId && { configurationId }),
+    ...(accountProviderId && { accountProviderId }),
+    ...(reasoningEffort && { reasoningEffort }),
+  };
 }
 
 /** Service-side configuration only; not a client DTO or a model invocation implementation. */

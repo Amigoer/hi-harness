@@ -313,7 +313,7 @@ export class Harness {
     return {
       action: 'fork',
       nativeSessionId: nativeId,
-      model: { id: targetModel, provider: targetProvider },
+      model: { ...input.model, id: targetModel, provider: targetProvider },
       reason: 'model_provider_change',
     };
   }
@@ -510,10 +510,12 @@ export class Harness {
     if (!this.driver.listHistorySessions) throw new Error('unsupported_history_source');
     return this.driver.listHistorySessions(input);
   }
-  async readConversation(nativeId: string, cursor?: string) {
+  async readConversation(nativeId: string, cursor?: string, limit?: number) {
     await this.requireAction('readConversation', { nativeSessionId: nativeId });
     if (!this.driver.readHistorySession) throw new Error('unsupported_history_source');
-    return this.driver.readHistorySession(nativeId, cursor);
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 200))
+      throw Error('Invalid native page size');
+    return this.driver.readHistorySession(nativeId, cursor, limit);
   }
   async isHistoryWriteLocked(nativeId: string) {
     this.active();

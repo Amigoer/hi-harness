@@ -29,7 +29,24 @@ export interface DesktopGoals {
   ): GoalReply;
 }
 
+interface BrowserPairingState {
+  waiting: boolean;
+  connected: boolean;
+  authorized?: boolean;
+  ready: boolean;
+  corrupt?: boolean;
+}
+
 export interface GatewayServices {
+  browserPairing?: {
+    state(context: RequestContext): Promise<BrowserPairingState> | BrowserPairingState;
+    issue(
+      context: RequestContext,
+      bearer: string,
+      language: 'en' | 'zh-CN',
+    ): Promise<{ state: 'ready' | 'connected' }>;
+    revoke(context: RequestContext, repair?: boolean): Promise<void>;
+  };
   harnessInstallations?: {
     canManage(context: RequestContext, bearer: string): Promise<boolean>;
     codexStatus(

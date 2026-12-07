@@ -40,7 +40,65 @@ export interface ExecutionFactoryInput {
   modelProviders: ModelProviderResolver;
   storage: StorageService;
 }
+export interface BrowserHostServices {
+  enableBrowserPlugin(ctx: RequestContext): Promise<void>;
+  browserPluginEnabled(ctx: RequestContext): Promise<boolean>;
+  humanInputsForRun(
+    ctx: RequestContext,
+    conversationId: string,
+    runId: string,
+  ): Promise<readonly import('@hh/contracts').MessageView[]>;
+  storage: Pick<import('@hh/storage').SqliteStorageHandle, 'transaction' | 'tasks'>;
+  secrets: import('@hh/credentials').SecretStore;
+  selectionTurns(
+    ctx: RequestContext,
+    conversationId: string,
+  ): Promise<{ cursor: string; turns: import('@hh/contracts').TurnView[] }>;
+  deliverMessage(
+    ctx: RequestContext,
+    message: { conversationId: string; clientMessageId: string; text: string; displayText: string },
+  ): Promise<{ message: Pick<import('@hh/contracts').MessageView, 'messageId' | 'steering'> }>;
+  mainConversation(ctx: RequestContext): Promise<{ conversationId: string }>;
+  url(): string;
+  authenticate(bearer: string, agentId: string): Promise<RequestContext>;
+  workspace(ctx: RequestContext): Promise<string>;
+  previewRuntimeImage?(
+    root: string,
+    filename: string,
+    snapshot: import('@hh/contracts').ChatSnapshot,
+  ): Promise<import('@hh/contracts').ArtifactPreview> | undefined;
+  events(): import('@hh/events').EventService | undefined;
+  markViewed(ctx: RequestContext, conversationId: string, ids: string[]): Promise<void>;
+  hasPendingWork(ctx: RequestContext): Promise<boolean>;
+  conversation(ctx: RequestContext, id: string): Promise<import('@hh/contracts').ConversationView>;
+  maintenanceError?(error: unknown): void;
+}
+export interface LocalBrowserContribution {
+  open(
+    root: string,
+    services: BrowserHostServices,
+  ): NonNullable<import('@hh/gateway').GatewayServices['browserPairing']> & {
+    paired(ctx: RequestContext): boolean;
+    invoke(ctx: RequestContext, call: import('@hh/contracts').ToolInvocation): Promise<JsonValue>;
+    restore(): Promise<void>;
+    close(): Promise<void>;
+    taskEdited(
+      ctx: RequestContext,
+      edit: {
+        before: import('@hh/contracts').Task;
+        task: import('@hh/contracts').Task;
+        origin: ToolOrigin;
+      },
+      outputs: Pick<import('@hh/contracts').OutputService, 'request' | 'observePresence'>,
+    ): void;
+    taskReceiptKey(
+      ctx: RequestContext,
+      task: import('@hh/contracts').Task,
+    ): Promise<string | undefined>;
+  };
+}
 export interface RuntimeServiceDependencies {
+  localBrowser?: { id: string; toolName: string; open: LocalBrowserContribution['open'] };
   harnessInstallations?: ReturnType<
     typeof import('./install/harness-tools.js').createHarnessInstallations
   >;
@@ -163,6 +221,9 @@ export interface RuntimeServiceDependencies {
     dataRoot: string,
     services: {
       channels(): import('@hh/channel-host').ChannelHost | undefined;
+      browserConnection?():
+        | Pick<ReturnType<LocalBrowserContribution['open']>, 'paired' | 'invoke'>
+        | undefined;
       opening():
         | ReturnType<NonNullable<RuntimeServiceDependencies['createAccountOpening']>>
         | undefined;

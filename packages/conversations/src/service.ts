@@ -1714,11 +1714,25 @@ export function createConversationService(deps: ConversationDependencies): Conve
         return withRuntimeSelection(state, conversation);
       });
     },
-    sidechatConversations: (context) =>
+    sidechatConversations: (context, page) =>
       transaction(context, async (state) => {
-        const views = (await state.views()).filter((view) => view.purpose === 'history');
-        const creations = views.some((view) => !view.sidechatOrigin)
-          ? await state.createdConversationIds()
+        const anchor = page?.before ? await requireConversation(state, page.before) : undefined;
+        if (anchor && anchor.purpose !== 'history')
+          throw new ApplicationError('invalid_request', 'Invalid sidechat cursor');
+        const views = page
+          ? await state.views({
+              recentSidechats: {
+                ...(page.onlyId ? { onlyId: page.onlyId } : {}),
+                ...(anchor
+                  ? { before: { createdAt: anchor.createdAt, id: anchor.conversationId } }
+                  : {}),
+              },
+              limit: page.limit,
+            })
+          : (await state.views()).filter((view) => view.purpose === 'history');
+        const legacy = views.filter((view) => !view.sidechatOrigin && view.historySession);
+        const creations = legacy.length
+          ? await state.createdConversationIds(legacy.map((view) => view.conversationId))
           : new Set<string>();
         return Promise.all(
           views.map(async (view) => {
@@ -1727,7 +1741,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
               (!view.historySession || creations.has(view.conversationId))
             )
               view.sidechatOrigin = 'hh';
-            return withRuntimeSelection(state, view);
+            return readSelectedRuntime(state.tx, view);
           }),
         );
       }),
@@ -2461,6 +2475,25 @@ export function createConversationService(deps: ConversationDependencies): Conve
       read(context, async (state) => {
         const limit = conversationId ? options?.messageLimit : undefined;
         const exact = options?.messageId;
+        let beforeSeq = options?.beforeSeq;
+        const anchorId = options?.beforeMessageId;
+        if (anchorId && conversationId) {
+          let anchor = await state.message(conversationId, anchorId);
+          if (!anchor && anchorId.startsWith('assistant-')) {
+            const turn = (
+              await state.work({
+                conversationId,
+                runIds: [anchorId.slice('assistant-'.length)],
+                limit: 1,
+              })
+            )[0];
+            if (turn) anchor = await state.message(conversationId, turn.view.messageId);
+          }
+          if (!anchor || anchor.conversationId !== conversationId)
+            throw new ApplicationError('conflict', 'History anchor no longer exists');
+          beforeSeq = anchor.seq + 1;
+        }
+        const historical = beforeSeq !== undefined;
         const one =
           exact && conversationId ? await state.message(conversationId, exact) : undefined;
         const all = exact
@@ -2469,6 +2502,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
             : []
           : await state.messages({
               ...(conversationId && { conversationId }),
+              ...(beforeSeq !== undefined && { throughSeq: beforeSeq - 1 }),
               ...(limit && limit < Number.MAX_SAFE_INTEGER && { latest: true, limit: limit + 1 }),
             });
         const hasEarlier = !!exact || (!!limit && all.length > limit);
@@ -2479,13 +2513,61 @@ export function createConversationService(deps: ConversationDependencies): Conve
           ...(exact && m.userInputReply ? [m.userInputReply.runId] : []),
           ...(exact && m.steering ? [m.steering.runId] : []),
         ]);
-        const turns = (
-          await state.work({
-            ...(conversationId && { conversationId }),
-            ...(hasEarlier && { windowMessageIds: visible }),
-          })
-        ).map((w) => w.view);
-        const included = hasEarlier ? turns.flatMap((t) => (t.runId ? [t.runId] : [])) : undefined;
+        const work = await state.work({
+          ...(conversationId && { conversationId }),
+          ...(historical
+            ? { messageIds: visible, runIds: visible }
+            : hasEarlier
+              ? { windowMessageIds: visible }
+              : {}),
+        });
+        const turns = work.map((w) => w.view);
+        const included =
+          hasEarlier || historical ? turns.flatMap((t) => (t.runId ? [t.runId] : [])) : undefined;
+        const runtimeRuns =
+          options?.includeRunDetails === false
+            ? []
+            : (
+                await getRunDetails(
+                  state.tx,
+                  historical
+                    ? (
+                        await state.tx.getMany<string>('conversation-run-index', [
+                          ...new Set(included!),
+                        ])
+                      )
+                        .filter((row) => row.value === conversationId)
+                        .map((row) => row.id)
+                    : await state.runIds(conversationId, included),
+                )
+              ).map((row) => row.value);
+        let responseMessages = all;
+        if (conversationId && (historical || hasEarlier) && !exact) {
+          const runIds = options?.projectRunCards
+            ? runtimeRuns
+                .filter(({ run }) =>
+                  run.messages.some((m) =>
+                    m.content.some(
+                      (part) =>
+                        part.type === 'tool_result' &&
+                        !part.isError &&
+                        parseCardResult(part.name, part.result ?? part.content),
+                    ),
+                  ),
+                )
+                .map(({ run }) => run.runId)
+            : historical
+              ? included
+              : undefined;
+          responseMessages =
+            runIds?.length === 0
+              ? []
+              : await state.messages({
+                  conversationId,
+                  cardResponses: true,
+                  ...(runIds && { cardResponseRunIds: runIds }),
+                });
+        }
         return {
           cursor: cursor(state),
           conversations: await Promise.all(
@@ -2497,17 +2579,14 @@ export function createConversationService(deps: ConversationDependencies): Conve
             ).map((view) => withRuntimeSelection(state, view)),
           ),
           messages,
-          cardResponses: (hasEarlier && !exact
-            ? await state.messages({ conversationId: conversationId!, cardResponses: true })
-            : all
-          ).flatMap((m) => (m.cardResponse ? [m.cardResponse] : [])),
+          ...(historical && {
+            recordedOutputRunIds: work.flatMap((w) =>
+              w.view.runId && w.outputIds.length ? [w.view.runId] : [],
+            ),
+          }),
+          cardResponses: responseMessages.flatMap((m) => (m.cardResponse ? [m.cardResponse] : [])),
           turns,
-          runtimeRuns:
-            options?.includeRunDetails === false
-              ? []
-              : (await getRunDetails(state.tx, await state.runIds(conversationId, included))).map(
-                  (row) => row.value,
-                ),
+          runtimeRuns,
           ...(hasEarlier ? { hasEarlier: true } : {}),
         };
       }),
@@ -2519,6 +2598,11 @@ export function createConversationService(deps: ConversationDependencies): Conve
         const run = row.value.run;
         return run.runId === runId && run.conversationId === conversationId ? run : null;
       }),
+    activeTurns: (context, conversationId) =>
+      read(context, async (state) => ({
+        cursor: cursor(state),
+        turns: (await state.work({ conversationId, nonterminal: true })).map((w) => w.view),
+      })),
     runtimeState: (context, conversationId, options) =>
       read(context, async (state) => {
         const scope = conversationId ? { conversationId } : {};

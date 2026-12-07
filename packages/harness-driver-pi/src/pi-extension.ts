@@ -6,59 +6,52 @@ import {
   type ExtensionAPI,
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
-import { realpath } from 'node:fs/promises';
-import type { CustomModel, DriverPort, ModelSelection, Snapshot } from '@hh/harness-adapter/driver';
+import { realpath, stat } from 'node:fs/promises';
+import type { CustomModel, Snapshot } from '@hh/harness-adapter/driver';
 import { PiToolOutput } from './adapters/pi-tool-output.js';
 
-export type HistoryPage = Awaited<ReturnType<NonNullable<DriverPort['readHistorySession']>>>;
+import { transcript } from './pi-history.js';
 export interface Bootstrap {
   models: CustomModel[];
   tools: Snapshot['tools'];
   shell: boolean;
-  history?: { cwd: string; directory: string; id?: string; read?: boolean };
+  history?: {
+    cwd: string;
+    directory: string;
+    id?: string;
+    read?: boolean;
+  };
 }
 
-function readHistory(manager: SessionManager, id: string): HistoryPage {
-  const messages: HistoryPage['messages'] = [];
-  let nativeRunId: string | undefined;
-  let model: ModelSelection | undefined;
-  for (const entry of manager.getBranch()) {
-    if (entry.type === 'model_change') model = { id: entry.modelId, provider: entry.provider };
-    if (entry.type === 'custom' && entry.customType === 'harness-run') {
-      if (typeof entry.data !== 'string') throw new Error('Invalid Pi run identity');
-      nativeRunId = entry.data;
-    }
-    if (entry.type !== 'message') continue;
-    const message = entry.message;
-    if (message.role === 'assistant') model = { id: message.model, provider: message.provider };
-    if (message.role !== 'user' && message.role !== 'assistant') continue;
-    const text =
-      typeof message.content === 'string'
-        ? message.content
-        : message.content
-            .filter((part) => part.type === 'text')
-            .map((part) => part.text)
-            .join('');
-    if (text)
-      messages.push({
-        id: entry.id,
-        role: message.role,
-        text,
-        createdAt: entry.timestamp,
-        ...(nativeRunId ? { nativeRunId } : {}),
-      });
+// One snapshot per external reader. Recheck the file on every request, including a retry of the
+// same page. A changed or removed file invalidates both the session identity and branch cursors.
+export function nativeHistoryPages(cwd: string, canonical: string, directory: string) {
+  let previous:
+    | { id: string; file: string; version: string; read: ReturnType<typeof transcript> }
+    | undefined;
+  async function version(file: string) {
+    const s = await stat(file, { bigint: true });
+    return [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(':');
   }
-  return {
-    ...(model ? { model } : {}),
-    session: {
-      nativeSessionId: id,
-      nativeSessionVersion: id,
-      title:
-        manager.getSessionName() ??
-        messages.find((message) => message.role === 'user')?.text ??
-        'New session',
-    },
-    messages,
+  return async (id: string, cursor?: string, limit?: number) => {
+    if (previous?.id === id) {
+      try {
+        if ((await version(previous.file)) === previous.version)
+          return previous.read(cursor, limit);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+    }
+    previous = undefined;
+    const file =
+      SessionManager.findById(cwd, id, directory) ??
+      (canonical !== cwd ? SessionManager.findById(canonical, id, directory) : undefined);
+    if (!file) throw new Error('Pi native session was not found');
+    const stamp = await version(file);
+    const manager = SessionManager.open(file, directory);
+    if (manager.getSessionId() !== id) throw new Error('Pi native session identity changed');
+    previous = { id, file, version: stamp, read: transcript(manager, id) };
+    return previous.read(cursor, limit);
   };
 }
 
@@ -84,6 +77,32 @@ export default async function extension(pi: ExtensionAPI) {
   if (boot.history) {
     const { cwd, directory, id } = boot.history;
     const canonical = await realpath(cwd);
+    if (boot.history.read) {
+      const read = nativeHistoryPages(cwd, canonical, directory);
+      pi.registerCommand('hh-history-page', {
+        description: 'Read native session history for the local driver.',
+        async handler(args) {
+          try {
+            const { id, cursor, limit } = JSON.parse(args);
+            const page = await read(id, cursor, limit);
+            for (let i = 0; i < page.messages.length; i += 32) {
+              await call('messages', page.messages.slice(i, i + 32));
+            }
+            const { messages: _, ...metadata } = page;
+            await call('history', metadata);
+          } catch (error) {
+            await call(
+              'historyError',
+              error instanceof Error ? error.message : 'Pi history unavailable',
+            );
+          }
+        },
+      });
+      // This private no-session process has no model work. Abort any unrecognized prompt.
+      pi.on('input', async () => ({ action: 'handled' }));
+      await call('ready', VERSION);
+      return;
+    }
     if (id === undefined) {
       const items = await SessionManager.list(cwd, directory);
       if (canonical !== cwd)
@@ -113,14 +132,7 @@ export default async function extension(pi: ExtensionAPI) {
       }
       const manager = SessionManager.open(file, directory);
       if (manager.getSessionId() !== id) throw new Error('Pi native session identity changed');
-      if (!boot.history.read) await call('history', { file, cwd: manager.getCwd() });
-      else {
-        const history = readHistory(manager, id);
-        // Large tool results and images remain in Pi's session file. The host only requests the transcript.
-        for (let start = 0; start < history.messages.length; start += 32)
-          await call('messages', history.messages.slice(start, start + 32));
-        await call('history', { model: history.model, session: history.session });
-      }
+      await call('history', { file, cwd: manager.getCwd() });
     }
   }
   for (const model of boot.models) {
