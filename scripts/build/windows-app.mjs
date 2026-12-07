@@ -27,28 +27,36 @@ const manifestFile = JSON.parse(await readFile(join(distributionRoot, 'package.j
 const { artifactPrefix } = manifestFile.hhWindowsBuild;
 const stageOnly = process.argv.length === 3 && process.argv[2] === '--stage';
 const withSetup = process.argv[2] === '--exe';
-const candidate = withSetup && process.argv[3] === '--local-candidate';
-if (
-  !stageOnly &&
-  (withSetup ? process.argv.length !== (candidate ? 4 : 3) : process.argv.length !== 2)
-)
-  throw new Error('Usage: pnpm package:win [--stage] or pnpm package:win:exe [--local-candidate]');
+const setupFlavor = withSetup ? process.argv[3] : undefined;
+const candidate = setupFlavor === '--local-candidate';
+const testZip = setupFlavor === '--test-zip';
+const testSigning = candidate || testZip;
+if (!stageOnly && process.argv.length !== (testSigning ? 4 : withSetup ? 3 : 2))
+  throw new Error(
+    'Usage: pnpm package:win [--stage] or pnpm package:win:exe [--local-candidate | --test-zip]',
+  );
+if (testZip && distribution.package !== '@hh/distribution-public')
+  throw new Error('--test-zip requires the public distribution.');
 const publisher = process.env.HH_MSIX_PUBLISHER?.trim();
 if (!publisher?.startsWith('CN=') || /[\r\n]/.test(publisher))
   throw new Error('Set HH_MSIX_PUBLISHER to the fixed certificate subject.');
 const thumbprint = process.env.HH_MSIX_CERT_SHA1;
 const timestamp = process.env.HH_MSIX_TIMESTAMP_URL;
-if (withSetup && (publisher === 'CN=HH Desktop Local Test') !== candidate)
+if (withSetup && (publisher === 'CN=HH Desktop Local Test') !== testSigning)
   throw new Error(
-    'Release builds require the release publisher; --local-candidate requires the local test publisher.',
+    'Release builds require the release publisher; test builds require CN=HH Desktop Local Test.',
   );
 if (
   !stageOnly &&
   (!/^[0-9a-f]{40}$/i.test(thumbprint ?? '') ||
-    (!candidate &&
+    (!testSigning &&
       (!URL.canParse(timestamp) || !['http:', 'https:'].includes(new URL(timestamp).protocol))))
 )
-  throw new Error('Set HH_MSIX_CERT_SHA1 and HH_MSIX_TIMESTAMP_URL to sign the package.');
+  throw new Error(
+    testSigning
+      ? 'Set HH_MSIX_CERT_SHA1 to sign the test package.'
+      : 'Set HH_MSIX_CERT_SHA1 and HH_MSIX_TIMESTAMP_URL to sign the package.',
+  );
 const [major, minor, patch] = process.versions.node.split('.').map(Number);
 if (major !== 22 || minor < 22 || (minor === 22 && patch < 3))
   throw new Error('Use standalone Node 22.22.3+ (22.x).');
@@ -85,10 +93,12 @@ if (!Number.isInteger(windowsRevision) || windowsRevision < 0 || windowsRevision
   throw new Error('Windows packaging requires a revision between 0 and 65535.');
 const version = release.version + '.' + windowsRevision;
 process.env.HH_PACKAGED_DESKTOP_VERSION = version;
-const suffix = candidate ? '-x64-LOCAL-TEST' : '-x64';
+const suffix = candidate ? '-x64-LOCAL-TEST' : testZip ? '-x64-TEST' : '-x64';
 const msixName = artifactPrefix + '-' + version + suffix + '.msix';
 const setupName = artifactPrefix + '-Setup-' + version + suffix + '.exe';
+const zipName = artifactPrefix + '-Setup-' + version + suffix + '.zip';
 const artifacts = withSetup ? [msixName, setupName] : [msixName];
+if (testZip) artifacts.push(zipName);
 if (
   !stageOnly &&
   artifacts.some((name) => [name, name + '.sha256'].some((f) => existsSync(join(dist, f))))
@@ -224,7 +234,7 @@ if (stageOnly) {
     'SHA256',
     '/sha1',
     thumbprint,
-    ...(!candidate ? ['/tr', timestamp, '/td', 'SHA256'] : []),
+    ...(!testSigning ? ['/tr', timestamp, '/td', 'SHA256'] : []),
     msix,
   ]);
   run('signtool.exe', ['verify', '/pa', '/all', msix]);
@@ -244,8 +254,10 @@ if (stageOnly) {
       '-Output',
       join(stage, setupName),
       ...(webView ? ['-WebView2Installer', webView] : []),
-      ...(candidate ? ['-Flavor', 'LocalCandidate'] : []),
+      '-Flavor',
+      testZip ? 'Test' : candidate ? 'LocalCandidate' : 'Release',
     ]);
+    if (testZip) run('tar.exe', ['-a', '-cf', join(stage, zipName), '-C', stage, setupName]);
   }
   // A published version is immutable. Running the same build cannot overwrite it.
   await copyFile(join(windows, 'Packaging/Install-HH.ps1'), join(dist, 'Install-HH.ps1'));
