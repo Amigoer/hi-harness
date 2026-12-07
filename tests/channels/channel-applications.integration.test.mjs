@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createSourceToolService } from '../../packages/tools/dist/index.js';
 import { createChannelHost } from '../../packages/channel-host/dist/index.js';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { startGateway } from '../../packages/gateway/dist/index.js';
 
 test('an unknown plugin discovers apps and independently manages connections through the product gateway', async (t) => {
@@ -313,9 +313,9 @@ test('the full runtime routes installed application catalogs without an ingestio
   const root = await mkdtemp(join(tmpdir(), 'hh-discovered-apps-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const installedPath = process.env.HH_PLUGIN_CATALOG;
-  const local = JSON.parse(await readFile(installedPath, 'utf8')).plugins.find(
-    (entry) => entry.manifest.id === 'local',
-  );
+  const installedPlugins = JSON.parse(await readFile(installedPath, 'utf8')).plugins;
+  const local = installedPlugins.find((entry) => entry.manifest.id === 'local');
+  const storageSqlite = installedPlugins.find((entry) => entry.manifest.id === 'storage-sqlite');
   const catalog = join(root, 'catalog.json');
   const fixture = fileURLToPath(new URL('../fixtures/channel-applications.mjs', import.meta.url));
   await writeFile(
@@ -324,6 +324,7 @@ test('the full runtime routes installed application catalogs without an ingestio
       version: 1,
       plugins: [
         { ...local, module: resolve(dirname(installedPath), local.module) },
+        { ...storageSqlite, module: resolve(dirname(installedPath), storageSqlite.module) },
         { manifest, module: fixture, export: 'channelPlugin', configurationOptional: true },
       ],
     }),

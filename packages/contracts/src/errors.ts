@@ -13,7 +13,8 @@ export type ErrorCode =
   | 'unknown_outcome'
   | 'too_large'
   | 'rate_limited'
-  | 'not_implemented';
+  | 'not_implemented'
+  | 'internal';
 
 export class ApplicationError extends Error {
   constructor(

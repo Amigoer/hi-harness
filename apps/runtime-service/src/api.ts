@@ -29,6 +29,8 @@ export interface RuntimeServiceHandle {
   >;
   /** Trusted desktop host only. Returns true after pausing dispatch for a planned restart. */
   tryPauseForRestart?(): Promise<boolean>;
+  /** Trusted desktop host only. Halts new admission before an offline storage restart drains. */
+  beginStorageRestart?(): void;
   stop(): Promise<void>;
   /** Trusted, in-process desktop host control. Never exposed through the gateway. */
   localRuntimes?: {
@@ -98,6 +100,18 @@ export interface LocalBrowserContribution {
   };
 }
 export interface RuntimeServiceDependencies {
+  /** Optional loopback capability token enabling `/_hh/runtime/storage-instances`. */
+  storageControlToken?: string;
+  /** Optional storage startup operation ID passed by a supervising host across restart. */
+  storageStartupOperationId?: string;
+  /** Optional startup migration progress callback used to renew supervisor startup deadlines. */
+  reportStartupMigration?(
+    progress: import('./launch/control.js').RuntimeStartupMigrationProgress,
+  ): Promise<void> | void;
+  /** Optional supervisor deadline assertion invoked during offline startup migration. */
+  assertStartupMigrationCurrent?(): void;
+  /** Optional pre-opened storage handle (for unit tests injecting a custom handle). */
+  storage?: import('@hh/storage').StorageManager | import('@hh/storage').StandaloneStorageHandle;
   localBrowser?: { id: string; toolName: string; open: LocalBrowserContribution['open'] };
   harnessInstallations?: ReturnType<
     typeof import('./install/harness-tools.js').createHarnessInstallations

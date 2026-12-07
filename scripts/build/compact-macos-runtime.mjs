@@ -74,6 +74,18 @@ export async function compactMacRuntime(resources, stage) {
   await include(join(hh, 'skills/builtin'), join(app, 'builtin'));
   await include(join(hh, 'storage/dist/sqlite/history-worker.js'), 'history-worker', true);
   await include(
+    join(hh, 'sqlite-store-shared/dist/readers/history-worker.js'),
+    'sqlite-store-shared-history-worker',
+    true,
+  );
+  if (!entries['sqlite-store-shared-history-worker']) {
+    await include(
+      join(modules, '@hh/sqlite-store-shared/dist/readers/history-worker.js'),
+      'sqlite-store-shared-history-worker',
+      true,
+    );
+  }
+  await include(
     join(modules, '@hh/local-runtime-host/dist/monitoring-worker.js'),
     'monitoring-worker',
     true,
@@ -158,6 +170,25 @@ export async function compactMacRuntime(resources, stage) {
               loader: 'js',
             };
           });
+        },
+      },
+      {
+        name: 'sqlite-store-shared-worker-paths',
+        setup(builder) {
+          if (!entries['sqlite-store-shared-history-worker']) return;
+          builder.onLoad(
+            { filter: /\/@hh\/sqlite-store-shared\/dist\/readers\/history-read\.js$/ },
+            async ({ path }) => {
+              const source = await readFile(path, 'utf8');
+              return {
+                contents: source.replaceAll(
+                  './history-worker.js',
+                  './sqlite-store-shared-history-worker.js',
+                ),
+                loader: 'js',
+              };
+            },
+          );
         },
       },
     ],

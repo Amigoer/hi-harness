@@ -94,6 +94,9 @@ importers:
       '@hh/runtime-service':
         specifier: workspace:*
         version: link:../../apps/runtime-service
+      '@hh/storage-sqlite':
+        specifier: workspace:*
+        version: link:../../plugins/storage/sqlite
     devDependencies:
       '@hh/desktop':
         specifier: workspace:*
@@ -314,6 +317,24 @@ importers:
         version: 3.0.0(@opentelemetry/api@1.10.0)
     devDependencies:
       "@types/node":
+        specifier: 22.20.5
+        version: 22.20.5
+  packages/sqlite-store-shared:
+    dependencies:
+      '@hh/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@hh/observability':
+        specifier: workspace:*
+        version: link:../observability
+      '@hh/storage':
+        specifier: workspace:*
+        version: link:../storage
+      rregex:
+        specifier: 1.12.0
+        version: 1.12.0
+    devDependencies:
+      '@types/node':
         specifier: 22.20.5
         version: 22.20.5
   packages/storage:
@@ -1151,6 +1172,27 @@ importers:
   plugins/pets/classic: {}
   plugins/pets/fox-homie: {}
   plugins/pets/hi: {}
+  plugins/storage/sqlite:
+    dependencies:
+      '@hh/contracts':
+        specifier: workspace:*
+        version: link:../../../packages/contracts
+      '@hh/fs':
+        specifier: workspace:*
+        version: link:../../../packages/fs
+      '@hh/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../../packages/plugin-sdk
+      '@hh/sqlite-store-shared':
+        specifier: workspace:*
+        version: link:../../../packages/sqlite-store-shared
+      '@hh/storage':
+        specifier: workspace:*
+        version: link:../../../packages/storage
+    devDependencies:
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
   plugins/decisions/openai:
     dependencies:
       "@hh/contracts":

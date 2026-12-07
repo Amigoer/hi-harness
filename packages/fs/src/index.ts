@@ -7,9 +7,16 @@ export {
   prepareFilePath,
   fileModifiedAt,
   localFileSize,
+  getLocalFileSizeBytes,
+  getLocalPathSizeBytes,
+  listLocalSqliteFiles,
+  getAvailableDiskSpaceBytes,
+  inspectLocalSqliteFile,
   isLocalExecutableFile,
   isLocalRegularFile,
   resolveLocalExecutableFile,
+  type LocalSqliteFileInspection,
+  type LocalSqliteInstanceFiles,
 } from './local.js';
 export { readTextFile } from './read-text.js';
 export {
@@ -21,14 +28,32 @@ export {
 } from './workspace-read.js';
 export { readLogWindow, streamLogWindow } from './log-window.js';
 export {
+  acquireDirectoryMigrationLock,
+  acquireStorageFileLock,
+  acquireStorageProcessLock,
   retainPrivateSnapshot,
   expirePrivateSnapshot,
   ensurePrivateDirectory,
   writePrivateExecutable,
   archivePrivateFiles,
   assertExistingPrivateFile,
+  createPrivateDirectory,
+  DIRECTORY_MIGRATION_LOCK_PREFIX,
+  DIRECTORY_SWAP_JOURNAL_PREFIX,
+  STORAGE_PROCESS_LOCK_FILENAME,
+  DirectoryMigrationLockBusyError,
+  directoryMigrationLockPath,
+  directorySwapJournalPath,
+  DirectoryTargetNotEmptyError,
+  isLocalDirectoryEmptyOrMissing,
+  listActiveDirectoryMigrationLocks,
   preparePrivateFile,
+  publishStagedPrivateDirectory,
+  recoverInterruptedDirectorySwap,
   replacePrivateDirectory,
+  storageFileLockPath,
+  syncPrivateDirectoryTree,
+  syncPrivateFile,
   writePrivateTextFile,
   copyPrivateFile,
   publishPrivateTextSnapshot,
@@ -36,6 +61,14 @@ export {
   readPrivateBytesFile,
   updatePrivateBytesFile,
   removePrivateFile,
+  appendPrivateTextFile,
+  readPrivateTextRange,
+  type AcquireStorageProcessLockOptions,
+  type DirectoryMigrationLockRecord,
+  type DirectorySwapJournal,
+  type DirectorySwapRecoveryResult,
+  type PublishStagedPrivateDirectoryOptions,
+  type StorageProcessLockRecord,
 } from './private-files.js';
 export { readTextFileSync } from './read-text-sync.js';
 export { publishPrivateEntries } from './private-entries.js';
@@ -58,6 +91,17 @@ export {
   openPrivateAppendFile,
   withPrivateTempDirectory,
 } from './private-install.js';
-export { projectDirectory } from './local.js';
+export { projectDirectory, resolveCanonicalPath } from './local.js';
 
 export { createPrivateFile, readLocalFileChunks } from './private-stream.js';
+export {
+  computeStableFileKey,
+  identifyPrivatePath,
+  privatePathsOverlap,
+  verifyAndCleanupPrivateDirectory,
+  verifyAndCleanupPrivateFile,
+  type PrivatePathIdentity,
+  type VerifyAndCleanupPrivateDirectoryOptions,
+  type VerifyAndCleanupPrivateFileOptions,
+  type PrivateDirectoryCleanupResult,
+} from './private-cleanup.js';

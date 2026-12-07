@@ -26,6 +26,8 @@ export interface SqliteStorageOptions {
   /** Explicit ownership for pre-isolation release databases. Never inferred from a request. */
   legacyScope?: DataScope;
   legacyWorkspaceId?: string;
+  /** Explicit startup policy when legacy single-file `pa.sqlite` exists without `db.json`. */
+  legacyV1Policy?: 'migrate' | 'ignore' | 'fail';
   /** Runtime queue ownership: only one service process may dispatch from this database. */
   exclusive?: boolean;
 }
@@ -281,6 +283,11 @@ export interface EventDeliveryMetadata {
   target: EventTarget;
   state: 'queued' | 'pending';
 }
+export interface StorageTransactionOptions {
+  /** Logical record stream for per-stream transaction serialization (`'main'` default, or `'events'`). */
+  readonly stream?: 'main' | 'events';
+}
+
 export interface StorageService {
   readHistory?(
     context: RequestContext,
@@ -294,6 +301,7 @@ export interface StorageService {
   transaction<T>(
     context: RequestContext,
     operation: (transaction: StorageTransaction) => Promise<T>,
+    options?: StorageTransactionOptions,
   ): Promise<T>;
 }
 

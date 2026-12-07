@@ -25,6 +25,7 @@ type WindowsAction =
   | 'egoLiteOpen'
   | 'storageSpace'
   | 'cleanStorageSpace'
+  | 'storageInstances'
   | 'exportDiagnostics'
   | 'openDiagnosticLogs'
   | 'petAction'

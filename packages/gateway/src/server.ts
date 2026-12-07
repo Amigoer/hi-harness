@@ -26,6 +26,7 @@ import {
   observeHttp,
 } from './http.js';
 import { GATEWAY, type GatewayContext, type GatewayRequest } from './nest-context.js';
+import { createHostStorageHandler, hostStoragePath } from './host-storage.js';
 import { createSyncHandler } from './sync.js';
 import { createApplicationHandler } from './routes.js';
 import type { GatewayServices } from './ports.js';
@@ -38,6 +39,8 @@ export async function startGateway(
   const services = dependencies
     ? dependencies.services && { ...dependencies.services, authenticate: dependencies.authenticate }
     : (input as GatewayServices | undefined);
+  const hostStorageControl = dependencies?.hostStorage ?? services?.hostStorage;
+  const hostStorage = hostStorageControl ? createHostStorageHandler(hostStorageControl) : undefined;
   const nativeHandler = services && createApplicationHandler(services);
   const publicServices = services && { ...services };
   if (publicServices) delete publicServices.authenticateNative;
@@ -57,15 +60,17 @@ export async function startGateway(
     throw new Error('Gateway port must be an integer between 0 and 65535');
   let serviceOrigin = options.publicUrl ?? '';
   let localOrigin = '';
+  const isLocalHost = (request: IncomingMessage) =>
+    localOrigin !== '' &&
+    request.headers.host === new URL(localOrigin).host &&
+    (request.socket.localAddress === '127.0.0.1' ||
+      request.socket.localAddress === '::1' ||
+      request.socket.localAddress === '::ffff:127.0.0.1');
   const hostAllowed = (request: IncomingMessage) => {
     const host = request.headers.host;
     if (!host) return false;
     if (serviceOrigin && host === new URL(serviceOrigin).host) return true;
-    return (
-      localOrigin !== '' &&
-      host === new URL(localOrigin).host &&
-      (request.socket.localAddress === '127.0.0.1' || request.socket.localAddress === '::1')
-    );
+    return isLocalHost(request);
   };
   const log = createLogger('gateway');
   const originAllowed = (origin: string | undefined) =>
@@ -134,6 +139,20 @@ export async function startGateway(
     response.setHeader('X-Request-Id', request.requestId);
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
+    if (request.url?.split('?', 1)[0] === hostStoragePath) {
+      if (!hostStorage || !isLocalHost(request) || context.draining) {
+        respond(response, 404, { error: 'not_found' });
+        return;
+      }
+      request.routeTemplate = hostStoragePath;
+      const pending = hostStorage(request, response).catch(() => {
+        if (!response.headersSent && !response.destroyed)
+          respond(response, 503, { error: 'unavailable' });
+      });
+      context.active.add(pending);
+      void pending.finally(() => context.active.delete(pending));
+      return;
+    }
     if (!hostAllowed(request)) {
       respond(response, 400, { error: 'invalid_host' });
       return;
@@ -218,6 +237,22 @@ export async function startGateway(
   if (options.publicUrl && nativeHandler) {
     nativeServer = createServer((request, response) => {
       const route = request.url?.split('?')[0] ?? '';
+      if (route === hostStoragePath) {
+        if (context.draining || !hostStorage || request.headers.host !== new URL(nativeUrl).host) {
+          respond(response, 404, { error: 'not_found' });
+          return;
+        }
+        const req = request as GatewayRequest;
+        req.requestId = randomUUID();
+        req.routeTemplate = hostStoragePath;
+        const task = hostStorage(req, response).catch(() => {
+          if (!response.headersSent && !response.destroyed)
+            respond(response, 503, { error: 'unavailable' });
+        });
+        context.active.add(task);
+        void task.finally(() => context.active.delete(task));
+        return;
+      }
       if (
         context.draining ||
         request.headers.origin ||

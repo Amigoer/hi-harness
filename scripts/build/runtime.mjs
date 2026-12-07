@@ -5,18 +5,20 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rename,
   rm,
   symlink,
   unlink,
   writeFile,
 } from 'node:fs/promises';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { build } from 'esbuild';
 import { pathToFileURL } from 'node:url';
 import { desktopConfigRoot, distributionRoot, distribution } from '../dev/distribution.mjs';
 import { root, findWorkspaces, pnpmCommand } from '../dev/workspaces.mjs';
 import { auditDistribution } from './audit-distribution.mjs';
+import { detachRuntimeFileLinks } from './runtime-file-links.mjs';
 
 const output = resolve(process.argv[2] ?? join(root, '.runtime/products/runtime'));
 const manifest = JSON.parse(await readFile(join(distributionRoot, 'package.json'), 'utf8'));
@@ -94,6 +96,8 @@ try {
       ],
       { ...process.env, HH_DEPLOY_ADAPTER_DIRECTORY: adapter },
     );
+    // Legacy deploy can hard-link workspace files even with package-import-method=copy.
+    await detachRuntimeFileLinks(deployed);
   }
   // pnpm has staged the files selected by this distribution, including prepared runtime assets.
   await mkdir(join(deployed, 'dist'), { recursive: true });
@@ -127,7 +131,24 @@ try {
     }),
   );
   run('pnpm', ['exec', 'tsc', '-p', entryConfig]);
-  await cp(catalog, join(deployed, 'dist/plugin-catalog.json'));
+  const packagedCatalog = join(deployed, 'dist/plugin-catalog.json');
+  await cp(catalog, packagedCatalog);
+  const deployedReal = await realpath(deployed);
+  const service = join(await realpath(join(deployed, 'node_modules/@hh/runtime-service')), 'dist');
+  const serviceRel = relative(deployedReal, service);
+  if (
+    !serviceRel ||
+    serviceRel === '..' ||
+    serviceRel.startsWith(`..${sep}`) ||
+    isAbsolute(serviceRel)
+  ) {
+    throw new Error('Refusing to write bundled-plugin-catalog.txt outside staged runtime copy');
+  }
+  await writeFile(
+    join(service, 'bundled-plugin-catalog.txt'),
+    relative(service, packagedCatalog).replaceAll('\\', '/') + '\n',
+  );
+  await writeFile(join(deployed, 'dist/bundled-plugin-catalog.txt'), 'plugin-catalog.json\n');
   const releaseFile = resolve(process.argv[3] ?? join(desktopConfigRoot, 'desktop-release.json'));
   const releaseText = await readFile(releaseFile, 'utf8').catch((error) => {
     if (process.argv[3] || error.code !== 'ENOENT') throw error;
@@ -181,7 +202,7 @@ try {
   if (process.platform === 'win32')
     await writeFile(
       join(product, 'hh-runtime.cmd'),
-      '@echo off\r\n:run\r\n"%~dp0bin\\node.exe" "%~dp0app\\dist\\runtime.js" %*\r\nif "%errorlevel%"=="76" goto run\r\nif "%errorlevel%"=="77" goto run\r\nexit /b %errorlevel%\r\n',
+      '@echo off\r\n:run\r\n"%~dp0bin\\node.exe" "%~dp0app\\dist\\runtime.js" %*\r\nif "%errorlevel%"=="76" goto run\r\nif "%errorlevel%"=="77" goto run\r\nif "%errorlevel%"=="78" goto run\r\nif "%errorlevel%"=="80" goto run\r\nexit /b %errorlevel%\r\n',
     );
   else
     await writeFile(

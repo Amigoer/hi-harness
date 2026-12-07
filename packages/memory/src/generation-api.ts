@@ -227,6 +227,7 @@ export interface MemoryService {
   generate(
     context: RequestContext,
     input: unknown,
+    options?: { signal?: AbortSignal },
   ): Promise<{
     batches: number;
     created: number;

@@ -92,6 +92,9 @@
       "path": "./packages/skills"
     },
     {
+      "path": "./packages/sqlite-store-shared"
+    },
+    {
       "path": "./packages/storage"
     },
     {
@@ -175,6 +178,9 @@
     },
     {
       "path": "./plugins/models/openai-tts/tsconfig.browser.json"
+    },
+    {
+      "path": "./plugins/storage/sqlite"
     }
   ]
 }

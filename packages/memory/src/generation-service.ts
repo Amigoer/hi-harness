@@ -244,7 +244,9 @@ async function adjudicateCandidate(
   candidate: MemoryCandidate & { key: string },
   similar: MemoryRecord[],
   userContext: NonNullable<NonNullable<MemoryRequest['adjudication']>['userContext']>,
+  signal?: AbortSignal,
 ): Promise<MemoryAdjudicationResult | undefined> {
+  signal?.throwIfAborted();
   const prompt = await createPromptService().render({
     id: 'memory.adjudicate',
     version: '1.11.0',
@@ -263,7 +265,8 @@ async function adjudicateCandidate(
   };
   const budget = memoryInputBudget(model.contextWindow) - (model.inputTokenReserve ?? 0);
   if (estimateMemoryInputTokens(request) > budget) return undefined;
-  const generated = await model.generate(context, request);
+  signal?.throwIfAborted();
+  const generated = await model.generate(context, request, signal ? { signal } : undefined);
   const result = adjudicationResultSchema.parse(generated.output);
   if (candidate.type === 'observation' && !result.importance)
     throw new Error('memory_importance_required');
@@ -691,10 +694,13 @@ export function createMemoryService(
           .slice(0, 5);
       });
     },
-    async generate(context, input) {
+    async generate(context, input, callOptions) {
+      const signal = callOptions?.signal;
+      signal?.throwIfAborted();
       await publish(context);
       await flushWiki(context);
       await flushProjection(context);
+      signal?.throwIfAborted();
       const parsedInput = inputSchema.parse(input);
       const newest = parsedInput.sessions
         .flatMap(({ messages }) => messages)
@@ -736,6 +742,7 @@ export function createMemoryService(
       let reused = 0;
       let updated = 0;
       for (const batch of batches) {
+        signal?.throwIfAborted();
         const done = await storage.transaction(context, (tx) =>
           tx.get('memory-batches', batch.batchId),
         );
@@ -773,7 +780,8 @@ export function createMemoryService(
           inputTokenUpperBound,
           model: model.model,
         });
-        const generated = await model.generate(context, request);
+        signal?.throwIfAborted();
+        const generated = await model.generate(context, request, signal ? { signal } : undefined);
         const result = resultSchema.parse(generated.output);
         log.info('memory_generation.model_finished', {
           batchId: batch.batchId,
@@ -917,6 +925,7 @@ export function createMemoryService(
         const merges: { previousId: string; candidateKey: string }[] = [];
         const mergedById = new Map<string, MemoryDocument>();
         for (const proposal of proposals) {
+          signal?.throwIfAborted();
           const retrieved = projection
             ? await recallRecords(
                 context,
@@ -969,6 +978,7 @@ export function createMemoryService(
             memoryIds: similar.map((memory) => memory.memoryId),
             model: embedder?.model ?? 'memory-store',
           });
+          signal?.throwIfAborted();
           const adjudication = await adjudicateCandidate(
             model,
             context,
@@ -997,6 +1007,7 @@ export function createMemoryService(
                   ),
               )
               .map(({ type, certainty, content }) => ({ type, certainty, content })),
+            signal,
           );
           if (!adjudication) {
             skipped++;
@@ -1450,6 +1461,7 @@ export function createMemoryService(
           if ((keys.has(key) || all.has(key)) && all.get(resolve(key))?.type !== 'user')
             throw new Error('memory_invalid_promotion');
         }
+        signal?.throwIfAborted();
         const count = await storage.transaction(context, async (tx) => {
           if (await tx.get('memory-batches', batch.batchId)) return null;
           const current = await tx.get<MemoryState>('memory-state', 'current');
