@@ -557,6 +557,8 @@ Windows 桌宠使用 WPF 透明置顶窗口。「设置 → 宠物」可切换�
 
 在开发机验证正式安装流程，可用本机测试发布者及其证书指纹运行 `pnpm package:win:exe --local-candidate`。输出名带 `-LOCAL-TEST.exe`，仅用于已信任测试证书的设备。制品内的 `build-info.json` 记录实际源码分支和提交。
 
+分发内置测试证书的公版 Test 安装包时，运行 `pnpm package:win:exe --test-zip`。签名配置和 ZIP 交付方式见[公版构建指南](../../distributions/public/BUILD.md#windows-公版-test-安装包)。
+
 公版 MSIX 将 `%LOCALAPPDATA%\hiharness\workspaces`、员工版将 `%LOCALAPPDATA%\HH\workspaces` 排除在文件系统写入虚拟化之外。这样宿主首次启动时能在该目录下自行创建发行版的工作区目录，设置仅当前用户及 SYSTEM 可访问的 DACL，并在后续启动时复核。若把排除项收窄到发行版子目录本身，Windows 可能先创建继承父目录权限的目录，导致安装版首次启动报 `workspace_permissions_invalid`。
 
 首登界面按发行构建。默认账号页支持本地注册和登录。发行可以通过桌面包导出的 DesktopPresentation 提供登录和连接视图、账号复查周期及默认模型识别。原生连接器状态查询要求当前账号的提供方与安装包声明一致。
