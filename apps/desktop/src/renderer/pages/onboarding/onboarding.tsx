@@ -217,7 +217,7 @@ export function OnboardingGate({
     if (next === 'guide') localStorage.removeItem(profileKey);
     localStorage.setItem(key, next);
     if (next === 'guide') transitionSetup(() => setStage(next), true);
-    else setStage(next);
+    else transitionSetup(() => setStage(next), false, true);
   }
   function renderStage() {
     if (stage === 'welcome')

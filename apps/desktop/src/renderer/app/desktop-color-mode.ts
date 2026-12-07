@@ -17,7 +17,7 @@ type DesktopAccent = keyof typeof desktopAccents;
 export const desktopAccentChoices = Object.keys(desktopAccents) as DesktopAccent[];
 
 function desktopAccent(value: string | null | undefined): DesktopAccent {
-  return desktopAccentChoices.find((choice) => choice === value) ?? 'default';
+  return desktopAccentChoices.find((choice) => choice === value) ?? 'blue';
 }
 
 const colorModeChange = 'hh-desktop-color-mode-change';
