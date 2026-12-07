@@ -358,7 +358,7 @@ internal sealed class WindowsNotifications : IDisposable
         }
     }
 
-    internal async Task Configure(Window owner, string expected)
+    internal async Task Configure(Window owner, string expected, bool dark)
     {
         if (configuring) return;
         configuring = true;
@@ -381,7 +381,7 @@ internal sealed class WindowsNotifications : IDisposable
             token.ThrowIfCancellationRequested();
             foreach (var (id, source) in ledger.Apps) apps.Add(id, source.Name);
             var selection = WindowsNotificationPicker.Choose(owner, runtime.Text, apps,
-                ledger.Apps.Keys.ToHashSet(), allowed, token);
+                ledger.Apps.Keys.ToHashSet(), allowed, dark, token);
             if (selection == null) return;
             token.ThrowIfCancellationRequested();
 

@@ -73,11 +73,17 @@ internal sealed partial class InstalledRuntime : IDisposable
     {
         var english = language == "en";
         return key switch {
-            "notifications.sources" => english ? "Notification sources" : "通知来源",
+            "notifications.sources" => english ? "Choose notification apps" : "选择通知应用",
             "notifications.chooseSources" => english
-                ? "Choose apps whose new Windows notifications you want to share with your assistant. You can select an app before its first notification."
-                : "选择要与助手分享新通知的应用。即使应用还没发过 Windows 通知，也可以提前选择。",
+                ? "Share new notifications with your assistant. You can choose apps before their first notification."
+                : "助手将收到所选应用的新通知。还没发过通知的应用也可以选。",
             "notifications.search" => english ? "Search apps" : "搜索应用",
+            "notifications.clear" => english ? "Clear search" : "清空搜索",
+            "notifications.close" => english ? "Close" : "关闭",
+            "notifications.count" => english ? "{0} selected" : "已选 {0} 个应用",
+            "notifications.all" => english ? "All apps" : "全部应用",
+            "notifications.selected" => english ? "Selected" : "已选",
+            "notifications.noneSelected" => english ? "No apps selected yet." : "还没有选择应用。",
             "notifications.noMatches" => english ? "No matching apps." : "没有匹配的应用。",
             "notifications.noApps" => english ? "No apps found. Reopen this list after installing an app." : "未找到应用。安装应用后，请重新打开列表。",
             "notifications.unavailable" => english ? "Some apps could not be listed. Reopen to try again." : "部分应用加载失败，请重新打开列表重试。",

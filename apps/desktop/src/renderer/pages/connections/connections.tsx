@@ -15,6 +15,7 @@ import { ConnectionFlowDialog, usesConnectionFlowDialog } from './connection-flo
 import { connectionAccountLabel, desktopLanguage, t } from '../../i18n/locale.js';
 import { SettingsListCount } from '../settings/settings.js';
 import { SettingsListRow } from '../settings/settings-list-row.js';
+import { SettingsFormCopy } from '../settings/settings-form-row.js';
 import { onboardingApplications } from '../onboarding/onboarding-state.js';
 import { installedWindows, windowsHost, windowsRequest } from '../../host/desktop-bridge.js';
 import { useEffect, useRef, useState } from 'react';
@@ -472,8 +473,10 @@ export function ConnectionsPanel({
   const windowsSelection = t('settings.windowsNotifications.selected', {
     count: device?.selectedApplications ?? 0,
   });
+  const [choosingSources, setChoosingSources] = useState(false);
   async function chooseWindowsSources() {
     if (!picker) return;
+    setChoosingSources(true);
     setBusy(true);
     setError('');
     try {
@@ -481,6 +484,7 @@ export function ConnectionsPanel({
     } catch {
       setError(t('settings.windowsNotifications.configureError'));
     } finally {
+      setChoosingSources(false);
       setBusy(false);
       setRevision((value) => value + 1);
     }
@@ -1256,22 +1260,34 @@ export function ConnectionsPanel({
                         />
                       )}
                       {picker && selected.pluginId === picker.pluginId && signedIn(selected) && (
-                        <section>
-                          <Button
-                            variant="primary"
-                            isDisabled={busy}
-                            onPress={() => void chooseWindowsSources()}
+                        <>
+                          <button
+                            type="button"
+                            className="windows-notification-sources"
+                            aria-haspopup="dialog"
+                            disabled={busy}
+                            aria-busy={choosingSources}
+                            onClick={() => void chooseWindowsSources()}
                           >
-                            {t('settings.windowsNotifications.choose')}
-                          </Button>
-                          {device?.state === 'permission' ? (
+                            <SettingsFormCopy
+                              label={t('settings.windowsNotifications.sources')}
+                              description={<span role="status">{windowsSelection}</span>}
+                            />
+                            <span>
+                              {t(
+                                device?.selectedApplications
+                                  ? 'settings.windowsNotifications.manage'
+                                  : 'settings.windowsNotifications.choose',
+                              )}
+                              <Icon name="chevron" />
+                            </span>
+                          </button>
+                          {device?.state === 'permission' && (
                             <FeedbackToast blocking>
                               {t('settings.windowsNotifications.permission')}
                             </FeedbackToast>
-                          ) : (
-                            <p role="status">{windowsSelection}</p>
                           )}
-                        </section>
+                        </>
                       )}
                       {macNotifications && (
                         <>

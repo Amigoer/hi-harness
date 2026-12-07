@@ -50,7 +50,7 @@ export function createWindowsChannel(config: { deviceId: string }): ChannelPlugi
         ),
       name: manifest.name,
       description: manifest.description,
-      summary: '仅同步启用后所选应用仍可读取的通知。已经清除或未产生系统通知的消息无法补采。',
+      summary: '仅同步所选应用的新通知，无法获取已清除或未推送的消息。',
       sources: [{ id: 'notification-center', name: '系统通知', icon: 'notification' }],
       abilities: ['接收订阅应用的通知预览'],
       permissions: ['Windows 通知访问权限'],
@@ -62,7 +62,7 @@ export function createWindowsChannel(config: { deviceId: string }): ChannelPlugi
             name: 'Windows notifications',
             description: manifest.localization.translations.en.description,
             summary:
-              'Collect available notifications from selected apps after enabling access. Cleared notifications and messages without a toast cannot be recovered.',
+              'Only new notifications from selected apps are shared. Cleared or undelivered notifications are skipped.',
             sourceNames: { 'notification-center': 'System notifications' },
             abilities: ['Receive previews from subscribed apps'],
             permissions: ['Windows notification access'],
