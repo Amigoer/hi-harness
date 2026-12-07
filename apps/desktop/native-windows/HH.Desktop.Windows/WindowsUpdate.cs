@@ -15,14 +15,48 @@ internal sealed class WindowsUpdate(HttpClient? feedClient = null)
         Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 65536
     };
     internal Uri? Download { get; private set; }
+    private GitHubReleaseUpdate.Release? githubRelease;
+    private DateTimeOffset? checkedAt;
+    private bool busy;
+    private bool checking;
+    private int? percent;
+    private string? phase;
+    private bool configuredForGitHub;
+    private string? directory;
+    private Version? packageVersion;
 
-    internal async Task<string> Status(string resources, bool check)
+    private string GitHubStatus() => JsonSerializer.Serialize(new {
+        supported = true, provider = "github", packageVersion = packageVersion!.ToString(),
+        checking, busy, phase, downloadPercent = percent, checkedAt,
+        downloaded = githubRelease?.Installer is { } installer && File.Exists(GitHubReleaseUpdate.LocalPath(installer, directory!)),
+        result = githubRelease == null ? null : new {
+            state = githubRelease.State, currentVersion = packageVersion!.ToString(),
+            latestVersion = githubRelease.Version?.ToString(), notes = githubRelease.Notes
+        }
+    });
+
+    internal async Task<string> Status(string resources, bool check, string? data = null)
     {
-        Download = null;
         var manifest = XElement.Load(Path.Combine(resources, "..", "AppxManifest.xml"));
         var identity = manifest.Element(manifest.Name.Namespace + "Identity") ?? throw new InvalidDataException();
         var current = PackageVersion((string?)identity.Attribute("Version"));
         using var config = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(resources, "release-config.json")));
+        if (config.RootElement.TryGetProperty("githubReleaseRepository", out var repository)) {
+            configuredForGitHub = true;
+            packageVersion = current;
+            directory = Path.Combine(data ?? throw new InvalidDataException(), "desktop-update");
+            if (check && !busy && !checking) {
+                checking = true;
+                try {
+                    githubRelease = await new GitHubReleaseUpdate(repository.GetString() ?? "").Check(current, feedClient);
+                } finally {
+                    checkedAt = DateTimeOffset.UtcNow;
+                    checking = false;
+                }
+            }
+            return GitHubStatus();
+        }
+        Download = null;
         var exe = config.RootElement.TryGetProperty("windowsReleaseURL", out var field);
         var configured = exe || config.RootElement.TryGetProperty("windowsAppInstallerURL", out field);
         var feed = configured ? Https(field.GetString()) : null;
@@ -50,6 +84,48 @@ internal sealed class WindowsUpdate(HttpClient? feedClient = null)
     {
         var url = Download ?? throw new InvalidOperationException();
         Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+    }
+
+    internal async Task<string?> DownloadUpdate(Action<string> changed)
+    {
+        if (!configuredForGitHub) { Open(); return null; }
+        if (busy || checking || githubRelease?.Installer is not { } asset) return GitHubStatus();
+        busy = true;
+        phase = "downloading";
+        percent = 0;
+        try {
+            changed(GitHubStatus());
+            await GitHubReleaseUpdate.Download(asset, directory!, value => {
+                percent = value;
+                changed(GitHubStatus());
+            }, verifying: () => {
+                phase = "verifying";
+                changed(GitHubStatus());
+            });
+        } finally {
+            busy = false;
+            phase = null;
+            percent = null;
+        }
+        return GitHubStatus();
+    }
+
+    internal async Task<string?> OpenUpdate()
+    {
+        if (!configuredForGitHub) { Open(); return null; }
+        if (busy || checking || githubRelease?.Installer is not { } asset) return GitHubStatus();
+        busy = true;
+        phase = "verifying";
+        var path = GitHubReleaseUpdate.LocalPath(asset, directory!);
+        try {
+            try { await GitHubReleaseUpdate.Verify(path, asset); }
+            catch { File.Delete(path); throw; }
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();
+        } finally {
+            busy = false;
+            phase = null;
+        }
+        return GitHubStatus();
     }
 
     private sealed record Release(Version Version, Uri Url, string? Notes = null);

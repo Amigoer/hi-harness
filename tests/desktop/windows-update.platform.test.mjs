@@ -18,6 +18,7 @@ test(
       'apps/desktop/native-windows/HH.Desktop.Windows/WindowsUpdate.cs',
       join(dir, 'WindowsUpdate.cs'),
     );
+    await cp('plugins/desktop/update/GitHubReleaseUpdate.cs', join(dir, 'GitHubReleaseUpdate.cs'));
     await writeFile(
       join(dir, 'Check.csproj'),
       '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup></Project>',
