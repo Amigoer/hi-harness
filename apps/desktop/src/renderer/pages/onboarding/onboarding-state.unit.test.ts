@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { AccountSessionView } from '@hh/contracts';
-import { onboardingKey, readOnboarding } from './onboarding-state.js';
+import { onboardingApplications, onboardingKey, readOnboarding } from './onboarding-state.js';
+
+test('setup offers Windows notifications before the first connection only when both host and catalog support it', () => {
+  const windows = { pluginId: 'windows-notifications' };
+  const feishu = { pluginId: 'feishu' };
+  const dingtalk = { pluginId: 'dingtalk' };
+  const catalog = [feishu, { pluginId: 'another-channel' }, windows, dingtalk];
+  assert.deepEqual(onboardingApplications(catalog, windows.pluginId), [windows, feishu, dingtalk]);
+  assert.deepEqual(onboardingApplications(catalog), [feishu, dingtalk]);
+  assert.deepEqual(onboardingApplications([feishu], windows.pluginId), [feishu]);
+});
+
 const session = (accountId: string, agentId: string, tenantId = 'local') =>
   ({ account: { accountId, tenantId }, agent: { agentId } }) as AccountSessionView;
 test('onboarding progress is isolated by tenant, account and PA; existing users are not enrolled', () => {

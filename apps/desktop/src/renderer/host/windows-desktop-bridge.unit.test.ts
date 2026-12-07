@@ -64,6 +64,9 @@ test('Windows calls correlate out-of-order replies and discard replies after ide
   await opening;
   await openWindowsChannelAuthorization('other-channel', { ...flow, hosted: true });
   assert.equal(calls.at(-1), auth);
+  Object.assign(page, { __hhWindowsNotifications: false });
+  assert.equal(notificationSourcePicker(), undefined);
+  Object.assign(page, { __hhWindowsNotifications: true });
   const picker = notificationSourcePicker()!;
   assert.equal(picker.pluginId, 'windows-notifications');
   const selection = picker.open();

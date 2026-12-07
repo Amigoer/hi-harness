@@ -75,8 +75,14 @@ internal sealed partial class InstalledRuntime : IDisposable
         return key switch {
             "notifications.sources" => english ? "Notification sources" : "通知来源",
             "notifications.chooseSources" => english
-                ? "Select apps to collect future notifications. Apps appear here when they have a notification in Notification Center."
-                : "选择要采集新通知的应用。应用在通知中心有可见通知后，会出现在这里。",
+                ? "Choose apps whose new Windows notifications you want to share with your assistant. You can select an app before its first notification."
+                : "选择要与助手分享新通知的应用。即使应用还没发过 Windows 通知，也可以提前选择。",
+            "notifications.search" => english ? "Search apps" : "搜索应用",
+            "notifications.noMatches" => english ? "No matching apps." : "没有匹配的应用。",
+            "notifications.noApps" => english ? "No apps found. Reopen this list after installing an app." : "未找到应用。安装应用后，请重新打开列表。",
+            "notifications.unavailable" => english ? "Some apps could not be listed. Reopen to try again." : "部分应用加载失败，请重新打开列表重试。",
+            "notifications.cancel" => english ? "Cancel" : "取消",
+            "notifications.allow" => english ? "Save and request access" : "保存并申请权限",
             "notifications.saveSources" => english ? "Save" : "保存",
             "tray.outputNotifications" => english ? "Notify when pet is hidden" : "隐藏桌宠时发送系统提醒",
             "pet.title" => english ? "Desktop pet" : "桌宠",

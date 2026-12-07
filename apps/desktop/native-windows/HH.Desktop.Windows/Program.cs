@@ -542,6 +542,7 @@ internal sealed class DesktopWindow : Window
                         Object.defineProperty(window, '__hhWindowsCodex', { value: true });
                     if ({{(runtime != null ? "true" : "false")}}) {
                         Object.defineProperty(window, '__hhInstalledWindows', { value: true });
+                        Object.defineProperty(window, '__hhWindowsNotifications', { value: {{(notifications != null ? "true" : "false")}} });
                         Object.defineProperty(window, '__hhChatPetImport', { value: true });
                         if ({{(hiddenDraft != null ? "true" : "false")}}) window.__hhHasMainDraft = true;
                     }

@@ -48,7 +48,7 @@ export async function notificationStatus(): Promise<DesktopStatus> {
   }) as Promise<DesktopStatus>;
 }
 export function notificationSourcePicker() {
-  if (!installedWindows()) return undefined;
+  if (!installedWindows() || window.__hhWindowsNotifications === false) return undefined;
   return {
     pluginId: 'windows-notifications',
     async open() {

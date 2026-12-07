@@ -267,7 +267,9 @@ export const zhCN = {
   'desktop.sidechats.saving': '保存中…',
   'desktop.sidechats.saveUnconfirmed': '操作结果未确认，请关闭后刷新列表核对，勿重复提交。',
 
-  'settings.windowsNotifications.sources': '授权并选择通知来源',
+  'settings.windowsNotifications.choose': '选择应用',
+  'settings.windowsNotifications.description': '选择要同步新通知的应用',
+  'settings.windowsNotifications.configureError': '无法配置 Windows 通知来源，请重试。',
   'settings.windowsNotifications.permission': '需要 Windows 通知访问权限。',
   'settings.windowsNotifications.selected': '已订阅 {count} 个应用。',
   'desktop.timeline.start': '请求',
@@ -3124,9 +3126,12 @@ export const en = {
   'desktop.sidechats.saveUnconfirmed':
     'The result could not be confirmed. Close and refresh the list before trying again.',
 
-  'settings.windowsNotifications.sources': 'Allow access and select notification sources',
+  'settings.windowsNotifications.choose': 'Choose apps',
+  'settings.windowsNotifications.description': 'Choose which apps share new notifications',
+  'settings.windowsNotifications.configureError':
+    'Could not configure Windows notification sources. Try again.',
   'settings.windowsNotifications.permission': 'Windows notification access is required.',
-  'settings.windowsNotifications.selected': '{count} apps subscribed.',
+  'settings.windowsNotifications.selected': 'Subscribed apps · {count}',
   'desktop.timeline.start': 'Request',
   'desktop.timeline.reply': 'Send a reply',
   'desktop.timeline.text': 'Notes',

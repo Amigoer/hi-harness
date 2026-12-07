@@ -15,6 +15,7 @@ import { ConnectionFlowDialog, usesConnectionFlowDialog } from './connection-flo
 import { connectionAccountLabel, desktopLanguage, t } from '../../i18n/locale.js';
 import { SettingsListCount } from '../settings/settings.js';
 import { SettingsListRow } from '../settings/settings-list-row.js';
+import { onboardingApplications } from '../onboarding/onboarding-state.js';
 import { installedWindows, windowsHost, windowsRequest } from '../../host/desktop-bridge.js';
 import { useEffect, useRef, useState } from 'react';
 import type {
@@ -115,6 +116,7 @@ type OnboardingConnections = {
   applications?: ChannelApplication[];
   pending: Promise<void>;
 };
+
 let onboardingConnections: OnboardingConnections | undefined;
 export function prefetchOnboardingConnections() {
   const identity = desktopIdentity();
@@ -126,8 +128,9 @@ export function prefetchOnboardingConnections() {
   snapshot.pending = Promise.all([client.connections(), client.channelApplications()]).then(
     ([items, page]) => {
       snapshot.items = items;
-      snapshot.applications = page.applications.filter((app) =>
-        ['dingtalk', 'feishu'].includes(app.pluginId),
+      snapshot.applications = onboardingApplications(
+        page.applications,
+        notificationSourcePicker()?.pluginId,
       );
     },
   );
@@ -415,12 +418,14 @@ export function ConnectionsPanel({
         const initial = revision === 0 ? prefetchOnboardingConnections() : undefined;
         if (initial) await initial.pending;
         const applications =
-          initial?.applications ?? (await client.channelApplications()).applications;
+          initial?.applications ??
+          onboardingApplications(
+            (await client.channelApplications()).applications,
+            notificationSourcePicker()?.pluginId,
+          );
         if (!active) return;
         setSuggestionsFailed(false);
-        setSuggestedApps(
-          applications.filter((app) => ['dingtalk', 'feishu'].includes(app.pluginId)),
-        );
+        setSuggestedApps(applications);
       } catch {
         if (!active) return;
         failures++;
@@ -453,16 +458,45 @@ export function ConnectionsPanel({
   const windowsDevice = (item: ChannelConnectionView) => item.pluginId === picker?.pluginId;
   const localDevice = (item: ChannelConnectionView) =>
     nativeDesktop && item.presentation.deviceCapability === 'system-notifications';
+  const notificationDevice = (item: ChannelConnectionView) =>
+    localDevice(item) || windowsDevice(item);
   const account = selected && connectionAccountLabel(selected, localDevice(selected));
   const needsPermission = (item: ChannelConnectionView) =>
     localDevice(item) && deviceState === 'permission';
   const signedIn = (item: ChannelConnectionView) => item.state === 'connected';
   const connected = (item: ChannelConnectionView) =>
     signedIn(item) &&
-    (!(localDevice(item) || windowsDevice(item)) ||
-      (device?.state === 'ready' && device.selectedApplications > 0));
+    (!notificationDevice(item) || (device?.state === 'ready' && device.selectedApplications > 0));
   const canDisconnect =
     selected && (windowsDevice(selected) ? signedIn(selected) : connected(selected));
+  const windowsSelection = t('settings.windowsNotifications.selected', {
+    count: device?.selectedApplications ?? 0,
+  });
+  async function chooseWindowsSources() {
+    if (!picker) return;
+    setBusy(true);
+    setError('');
+    try {
+      await picker.open();
+    } catch {
+      setError(t('settings.windowsNotifications.configureError'));
+    } finally {
+      setBusy(false);
+      setRevision((value) => value + 1);
+    }
+  }
+  // Only a successful user-initiated connection should open the native dialog.
+  const setupWindowsSources =
+    selected &&
+    windowsDevice(selected) &&
+    signedIn(selected) &&
+    authorization.result?.id === selected.connectionId &&
+    authorization.result.state === 'success';
+  useEffect(() => {
+    if (!setupWindowsSources) return;
+    authorization.dismissResult();
+    void chooseWindowsSources();
+  }, [setupWindowsSources]);
   const label = (item: ChannelConnectionView) => {
     if (authorization.busyId === item.connectionId) return t('settings.connections.connecting');
     if (authorization.continueId === item.connectionId && !signedIn(item))
@@ -578,7 +612,8 @@ export function ConnectionsPanel({
   );
   const accountRows = visibleItems?.filter(
     (item) =>
-      (onboarding && (['dingtalk', 'feishu'].includes(item.pluginId) || localDevice(item))) ||
+      (onboarding &&
+        (['dingtalk', 'feishu'].includes(item.pluginId) || notificationDevice(item))) ||
       item.state !== 'disconnected' ||
       (authorization.error && authorization.errorId === item.connectionId) ||
       item.account ||
@@ -587,6 +622,7 @@ export function ConnectionsPanel({
   );
   const accountRow = (item: ChannelConnectionView) => {
     const account = connectionAccountLabel(item, localDevice(item));
+    const chooseSources = onboarding && windowsDevice(item) && signedIn(item) && !connected(item);
     return (
       <SettingsListRow
         key={item.connectionId}
@@ -612,12 +648,30 @@ export function ConnectionsPanel({
           )
         }
         description={
-          onboarding ? [account, label(item)].filter(Boolean).join(' · ') : (account ?? '')
+          onboarding && windowsDevice(item) && connected(item)
+            ? windowsSelection
+            : onboarding
+              ? [account, label(item)].filter(Boolean).join(' · ')
+              : (account ?? '')
         }
         ready={connected(item)}
         status={label(item)}
         arrowOnHover={onboarding}
-        action={(!signedIn(item) || needsPermission(item)) && connectButton(item, true)}
+        action={
+          chooseSources ? (
+            <Button
+              className="channel-connect"
+              variant="ghost"
+              size="sm"
+              isDisabled={busy}
+              onPress={() => void chooseWindowsSources()}
+            >
+              {t('settings.windowsNotifications.choose')}
+            </Button>
+          ) : (
+            (!signedIn(item) || needsPermission(item)) && connectButton(item, true)
+          )
+        }
         onOpen={() => {
           setSelectedId(item.connectionId);
           setConfirmDisconnect(false);
@@ -892,6 +946,7 @@ export function ConnectionsPanel({
       className="page channel-page grouped-settings"
       data-empty-accounts={emptyHome || undefined}
     >
+      {!selected && error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {!emptyHome && (
         <header className={onboarding ? 'setup-connections-heading' : undefined}>
           {onboarding && <h2>{t('settings.nav.connections')}</h2>}
@@ -963,14 +1018,14 @@ export function ConnectionsPanel({
           title={t('settings.connections.loadingConnectionStatus')}
         />
       ) : (
-        emptyAccounts && (
+        emptyHome && (
           <ConnectionState
             compact
             icon="link"
             title={t('market.noAccounts')}
             description={t('connection.homeEmptyHelp')}
           >
-            {emptyHome && addConnection}
+            {addConnection}
           </ConnectionState>
         )
       )}
@@ -978,7 +1033,7 @@ export function ConnectionsPanel({
         className={onboarding ? 'channel-account-list' : 'settings-group connection-list'}
         data-keyboard-navigation={isFocusVisible || undefined}
       >
-        {accountRows?.filter(localDevice).map(accountRow)}
+        {accountRows?.filter(notificationDevice).map(accountRow)}
         {!onboarding && <BrowserPairingRow />}
         {onboarding && suggestionsFailed && !catalogError && (
           <Button className="pill" variant="secondary" onPress={() => setRevision((n) => n + 1)}>
@@ -1004,8 +1059,14 @@ export function ConnectionsPanel({
                 <SettingsListRow
                   key={app.pluginId}
                   name={view.name}
-                  logo={view.logo}
-                  description={view.description + ' · ' + t('settings.connections.disconnected')}
+                  logo={app.pluginId === picker?.pluginId ? <Icon name="computer" /> : view.logo}
+                  description={
+                    (app.pluginId === picker?.pluginId
+                      ? t('settings.windowsNotifications.description')
+                      : view.description) +
+                    ' · ' +
+                    t('settings.connections.disconnected')
+                  }
                   ready={false}
                   arrowOnHover={onboarding}
                   action={
@@ -1014,6 +1075,7 @@ export function ConnectionsPanel({
                       variant="ghost"
                       size="sm"
                       isDisabled={busy || !!authorization.busyId}
+                      aria-label={`${t('setup.connect')} ${view.name}`}
                       onPress={() => void start()}
                     >
                       {t(onboarding ? 'setup.connect' : 'settings.connections.connect')}
@@ -1025,7 +1087,7 @@ export function ConnectionsPanel({
                 />
               );
             })}
-        {accountRows?.filter((item) => !localDevice(item)).map(accountRow)}
+        {accountRows?.filter((item) => !notificationDevice(item)).map(accountRow)}
         {onboarding && (
           <SettingsListRow
             name="Composio"
@@ -1195,29 +1257,19 @@ export function ConnectionsPanel({
                       )}
                       {picker && selected.pluginId === picker.pluginId && signedIn(selected) && (
                         <section>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void picker
-                                .open()
-                                .then(() => setRevision((value) => value + 1))
-                                .catch(() =>
-                                  setError(t('settings.connections.couldNotLoadConnectionStatus')),
-                                );
-                            }}
+                          <Button
+                            variant="primary"
+                            isDisabled={busy}
+                            onPress={() => void chooseWindowsSources()}
                           >
-                            {t('settings.windowsNotifications.sources')}
-                          </button>
+                            {t('settings.windowsNotifications.choose')}
+                          </Button>
                           {device?.state === 'permission' ? (
                             <FeedbackToast blocking>
                               {t('settings.windowsNotifications.permission')}
                             </FeedbackToast>
                           ) : (
-                            <p role="status">
-                              {t('settings.windowsNotifications.selected', {
-                                count: device?.selectedApplications ?? 0,
-                              })}
-                            </p>
+                            <p role="status">{windowsSelection}</p>
                           )}
                         </section>
                       )}
