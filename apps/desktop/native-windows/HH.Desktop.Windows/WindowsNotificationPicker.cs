@@ -10,6 +10,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using App = HH.Desktop.Windows.WindowsNotificationAppCatalog.App;
 
@@ -22,12 +23,15 @@ internal sealed partial class WindowsNotificationPicker : Window
         public string Label => label;
         public string Initial => StringInfo.GetNextTextElement(app.Name);
         public ImageSource? Icon { get; private set; }
+        public bool NeedsBackdrop { get; private set; }
         public event PropertyChangedEventHandler? PropertyChanged;
 
-        internal void SetIcon(ImageSource icon)
+        internal void SetIcon(ImageSource icon, bool needsBackdrop)
         {
             Icon = icon;
+            NeedsBackdrop = needsBackdrop;
             PropertyChanged?.Invoke(this, new(nameof(Icon)));
+            PropertyChanged?.Invoke(this, new(nameof(NeedsBackdrop)));
         }
     }
 
@@ -151,7 +155,7 @@ internal sealed partial class WindowsNotificationPicker : Window
         dialog.Loaded += (_, _) =>
         {
             dialog.Search.Focus();
-            dialog.LoadIcons(iconsLifetime.Token);
+            dialog.LoadIcons(dark, iconsLifetime.Token);
         };
         try
         {
@@ -161,7 +165,26 @@ internal sealed partial class WindowsNotificationPicker : Window
         finally { iconsLifetime.Cancel(); }
     }
 
-    private void LoadIcons(CancellationToken token)
+    // Shell can return a white or black glyph on a transparent background.
+    // Only back single-tone glyphs so full-color artwork keeps its own background.
+    private static bool NeedsBackdrop(ImageSource icon, bool dark)
+    {
+        if (icon is not BitmapSource bitmap || bitmap.Format != PixelFormats.Bgra32) return false;
+        int stride = bitmap.PixelWidth * 4;
+        var pixels = new byte[stride * bitmap.PixelHeight];
+        bitmap.CopyPixels(pixels, stride, 0);
+        bool visible = false;
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            if (pixels[i + 3] < 128) continue;
+            visible = true;
+            for (int channel = i; channel < i + 3; channel++)
+                if (dark ? pixels[channel] > 64 : pixels[channel] < 208) return false;
+        }
+        return visible;
+    }
+
+    private void LoadIcons(bool dark, CancellationToken token)
     {
         var items = checks.Select(pair => (pair.Key.Id, Choice: (Choice)pair.Value.DataContext)).ToArray();
         _ = Task.Run(() =>
@@ -170,8 +193,9 @@ internal sealed partial class WindowsNotificationPicker : Window
             {
                 if (token.IsCancellationRequested) return;
                 var icon = WindowsNotificationAppCatalog.ReadIcon(id);
-                if (icon != null)
-                    Dispatcher.InvokeAsync(() => choice.SetIcon(icon), DispatcherPriority.Background, token);
+                if (icon == null) continue;
+                bool backdrop = NeedsBackdrop(icon, dark);
+                Dispatcher.InvokeAsync(() => choice.SetIcon(icon, backdrop), DispatcherPriority.Background, token);
             }
         });
     }
