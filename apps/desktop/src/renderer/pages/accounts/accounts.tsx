@@ -1,3 +1,4 @@
+import { useScreenView } from '../../host/analytics.js';
 import { warnOnboardingStyle } from '../settings/assistant-style.js';
 import { Input } from '@heroui/react/input';
 import { SetupProgress, WelcomeStory } from '../onboarding/setup-frame.js';
@@ -106,6 +107,7 @@ function SignInPage() {
   const [restartOnboarding, setRestartOnboarding] = useState(false);
   const { options, error } = useAccountLoginOptions();
   const [busy, setBusy] = useState(false);
+  useScreenView(options || error ? 'sign_in' : undefined);
   if (!options && !error) return <p role="status">{t('settings.accounts.preparingSignIn')}</p>;
   const { items: providers = [], transferGuest } = options ?? {};
   const localFirstRun = !presentation && (desktopBridge() || installedWindows());

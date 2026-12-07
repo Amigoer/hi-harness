@@ -2,8 +2,13 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { distributionRoot } from '../dev/distribution.mjs';
+import { desktopAnalytics } from './desktop-analytics.mjs';
 
 const manifest = JSON.parse(await readFile(join(distributionRoot, 'package.json'), 'utf8'));
+const analytics = desktopAnalytics(manifest);
+export const analyticsInfoPlist = analytics?.endpoint
+  ? `<key>HHDesktopAnalyticsEndpoint</key><string>${analytics.endpoint}</string>`
+  : '';
 export const nativeBuild = manifest.hhMacOSBuild
   ? await import(pathToFileURL(join(distributionRoot, manifest.hhMacOSBuild)).href)
   : undefined;

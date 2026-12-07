@@ -14,6 +14,7 @@
     <Compile Include="$(HHWindowsEditionFile)" Link="WindowsEdition.cs" />
   </ItemGroup>
   <ItemGroup>
+    <AssemblyMetadata Include="HHDesktopAnalyticsEndpoint" Value="$(HHDesktopAnalyticsEndpoint)" Condition="'$(HHDesktopAnalyticsEndpoint)' != ''" />
     <Resource Include="Assets/HH.ico" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
   </ItemGroup>

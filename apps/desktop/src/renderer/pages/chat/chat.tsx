@@ -9,6 +9,7 @@ import {
   type DraftPrefill,
 } from './composer-draft.js';
 import './chat-run-attachments.css';
+import { chatPages, trackQuery } from '../../host/analytics.js';
 import { companionContextBridge, snapshotWindowsChat } from '../../host/desktop-bridge.js';
 import { ScrollLoader } from '../../ui/scroll-loader.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
@@ -2045,6 +2046,9 @@ export function ChatView({
       sessionRefs.clear();
       setQuote(undefined);
       pendingInput.current = undefined;
+      // Prefilled requests with a submit ID are sent by an effect, without a composer action.
+      if (!clientMessageId)
+        trackQuery({ page: chatPages[purpose], type: active(chat) ? 'follow_up' : 'message' });
       const result = await client.send(
         conversationId,
         submission.text,

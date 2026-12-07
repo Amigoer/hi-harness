@@ -45,6 +45,9 @@
       "path": "../../plugins/models/openai-images"
     },
     {
+      "path": "../../plugins/observability/mixpanel"
+    },
+    {
       "path": "../../plugins/decisions/openai"
     },
     {

@@ -13,6 +13,7 @@ import type {
 } from '@hh/contracts';
 import type { IngestionClient } from '@hh/client-sdk';
 import { client, ingestionClient } from '../../host/chat-client.js';
+import { trackQuery } from '../../host/analytics.js';
 import { recordMonitoringView } from '../../host/monitoring.js';
 import {
   nativeDesktop,
@@ -173,6 +174,8 @@ export function IngestionPanel({
           clientMessageId: crypto.randomUUID(),
           eventReference,
         };
+        // A retry reuses this submission after an unconfirmed delivery.
+        trackQuery({ page: 'activity', type: 'goal_attention' });
       }
       const submission = attentionSubmission.current;
       await client.send(
