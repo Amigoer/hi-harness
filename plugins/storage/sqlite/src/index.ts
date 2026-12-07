@@ -148,7 +148,7 @@ export const sqliteV2FormatRegistration: SqliteV2FormatRegistration = {
   format: 'sqlite',
   formatVersion: 2,
   type: 'standard',
-  displayName: 'SQLite v2 (1+3N per-PA split)',
+  displayName: 'SQLite v2',
   formatComment: 'SQLite v2 (1+3N per-PA split)',
   create: openSqliteV2FromContext,
   factory: {
