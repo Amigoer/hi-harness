@@ -1300,20 +1300,125 @@ details[open] summary::after {
 .download p {
   margin: 12px 0 20px;
 }
+.download-actions {
+  display: flex;
+  gap: 6px 14px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.download-cta,
+.platform-trigger {
+  min-height: 46px;
+  font-size: 14px;
+  line-height: 1.25;
+  white-space: nowrap;
+  font-weight: 580;
+}
 .download-cta {
-  border: 0;
-  padding: 13px 19px;
+  padding: 12px 22px;
   background: var(--solid);
   color: var(--on-solid);
+  gap: 10px;
 }
 .download-cta:hover {
-  background: var(--solid);
   opacity: 0.89;
 }
-.download small {
+.os-glyph {
   display: block;
+  width: 19px;
+  height: 19px;
+  flex: none;
+  fill: currentColor;
+}
+.download-cta .os-glyph {
+  margin-top: -2px;
+}
+.platform-trigger {
+  background: transparent;
   color: var(--deep);
-  margin-top: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  border-radius: 40px;
+  padding: 0 14px;
+}
+.platform-trigger:hover,
+.platform-trigger:has(+ :popover-open) {
+  background: var(--blue-4);
+}
+.platform-trigger .icon {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2;
+}
+.platform-trigger:has(+ :popover-open) .icon {
+  transform: rotate(180deg);
+}
+.download-requirements {
+  display: block;
+  width: fit-content;
+  margin-top: 12px;
+  color: var(--deep);
+  opacity: 0.82;
+}
+#platforms {
+  position: absolute;
+  visibility: hidden;
+  max-height: calc(100dvh - 24px);
+  inset: auto;
+  margin: 0;
+  width: min(320px, calc(100vw - 32px));
+  padding: 6px;
+  border-radius: 16px;
+  border: 0.5px solid var(--line);
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: var(--lift);
+}
+#platforms > [data-os] {
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+#platforms strong {
+  font-weight: 560;
+}
+#platforms span {
+  margin-left: auto;
+  font-size: var(--small);
+  color: var(--soft);
+}
+#platforms .icon {
+  width: 16px;
+  height: 16px;
+  margin-left: -5px;
+}
+#platforms [data-os='windows'] .os-glyph {
+  padding: 2px;
+}
+#platforms a:is(:focus-visible, :hover) {
+  background: var(--tint);
+  outline-offset: -2px;
+}
+#platforms a :is(span, .icon) {
+  color: var(--deep);
+}
+#platforms [aria-disabled] {
+  color: var(--soft);
+}
+.download-cta[hidden] + .platform-trigger {
+  background: var(--solid);
+  color: var(--on-solid);
+  padding: 0 21px;
+}
+.download h2:lang(zh-CN) {
+  letter-spacing: -0.02em;
+  line-height: 1.24;
 }
 .download-mark {
   grid-area: 1 / 2;
@@ -1432,18 +1537,97 @@ details[open] summary::after {
     flex-wrap: wrap;
   }
 }
+@media (max-width: 620px) {
+  .download-box {
+    position: relative;
+    display: block;
+  }
+  .download-copy {
+    position: relative;
+    padding: 30px 22px 26px;
+  }
+  .download h2 {
+    max-width: 80%;
+    text-wrap: balance;
+  }
+  .download p {
+    max-width: 30ch;
+    text-wrap: pretty;
+  }
+  .download-mark {
+    position: absolute;
+    width: 19%;
+    top: 24px;
+    right: 16px;
+  }
+  .download-actions {
+    gap: 5px 6px;
+  }
+  .download-cta {
+    padding-inline: 15px;
+  }
+  .platform-trigger {
+    gap: 4px;
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 540px) {
+  .download-cta {
+    width: 100%;
+  }
+  .download-actions .platform-trigger {
+    align-self: center;
+    padding-inline: 18px;
+  }
+  .download-requirements {
+    align-self: center;
+    text-align: center;
+    margin-top: 9px;
+  }
+  .download-copy {
+    display: flex;
+    flex-direction: column;
+  }
+  .download-actions {
+    display: contents;
+  }
+  .platform-trigger {
+    min-height: 42px;
+    justify-content: center;
+    order: 1;
+    margin-top: 9px;
+  }
+  .download-cta[hidden] + .platform-trigger {
+    align-self: stretch;
+    margin: 0;
+    min-height: 46px;
+    order: 0;
+  }
+  .download-mark {
+    right: 14px;
+    width: min(18%, 76px);
+    top: 28px;
+  }
+  .download h2 {
+    max-width: 79%;
+    line-height: 1.09;
+  }
+}
+@media (max-width: 345px) {
+  .download-copy {
+    padding-inline: 17px;
+  }
+  #platforms > [data-os] {
+    gap: 7px;
+    padding-inline: 8px;
+  }
+}
 @media (max-width: 510px) {
   .hero-copy p {
     max-width: 30ch;
   }
   .wave {
     width: 13%;
-  }
-  .download h2 {
-    max-width: 10em;
-  }
-  .download p {
-    max-width: 22ch;
   }
 }
 @media (max-width: 360px) {
