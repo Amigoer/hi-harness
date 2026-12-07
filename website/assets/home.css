@@ -1363,11 +1363,7 @@ details[open] summary::after {
   opacity: 0.82;
 }
 #platforms {
-  position: absolute;
-  visibility: hidden;
   max-height: calc(100dvh - 24px);
-  inset: auto;
-  margin: 0;
   width: min(320px, calc(100vw - 32px));
   padding: 6px;
   border-radius: 16px;
@@ -1375,6 +1371,13 @@ details[open] summary::after {
   color: var(--ink);
   background: var(--paper);
   box-shadow: var(--lift);
+}
+/* Use the browser's default popover placement until the page script is ready. */
+#platforms.anchored {
+  position: absolute;
+  visibility: hidden;
+  inset: auto;
+  margin: 0;
 }
 #platforms > [data-os] {
   min-height: 46px;

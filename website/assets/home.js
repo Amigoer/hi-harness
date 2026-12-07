@@ -94,8 +94,8 @@ function positionPlatforms() {
   platforms.style.left = left + 'px';
 }
 
-platforms.addEventListener('toggle', (event) => {
-  if (event.newState === 'open') {
+function syncPlatformMenu() {
+  if (platforms.matches(':popover-open')) {
     positionPlatforms();
     platforms.style.visibility = 'visible';
     window.addEventListener('resize', positionPlatforms);
@@ -103,7 +103,13 @@ platforms.addEventListener('toggle', (event) => {
     platforms.style.visibility = '';
     window.removeEventListener('resize', positionPlatforms);
   }
-});
+}
+
+if ('popover' in platforms) {
+  platforms.classList.add('anchored');
+  platforms.addEventListener('toggle', syncPlatformMenu);
+  syncPlatformMenu();
+}
 platforms.addEventListener('click', (event) => {
   if (event.target.closest('a')) platforms.hidePopover();
 });
