@@ -255,11 +255,66 @@
           <div class="download-copy">
             <h2 id="download-title">{{downloadTitle}}</h2>
             <p>{{downloadLead}}</p>
-            <a class="button download-cta" href="https://github.com/hi-harness/hi-harness/releases">
-              <svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg
-              >{{download}}
-            </a>
-            <small>{{platform}}</small>
+            <div class="download-actions">
+              <a
+                class="button download-cta"
+                data-windows="{{buildWindows}}"
+                href="https://github.com/hi-harness/hi-harness/releases/latest"
+                target="_blank"
+                rel="noopener"
+              >
+                <svg class="os-glyph" aria-hidden="true"><use href="#os-mac"></use></svg>
+                <span>{{download}}</span>
+              </a>
+              <button
+                class="platform-trigger"
+                type="button"
+                popovertarget="platforms"
+                data-choose="{{viewDownloads}}"
+              >
+                <span>{{otherPlatforms}}</span>
+                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </button>
+              <div id="platforms" popover role="group" aria-label="{{platformList}}">
+                <a
+                  data-os="mac"
+                  href="https://github.com/hi-harness/hi-harness/releases/latest"
+                  target="_blank"
+                  rel="noopener"
+                >
+                  <svg class="os-glyph" aria-hidden="true"><use href="#os-mac"></use></svg>
+                  <strong>macOS</strong><span>{{downloadAction}}</span>
+                  <svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg>
+                </a>
+                <a
+                  data-os="windows"
+                  href="{{docsUrl}}source-dev.html#build-the-standalone-desktop-client"
+                  target="_blank"
+                  rel="noopener"
+                >
+                  <svg class="os-glyph" aria-hidden="true"><use href="#os-windows"></use></svg>
+                  <strong>Windows</strong><span>{{buildAction}}</span>
+                  <svg class="icon" aria-hidden="true"><use href="#os-open"></use></svg>
+                </a>
+                <div data-os="ios" aria-disabled="true">
+                  <svg class="os-glyph" aria-hidden="true"><use href="#os-ios"></use></svg>
+                  <strong>iOS</strong><span>{{upcoming}}</span>
+                </div>
+                <div data-os="android" aria-disabled="true">
+                  <svg class="os-glyph" aria-hidden="true"><use href="#os-android"></use></svg>
+                  <strong>Android</strong><span>{{upcoming}}</span>
+                </div>
+              </div>
+            </div>
+            <small
+              class="download-requirements"
+              data-ios="{{iosStatus}}"
+              data-android="{{androidStatus}}"
+              data-default="{{macAvailability}}"
+              >{{platform}}</small
+            >
           </div>
         </div>
       </section>

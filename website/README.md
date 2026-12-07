@@ -2,6 +2,10 @@
 
 The landing page is maintained in `index.html` with English and Simplified Chinese text in `copy.json`. The walkthrough uses bilingual copy in `demo.json` and the scene interactions in `assets/demo.js`. The illustrations, font and styles are in `assets/`. The homepage and docs share the product mark in `assets/brand.png`. The FAQ and README banners show hi bot waving. The demo uses a close-up avatar, and the desktop companion illustrations show hi bot working or resting. The Inter font license is included in the stylesheet. The header controls in `controls/` are shared with both editions of the [documentation](../docs/README.md).
 
+## Downloads
+
+The homepage links Mac users to the [latest GitHub release](https://github.com/hi-harness/hi-harness/releases/latest) and Windows users to the [source build instructions](../docs/developers/source-dev.md#build-the-standalone-desktop-client). Other devices see the platform picker. iOS and Android are listed as coming soon. When a new package ships, update the links in `index.html`, device selection in `assets/home.js`, and labels in both languages in `copy.json`.
+
 ## Interactive demo
 
 The [English workspace](http://localhost:8080/demo/) and [Chinese workspace](http://localhost:8080/zh/demo/) run the same four-week team reporting story as the embedded homepage demo. Sending the goal schedules four Friday reports at 16:00 and starts the simulated clock. Follow three projects through six updates each week. Choose whether the client receives six charts on the original date or all eight together four days later. The choice carries through subsequent updates and reports. Each report summarizes the three projects and links its six source messages. The schedule and saved writing preference can be inspected while the clock runs.
