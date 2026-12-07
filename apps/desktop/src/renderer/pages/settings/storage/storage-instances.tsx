@@ -520,8 +520,12 @@ export function StorageInstancesSection({ active }: { active: boolean }) {
           })}
         </div>
       </section>
-      {notice && <FeedbackToast>{notice}</FeedbackToast>}
-      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+      {notice && <FeedbackToast onDismiss={() => setNotice('')}>{notice}</FeedbackToast>}
+      {error && (
+        <FeedbackToast tone="danger" onDismiss={() => setError('')}>
+          {error}
+        </FeedbackToast>
+      )}
 
       {switchTarget && snapshot && (
         <SettingsFormDialog
