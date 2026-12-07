@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { ApplicationError } from '@hh/contracts';
+import { KeyedSerialQueue } from './serial-queue.js';
 import type { StreamKey } from './stream-key.js';
 
 /**
@@ -8,7 +9,7 @@ import type { StreamKey } from './stream-key.js';
  * without blocking unrelated streamKeys or holding locks across peer I/O.
  */
 export class StreamLockManager {
-  private readonly tails = new Map<StreamKey, Promise<void>>();
+  private readonly queue = new KeyedSerialQueue<StreamKey>();
   private readonly heldStreams = new AsyncLocalStorage<ReadonlySet<StreamKey>>();
 
   async runExclusive<T>(streamKey: StreamKey, fn: () => Promise<T> | T): Promise<T> {
@@ -20,28 +21,15 @@ export class StreamLockManager {
       );
     }
 
-    const previous = this.tails.get(streamKey) ?? Promise.resolve();
-    let release!: () => void;
-    const current = new Promise<void>((resolve) => {
-      release = resolve;
+    return this.queue.run(streamKey, () => {
+      const nextHeld = new Set<StreamKey>(held);
+      nextHeld.add(streamKey);
+      return this.heldStreams.run(nextHeld, () => fn());
     });
-    const nextTail = previous.then(() => current);
-    this.tails.set(streamKey, nextTail);
-    await previous;
-    const nextHeld = new Set<StreamKey>(held);
-    nextHeld.add(streamKey);
-    try {
-      return await this.heldStreams.run(nextHeld, () => fn());
-    } finally {
-      release();
-      if (this.tails.get(streamKey) === nextTail) {
-        this.tails.delete(streamKey);
-      }
-    }
   }
 
   /** Count of streamKeys with active or queued work. */
   get activeCount(): number {
-    return this.tails.size;
+    return this.queue.activeCount;
   }
 }

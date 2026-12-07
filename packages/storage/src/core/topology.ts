@@ -5,6 +5,7 @@ import {
 } from '@hh/contracts';
 import { readOptionalTextFile, writePrivateTextFile } from '@hh/fs';
 import type { StorageBackend } from './backend.js';
+import { SerialQueue } from './serial-queue.js';
 
 export const STORAGE_INSTANCE_STATES = [
   'provisioning',
@@ -474,9 +475,9 @@ export class TopologyCoordinator {
   private readonly backends = new Map<string, StorageBackend>();
 
   // Serializes layout mutations and atomic `db.json` writes.
-  private mutationTail: Promise<void> = Promise.resolve();
+  private readonly mutationQueue = new SerialQueue();
   // Serializes lifecycle operations (switchPrimary, close, paused guest claim).
-  private lifecycleTail: Promise<void> = Promise.resolve();
+  private readonly lifecycleQueue = new SerialQueue();
 
   // Write drain barrier state.
   private inFlightWrites = 0;
@@ -521,35 +522,13 @@ export class TopologyCoordinator {
     return coordinator;
   }
 
-  private async runSerializedMutation<T>(fn: () => Promise<T>): Promise<T> {
-    const previous = this.mutationTail;
-    let release!: () => void;
-    const current = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    this.mutationTail = previous.then(() => current);
-    await previous;
-    try {
-      return await fn();
-    } finally {
-      release();
-    }
+  private runSerializedMutation<T>(fn: () => Promise<T>): Promise<T> {
+    return this.mutationQueue.run(fn);
   }
 
   /** Serializes topology lifecycle operations (`switchPrimary`, `close`, fenced transfers) in strict FIFO order. */
-  async runLifecycle<T>(fn: () => Promise<T>): Promise<T> {
-    const previous = this.lifecycleTail;
-    let release!: () => void;
-    const current = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    this.lifecycleTail = previous.then(() => current);
-    await previous;
-    try {
-      return await fn();
-    } finally {
-      release();
-    }
+  runLifecycle<T>(fn: () => Promise<T>): Promise<T> {
+    return this.lifecycleQueue.run(fn);
   }
 
   private async persistLayout(layout: StorageTopologyLayout): Promise<void> {

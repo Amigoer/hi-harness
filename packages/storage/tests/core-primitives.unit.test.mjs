@@ -3,11 +3,13 @@ import { describe, it } from 'node:test';
 import {
   EVENT_COLLECTIONS,
   InMemoryVersionTracker,
+  KeyedSerialQueue,
   LOGICAL_ENTITY_TYPES,
   MONOTONIC_SEQUENCE_ENTITY_TYPES,
   MonotonicIdAllocator,
   PrimaryReadGateway,
   RecordCache,
+  SerialQueue,
   StreamLockManager,
   agentStreamKey,
   cloneMutationBatch,
@@ -372,6 +374,69 @@ describe('StreamLockManager', () => {
     await assert.rejects(p2, /sync_boom/);
     assert.equal(await p3, 'recovered');
     assert.equal(locks.activeCount, 0);
+  });
+});
+
+describe('SerialQueue & KeyedSerialQueue', () => {
+  it('SerialQueue enforces FIFO order, isolates sync/async errors, and idle() drains without rejecting', async () => {
+    const queue = new SerialQueue();
+    const order = [];
+
+    const p1 = queue.run(async () => {
+      order.push('start:1');
+      await new Promise((r) => setTimeout(r, 15));
+      order.push('end:1');
+      throw new Error('async_fail');
+    });
+    const p2 = queue.run(() => {
+      order.push('sync:2');
+      throw new Error('sync_fail');
+    });
+    const p3 = queue.run(async () => {
+      order.push('start:3');
+      await new Promise((r) => setTimeout(r, 5));
+      order.push('end:3');
+      return 'ok';
+    });
+
+    const idlePromise = queue.idle();
+    await assert.rejects(p1, /async_fail/);
+    await assert.rejects(p2, /sync_fail/);
+    assert.equal(await p3, 'ok');
+    await idlePromise;
+    assert.deepEqual(order, ['start:1', 'end:1', 'sync:2', 'start:3', 'end:3']);
+  });
+
+  it('KeyedSerialQueue serializes same key, parallelizes distinct keys, and cleans up idle keys', async () => {
+    const queue = new KeyedSerialQueue();
+    const order = [];
+    let releaseA;
+    const gateA = new Promise((r) => {
+      releaseA = r;
+    });
+
+    const p1 = queue.run('k1', async () => {
+      order.push('k1:1:start');
+      await gateA;
+      order.push('k1:1:end');
+      throw new Error('k1_fail');
+    });
+    const p2 = queue.run('k1', () => {
+      order.push('k1:2');
+      return 'k1-ok';
+    });
+    const p3 = queue.run('k2', () => {
+      order.push('k2:1');
+      releaseA();
+      return 'k2-ok';
+    });
+
+    assert.equal(queue.activeCount, 2);
+    assert.equal(await p3, 'k2-ok');
+    await assert.rejects(p1, /k1_fail/);
+    assert.equal(await p2, 'k1-ok');
+    assert.equal(queue.activeCount, 0);
+    assert.deepEqual(order, ['k1:1:start', 'k2:1', 'k1:1:end', 'k1:2']);
   });
 });
 

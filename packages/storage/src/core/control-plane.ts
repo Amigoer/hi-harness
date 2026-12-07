@@ -20,6 +20,7 @@ import {
   type ResolveStorageInstancePath,
   type StorageRetirementManager,
 } from './retirement.js';
+import { SerialQueue } from './serial-queue.js';
 import type { StorageManager } from './storage-manager.js';
 import { appendOperationReceipt, type StorageInstanceRecord } from './topology.js';
 
@@ -243,23 +244,7 @@ export function createStorageInstancesController(
     { readonly inspectedAt: number; readonly inspection: StorageInstanceInspection | undefined }
   >();
   const operations = new Map<string, OperationReceipt>();
-  let executionTail: Promise<void> = Promise.resolve();
-
-  function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
-    const previous = executionTail;
-    let release!: () => void;
-    const current = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    executionTail = previous.then(() => current);
-    return previous.then(async () => {
-      try {
-        return await fn();
-      } finally {
-        release();
-      }
-    });
-  }
+  const executionQueue = new SerialQueue();
 
   function rememberOperation(
     operationId: string,
@@ -751,7 +736,7 @@ export function createStorageInstancesController(
       if (command.action === 'list') {
         return { snapshot: await buildSnapshot({ refreshStats: true }) };
       }
-      return runSerialized(() => executeMutation(command));
+      return executionQueue.run(() => executeMutation(command));
     },
   };
 }

@@ -16,6 +16,7 @@ import {
   serializeMutationBatch,
   type LogicalMutationBatch,
 } from './mutations.js';
+import { SerialQueue } from './serial-queue.js';
 import { StorageClosedError } from './topology.js';
 
 export type HybridQueueMode = 'memory' | 'spill';
@@ -282,7 +283,7 @@ export class HybridPeerQueue {
   private activeSegment: DiskSegment | null = null;
   private segmentNonce = 0;
   private diskBytes = 0;
-  private diskWriteChain: Promise<void> = Promise.resolve();
+  private readonly diskWriteQueue = new SerialQueue();
   private spillFlushPromise: Promise<void> | null = null;
   private spillFlushRequested = false;
   private spillRetryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -291,7 +292,7 @@ export class HybridPeerQueue {
   // Dirty-state tracking for crash recovery markers (`.peer-dirty.json`).
   private dirty = false;
   private dirtyClearTimer: ReturnType<typeof setTimeout> | null = null;
-  private dirtyStateChain: Promise<void> = Promise.resolve();
+  private readonly dirtyStateQueue = new SerialQueue();
   private lastDirtyTruePromise: Promise<void> | null = null;
 
   // Registered active peer workers and degraded peer records.
@@ -460,30 +461,19 @@ export class HybridPeerQueue {
   }
 
   private enqueueDiskWrite<T>(task: () => Promise<T>): Promise<T> {
-    const next = this.diskWriteChain.then(task, task);
-    this.diskWriteChain = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    return next;
+    return this.diskWriteQueue.run(task);
   }
 
   private enqueueDirtyTransition(nextDirty: boolean): Promise<void> {
     const callback = this.onDirtyStateChange;
     if (!callback) return Promise.resolve();
-    const task = async (): Promise<void> => {
+    return this.dirtyStateQueue.run(async () => {
       try {
         await callback(nextDirty);
       } catch {
         // Never fail primary commits or peer loops if a dirty-marker listener throws.
       }
-    };
-    const next = this.dirtyStateChain.then(task, task);
-    this.dirtyStateChain = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    return next;
+    });
   }
 
   private cancelDirtyClearTimer(): void {
@@ -527,7 +517,7 @@ export class HybridPeerQueue {
     if (this.lastDirtyTruePromise) {
       await this.lastDirtyTruePromise;
     }
-    await this.dirtyStateChain;
+    await this.dirtyStateQueue.idle();
   }
 
   private scheduleSpillFlush(): void {
@@ -948,7 +938,7 @@ export class HybridPeerQueue {
     let segment = this.findSegmentContaining(startSeq);
     if (!segment) {
       // Wait once for any in-flight spill transition before concluding segment state.
-      await this.diskWriteChain;
+      await this.diskWriteQueue.idle();
       if (this.closed || peer.status !== 'active') return null;
       const retryMem = this.memoryEntries.get(startSeq) ?? this.pendingSpillEntries.get(startSeq);
       if (retryMem) {
@@ -1447,8 +1437,8 @@ export class HybridPeerQueue {
         drainStartedAt +
         Math.max(0, options.timeoutMs ?? options.localTimeoutMs ?? this.defaultLocalDrainTimeoutMs);
       const pendingDisk = this.spillFlushPromise
-        ? Promise.allSettled([this.spillFlushPromise, this.diskWriteChain])
-        : this.diskWriteChain;
+        ? Promise.allSettled([this.spillFlushPromise, this.diskWriteQueue.idle()])
+        : this.diskWriteQueue.idle();
       await this.waitWithDeadline(pendingDisk, emptyDeadline);
       return { ok: true, targetSeq, peers: {} };
     }
@@ -1541,8 +1531,8 @@ export class HybridPeerQueue {
     );
 
     const pendingDisk = this.spillFlushPromise
-      ? Promise.allSettled([this.spillFlushPromise, this.diskWriteChain])
-      : this.diskWriteChain;
+      ? Promise.allSettled([this.spillFlushPromise, this.diskWriteQueue.idle()])
+      : this.diskWriteQueue.idle();
     await this.waitWithDeadline(pendingDisk, maxDeadline);
 
     const ok = Object.values(peerResults).every((entry) => entry.status === 'drained');
@@ -1581,7 +1571,7 @@ export class HybridPeerQueue {
     if (this.spillFlushPromise) {
       await this.spillFlushPromise.catch(() => undefined);
     }
-    await this.diskWriteChain.catch(() => undefined);
+    await this.diskWriteQueue.idle();
 
     this.memoryEntries.clear();
     this.memoryBytes = 0;
@@ -1597,7 +1587,7 @@ export class HybridPeerQueue {
       this.lastDirtyTruePromise = null;
       await this.enqueueDirtyTransition(false);
     } else {
-      await this.dirtyStateChain.catch(() => undefined);
+      await this.dirtyStateQueue.idle();
     }
 
     if (!options.preserveQueueDir && this.queueDir) {

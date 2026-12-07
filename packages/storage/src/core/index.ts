@@ -1,4 +1,5 @@
 export * from './stream-key.js';
+export * from './serial-queue.js';
 export * from './mutations.js';
 export * from './monotonic-id.js';
 export * from './backend.js';

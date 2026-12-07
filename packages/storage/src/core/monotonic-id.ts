@@ -1,3 +1,5 @@
+import { KeyedSerialQueue } from './serial-queue.js';
+
 /** The exact 3 cursor-bearing entities whose monotonic integer IDs replace SQLite AUTOINCREMENT. */
 export const MONOTONIC_SEQUENCE_ENTITY_TYPES = [
   'goal_progress',
@@ -27,32 +29,13 @@ export type MaxSeqProvider = MaxSeqReader | (() => MaxSeqReader);
  */
 export class MonotonicIdAllocator {
   private readonly counters = new Map<MonotonicSequenceEntityType, number>();
-  private readonly queues = new Map<MonotonicSequenceEntityType, Promise<void>>();
+  private readonly queue = new KeyedSerialQueue<MonotonicSequenceEntityType>();
   private epoch = 0;
 
   constructor(private readonly readerProvider: MaxSeqProvider) {}
 
   private resolveReader(): MaxSeqReader {
     return typeof this.readerProvider === 'function' ? this.readerProvider() : this.readerProvider;
-  }
-
-  private runSerialized<T>(
-    entityType: MonotonicSequenceEntityType,
-    work: () => Promise<T>,
-  ): Promise<T> {
-    const prev = this.queues.get(entityType) ?? Promise.resolve();
-    const run = prev.then(work, work);
-    const tail = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    this.queues.set(entityType, tail);
-    void tail.then(() => {
-      if (this.queues.get(entityType) === tail) {
-        this.queues.delete(entityType);
-      }
-    });
-    return run;
   }
 
   private async ensureSeeded(entityType: MonotonicSequenceEntityType): Promise<number> {
@@ -75,7 +58,7 @@ export class MonotonicIdAllocator {
 
   /** Allocates the next globally unique monotonic integer ID for `entityType`. */
   async next(entityType: MonotonicSequenceEntityType): Promise<number> {
-    return this.runSerialized(entityType, async () => {
+    return this.queue.run(entityType, async () => {
       const current = await this.ensureSeeded(entityType);
       const nextValue = current + 1;
       this.counters.set(entityType, nextValue);
@@ -89,7 +72,7 @@ export class MonotonicIdAllocator {
       throw new RangeError(`Invalid allocation count: ${String(count)}`);
     }
     if (count === 0) return [];
-    return this.runSerialized(entityType, async () => {
+    return this.queue.run(entityType, async () => {
       const current = await this.ensureSeeded(entityType);
       const result: number[] = [];
       for (let i = 1; i <= count; i++) {

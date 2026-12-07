@@ -24,6 +24,7 @@ import type {
 import type { LogicalMutation, LogicalMutationBatch } from '../core/mutations.js';
 import type { MultiWriteExecutor } from '../core/multi-write-executor.js';
 import type { PrimaryReadGateway } from '../core/read-gateway.js';
+import { KeyedSerialQueue } from '../core/serial-queue.js';
 import {
   agentStreamKey,
   resolveRecordStreamDomain,
@@ -392,11 +393,12 @@ async function acquireStreamLock(
 
 /**
  * Dual-track Read-Then-Write `StorageService` implementation:
- * - Default OCC track: executes callback once without holding a write lock, tracking
+ * - Default serialized track: queues transactions per `StreamKey` via `KeyedSerialQueue`
+ *   (allowing same-stream nested reentrancy) while still committing through `StreamLockManager`.
+ * - Opt-in OCC track (`isolation: 'occ'`): executes callback without queuing up front, tracking
  *   `ReadSet` and overlaying uncommitted writes in an in-memory `WriteBuffer`.
  * - Pessimistic track: acquires `StreamLock(streamKey)` before reading via
  *   `tx.getForUpdate(...)` or `options.pessimisticStreamKey`.
- * - Pure read transactions return immediately with zero write locks.
  * - Single-stream write guardrail rejects cross-stream writes fail-closed with
  *   `ApplicationError('invalid_request', 'cross_stream_write_unsupported')`.
  */
@@ -405,7 +407,7 @@ export class TransactionRecorder implements StorageService {
   private readonly locks: StreamLockManager;
   private readonly multiWrite: MultiWriteExecutor;
   private readonly now: () => string;
-  private readonly streamQueues = new Map<StreamKey, Promise<void>>();
+  private readonly streamQueues = new KeyedSerialQueue<StreamKey>();
   private readonly activeStreamChain = new AsyncLocalStorage<ReadonlySet<StreamKey>>();
 
   constructor(deps: TransactionRecorderDeps) {
@@ -479,27 +481,13 @@ export class TransactionRecorder implements StorageService {
       return this.executeAttempt(recordScope, operation, options, enforcedStreamKey);
     }
 
-    const previous = this.streamQueues.get(queueStreamKey) ?? Promise.resolve();
-    let releaseQueue!: () => void;
-    const current = new Promise<void>((resolve) => {
-      releaseQueue = resolve;
-    });
-    const tail = previous.then(() => current);
-    this.streamQueues.set(queueStreamKey, tail);
-
-    await previous;
-    const nextActiveStreams = new Set(activeStreams ?? []);
-    nextActiveStreams.add(queueStreamKey);
-    try {
-      return await this.activeStreamChain.run(nextActiveStreams, () =>
+    return this.streamQueues.run(queueStreamKey, () => {
+      const nextActiveStreams = new Set(activeStreams ?? []);
+      nextActiveStreams.add(queueStreamKey);
+      return this.activeStreamChain.run(nextActiveStreams, () =>
         this.executeAttempt(recordScope, operation, options, enforcedStreamKey),
       );
-    } finally {
-      releaseQueue();
-      if (this.streamQueues.get(queueStreamKey) === tail) {
-        this.streamQueues.delete(queueStreamKey);
-      }
-    }
+    });
   }
 
   private async executeAttempt<T>(
