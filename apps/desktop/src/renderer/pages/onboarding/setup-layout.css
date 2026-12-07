@@ -69,22 +69,17 @@
 }
 
 .setup-layout .welcome-story-content {
-  align-self: center;
+  align-self: stretch;
   flex: none;
-  width: fit-content;
-  max-width: 100%;
+  padding-inline-start: var(--setup-pet-offset);
   overflow-wrap: anywhere;
   text-align: left;
-}
-
-.setup-layout .welcome-story-content:has(> .welcome-companion) {
-  padding-inline-start: var(--setup-pet-offset);
 }
 
 .setup-layout .welcome-wordmark {
   position: absolute;
   top: var(--setup-header-top);
-  /* 横向使用左栏内容的起点，纵向继续贴齐页头。 */
+  inset-inline-start: var(--setup-page-inset);
   display: flex;
   align-items: center;
   height: var(--setup-header-height);
@@ -105,6 +100,7 @@
 }
 
 .setup-layout > .login-language-settings .ui-select {
+  min-inline-size: 124px;
   height: var(--setup-header-height);
   border-color: transparent;
   background: var(--field-background);
@@ -166,6 +162,8 @@
 }
 
 .setup-layout .welcome-copy h1 {
+  display: grid;
+  min-block-size: 4.5em;
   margin: 0;
   color: var(--ink-selected);
   font-size: 24px;
@@ -174,7 +172,17 @@
   letter-spacing: -0.7px;
 }
 
+.setup-layout .welcome-copy h1 > span {
+  grid-area: 1 / 1;
+}
+
+.setup-layout :is(.welcome-companion, .welcome-copy h1 > span)[data-visible='false'] {
+  opacity: 0;
+  visibility: hidden;
+}
+
 .setup-layout .welcome-story-content > p {
+  min-block-size: 7.6em;
   margin: 18px 0 0;
   color: var(--auth-muted);
   font-size: 14px;
@@ -574,11 +582,12 @@ html:is(.dark, [data-theme='dark']) .setup-layout {
   }
 
   .setup-layout .welcome-story-content > p {
+    min-block-size: 6.4em;
     line-height: 1.6;
   }
 }
 
-@media (max-width: 600px) {
+@media (max-width: 740px) {
   .onboarding.setup-layout {
     --setup-page-inset: 20px;
     --setup-panel-viewport-inset: calc(var(--setup-safe-block) + 32px);
@@ -597,7 +606,7 @@ html:is(.dark, [data-theme='dark']) .setup-layout {
     padding: 0;
   }
 
-  .setup-layout .welcome-story-content > :not(.welcome-wordmark) {
+  .setup-layout .welcome-story-content {
     display: none;
   }
 

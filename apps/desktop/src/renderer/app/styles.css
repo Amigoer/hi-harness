@@ -491,8 +491,8 @@ svg:not(
   position: relative;
 }
 .nav-button.active {
-  background: var(--default);
-  color: var(--foreground);
+  --hh-hover-base: color-mix(in srgb, var(--hh-primary-background) 12%, var(--navigation));
+  background: var(--hh-hover-base);
 }
 .unread-dot {
   display: inline-block;
@@ -2614,11 +2614,11 @@ button.processing-bubble > svg:last-child {
   }
 }
 .composer .stop-execution {
-  background-color: var(--ink);
-  color: var(--app);
-}
-.composer .stop-execution:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--ink) 82%, var(--app));
+  --hh-hover-base: var(--hh-primary-background);
+  --hh-hover-overlay: color-mix(in srgb, var(--hh-primary-foreground) 4%, transparent);
+  --hh-pressed-overlay: color-mix(in srgb, var(--hh-primary-foreground) 8%, transparent);
+  background-color: var(--hh-primary-background);
+  color: var(--hh-primary-foreground);
 }
 .stop-execution svg {
   fill: currentColor;

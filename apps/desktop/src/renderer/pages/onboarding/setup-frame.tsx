@@ -143,35 +143,33 @@ export function WelcomeStory({
 }) {
   return (
     <aside className="welcome-story" aria-label={agentName}>
+      <div className="welcome-wordmark">
+        <BrandMark />
+      </div>
       <div className="welcome-story-content">
-        <div className="welcome-wordmark">
-          <BrandMark />
-        </div>
-        {step !== 1 && (
-          <div className="welcome-companion">
-            <div className="welcome-orbit">
-              <Avatar action={welcomeActions[step]} eventKey={`setup-step-${step}`} />
-            </div>
+        <div className="welcome-companion" data-visible={!intro} aria-hidden="true">
+          <div className="welcome-orbit">
+            <Avatar
+              action={step === 1 ? 'waiting' : welcomeActions[step]}
+              eventKey={`setup-step-${Math.max(step, 2)}`}
+            />
           </div>
-        )}
+        </div>
         <div className="welcome-copy">
           <span className="welcome-title-mark" lang="en">
             hi harness
           </span>
           <h1>
-            {intro ? (
-              <>
-                {t('settings.installedSetup.anExtraCompanion')}
-                <br />
-                {t('settings.installedSetup.oneLessThingToWorry')}
-              </>
-            ) : (
-              <>
-                {t('settings.onboarding.niceToMeetYou')}
-                <br />
-                {t('settings.onboarding.letSGetStarted')}
-              </>
-            )}
+            <span data-visible={intro} aria-hidden={!intro}>
+              {t('settings.installedSetup.anExtraCompanion')}
+              <br />
+              {t('settings.installedSetup.oneLessThingToWorry')}
+            </span>
+            <span data-visible={!intro} aria-hidden={intro}>
+              {t('settings.onboarding.niceToMeetYou')}
+              <br />
+              {t('settings.onboarding.letSGetStarted')}
+            </span>
           </h1>
         </div>
         <p>

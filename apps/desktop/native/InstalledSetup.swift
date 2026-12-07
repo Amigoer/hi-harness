@@ -46,6 +46,9 @@ private struct InstalledSetupSave: Decodable {
         window.isReleasedWhenClosed = false; window.minSize = NSSize(width: 680, height: 660); window.delegate = self
         if !settingsOnly {
             window.styleMask.remove(.resizable)
+            window.styleMask.insert(.fullSizeContentView)
+            window.titleVisibility = .hidden
+            window.titlebarSeparatorStyle = .none
             let available = (window.screen ?? NSScreen.main)?.visibleFrame.size ?? NSSize(width: 960, height: 780)
             let size = NSSize(width: min(960, available.width - 32), height: min(780, available.height - 56))
             window.setContentSize(size)

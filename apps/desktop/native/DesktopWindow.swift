@@ -284,15 +284,15 @@ private final class DesktopTitlebarDragView: NSView {
             injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if let oldContent {
             web.alphaValue = 0
-            oldContent.frame = content.convert(window.contentLayoutRect, from: nil)
+            oldContent.frame = content.bounds
             oldContent.autoresizingMask = [.width, .height]
             content.addSubview(oldContent, positioned: .above, relativeTo: web)
-            // Hide only changing setup content while the replacement page prepares.
-            let selectors = ".onboarding-panel > :not(.setup-progress):not(.login-language-settings), .welcome-story h1"
+            let changingContent = ".onboarding-panel > :not(.setup-progress):not(.login-language-settings), .welcome-story h1"
+            let incomingContent = changingContent + ", .welcome-companion[data-visible=true]"
             let handoffScript = WKUserScript(source: """
                 const handoffStyle = document.createElement('style');
                 handoffStyle.id = 'hh-setup-handoff';
-                handoffStyle.textContent = '\(selectors) { opacity: 0 !important; }';
+                handoffStyle.textContent = '\(incomingContent) { opacity: 0 !important; }';
                 document.documentElement.append(handoffStyle);
                 """, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
             web.configuration.userContentController.addUserScript(handoffScript)
@@ -304,21 +304,19 @@ private final class DesktopTitlebarDragView: NSView {
                     let scripts = web.configuration.userContentController.userScripts.filter { $0 !== handoffScript }
                     web.configuration.userContentController.removeAllUserScripts()
                     scripts.forEach { web.configuration.userContentController.addUserScript($0) }
-                    // The shell and pet remain fully visible; only the right content fades.
                     web.alphaValue = 1
                     oldContent?.removeFromSuperview()
                     web.evaluateJavaScript("""
                         document.getElementById('hh-setup-handoff')?.remove();
                         if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-                            document.querySelectorAll('\(selectors)').forEach(node => {
-                                node.animate([{opacity: 0}, {opacity: 1}], {duration: 900, easing: 'ease-in-out'});
+                            document.querySelectorAll('\(incomingContent)').forEach(node => {
+                                node.animate([{opacity: 0}, {opacity: 1}], {duration: 220, easing: 'ease-in-out', fill: 'backwards'});
                             });
                         }
                         """, completionHandler: nil)
                     previous?(window)
                 }
-                // Paint the incoming shell before switching surfaces, so unchanged text
-                // and the pet do not disappear while the hidden view catches up.
+                // Paint the incoming shell before switching surfaces to keep the brand in place.
                 web.layoutSubtreeIfNeeded()
                 let paint = WKSnapshotConfiguration()
                 paint.afterScreenUpdates = true
@@ -326,8 +324,8 @@ private final class DesktopTitlebarDragView: NSView {
                     guard let outgoing = oldContent as? WKWebView else { reveal(); return }
                     outgoing.callAsyncJavaScript("""
                         if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-                            const animations = Array.from(document.querySelectorAll('\(selectors)')).map(node =>
-                                node.animate([{opacity: 1}, {opacity: 0}], {duration: 600, easing: 'ease-in-out', fill: 'forwards'}));
+                            const animations = Array.from(document.querySelectorAll('\(changingContent)')).map(node =>
+                                node.animate([{opacity: 1}, {opacity: 0}], {duration: 160, easing: 'ease-in-out', fill: 'forwards'}));
                             await Promise.all(animations.map(animation => animation.finished.catch(() => {})));
                         }
                         """, arguments: [:], in: nil, in: .page) { _ in reveal() }

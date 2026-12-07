@@ -86,7 +86,7 @@ export function beginSetupWelcome(): WelcomeTransition {
   return transition;
 }
 
-// Crossfade only the right panel. Navigation commits immediately; snapshots never take input.
+// Keep the panel surface and navigation in place while the step content changes.
 export function transitionSetup(
   update: () => void,
   wholePage = false,
@@ -97,27 +97,19 @@ export function transitionSetup(
     return;
   }
   finishPrevious?.();
-  const before = document.querySelector<HTMLElement>(
-    wholePage ? 'main.setup-fixed-shell' : '.onboarding-panel',
-  );
+  const before = document.querySelector<HTMLElement>('main .onboarding-panel');
   if (!before || matchMedia('(prefers-reduced-motion: reduce)').matches) {
     flushSync(update);
     return;
   }
+  const persistent = includeFormControls
+    ? '.login-language-settings, .setup-progress'
+    : '.login-language-settings, .setup-progress, footer, .login-form > .auth-submit, .login-form > .account-link';
   const bounds = before.getBoundingClientRect();
   const snapshot = before.cloneNode(true) as HTMLElement;
-  if (!wholePage)
-    snapshot.querySelectorAll('.login-language-settings').forEach((node) => node.remove());
-  // Preserve the navigation's layout in the snapshot, but never paint a second copy.
-  snapshot.querySelectorAll<HTMLElement>('.setup-progress').forEach((node) => {
+  snapshot.querySelectorAll<HTMLElement>(persistent).forEach((node) => {
     node.style.visibility = 'hidden';
   });
-  if (!wholePage && !includeFormControls)
-    snapshot
-      .querySelectorAll('footer, .login-form > .auth-submit, .login-form > .account-link')
-      .forEach((node) => {
-        (node as HTMLElement).style.visibility = 'hidden';
-      });
   snapshot.setAttribute('aria-hidden', 'true');
   snapshot.inert = true;
   Object.assign(snapshot.style, {
@@ -128,12 +120,17 @@ export function transitionSetup(
     height: `${bounds.height}px`,
     margin: '0',
     pointerEvents: 'none',
-    zIndex: '10',
     overflow: 'hidden',
+    background: 'transparent',
+    borderColor: 'transparent',
+    boxShadow: 'none',
+    backdropFilter: 'none',
+    webkitBackdropFilter: 'none',
   });
-  // Keep ancestry-dependent setup styles while drawing the outgoing panel.
   const layer = document.createElement('div');
-  layer.className = wholePage ? '' : (before.closest('main')?.className ?? 'onboarding');
+  layer.className = before.closest('main')?.className ?? 'onboarding';
+  layer.setAttribute('aria-hidden', 'true');
+  layer.inert = true;
   Object.assign(layer.style, {
     position: 'fixed',
     inset: '0',
@@ -142,46 +139,44 @@ export function transitionSetup(
     background: 'transparent',
     zIndex: '10',
   });
+  snapshot.querySelectorAll<HTMLElement>('[class*="setup-enter-"]').forEach((node) => {
+    node.style.animation = 'none';
+  });
   layer.append(snapshot);
   document.body.append(layer);
+  snapshot.scrollTop = before.scrollTop;
+  const scrollContainers = '.login-form, .harness-pick-list, .setup-followup-scroll';
+  const originalScroll = before.querySelectorAll<HTMLElement>(scrollContainers);
+  snapshot.querySelectorAll<HTMLElement>(scrollContainers).forEach((node, index) => {
+    node.scrollTop = originalScroll[index]!.scrollTop;
+  });
+  const originalCanvases = before.querySelectorAll('canvas');
+  snapshot.querySelectorAll('canvas').forEach((canvas, index) => {
+    const original = originalCanvases[index]!;
+    if (original.width && original.height) canvas.getContext('2d')?.drawImage(original, 0, 0);
+  });
+
   flushSync(update);
-  const after = document.querySelector<HTMLElement>(
-    wholePage ? '.desktop-app' : 'main .onboarding-panel',
-  );
-  const wasInert = after?.inert ?? false;
-  if (wholePage && after) after.inert = true;
+  const after = document.querySelector<HTMLElement>('main .onboarding-panel');
   const outgoing = snapshot.animate([{ opacity: 1 }, { opacity: 0 }], {
-    duration: 600,
+    duration: 160,
     easing: 'ease-in-out',
     fill: 'forwards',
   });
-  const targets = after
-    ? wholePage
-      ? [after]
-      : Array.from(after.children)
-          .flatMap((child) =>
-            child.matches('.setup-form, .login-form') ? Array.from(child.children) : [child],
-          )
-          .filter(
-            (child) =>
-              !child.matches(
-                includeFormControls
-                  ? 'footer, .login-language-settings, .setup-progress'
-                  : 'footer, .login-language-settings, .setup-progress, .auth-submit, .account-link',
-              ),
-          )
-    : [];
+  const container = after?.querySelector(':scope > .setup-step-body') ?? after;
+  const targets = Array.from(container?.children ?? [])
+    .flatMap((child) => (child.matches('.login-form') ? Array.from(child.children) : [child]))
+    .filter((child) => !child.matches(persistent));
   const incoming = targets.map((node) =>
     node.animate([{ opacity: 0 }, { opacity: 1 }], {
-      duration: 900,
-      delay: wholePage ? 1800 : 600,
+      duration: 220,
+      delay: 120,
       fill: 'backwards',
       easing: 'ease-in-out',
     }),
   );
   const cleanup = () => {
     layer.remove();
-    if (wholePage && after) after.inert = wasInert;
     outgoing.cancel();
     incoming.forEach((animation) => animation.cancel());
     if (finishPrevious === cleanup) finishPrevious = undefined;
@@ -203,7 +198,7 @@ export async function transitionLanguage(update: () => void) {
   const select = () => {
     const nodes = Array.from(
       document.querySelectorAll<HTMLElement>(
-        '.onboarding-panel, .welcome-story h1, .welcome-story p, .welcome-name, .welcome-wordmark > span, .language-settings',
+        '.onboarding-panel > :not(.setup-progress), .onboarding-panel .setup-progress-track, .welcome-story h1, .welcome-story p, .login-language-settings .ui-select-value, .settings-form-row.language-settings',
       ),
     );
     return nodes.filter((node) => !nodes.some((other) => other !== node && other.contains(node)));
@@ -218,7 +213,7 @@ export async function transitionLanguage(update: () => void) {
   finishPrevious = cleanup;
   const outgoing = select().map((node) =>
     node.animate([{ opacity: 1 }, { opacity: 0 }], {
-      duration: 500,
+      duration: 150,
       easing: 'ease-in-out',
       fill: 'forwards',
     }),
@@ -230,7 +225,7 @@ export async function transitionLanguage(update: () => void) {
   if (cancelled) return;
   const incoming = select().map((node) =>
     node.animate([{ opacity: 0 }, { opacity: 1 }], {
-      duration: 800,
+      duration: 220,
       easing: 'ease-in-out',
       fill: 'both',
     }),
