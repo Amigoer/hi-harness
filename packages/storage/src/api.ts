@@ -26,6 +26,8 @@ export interface SqliteStorageOptions {
   /** Explicit ownership for pre-isolation release databases. Never inferred from a request. */
   legacyScope?: DataScope;
   legacyWorkspaceId?: string;
+  /** Explicit startup policy when legacy single-file `pa.sqlite` exists without `db.json`. */
+  legacyV1Policy?: 'migrate' | 'ignore' | 'fail';
   /** Runtime queue ownership: only one service process may dispatch from this database. */
   exclusive?: boolean;
 }

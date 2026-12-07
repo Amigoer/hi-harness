@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { inspect } from 'node:util';
 import { readConfig, startRuntimeService } from '../apps/runtime-service/dist/index.js';
 import {
@@ -15,6 +15,21 @@ import { createDebugExecution, debugContext } from '../packages/conversations/di
 import { localAgentDefinePlugin } from '../plugins/agent-definitions/local/dist/index.js';
 import { piInstallations } from './fixtures/pi-cli.mjs';
 import { testDirectory } from './support/test-directory.mjs';
+
+async function writeStorageOnlyCatalog(catalogPath) {
+  const installedPath = process.env.HH_PLUGIN_CATALOG;
+  const installed = JSON.parse(await readFile(installedPath, 'utf8')).plugins;
+  const storageSqlite = installed.find((entry) => entry.manifest.id === 'storage-sqlite');
+  await writeFile(
+    catalogPath,
+    JSON.stringify({
+      version: 1,
+      plugins: [
+        { ...storageSqlite, module: resolve(dirname(installedPath), storageSqlite.module) },
+      ],
+    }),
+  );
+}
 
 const query = 'RX42';
 const keyword = { memoryId: 'exact-match', content: 'RX42 is assigned to Rita.' };
@@ -43,7 +58,7 @@ test('main chat assesses local lexical and semantic evidence together before inj
         const dataRoot = await testDirectory('hh-main-memory-recall-');
         const token = 'memory-test-account-token-'.repeat(2);
         const pluginCatalog = join(dataRoot, 'plugins.json');
-        await writeFile(pluginCatalog, JSON.stringify({ version: 1, plugins: [] }));
+        await writeStorageOnlyCatalog(pluginCatalog);
         const config = readConfig(
           { HH_API_TOKEN: token },
           {
@@ -141,7 +156,7 @@ test('continued main chat assesses a persisted recent original together with lon
     runtimeConfigPath,
     JSON.stringify({ profiles: [{ kind: 'pi', profileId: 'pi', cwd: dataRoot }] }),
   );
-  await writeFile(pluginCatalog, JSON.stringify({ version: 1, plugins: [] }));
+  await writeStorageOnlyCatalog(pluginCatalog);
 
   const inputs = [];
   const provider = createServer(async (req, res) => {

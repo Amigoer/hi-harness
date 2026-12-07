@@ -26,7 +26,75 @@ import type {
   ChannelDelivery,
   ChannelDeliveryReceipt,
 } from '@hh/contracts';
-import type { StorageService, StoredRecord } from '@hh/storage';
+import type { StorageFormatRegistration, StorageService, StoredRecord } from '@hh/storage';
+
+/** Progress event reported during an encapsulated offline storage migration. */
+export interface StorageMigrationProgressEvent {
+  readonly phase: 'schema' | 'copy' | 'check' | 'verify';
+  readonly completed: number;
+  readonly total?: number;
+  readonly detail?: string;
+  /** Monotonic millisecond timestamp (`Math.round(performance.now())`) captured at emit time. */
+  readonly atMs?: number;
+}
+
+export interface StorageV1ToV2MigrationRequest {
+  readonly sourceFilePath: string;
+  readonly targetDir: string;
+  readonly mode?: 'initialize' | 'replace';
+  /** Unique per-run identifier recorded into `v2-meta.json` for crash-recovery verification. */
+  readonly migrationRunId?: string;
+  /** Stable OS file identity (`dev:ino`) of the source SQLite v1 file recorded into `v2-meta.json`. */
+  readonly sourceFileKey?: string;
+  /** Explicit legacy ownership scope required only when auto-upgrading pre-v4 v1 databases. */
+  readonly legacyScope?: import('@hh/contracts').DataScope;
+  /** Explicit legacy workspace ID required only when auto-upgrading pre-v4 v1 databases. */
+  readonly legacyWorkspaceId?: string;
+  /** Whether anomalous legacy rows (orphan FKs/FTS, invalid scopes) are quarantined (default true). */
+  readonly quarantineAnomalies?: boolean;
+  /** When true, fail closed on legacy anomalies instead of quarantining them. */
+  readonly strictAnomalies?: boolean;
+  /** Override minimum free disk headroom in bytes for preflight check (default 512 MiB). */
+  readonly minFreeSpaceHeadroomBytes?: number;
+  readonly signal?: AbortSignal;
+  readonly onProgress?: (progress: StorageMigrationProgressEvent) => void;
+}
+
+export interface StorageV2ToV2MigrationRequest {
+  readonly sourceDir: string;
+  readonly targetDir: string;
+  readonly mode?: 'initialize' | 'replace';
+  /** Override minimum free disk headroom in bytes for preflight check (default 512 MiB). */
+  readonly minFreeSpaceHeadroomBytes?: number;
+  readonly signal?: AbortSignal;
+  readonly onProgress?: (progress: StorageMigrationProgressEvent) => void;
+}
+
+/** Optional encapsulated offline startup migration hooks supplied by a storage plugin. */
+export interface StorageOfflineMigratorHooks {
+  readonly migrateFromV1?: (options: StorageV1ToV2MigrationRequest) => Promise<unknown>;
+  readonly migrateFromV2?: (options: StorageV2ToV2MigrationRequest) => Promise<unknown>;
+  readonly cleanupAbandonedStaging?: (
+    parentDir: string,
+    targetDir?: string,
+  ) => Promise<readonly string[]>;
+}
+
+/** Installed storage plugin registration, available before Runtime opens its first backend. */
+export interface StoragePluginRegistration extends StorageOfflineMigratorHooks {
+  readonly manifest: PluginManifest & { kind: 'storage' };
+  readonly storageFormat: StorageFormatRegistration;
+}
+
+/** Storage plugin export shape for `kind: 'storage'` plugin modules. */
+export interface StoragePluginDefinition extends StorageOfflineMigratorHooks {
+  readonly manifest: PluginManifest & { kind: 'storage' };
+  readonly storageFormat?: StorageFormatRegistration;
+  create?():
+    | StorageFormatRegistration
+    | readonly StorageFormatRegistration[]
+    | Promise<StorageFormatRegistration | readonly StorageFormatRegistration[]>;
+}
 
 /** Process-level provider plugin, selected before per-Agent extensions are initialized. */
 export interface AgentDefineProviderPlugin {

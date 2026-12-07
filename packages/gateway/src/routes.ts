@@ -9,6 +9,7 @@ import {
   channelDiscoverySchema,
   type JsonValue,
 } from '@hh/contracts';
+import { createHostStorageHandler, hostStoragePath } from './host-storage.js';
 import { routeRuntime } from './runtime-routes.js';
 import { routeMemoryStore } from './memory-routes.js';
 import type { GatewayServices } from './ports.js';
@@ -20,7 +21,20 @@ export function createApplicationHandler(services: GatewayServices) {
   if (!services.authenticate && (!services.token || services.token.length < 32))
     throw new Error('Gateway token must contain at least 32 characters');
   const token = digest(`Bearer ${services.token}`);
+  const hostStorage = services.hostStorage
+    ? createHostStorageHandler(services.hostStorage)
+    : undefined;
   return async (request: GatewayRequest, response: ServerResponse): Promise<void> => {
+    if ((request.url ?? '').split('?', 1)[0] === hostStoragePath) {
+      if (hostStorage) {
+        request.routeTemplate = hostStoragePath;
+        await hostStorage(request, response);
+      } else {
+        response.writeHead(404, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ error: 'not_found' }));
+      }
+      return;
+    }
     const template = featureRouteTemplate(
       request.method ?? '',
       new URL(request.url ?? '/', 'http://localhost').pathname,

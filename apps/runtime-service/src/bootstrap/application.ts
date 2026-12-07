@@ -19,7 +19,6 @@ import {
   createBackgroundBudgetService,
   observeForConversation,
 } from '@hh/model-usage';
-import { attachModelUsageSqlite, attachPromptCaptureSqlite } from '@hh/model-usage/sqlite';
 import {
   transformConversationPrompt,
   type ConversationMemoryRecall,
@@ -143,8 +142,14 @@ import {
   type ConversationService,
 } from '@hh/conversations';
 import { createDebugExecution, debugContext } from '@hh/conversations/debug';
-import { openSqliteStorage } from '@hh/storage/sqlite';
-import { attachMemorySqlite } from '@hh/memory/sqlite';
+import type {
+  PlannedMemoryStores,
+  PlannedStatsStores,
+  SqliteStorageHandle,
+  StandaloneStorageHandle,
+  StorageManager,
+} from '@hh/storage';
+import type { StorageInstancesController } from '@hh/contracts';
 import { createPluginHost, createAgentDefineProvider, createPluginRegistry } from '@hh/plugin-sdk';
 import { createPromptService } from '@hh/prompts';
 import {
@@ -163,8 +168,108 @@ import { modelProviderResolver } from './models.js';
 import { writeRuntimeState } from './runtime-state.js';
 import { createExternalAccountLogin } from './account-login.js';
 import { installedPlugins } from '../installed-plugins.js';
+import { closeRuntimeStorage, openRuntimeStorage } from './storage.js';
 
 import { createMemoryGenerationSettings } from './memory/memory-generation-settings.js';
+
+interface ApplicationStorageBinding {
+  readonly handle: SqliteStorageHandle;
+  readonly memory: PlannedMemoryStores;
+  readonly stats: PlannedStatsStores;
+  readonly controller?: StorageInstancesController;
+}
+
+function isStandaloneStorageHandle(
+  value: StorageManager | StandaloneStorageHandle,
+): value is StandaloneStorageHandle {
+  return 'manager' in value && 'databasePath' in value;
+}
+
+function bindStorageManager(
+  manager: StorageManager,
+  meta: {
+    readonly databasePath: string;
+    readonly schemaVersion: number;
+    readonly startup: 'initialized' | 'migrated' | 'ready';
+    readonly close: () => Promise<void>;
+    readonly controller?: StorageInstancesController;
+  },
+): ApplicationStorageBinding {
+  const handle = manager.toStorageHandle({
+    databasePath: meta.databasePath,
+    schemaVersion: meta.schemaVersion,
+    startup: meta.startup,
+    close: meta.close,
+  });
+  return {
+    handle,
+    memory: manager.memory,
+    stats: manager.stats,
+    ...(meta.controller ? { controller: meta.controller } : {}),
+  };
+}
+
+async function openApplicationStorage(
+  config: RuntimeServiceConfig,
+  dependencies: RuntimeServiceDependencies,
+): Promise<ApplicationStorageBinding> {
+  if (dependencies.storage) {
+    if (isStandaloneStorageHandle(dependencies.storage)) {
+      return {
+        handle: dependencies.storage,
+        memory: dependencies.storage.memory,
+        stats: dependencies.storage.stats,
+      };
+    }
+    const injected = dependencies.storage;
+    return bindStorageManager(injected, {
+      databasePath: config.databasePath,
+      schemaVersion: 2,
+      startup: 'ready',
+      close: async () => {
+        await injected.close({ localTimeoutMs: 5_000, remoteTimeoutMs: 2_000 });
+      },
+    });
+  }
+
+  const installed = dependencies.installedPlugins!;
+  const isPluginEnabled = (pluginId: string) => config.plugins[pluginId]?.enabled !== false;
+  const storagePlugins =
+    typeof installed.storages === 'function' ? await installed.storages(isPluginEnabled) : [];
+
+  if (storagePlugins.length === 0) {
+    throw new ApplicationError('unavailable', 'storage_plugin_unavailable');
+  }
+
+  const legacyV1Policy = config.storage.legacyV1Policy ?? 'migrate';
+  const runtimeStorage = await openRuntimeStorage({
+    dataRoot: config.storage.dataRoot,
+    databasePath: config.databasePath,
+    exclusive: true,
+    legacyV1Policy,
+    ...(legacyV1Policy === 'migrate' ? { fallbackToV1OnMigrationFailure: true } : {}),
+    ...(config.storage.legacyScope ? { legacyScope: config.storage.legacyScope } : {}),
+    ...(config.storage.legacyWorkspaceId
+      ? { legacyWorkspaceId: config.storage.legacyWorkspaceId }
+      : {}),
+    installedPlugins: installed,
+    storagePlugins,
+    isPluginEnabled,
+    ...(dependencies.reportStartupMigration
+      ? { reportStartupMigration: dependencies.reportStartupMigration }
+      : {}),
+    ...(dependencies.assertStartupMigrationCurrent
+      ? { assertStartupMigrationCurrent: dependencies.assertStartupMigrationCurrent }
+      : {}),
+  });
+  return bindStorageManager(runtimeStorage.storage, {
+    databasePath: runtimeStorage.databasePath,
+    schemaVersion: runtimeStorage.schemaVersion,
+    startup: runtimeStorage.startup,
+    controller: runtimeStorage.controller,
+    close: () => closeRuntimeStorage(runtimeStorage),
+  });
+}
 
 /** 装配入口：仅加入已实现依赖，禁止把 scaffold 插件注册为可调度能力。 */
 function startupPhase(dependencies: RuntimeServiceDependencies, phase: string) {
@@ -265,6 +370,7 @@ export async function startRuntimeService(
       ...(service.storage ? { storage: service.storage } : {}),
       ...(service.localRuntimes ? { localRuntimes: service.localRuntimes } : {}),
       ...(service.tryPauseForRestart ? { tryPauseForRestart: service.tryPauseForRestart } : {}),
+      ...(service.beginStorageRestart ? { beginStorageRestart: service.beginStorageRestart } : {}),
       stop() {
         stopping ??= (async () => {
           try {
@@ -355,11 +461,9 @@ async function startWithProvider(
   for (const id of Object.keys(config.pluginDefaults ?? {}))
     if (!registrations.some((registration) => registration.definition.manifest.id === id))
       throw new Error('Plugin defaults require an installed extension');
-  const storage = await openSqliteStorage({
-    ...config.storage,
-    databasePath: config.databasePath,
-    exclusive: true,
-  });
+  const openedStorage = await openApplicationStorage(config, dependencies);
+  const storage = openedStorage.handle;
+  const storageController = openedStorage.controller;
   const configuredGuest =
     !dependencies.authenticate &&
     !config.gateway.publicUrl &&
@@ -584,15 +688,17 @@ async function startWithProvider(
     );
   }
   const hookedStorage = plugins.wrapStorage(storage);
+  const modelUsageStore = openedStorage.stats.usage;
+  const promptCaptureStore = openedStorage.stats.prompts;
   const modelUsage = createModelUsageService({
-    store: attachModelUsageSqlite(storage),
-    prompts: attachPromptCaptureSqlite(storage),
+    store: modelUsageStore,
+    prompts: promptCaptureStore,
     onError: () =>
       log.error('model_observation.write_failed', { reason: 'observation_not_persisted' }),
   });
   const backgroundBudget = createBackgroundBudgetService({
     storage,
-    usage: attachModelUsageSqlite(storage),
+    usage: modelUsageStore,
   });
   const canStartBackground = async (context: RequestContext): Promise<BackgroundAdmission> => {
     try {
@@ -1751,7 +1857,11 @@ async function startWithProvider(
           () => rawMemoryModel.generate(context, request, callOptions),
         ),
     };
-    const memoryStorage = await attachMemorySqlite(storage);
+    const memoryStorage = {
+      memory: openedStorage.memory.documents,
+      recentMemory: openedStorage.memory.recent,
+      recentJsonl: openedStorage.memory.recentJsonl,
+    };
     const recentMemory = config.memory?.enabled
       ? createRecentMemoryService(memoryStorage.recentMemory, memoryStorage.recentJsonl)
       : undefined;
@@ -2527,6 +2637,14 @@ async function startWithProvider(
         },
       };
     gateway = await startGateway(config.gateway, {
+      ...(dependencies.storageControlToken && storageController
+        ? {
+            hostStorage: {
+              token: dependencies.storageControlToken,
+              controller: storageController,
+            },
+          }
+        : {}),
       conversations,
       attentionReads,
       ...(nativeRuntime ? { outputs: nativeRuntime.outputs } : {}),
@@ -2805,6 +2923,9 @@ async function startWithProvider(
       url: gateway.url,
       ...(localRuntimes ? { localRuntimes } : {}),
       ...(nativeRuntime ? { tryPauseForRestart: nativeRuntime.tryPauseForRestart } : {}),
+      beginStorageRestart() {
+        defaultSkillSyncStop.abort();
+      },
       storage: {
         databasePath: storage.databasePath,
         schemaVersion: storage.schemaVersion,

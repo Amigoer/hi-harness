@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { createChannelHost } from '../../packages/channel-host/dist/index.js';
 import { createEventService } from '../../packages/events/dist/index.js';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createSourceToolService } from '../../packages/tools/dist/index.js';
 import { channelPlugin } from '../../plugins/channels/feishu/dist/index.js';
 import { cliFixture, cliName } from '../support/cli-fixture.mjs';

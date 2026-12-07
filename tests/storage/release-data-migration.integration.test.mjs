@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { openSqliteStorage } from '../../packages/storage/dist/sqlite/index.js';
+import { applySqliteV1Migrations } from '../../plugins/storage/sqlite/dist/index.js';
 
 const scope = { tenantId: 'tenant', accountId: 'account', agentId: 'agent' };
 async function directory(t) {
@@ -42,12 +42,16 @@ test('ambiguous legacy ownership fails with a complete migration rollback', asyn
     1,
     '{}',
   );
-  db.close();
-  await assert.rejects(openSqliteStorage({ dataRoot }), /explicit legacyScope/);
-  await assert.rejects(
-    openSqliteStorage({ dataRoot, legacyScope: scope, legacyWorkspaceId: 'legacy-space' }),
+  assert.throws(() => applySqliteV1Migrations(db), /explicit legacyScope/);
+  assert.throws(
+    () =>
+      applySqliteV1Migrations(db, {
+        legacyScope: scope,
+        legacyWorkspaceId: 'legacy-space',
+      }),
     /multiple ownership scopes/,
   );
+  db.close();
   const check = new DatabaseSync(filename);
   t.after(() => check.close());
   assert.equal(check.prepare('PRAGMA user_version').get().user_version, 3);

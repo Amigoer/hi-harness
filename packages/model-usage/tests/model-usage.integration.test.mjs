@@ -5,9 +5,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { openSqliteStorage } from '@hh/storage/sqlite';
+import {
+  computeAgentDirName,
+  openSqliteStorage,
+} from '../../../plugins/storage/sqlite/dist/index.js';
+import { openLegacyV1Fixture } from '../../../tests/support/legacy-v1-fixture.mjs';
 import { createModelUsageService } from '@hh/model-usage';
-import { attachModelUsageSqlite, attachPromptCaptureSqlite } from '@hh/model-usage/sqlite';
 
 const context = {
   scope: { tenantId: 'tenant', accountId: 'alice', agentId: 'agent' },
@@ -30,8 +33,8 @@ async function fixture(t) {
   const errors = [];
   const create = () =>
     createModelUsageService({
-      store: attachModelUsageSqlite(storage),
-      prompts: attachPromptCaptureSqlite(storage),
+      store: storage.stats.usage,
+      prompts: storage.stats.prompts,
       onError: (e) => errors.push(e),
     });
   let usage = create();
@@ -134,10 +137,10 @@ test('tenant/account/agent isolation and local calendar boundaries are applied b
 
 test('v29 migration preserves historical counts and marks their unsupported source unknown', async (t) => {
   const root = await testDirectory('hh-usage-source-upgrade-');
-  let storage = await openSqliteStorage({ dataRoot: root });
+  let storage = await openLegacyV1Fixture({ dataRoot: root });
   const path = storage.databasePath;
   const usage = createModelUsageService({
-    store: attachModelUsageSqlite(storage),
+    store: storage.stats.usage,
     onError: assert.fail,
   });
   await usage.record(context, {
@@ -151,10 +154,10 @@ test('v29 migration preserves historical counts and marks their unsupported sour
     'DROP TABLE local_guest_spaces; DROP INDEX records_followup_conversation; DROP INDEX records_followup_status; DROP INDEX model_usage_account_source_time; ALTER TABLE model_usage DROP COLUMN source; DROP TABLE prompt_captures; DROP TABLE prompt_capture_enabled; DROP TABLE account_avatars; DELETE FROM schema_migrations WHERE version>=30; PRAGMA user_version=29;',
   );
   old.close();
-  storage = await openSqliteStorage({ dataRoot: root });
+  storage = await openLegacyV1Fixture({ dataRoot: root });
   t.after(() => storage.close());
   const upgraded = createModelUsageService({
-    store: attachModelUsageSqlite(storage),
+    store: storage.stats.usage,
     onError: assert.fail,
   });
   assert.equal(storage.schemaVersion, 35);
@@ -187,9 +190,19 @@ test('prompt retention rejects older requests, bounds disk rows, and isolates th
   for (let i = 0; i < 201; i++) {
     await usage.capturePrompt(context, 'run:' + i, 'hh_input', () => ({ instruction: String(i) }));
   }
-  const ids = await f.storage.runSqlite((db) =>
-    db.prepare('SELECT id, observation_id FROM prompt_captures ORDER BY rowid').all(),
+  const mainDbPath = join(
+    f.storage.databasePath,
+    'agents',
+    computeAgentDirName(context.scope),
+    'pa-main.sqlite',
   );
+  const mainDb = new DatabaseSync(mainDbPath, { readOnly: true });
+  let ids;
+  try {
+    ids = mainDb.prepare('SELECT id, observation_id FROM prompt_captures ORDER BY rowid').all();
+  } finally {
+    mainDb.close();
+  }
   assert.equal(ids.length, 200);
   assert.equal(ids[0].observation_id, 'run:1');
   const id = ids.at(-1).id;

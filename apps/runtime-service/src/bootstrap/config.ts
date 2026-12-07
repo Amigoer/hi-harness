@@ -157,11 +157,16 @@ function parseFile(input: unknown): HhConfigFile {
   if (file['ingestionScope'] !== undefined) assertDataScope(file['ingestionScope'] as never);
   if (file['storage'] !== undefined) {
     const storage = record(file['storage'], 'storage');
-    keys(storage, ['dataRoot', 'legacyScope', 'legacyWorkspaceId'], 'storage');
+    keys(storage, ['dataRoot', 'legacyScope', 'legacyWorkspaceId', 'legacyV1Policy'], 'storage');
     text(storage['dataRoot'], 'storage.dataRoot');
     if (storage['legacyScope'] !== undefined) assertDataScope(storage['legacyScope'] as never);
     if (storage['legacyWorkspaceId'] !== undefined)
       text(storage['legacyWorkspaceId'], 'storage.legacyWorkspaceId');
+    if (
+      storage['legacyV1Policy'] !== undefined &&
+      !['migrate', 'ignore', 'fail'].includes(String(storage['legacyV1Policy']))
+    )
+      invalid('storage.legacyV1Policy', 'expected migrate, ignore, or fail');
   }
   if (file['accounts'] !== undefined) parseAccounts(file['accounts'], 'accounts');
   if (file['agent'] !== undefined) {

@@ -12,7 +12,7 @@ import { writePrivateTextFile } from '@hh/fs';
 import { join, resolve } from 'node:path';
 import { createRuntimeModelSettings } from '@hh/runtime';
 import { createRuntimeSecretStore } from '@hh/credentials';
-import { openSqliteStorage } from '@hh/storage';
+import { closeRuntimeStorage, openRuntimeStorage } from '../storage.js';
 import { upgradeEventStorage, type EventService } from '@hh/events';
 import {
   createScheduledConversationRouting,
@@ -31,9 +31,17 @@ import { withGoalContext } from '../goals/goal-context.js';
 import { compileConversationContext } from '@hh/context';
 
 export async function startIngestionService(options: IngestionServiceOptions) {
-  const storage = await openSqliteStorage({
+  const installed = options.installedPlugins ?? (await installedPlugins());
+  const runtimeStorage = await openRuntimeStorage({
     dataRoot: options.dataDirectory,
     exclusive: Boolean(options.runtimeConfigPath),
+    installedPlugins: installed,
+  });
+  const storage = runtimeStorage.storage.toStorageHandle({
+    databasePath: runtimeStorage.databasePath,
+    schemaVersion: runtimeStorage.schemaVersion,
+    startup: runtimeStorage.startup,
+    close: () => closeRuntimeStorage(runtimeStorage),
   });
   let ingestion: Awaited<ReturnType<typeof assembleIngestion>> | undefined;
   let processing: ReturnType<typeof startEventProcessing> | undefined;

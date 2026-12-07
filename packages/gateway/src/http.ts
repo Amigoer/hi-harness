@@ -127,6 +127,7 @@ export const statusCodes: Record<ErrorCode, number> = {
   too_large: 413,
   rate_limited: 429,
   not_implemented: 501,
+  internal: 500,
 };
 export function respond(response: ServerResponse, status: number, value: unknown) {
   response.writeHead(status, {

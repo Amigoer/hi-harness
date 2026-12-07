@@ -32,6 +32,7 @@
     "@hh/channel-windows-notifications": "workspace:*",
     "@hh/model-openai-asr": "workspace:*",
     "@hh/model-openai-tts": "workspace:*",
+    "@hh/storage-sqlite": "workspace:*",
     "@hh/contracts": "workspace:*",
     "@hh/fs": "workspace:*"
   },

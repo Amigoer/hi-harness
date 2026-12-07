@@ -23,6 +23,7 @@ const kinds = {
   decision: 'plugins.kind.decision',
   runtime: 'plugins.kind.runtime',
   'agent-definition': 'plugins.kind.agentDefinition',
+  storage: 'plugins.kind.storage',
 } as const;
 export function PluginsPanel({ onConnections }: { onConnections(): void }) {
   const [catalog, setCatalog] = useState<readonly PluginCatalogEntry[]>();

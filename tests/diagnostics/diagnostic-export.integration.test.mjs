@@ -5,12 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import test from 'node:test';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createDiagnosticService } from '../../packages/diagnostics/dist/index.js';
-import {
-  attachModelUsageSqlite,
-  attachPromptCaptureSqlite,
-} from '../../packages/model-usage/dist/sqlite.js';
 import { ApplicationError } from '../../packages/contracts/dist/index.js';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -80,7 +76,7 @@ function decode(result) {
   };
 }
 async function recordLocalObservation(storage) {
-  await attachModelUsageSqlite(storage).upsert(context, {
+  await storage.stats.usage.upsert(context, {
     id: 'local-model-observation',
     source: 'user',
     scenario: 'main_chat',
@@ -299,7 +295,7 @@ test('feedback uploads the diagnostic archive with local Prompt capture enabled'
   ];
 
   await recordLocalObservation(storage);
-  const prompts = attachPromptCaptureSqlite(storage);
+  const prompts = storage.stats.prompts;
   const captureId = 'synthetic-local-capture';
   const prompt = { instruction: 'prompt ordinary feedback must never collect' };
   await prompts.settings(context, true);

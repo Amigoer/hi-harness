@@ -1,5 +1,11 @@
 export { startRuntimeService } from './bootstrap/application.js';
-export { installedPlugins } from './installed-plugins.js';
+export {
+  openRuntimeStorage,
+  closeRuntimeStorage,
+  type OpenRuntimeStorageOptions,
+  type RuntimeStorageHandle,
+} from './bootstrap/storage.js';
+export { installedPlugins, bundledInstalledPlugins } from './installed-plugins.js';
 export { readConfig, loadConfig } from './bootstrap/config.js';
 export type * from './api.js';
 export type { RuntimeServiceConfig } from './bootstrap/config.js';
