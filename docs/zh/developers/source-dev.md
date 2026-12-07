@@ -40,6 +40,18 @@ pnpm runtime:dev
 
 验证桌面外观时，在「设置 → 通用 → 暗黑模式」下方选择蓝色，切换明暗模式并重新打开应用，确认色块和主按钮均显示蓝色。在中英文目标页检查标题上方与最后一张示例卡片下方的留白，缩短窗口后滚动到最后一张卡片。进入伙伴面板，检查图标页签，以及执行记录和定时任务筛选项与文字等宽的选中线。选择支持视线动作的宠物，移出后在 250 毫秒内移回，检查悬停姿态是否连贯。切换注视和待机动作时，检查宠物周围是否露出相邻帧。在「输出规则」修改起止时间并恢复默认时段，在「模型设置」检查对话、事件处理、图像生成各组的选择器和配置入口。打开「创建目标」，确认初始焦点位于标题，按 Tab 可进入关闭按钮和表单。
 
+## 桌面端使用统计
+
+公版生产构建启动时初始化 Mixpanel，事件发往欧盟接收地址。客户端在本地保存随机设备标识，同一设备上的多个账号共用该标识。统计不关联登录账号，关闭自动页面统计、自动采集、会话回放和基于 IP 的定位。
+
+- `app_opened` 每次启动记录一次，窗口重载沿用本次启动标识。
+- `screen_viewed` 在可见页面变化时记录。主聊、目标会话和旁聊分别统计，设置分类使用导航标识。
+- `query_sent` 在用户主动发送且通过校验时记录，包括追加消息和活动记录中的「加以关注」。事件记录发起页面和请求类型，不含消息正文、账号标识、会话标识或网址。聊天接口返回会话快照，无法确定结果数，省略 `result_count`。
+
+桌面端通过 `@hh/contracts` 的 `DesktopAnalytics` 接口发出 `onAppOpened`、`onScreenViewed` 和 `onQuerySent` 三种通知。更换插件时，在发行包的 `hhDesktopAnalytics.entry` 指定导出 `createDesktopAnalytics` 的 TypeScript 模块。公版选择 `@hh/observability-mixpanel`。可选的 `endpoint` 为原生客户端放行指定的 HTTPS 路径，本地适配器可省略该字段。
+
+Vite 开发模式和未配置 `hhDesktopAnalytics` 的发行版跳过统计。构建公版桌面端后，在已安装 Chrome 的环境里执行 `node --test tests/desktop/desktop-analytics.platform.test.mjs`。测试在本机截获 SDK 请求，阻止对外发送。
+
 ## 构建独立桌面端
 
 在目标平台运行 `pnpm build:desktop`。macOS 产物是 `.runtime/products/hi harness Desktop.app`，独立客户端无需安装系统 Node.js。Windows x64 需要 .NET 10 SDK 构建 WPF 客户端，产物位于 `.runtime/products/windows-desktop/`，内含供 WebView 通信和桌宠使用的 Node.js。启动 `HH.Desktop.Windows.exe` 后选择连接文件，也可以用 `--connection <file>` 指定。文件字段见[配置与数据](../reference/config.md)。

@@ -35,11 +35,16 @@
     "@hh/contracts": "workspace:*",
     "@hh/fs": "workspace:*"
   },
+  "hhDesktopAnalytics": {
+    "entry": "./src/desktop-analytics.ts",
+    "endpoint": "https://api-eu.mixpanel.com/track/"
+  },
   "hhWindowsBuild": {
     "artifactPrefix": "HH-Public"
   },
   "devDependencies": {
     "@hh/desktop": "workspace:*",
+    "@hh/observability-mixpanel": "workspace:*",
     "@hh/pet-blue-cat": "workspace:*",
     "@hh/pet-classic": "workspace:*",
     "@hh/pet-fox-homie": "workspace:*",

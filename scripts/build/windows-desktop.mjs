@@ -1,7 +1,8 @@
 import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { desktopAnalytics } from './desktop-analytics.mjs';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { distributionRoot, desktopConfigRoot } from '../dev/distribution.mjs';
 import { root, pnpmCommand } from '../dev/workspaces.mjs';
@@ -24,12 +25,16 @@ export function buildBridge(name, resources) {
 export async function buildWindowsDesktop(destination, web) {
   if (process.arch !== 'x64') throw new Error('Build the Windows Desktop on Windows x64.');
   const edition = join(distributionRoot, 'windows/WindowsEdition.cs');
+  const analytics = desktopAnalytics(
+    JSON.parse(await readFile(join(distributionRoot, 'package.json'), 'utf8')),
+  );
   execFileSync(
     'dotnet',
     [
       'publish',
       join(source, 'HH.Desktop.Windows'),
       ...(existsSync(edition) ? ['-p:HHWindowsEditionFile=' + edition] : []),
+      ...(analytics?.endpoint ? ['-p:HHDesktopAnalyticsEndpoint=' + analytics.endpoint] : []),
       '-c',
       'Release',
       '-r',
