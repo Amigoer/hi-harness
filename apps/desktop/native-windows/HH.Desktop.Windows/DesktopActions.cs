@@ -189,7 +189,12 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
                 catch (Exception ex) { Console.Error.WriteLine("windows_file: " + ex.GetType().Name); error = "file_unavailable"; }
                 break;
             case "configureNotificationSources" when notifications != null && value != null:
-                try { await notifications.Configure(owner, value); }
+                try
+                {
+                    using var input = JsonDocument.Parse(value);
+                    var identity = ReadString(input.RootElement, "identity") ?? throw new InvalidDataException();
+                    await notifications.Configure(owner, identity, ReadString(input.RootElement, "colorMode") == "dark");
+                }
                 catch (OperationCanceledException) { error = "identity_changed"; }
                 catch (Exception) { error = "notification_configuration_failed"; }
                 break;

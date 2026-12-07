@@ -8,7 +8,6 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Threading;
 using Windows.ApplicationModel;
 using Windows.UI.Notifications;
@@ -129,12 +128,14 @@ internal sealed class WindowsNotifications : IDisposable
         revision = result.GetProperty("revision").GetString();
     }
 
-    private void Save()
+    private void Save(Ledger? next = null)
     {
         if (file == null) throw new InvalidOperationException();
-        var bytes = ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(ledger), null, DataProtectionScope.CurrentUser);
+        next ??= ledger;
+        var bytes = ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(next), null, DataProtectionScope.CurrentUser);
         File.WriteAllBytes(file + ".tmp", bytes);
         File.Move(file + ".tmp", file, true);
+        ledger = next;
     }
 
     private UserNotificationListener Listener => listener ??= UserNotificationListener.Current;
@@ -326,7 +327,38 @@ internal sealed class WindowsNotifications : IDisposable
         app.StartsWith(Package.Current.Id.FamilyName + "!", StringComparison.OrdinalIgnoreCase);
     private static string Limit(string? text, int max) => text == null ? "" : text[..Math.Min(text.Length, max)];
 
-    internal async Task Configure(Window owner, string expected)
+    private async Task RequireConnection(string expected, CancellationToken token)
+    {
+        if (revision == null || expected != revision) throw new InvalidOperationException("identity_changed");
+        var catalog = await runtime.Request("/hh-api/v1/connections/catalog", revision, null, token);
+        token.ThrowIfCancellationRequested();
+        if (!IsConnected(catalog)) throw new InvalidOperationException("not_connected");
+    }
+
+    private async Task AddVisibleSources(WindowsNotificationAppCatalog apps, CancellationToken token)
+    {
+        try
+        {
+            var visible = await Listener.GetNotificationsAsync(NotificationKinds.Toast);
+            token.ThrowIfCancellationRequested();
+            foreach (var toast in visible)
+            {
+                try
+                {
+                    var app = toast.AppInfo;
+                    apps.Add(app.AppUserModelId, app.DisplayInfo.DisplayName);
+                }
+                catch (System.Runtime.InteropServices.COMException) { /* Toast dismissed during enumeration. */ }
+            }
+        }
+        catch (Exception error) when (error is System.Runtime.InteropServices.COMException or UnauthorizedAccessException)
+        {
+            // A revoked permission or unavailable notification center must not hide installed apps.
+            Console.Error.WriteLine("notification_sources_unavailable");
+        }
+    }
+
+    internal async Task Configure(Window owner, string expected, bool dark)
     {
         if (configuring) return;
         configuring = true;
@@ -337,62 +369,45 @@ internal sealed class WindowsNotifications : IDisposable
             try
             {
                 await Bind(token);
-                if (expected != revision || revision == null) throw new InvalidOperationException("identity_changed");
-                var catalog = await runtime.Request("/hh-api/v1/connections/catalog", revision, null, token);
-                token.ThrowIfCancellationRequested();
-                if (!IsConnected(catalog)) throw new InvalidOperationException("not_connected");
-                var access = await Listener.RequestAccessAsync();
-                token.ThrowIfCancellationRequested();
-                if (access != UserNotificationListenerAccessStatus.Allowed)
-                {
-                    Phase = "permission";
-                    if (access == UserNotificationListenerAccessStatus.Denied)
-                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:privacy-notifications") { UseShellExecute = true })?.Dispose();
-                    return;
-                }
-                var visible = await Listener.GetNotificationsAsync(NotificationKinds.Toast);
-                token.ThrowIfCancellationRequested();
-                var apps = ledger.Apps.ToDictionary(p => p.Key, p => p.Value.Name);
-                foreach (var toast in visible)
-                {
-                    try
-                    {
-                        var app = toast.AppInfo;
-                        if (IsSelf(app.AppUserModelId)) continue;
-                        var name = app.DisplayInfo.DisplayName;
-                        apps[app.AppUserModelId] = Limit(string.IsNullOrWhiteSpace(name) ? app.AppUserModelId : name, 250);
-                    }
-                    catch (System.Runtime.InteropServices.COMException) { }
-                }
-                var dialog = new Window { Owner = owner, Title = runtime.Text("notifications.sources"), Width = 400, Height = 430,
-                    WindowStartupLocation = WindowStartupLocation.CenterOwner };
-                dialog.PreviewKeyDown += DesktopWindow.CloseOnShortcut;
-                var layout = new DockPanel { Margin = new Thickness(16) };
-                var hint = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = runtime.Text("notifications.chooseSources") };
-                DockPanel.SetDock(hint, Dock.Top); layout.Children.Add(hint);
-                var save = new Button { Content = runtime.Text("notifications.saveSources"), IsDefault = true, Margin = new Thickness(0,8,0,0) };
-                DockPanel.SetDock(save, Dock.Bottom); layout.Children.Add(save);
-                var choices = new StackPanel();
-                var checks = new Dictionary<string, CheckBox>();
-                foreach (var (id, name) in apps.OrderBy(p => p.Value))
-                {
-                    var check = new CheckBox { Content = name, ToolTip = id, IsChecked = ledger.Apps.ContainsKey(id), Margin = new Thickness(0,4,0,4) };
-                    choices.Children.Add(check); checks.Add(id, check);
-                }
-                layout.Children.Add(new ScrollViewer { Content = choices }); dialog.Content = layout;
-                save.Click += (_, _) => dialog.DialogResult = true;
-                using var cancel = token.Register(() => dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }));
-                if (dialog.ShowDialog() != true) return;
-                token.ThrowIfCancellationRequested();
-                foreach (var (id, check) in checks)
-                {
-                    if (check.IsChecked == true) ledger.Apps.TryAdd(id, new(apps[id], DateTimeOffset.UtcNow));
-                    else ledger.Apps.Remove(id);
-                }
-                foreach (var p in ledger.Pending.Values.Where(p => !ledger.Apps.ContainsKey(p.appId)).ToArray()) ledger.Pending.Remove(p.id);
-                Save();
+                await RequireConnection(expected, token);
             }
             finally { serial.Release(); }
+
+            // Keep capture and attention running while the user searches the list.
+            var apps = await WindowsNotificationAppCatalog.LoadAsync(Package.Current.Id.FamilyName, token);
+            token.ThrowIfCancellationRequested();
+            var allowed = Listener.GetAccessStatus() == UserNotificationListenerAccessStatus.Allowed;
+            if (allowed) await AddVisibleSources(apps, token);
+            token.ThrowIfCancellationRequested();
+            foreach (var (id, source) in ledger.Apps) apps.Add(id, source.Name);
+            var selection = WindowsNotificationPicker.Choose(owner, runtime.Text, apps,
+                ledger.Apps.Keys.ToHashSet(), allowed, dark, token);
+            if (selection == null) return;
+            token.ThrowIfCancellationRequested();
+
+            var access = Listener.GetAccessStatus();
+            if (selection.Length > 0 && !allowed && access != UserNotificationListenerAccessStatus.Allowed)
+                access = await Listener.RequestAccessAsync();
+            var now = DateTimeOffset.UtcNow;
+            await serial.WaitAsync(token);
+            try
+            {
+                await RequireConnection(expected, token);
+                var sources = selection.ToDictionary(app => app.Id, app => new Source(app.Name,
+                    ledger.Apps.TryGetValue(app.Id, out var previous) ? previous.Since : now));
+                var pending = ledger.Pending.Where(p => sources.ContainsKey(p.Value.appId)).ToDictionary();
+                Save(ledger with { Apps = sources, Pending = pending });
+                // A toast arriving between Save and the next catalog refresh belongs to this interval.
+                if (access == UserNotificationListenerAccessStatus.Allowed && !connected)
+                {
+                    since = now;
+                    connected = true;
+                }
+                Phase = access == UserNotificationListenerAccessStatus.Allowed ? "ready" : "permission";
+            }
+            finally { serial.Release(); }
+            if (access == UserNotificationListenerAccessStatus.Denied && selection.Length > 0)
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:privacy-notifications") { UseShellExecute = true })?.Dispose();
         }
         finally { configuring = false; }
         Tick();

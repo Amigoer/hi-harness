@@ -53,3 +53,46 @@
 .channel-drawer .notification-detail-state .hh-loading {
   justify-content: center;
 }
+
+.channel-drawer .windows-notification-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  width: 100%;
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: var(--hh-card-border-width) solid var(--border);
+  border-radius: 12px;
+  background: var(--hh-settings-surface);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.45;
+  text-align: start;
+}
+
+.channel-drawer .windows-notification-sources:enabled:hover {
+  background: var(--hover);
+}
+
+.windows-notification-sources > span:last-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+  font-size: 13px;
+}
+
+.windows-notification-sources svg {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  transform: rotate(-90deg);
+}
+
+/* Keep the backdrop, but show only one dialog while the native picker is open. */
+dialog.connector-dialog:has(.windows-notification-sources[aria-busy='true']) {
+  opacity: 0;
+}

@@ -1,5 +1,6 @@
 import { desktopBridge, installedWindows, windowsRequest } from './desktop-bridge.js';
 import { desktopIdentity } from './account-client.js';
+import { readAppliedDesktopColorMode } from '../app/desktop-color-mode.js';
 
 export const nativeDesktop = Boolean(desktopBridge());
 export async function activateFileReference(
@@ -48,11 +49,17 @@ export async function notificationStatus(): Promise<DesktopStatus> {
   }) as Promise<DesktopStatus>;
 }
 export function notificationSourcePicker() {
-  if (!installedWindows()) return undefined;
+  if (!installedWindows() || window.__hhWindowsNotifications === false) return undefined;
   return {
     pluginId: 'windows-notifications',
     async open() {
-      await windowsRequest('configureNotificationSources', desktopIdentity() ?? '');
+      await windowsRequest(
+        'configureNotificationSources',
+        JSON.stringify({
+          identity: desktopIdentity() ?? '',
+          colorMode: readAppliedDesktopColorMode(window.document),
+        }),
+      );
     },
   };
 }

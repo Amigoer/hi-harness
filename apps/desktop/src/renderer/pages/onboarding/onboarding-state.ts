@@ -1,4 +1,14 @@
-import { dataScopeKey, type AccountSessionView } from '@hh/contracts';
+import { dataScopeKey, type AccountSessionView, type ChannelApplication } from '@hh/contracts';
+
+export function onboardingApplications<T extends Pick<ChannelApplication, 'pluginId'>>(
+  applications: readonly T[],
+  notificationPluginId?: string,
+) {
+  const messaging = applications.filter((app) => ['dingtalk', 'feishu'].includes(app.pluginId));
+  return notificationPluginId
+    ? [...applications.filter((app) => app.pluginId === notificationPluginId), ...messaging]
+    : messaging;
+}
 
 export type OnboardingStage =
   | 'welcome'

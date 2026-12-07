@@ -37,6 +37,7 @@ declare global {
     webkit?: { messageHandlers?: { hh?: NativeBridge } };
     __hhWindowsHost?: true;
     __hhInstalledWindows?: true;
+    __hhWindowsNotifications?: boolean;
     __hhWindowsCodex?: true;
     __hhHasMainDraft?: boolean;
     __hhWindowsChatDraft?: () => { revision: string; text: string } | null;

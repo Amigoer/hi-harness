@@ -25,6 +25,35 @@ test('the native development service keeps its scope when its port changes', () 
 
 const gate = resolve('apps/desktop/dev/windows-worker-gate.mjs');
 
+test(
+  'Windows notification sources include installed apps before their first toast',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'hh-windows-sources-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    await copyFile('tests/desktop/windows-notification-sources.cs', join(dir, 'Program.cs'));
+    await copyFile(
+      'apps/desktop/native-windows/HH.Desktop.Windows/WindowsNotificationAppCatalog.cs',
+      join(dir, 'WindowsNotificationAppCatalog.cs'),
+    );
+    const project = join(dir, 'Check.csproj');
+    await writeFile(
+      project,
+      `<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+      <TargetFramework>net10.0-windows</TargetFramework>
+      <UseWPF>true</UseWPF>
+      <OutputType>Exe</OutputType>
+      <Nullable>enable</Nullable>
+    </PropertyGroup>
+  </Project>`,
+    );
+    execFileSync('dotnet', ['run', '--project', project], { stdio: 'inherit' });
+  },
+);
+
 test('Windows client bridge forwards Runtime, grouped task and Goal draft requests', async (t) => {
   const start = async (handler) => {
     const server = createServer(handler).listen(0, '127.0.0.1');
