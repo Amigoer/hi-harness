@@ -184,6 +184,9 @@ struct Receipt: Decodable { let eventId: String; let status: String }
         return Int(elapsed.seconds * 1_000 + elapsed.attoseconds / 1_000_000_000_000_000)
     }
     static func main() {
+        // Replace any inherited external TMPDIR with the OS per-user temporary directory before threads start.
+        do { _ = try DesktopTemporaryDirectory.ensureProcessEnvironment() }
+        catch { NSLog("System user temporary directory is unavailable: %@", error.localizedDescription) }
         if CommandLine.arguments.dropFirst().first == DesktopRelaunch.command {
             Task { exit(await DesktopRelaunch.relaunch(arguments: Array(CommandLine.arguments.dropFirst(2)))) }
             RunLoop.main.run(); return

@@ -89,6 +89,8 @@ internal static class Program
         var installedData = PrivateStorage.PrepareWorkspace(profileId, installed: true);
         var log = new RuntimeLog(installedData);
         log.Event("desktop.starting");
+        try { PrivateStorage.EnsureProcessTempEnvironment(); }
+        catch (IOException error) { log.Event($"desktop.temp_dir_unavailable {error.Message}"); }
         try { return RunInstalled(installedData, log, address, pipe, activation, identity.User.Value, appIdentity, profileId, descriptor, descriptorHash, connection); }
         catch (Exception error)
         {
