@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
+import { EVENT_COLLECTIONS } from '../../packages/storage/dist/index.js';
 import { createDiagnosticService } from '../../packages/diagnostics/dist/index.js';
 import { ApplicationError } from '../../packages/contracts/dist/index.js';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -95,7 +96,11 @@ async function setup(t) {
     await rm(dir, { recursive: true, force: true });
   });
   const put = (collection, id, value, ctx = context) =>
-    storage.transaction(ctx, (tx) => tx.put(collection, { id, expectedRevision: null, value }));
+    storage.transaction(
+      ctx,
+      (tx) => tx.put(collection, { id, expectedRevision: null, value }),
+      EVENT_COLLECTIONS.has(collection) ? { stream: 'events' } : undefined,
+    );
   return { dir, storage, put };
 }
 

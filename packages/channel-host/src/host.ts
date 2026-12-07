@@ -1237,6 +1237,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
                       groupId === undefined ? checkpointId : groupKey(context, id, groupId),
                     )
                   )?.value.checkpoint ?? null,
+                { stream: 'events' },
               );
             },
             async saveCheckpoint(connectionId, checkpoint, groupId, runSignal) {
@@ -1245,19 +1246,23 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
                 throw new ChannelError('invalid_input');
               const writeSignal = runSignal ? AbortSignal.any([signal, runSignal]) : signal;
               writeSignal.throwIfAborted();
-              await deps.storage.transaction(context, async (tx) => {
-                writeSignal.throwIfAborted();
-                const recordId =
-                  groupId === undefined ? checkpointId : groupKey(context, id, groupId);
-                const previous = await tx.get('channel_checkpoints', recordId);
-                writeSignal.throwIfAborted();
-                await tx.put('channel_checkpoints', {
-                  id: recordId,
-                  expectedRevision: previous?.revision ?? null,
-                  value: { checkpoint },
-                });
-                writeSignal.throwIfAborted();
-              });
+              await deps.storage.transaction(
+                context,
+                async (tx) => {
+                  writeSignal.throwIfAborted();
+                  const recordId =
+                    groupId === undefined ? checkpointId : groupKey(context, id, groupId);
+                  const previous = await tx.get('channel_checkpoints', recordId);
+                  writeSignal.throwIfAborted();
+                  await tx.put('channel_checkpoints', {
+                    id: recordId,
+                    expectedRevision: previous?.revision ?? null,
+                    value: { checkpoint },
+                  });
+                  writeSignal.throwIfAborted();
+                },
+                { stream: 'events' },
+              );
             },
           });
           const activeEntry: Active = { ...entry, adapter };

@@ -283,6 +283,11 @@ export interface EventDeliveryMetadata {
   target: EventTarget;
   state: 'queued' | 'pending';
 }
+export interface StorageTransactionOptions {
+  /** Logical record stream for per-stream transaction serialization (`'main'` default, or `'events'`). */
+  readonly stream?: 'main' | 'events';
+}
+
 export interface StorageService {
   readHistory?(
     context: RequestContext,
@@ -296,6 +301,7 @@ export interface StorageService {
   transaction<T>(
     context: RequestContext,
     operation: (transaction: StorageTransaction) => Promise<T>,
+    options?: StorageTransactionOptions,
   ): Promise<T>;
 }
 

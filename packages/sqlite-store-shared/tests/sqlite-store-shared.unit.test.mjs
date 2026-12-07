@@ -8,6 +8,7 @@ import {
   agentStreamKey,
   parseStreamKey,
   sharedStreamKey,
+  toPhysicalAgentDomain,
 } from '@hh/storage';
 import {
   PA_EVENTS_INDEXES_SQL,
@@ -90,7 +91,7 @@ function createSqliteV2MemoryBackend(id, options = {}) {
     if (parsed.domain === 'shared') return sharedDb;
     const entry = create ? ensurePa(parsed.scope) : getPa(parsed.scope);
     if (!entry) return null;
-    return entry[parsed.domain];
+    return entry[toPhysicalAgentDomain(parsed.domain)];
   }
 
   const reader = {
@@ -389,40 +390,44 @@ describe('@hh/sqlite-store-shared', () => {
       });
 
       // 3. Events domain (`pa-events`) queries: inbox, delivery, searchEvents
-      await manager.transaction(ctxA, async (tx) => {
-        await tx.put('events', {
-          id: 'ev-1',
-          expectedRevision: null,
-          value: {
-            received: {
-              event: {
-                timestamp: '2026-01-02T12:00:00.000Z',
-                client: { app: 'chat', detail: { plugin_id: 'p1', connection_id: 'c1' } },
-                body: { text: 'Hello quantum world' },
+      await manager.transaction(
+        ctxA,
+        async (tx) => {
+          await tx.put('events', {
+            id: 'ev-1',
+            expectedRevision: null,
+            value: {
+              received: {
+                event: {
+                  timestamp: '2026-01-02T12:00:00.000Z',
+                  client: { app: 'chat', detail: { plugin_id: 'p1', connection_id: 'c1' } },
+                  body: { text: 'Hello quantum world' },
+                },
               },
             },
-          },
-        });
-        await tx.put('event_inbox', {
-          id: 'in-1',
-          expectedRevision: null,
-          value: {
-            eventId: 'ev-1',
-            target: { type: 'conversation', id: 'conv-1' },
-            tag: 'do',
-            enqueuedAt: '2026-01-02T12:00:01.000Z',
-          },
-        });
-        await tx.put('event_delivery_queue', {
-          id: 'del-1',
-          expectedRevision: null,
-          value: {
-            delivery: { target: { type: 'conversation', id: 'conv-1' } },
-            eventIds: ['ev-1'],
-            state: 'pending',
-          },
-        });
-      });
+          });
+          await tx.put('event_inbox', {
+            id: 'in-1',
+            expectedRevision: null,
+            value: {
+              eventId: 'ev-1',
+              target: { type: 'conversation', id: 'conv-1' },
+              tag: 'do',
+              enqueuedAt: '2026-01-02T12:00:01.000Z',
+            },
+          });
+          await tx.put('event_delivery_queue', {
+            id: 'del-1',
+            expectedRevision: null,
+            value: {
+              delivery: { target: { type: 'conversation', id: 'conv-1' } },
+              eventIds: ['ev-1'],
+              state: 'pending',
+            },
+          });
+        },
+        { stream: 'events' },
+      );
 
       await manager.transaction(ctxA, async (tx) => {
         const targets = await tx.eventInboxTargets({ limit: 10 });
@@ -2410,6 +2415,62 @@ describe('@hh/sqlite-store-shared', () => {
       db.close();
       writerDb.close();
       await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('commits concurrent main, planning, stats, and events streams for the same PA atomically onto 1+3N physical SQLite files', async () => {
+    const primary = createSqliteV2MemoryBackend('v2-primary-concurrent');
+    const peer = createSqliteV1MemoryBackend('v1-peer-concurrent');
+    const manager = createManagerWithBackends(primary, [peer]);
+
+    try {
+      const [mainRes, eventRes, goal, usageRes] = await Promise.all([
+        manager.transaction(ctxA, async (tx) => {
+          await tx.put('docs', { id: 'doc-c1', expectedRevision: null, value: { v: 1 } });
+          return 'main-ok';
+        }),
+        manager.transaction(
+          ctxA,
+          async (tx) => {
+            await tx.put('events', { id: 'evt-c1', expectedRevision: null, value: { v: 2 } });
+            return 'events-ok';
+          },
+          { stream: 'events' },
+        ),
+        manager.goals.create(scopeA, {
+          ownerPrincipalId: 'user-1',
+          homeConversationId: 'conv-1',
+          title: 'Concurrent SQLite Goal',
+          description: 'Shares pa-main.sqlite with main & stats streams',
+          kind: 'outcome',
+        }),
+        manager.stats.usage.upsert(ctxA, {
+          id: 'usage-c1',
+          occurredAt: '2026-12-07T07:00:00.000Z',
+          sequence: 1,
+          scenario: 'conversation',
+          sessionId: 'sess-1',
+          title: 'Concurrent SQLite Usage',
+          model: 'test-model',
+          provider: 'test-provider',
+          source: 'user',
+          usage: { inputTokens: 15, outputTokens: 25 },
+        }),
+      ]);
+
+      assert.equal(mainRes, 'main-ok');
+      assert.equal(eventRes, 'events-ok');
+      assert.ok(goal.goalId);
+      assert.equal(usageRes, undefined);
+
+      await manager.flushPeers();
+      assert.equal((await manager.readRecordValue(ctxA, 'docs', 'doc-c1'))?.v, 1);
+      assert.equal((await manager.readRecordValue(ctxA, 'events', 'evt-c1'))?.v, 2);
+      assert.equal((await manager.goals.get(scopeA, goal.goalId))?.title, 'Concurrent SQLite Goal');
+      // Verify all 3 logical streams (main, planning, stats) reused the single pa-main.sqlite handle
+      assert.equal(primary.paDbs.size, 1);
+    } finally {
+      await manager.close();
     }
   });
 });

@@ -73,16 +73,21 @@ async function listPendingEvents(storage: StorageService, context: RequestContex
   const records: StoredRecord<PendingMemoryEvent>[] = [];
   let cursor: string | undefined;
   do {
-    const page = await storage.transaction(context, (tx) =>
-      tx.list<PendingMemoryEvent>('memory-event-queue', {
-        limit: 100,
-        ...(cursor ? { cursor } : {}),
-      }),
+    const page = await storage.transaction(
+      context,
+      (tx) =>
+        tx.list<PendingMemoryEvent>('memory-event-queue', {
+          limit: 100,
+          ...(cursor ? { cursor } : {}),
+        }),
+      { stream: 'events' },
     );
     // Recheck legacy raw queue entries too, so deployment cannot bypass admission.
     for (const item of page.items) {
-      const event = await storage.transaction(context, (tx) =>
-        tx.get<EventRecord>('events', item.id),
+      const event = await storage.transaction(
+        context,
+        (tx) => tx.get<EventRecord>('events', item.id),
+        { stream: 'events' },
       );
       if (!event) throw new Error('memory_event_source_missing');
       if (eventAdmittedToMemory(event.value)) records.push(item);
@@ -91,7 +96,9 @@ async function listPendingEvents(storage: StorageService, context: RequestContex
         event.value.evaluation?.status === 'decided' ||
         event.value.evaluation?.status === 'discarded'
       )
-        await storage.transaction(context, (tx) => tx.delete('memory-event-queue', item.id));
+        await storage.transaction(context, (tx) => tx.delete('memory-event-queue', item.id), {
+          stream: 'events',
+        });
     }
 
     cursor = page.nextCursor;
@@ -312,14 +319,18 @@ export function createMemoryProcessing(deps: {
     const first = eventRecords[0];
     if (first) {
       const batch = { id: first.value.batch?.id ?? first.id, retryAt: Date.now() + eventMs };
-      await deps.storage.transaction(context, async (tx) => {
-        for (const record of eventRecords)
-          await tx.put<PendingMemoryEvent>('memory-event-queue', {
-            id: record.id,
-            expectedRevision: record.revision,
-            value: { ...record.value, batch },
-          });
-      });
+      await deps.storage.transaction(
+        context,
+        async (tx) => {
+          for (const record of eventRecords)
+            await tx.put<PendingMemoryEvent>('memory-event-queue', {
+              id: record.id,
+              expectedRevision: record.revision,
+              value: { ...record.value, batch },
+            });
+        },
+        { stream: 'events' },
+      );
       const eventStarted = Date.now();
       log.info('memory_processing.generation_started', {
         source: 'event',
@@ -607,9 +618,13 @@ export function createMemoryProcessing(deps: {
       sourceIds: events.map((event) => event.sourceId),
       queueState: 'generated',
     });
-    await deps.storage.transaction(context, async (tx) => {
-      for (const record of records) await tx.delete('memory-event-queue', record.id);
-    });
+    await deps.storage.transaction(
+      context,
+      async (tx) => {
+        for (const record of records) await tx.delete('memory-event-queue', record.id);
+      },
+      { stream: 'events' },
+    );
     log.info('memory_processing.queue_consumed', {
       eventCount: records.length,
       sourceIds: events.map((event) => event.sourceId),

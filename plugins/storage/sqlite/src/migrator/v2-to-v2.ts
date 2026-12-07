@@ -18,7 +18,7 @@ import {
   SHARED_SCHEMA_SQL,
   SQLITE_V2_SCHEMA_VERSION,
 } from '@hh/sqlite-store-shared';
-import type { AgentStreamDomain } from '@hh/storage';
+import type { PhysicalAgentDomain } from '@hh/storage';
 import { computeAgentDirName } from '../layout.js';
 import {
   advanceSqliteSequence,
@@ -65,30 +65,30 @@ import {
   type SqliteV2ToV2MigrationOptions,
 } from './types.js';
 
-const DOMAIN_FILENAMES: Readonly<Record<AgentStreamDomain, string>> = {
+const DOMAIN_FILENAMES: Readonly<Record<PhysicalAgentDomain, string>> = {
   main: 'pa-main.sqlite',
   events: 'pa-events.sqlite',
   memory: 'pa-memory.sqlite',
 };
 
-const DOMAIN_SCHEMAS: Readonly<Record<AgentStreamDomain, string>> = {
+const DOMAIN_SCHEMAS: Readonly<Record<PhysicalAgentDomain, string>> = {
   main: PA_MAIN_SCHEMA_SQL,
   events: PA_EVENTS_SCHEMA_SQL,
   memory: PA_MEMORY_SCHEMA_SQL,
 };
 
-const AGENT_DOMAINS: readonly AgentStreamDomain[] = ['main', 'events', 'memory'];
+const AGENT_DOMAINS: readonly PhysicalAgentDomain[] = ['main', 'events', 'memory'];
 
 const BACKUP_PAGES_PER_STEP = 4096;
 
 interface DiscoveredV2Agent {
   readonly scope: DataScope;
   readonly dirName: string;
-  readonly domains: readonly AgentStreamDomain[];
+  readonly domains: readonly PhysicalAgentDomain[];
 }
 
 interface V2FilePair {
-  readonly kind: 'shared' | AgentStreamDomain;
+  readonly kind: 'shared' | PhysicalAgentDomain;
   readonly scope?: DataScope;
   readonly label: string;
   readonly sourcePath: string;
@@ -134,7 +134,7 @@ async function discoverSourceV2Agents(sourceDir: string): Promise<readonly Disco
 
   for (const dirName of dirNames) {
     const agentDir = path.join(agentsRoot, dirName);
-    const presentDomains: AgentStreamDomain[] = [];
+    const presentDomains: PhysicalAgentDomain[] = [];
     for (const domain of AGENT_DOMAINS) {
       if (await isLocalRegularFile(path.join(agentDir, DOMAIN_FILENAMES[domain]))) {
         presentDomains.push(domain);
@@ -180,7 +180,7 @@ function openStagedWritable(filePath: string, busyTimeoutMs: number): DatabaseSy
   }
 }
 
-function tablesForKind(kind: 'shared' | AgentStreamDomain): readonly string[] {
+function tablesForKind(kind: 'shared' | PhysicalAgentDomain): readonly string[] {
   switch (kind) {
     case 'shared':
       return SHARED_AUTHORITATIVE_TABLES;
@@ -196,7 +196,7 @@ function tablesForKind(kind: 'shared' | AgentStreamDomain): readonly string[] {
 /** Captures authoritative & FTS counts from `srcDb` inside the active read snapshot. */
 function captureSourceFileCounts(
   srcDb: DatabaseSync,
-  kind: 'shared' | AgentStreamDomain,
+  kind: 'shared' | PhysicalAgentDomain,
 ): SnapshotExpectedCounts {
   const srcTables = listSqliteObjects(srcDb);
   const tables: Record<string, number> = {};

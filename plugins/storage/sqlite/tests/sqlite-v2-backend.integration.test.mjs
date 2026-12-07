@@ -134,13 +134,17 @@ test('SQLite v2 1+3N layout, lazy creation, format registration, and health life
     await manager.transaction(pa1Ctx, async (tx) => {
       await tx.put('custom-ext-state', { id: 'k1', expectedRevision: null, value: { ok: true } });
     });
-    await manager.transaction(pa1Ctx, async (tx) => {
-      await tx.put('events', {
-        id: 'ev1',
-        expectedRevision: null,
-        value: { received: { event: { timestamp: '2026-03-01T00:00:00.000Z' } } },
-      });
-    });
+    await manager.transaction(
+      pa1Ctx,
+      async (tx) => {
+        await tx.put('events', {
+          id: 'ev1',
+          expectedRevision: null,
+          value: { received: { event: { timestamp: '2026-03-01T00:00:00.000Z' } } },
+        });
+      },
+      { stream: 'events' },
+    );
     await manager.memory.documents.upsert(pa1Ctx, {
       memoryId: 'mem-1',
       operationId: 'op-mem-1',
@@ -342,31 +346,35 @@ test('SQLite v2 end-to-end across all 9 stores and 2 PAs (routing, triggers, FTS
 
     // 2. All 14 EVENT_COLLECTIONS routed to pa-events.sqlite (zero allowlist needed for extensions in pa-main.sqlite)
     assert.equal(EVENT_COLLECTIONS.size, 14);
-    await manager.transaction(pa1Ctx, async (tx) => {
-      for (const collection of EVENT_COLLECTIONS) {
-        if (collection === 'events') {
-          await tx.put(collection, {
-            id: 'evt-1',
-            expectedRevision: null,
-            value: {
-              received: {
-                event: {
-                  timestamp: '2026-06-01T11:00:00.000Z',
-                  client: { app: 'mail', detail: { plugin_id: 'p1', connection_id: 'c1' } },
-                  body: { text: 'important quarterly budget review' },
+    await manager.transaction(
+      pa1Ctx,
+      async (tx) => {
+        for (const collection of EVENT_COLLECTIONS) {
+          if (collection === 'events') {
+            await tx.put(collection, {
+              id: 'evt-1',
+              expectedRevision: null,
+              value: {
+                received: {
+                  event: {
+                    timestamp: '2026-06-01T11:00:00.000Z',
+                    client: { app: 'mail', detail: { plugin_id: 'p1', connection_id: 'c1' } },
+                    body: { text: 'important quarterly budget review' },
+                  },
                 },
               },
-            },
-          });
-        } else {
-          await tx.put(collection, {
-            id: `id-${collection}`,
-            expectedRevision: null,
-            value: { collection, cursor: 7 },
-          });
+            });
+          } else {
+            await tx.put(collection, {
+              id: `id-${collection}`,
+              expectedRevision: null,
+              value: { collection, cursor: 7 },
+            });
+          }
         }
-      }
-    });
+      },
+      { stream: 'events' },
+    );
 
     // Verify channel_checkpoints and all 14 event collections physically reside in pa-events.sqlite
     const pa1EventsDb = new DatabaseSync(backend.layout.agentDbPath(PA1, 'events'), {
@@ -457,14 +465,18 @@ test('SQLite v2 end-to-end across all 9 stores and 2 PAs (routing, triggers, FTS
     // Cross-stream write guardrail: writing events + custom-ext-state in one tx must fail-closed
     await assert.rejects(
       () =>
-        manager.transaction(pa1Ctx, async (tx) => {
-          await tx.put('events', { id: 'ev-bad', expectedRevision: null, value: { ok: false } });
-          await tx.put('custom-ext-state', {
-            id: 'ext-bad',
-            expectedRevision: null,
-            value: { ok: false },
-          });
-        }),
+        manager.transaction(
+          pa1Ctx,
+          async (tx) => {
+            await tx.put('events', { id: 'ev-bad', expectedRevision: null, value: { ok: false } });
+            await tx.put('custom-ext-state', {
+              id: 'ext-bad',
+              expectedRevision: null,
+              value: { ok: false },
+            });
+          },
+          { stream: 'events' },
+        ),
       /cross_stream_write_unsupported/,
     );
 
@@ -784,13 +796,17 @@ test('SQLite v2 end-to-end across all 9 stores and 2 PAs (routing, triggers, FTS
       accountId: 'email-with-data',
       agentId: 'pa-alpha',
     });
-    await manager.transaction(busyPaCtx, async (tx) => {
-      await tx.put('events', {
-        id: 'busy-ev-1',
-        expectedRevision: null,
-        value: { text: 'owned by email-with-data' },
-      });
-    });
+    await manager.transaction(
+      busyPaCtx,
+      async (tx) => {
+        await tx.put('events', {
+          id: 'busy-ev-1',
+          expectedRevision: null,
+          value: { text: 'owned by email-with-data' },
+        });
+      },
+      { stream: 'events' },
+    );
 
     const guestId = await manager.accounts.currentGuestId(TENANT_ID);
     assert.equal(guestId, 'local-user');
@@ -1188,18 +1204,22 @@ test('SQLite v2 2-instance async multi-write (Primary + Peer), flushPeers(), swi
         value: { step: 2 },
       });
     });
-    await manager.transaction(pa1Ctx, async (tx) => {
-      await tx.put('events', {
-        id: 'ev-mw-1',
-        expectedRevision: null,
-        value: { received: { event: { timestamp: nowIso, body: { text: 'replicated event' } } } },
-      });
-      await tx.put('channel_checkpoints', {
-        id: 'cp-1',
-        expectedRevision: null,
-        value: { offset: 99 },
-      });
-    });
+    await manager.transaction(
+      pa1Ctx,
+      async (tx) => {
+        await tx.put('events', {
+          id: 'ev-mw-1',
+          expectedRevision: null,
+          value: { received: { event: { timestamp: nowIso, body: { text: 'replicated event' } } } },
+        });
+        await tx.put('channel_checkpoints', {
+          id: 'cp-1',
+          expectedRevision: null,
+          value: { offset: 99 },
+        });
+      },
+      { stream: 'events' },
+    );
 
     const goal = await manager.goals.create(PA1, {
       ownerPrincipalId: PRINCIPAL_ID,

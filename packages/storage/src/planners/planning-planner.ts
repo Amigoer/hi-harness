@@ -179,7 +179,7 @@ function computeBlockedBy(
 
 /**
  * Pure-TS deterministic command planners for `GoalStore`, `TaskStore`, and `GoalProgressStore`,
- * serialized on `streamKey = agentStreamKey(scope, 'main')` (`pa-main.sqlite`).
+ * serialized on `streamKey = agentStreamKey(scope, 'planning')` (`pa-main.sqlite`).
  */
 export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanningStores {
   const { readGateway, locks, multiWrite, monotonicIds, versionTracker } = deps;
@@ -193,7 +193,7 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
     if (mutations.length === 0) return;
     const batch: LogicalMutationBatch = {
       batchId: randomUUID(),
-      streamKey: agentStreamKey(scope, 'main'),
+      streamKey: agentStreamKey(scope, 'planning'),
       committedAt,
       mutations,
     };
@@ -302,7 +302,7 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
 
     async create(scope: GoalStorageScope, input: CreateStoredGoalInput): Promise<GoalRecord> {
       assertDataScope(scope);
-      const streamKey = agentStreamKey(scope, 'main');
+      const streamKey = agentStreamKey(scope, 'planning');
       return locks.runExclusive(streamKey, async () => {
         const goalId = input.operationId
           ? operationGoalId(scope, input.ownerPrincipalId, input.operationId)
@@ -321,7 +321,7 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
       input: CreateStoredGoalInput,
     ): Promise<{ goal: GoalRecord; goalCount: number }> {
       assertDataScope(scope);
-      const streamKey = agentStreamKey(scope, 'main');
+      const streamKey = agentStreamKey(scope, 'planning');
       return locks.runExclusive(streamKey, async () => {
         const reader = readGateway.reader.planning;
         const goalId = input.operationId
@@ -345,7 +345,7 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
       input: CreateStoredGoalInput & { operationId: string },
     ): Promise<GoalRecord | null> {
       assertDataScope(scope);
-      const streamKey = agentStreamKey(scope, 'main');
+      const streamKey = agentStreamKey(scope, 'planning');
       return locks.runExclusive(streamKey, async () => {
         const reader = readGateway.reader.planning;
         const goalId = operationGoalId(scope, input.ownerPrincipalId, input.operationId);
@@ -361,7 +361,7 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
 
     async update(scope: GoalStorageScope, input: UpdateStoredGoalInput): Promise<GoalUpdateResult> {
       assertDataScope(scope);
-      const streamKey = agentStreamKey(scope, 'main');
+      const streamKey = agentStreamKey(scope, 'planning');
       return locks.runExclusive(streamKey, async () => {
         const current = await readGateway.reader.planning.getGoal(scope, input.goalId);
         if (!current) return { status: 'not_found' };
@@ -473,7 +473,7 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
 
     async respondConfirmation(scope, input) {
       assertDataScope(scope);
-      const streamKey = agentStreamKey(scope, 'main');
+      const streamKey = agentStreamKey(scope, 'planning');
       return locks.runExclusive(streamKey, async () => {
         const reader = readGateway.reader.planning;
         const prior = await reader.getConfirmationReceipt(
@@ -561,7 +561,7 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
 
     async markConfirmationDelivered(scope, confirmationId) {
       assertDataScope(scope);
-      const streamKey = agentStreamKey(scope, 'main');
+      const streamKey = agentStreamKey(scope, 'planning');
       await locks.runExclusive(streamKey, async () => {
         const existing = await readGateway.reader.planning.getConfirmationById(
           scope,
@@ -598,7 +598,7 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
       callingPrincipal?: string,
     ): Promise<TaskCreateResult> {
       assertDataScope(scope);
-      const streamKey = agentStreamKey(scope, 'main');
+      const streamKey = agentStreamKey(scope, 'planning');
       return locks.runExclusive(streamKey, async () => {
         const reader = readGateway.reader.planning;
         const goalId = 'goalId' in input.owner ? input.owner.goalId : null;
@@ -666,7 +666,7 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
       callingPrincipal?: string,
     ): Promise<TaskEditResult> {
       assertDataScope(scope);
-      const streamKey = agentStreamKey(scope, 'main');
+      const streamKey = agentStreamKey(scope, 'planning');
       return locks.runExclusive(streamKey, async () => {
         const reader = readGateway.reader.planning;
         const current = await reader.getTask(scope, input.taskId);
@@ -787,7 +787,7 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
       callingPrincipal?: string,
     ): Promise<TaskDeleteResult> {
       assertDataScope(scope);
-      const streamKey = agentStreamKey(scope, 'main');
+      const streamKey = agentStreamKey(scope, 'planning');
       return locks.runExclusive(streamKey, async () => {
         const reader = readGateway.reader.planning;
         const current = await reader.getTask(scope, input.taskId);
@@ -889,7 +889,7 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
       quota?: GoalProgressQuota,
     ): Promise<AppendGoalProgressResult> {
       assertDataScope(scope);
-      const streamKey = agentStreamKey(scope, 'main');
+      const streamKey = agentStreamKey(scope, 'planning');
       return locks.runExclusive(streamKey, async () => {
         const reader = readGateway.reader.planning;
         const goal = await reader.getGoal(scope, input.subject.id);

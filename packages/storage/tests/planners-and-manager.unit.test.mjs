@@ -1387,9 +1387,13 @@ describe('TransactionRecorder, DomainCommandPlanners, and StorageManager (E3)', 
       const { manager, primary, peer } = createManagerPair();
 
       // Seed an event record in `events` stream and a shared account record in `shared` stream
-      await manager.transaction(ctxA, async (tx) => {
-        await tx.put('events', { id: 'ev-1', expectedRevision: null, value: { kind: 'ping' } });
-      });
+      await manager.transaction(
+        ctxA,
+        async (tx) => {
+          await tx.put('events', { id: 'ev-1', expectedRevision: null, value: { kind: 'ping' } });
+        },
+        { stream: 'events' },
+      );
       await manager.accountTransaction(accountCtx, async (tx) => {
         await tx.put('agent_directory_v1', {
           id: 'directory',
@@ -1401,10 +1405,14 @@ describe('TransactionRecorder, DomainCommandPlanners, and StorageManager (E3)', 
       // Cross-stream write (`events` + `main` in one tx) MUST fail closed
       await assert.rejects(
         () =>
-          manager.transaction(ctxA, async (tx) => {
-            await tx.put('events', { id: 'ev-2', expectedRevision: null, value: { kind: 'x' } });
-            await tx.put('docs', { id: 'd-2', expectedRevision: null, value: { kind: 'y' } });
-          }),
+          manager.transaction(
+            ctxA,
+            async (tx) => {
+              await tx.put('events', { id: 'ev-2', expectedRevision: null, value: { kind: 'x' } });
+              await tx.put('docs', { id: 'd-2', expectedRevision: null, value: { kind: 'y' } });
+            },
+            { stream: 'events' },
+          ),
         (err) =>
           err instanceof ApplicationError &&
           err.code === 'invalid_request' &&
@@ -2304,59 +2312,70 @@ describe('TransactionRecorder, DomainCommandPlanners, and StorageManager (E3)', 
       const target = { type: 'conversation', id: 'conv-1' };
 
       // Seed an event_delivery_queue entry and an event_inbox entry.
-      await manager.transaction(ctxA, async (tx) => {
-        await tx.put('event_delivery_queue', {
-          id: 'del-1',
-          expectedRevision: null,
-          value: {
-            delivery: { target },
-            eventIds: ['ev-1'],
-            state: 'queued',
-          },
-        });
-        await tx.put('event_inbox', {
-          id: 'inb-1',
-          expectedRevision: null,
-          value: {
-            eventId: 'ev-2',
-            target,
-            tag: 'do',
-            enqueuedAt: '2026-12-05T01:00:00.000Z',
-          },
-        });
-      });
+      await manager.transaction(
+        ctxA,
+        async (tx) => {
+          await tx.put('event_delivery_queue', {
+            id: 'del-1',
+            expectedRevision: null,
+            value: {
+              delivery: { target },
+              eventIds: ['ev-1'],
+              state: 'queued',
+            },
+          });
+          await tx.put('event_inbox', {
+            id: 'inb-1',
+            expectedRevision: null,
+            value: {
+              eventId: 'ev-2',
+              target,
+              tag: 'do',
+              enqueuedAt: '2026-12-05T01:00:00.000Z',
+            },
+          });
+        },
+        { stream: 'events' },
+      );
 
       // Exact delivery.ts:151 pattern: delete event_delivery_queue row inside tx, then query eventOutstanding!
-      await manager.transaction(ctxA, async (tx) => {
-        assert.equal(await tx.eventOutstanding('ev-1'), 'queued');
-        await tx.delete('event_delivery_queue', 'del-1');
-        assert.equal(
-          await tx.eventOutstanding('ev-1'),
-          null,
-          'eventOutstanding must reflect uncommitted delete in WriteBuffer',
-        );
-        assert.equal((await tx.eventDeliveryPage({ limit: 10, eventId: 'ev-1' })).items.length, 0);
+      await manager.transaction(
+        ctxA,
+        async (tx) => {
+          assert.equal(await tx.eventOutstanding('ev-1'), 'queued');
+          await tx.delete('event_delivery_queue', 'del-1');
+          assert.equal(
+            await tx.eventOutstanding('ev-1'),
+            null,
+            'eventOutstanding must reflect uncommitted delete in WriteBuffer',
+          );
+          assert.equal(
+            (await tx.eventDeliveryPage({ limit: 10, eventId: 'ev-1' })).items.length,
+            0,
+          );
 
-        // Put a pending delivery for ev-1 -> eventOutstanding must return pending immediately.
-        await tx.put('event_delivery_queue', {
-          id: 'del-2',
-          expectedRevision: null,
-          value: {
-            delivery: { target },
-            eventIds: ['ev-1'],
-            state: 'pending',
-          },
-        });
-        assert.equal(await tx.eventOutstanding('ev-1'), 'pending');
+          // Put a pending delivery for ev-1 -> eventOutstanding must return pending immediately.
+          await tx.put('event_delivery_queue', {
+            id: 'del-2',
+            expectedRevision: null,
+            value: {
+              delivery: { target },
+              eventIds: ['ev-1'],
+              state: 'pending',
+            },
+          });
+          assert.equal(await tx.eventOutstanding('ev-1'), 'pending');
 
-        // Delete the only inbox entry for ev-2 -> eventOutstanding & eventInboxTargets must drop it.
-        assert.equal(await tx.eventOutstanding('ev-2'), 'queued');
-        assert.equal((await tx.eventInboxTargets({ limit: 10 })).items.length, 1);
-        await tx.delete('event_inbox', 'inb-1');
-        assert.equal(await tx.eventOutstanding('ev-2'), null);
-        assert.equal((await tx.eventInboxPage({ limit: 10, target })).items.length, 0);
-        assert.equal((await tx.eventInboxTargets({ limit: 10 })).items.length, 0);
-      });
+          // Delete the only inbox entry for ev-2 -> eventOutstanding & eventInboxTargets must drop it.
+          assert.equal(await tx.eventOutstanding('ev-2'), 'queued');
+          assert.equal((await tx.eventInboxTargets({ limit: 10 })).items.length, 1);
+          await tx.delete('event_inbox', 'inb-1');
+          assert.equal(await tx.eventOutstanding('ev-2'), null);
+          assert.equal((await tx.eventInboxPage({ limit: 10, target })).items.length, 0);
+          assert.equal((await tx.eventInboxTargets({ limit: 10 })).items.length, 0);
+        },
+        { stream: 'events' },
+      );
 
       await manager.close();
     });
@@ -2638,7 +2657,7 @@ describe('TransactionRecorder, DomainCommandPlanners, and StorageManager (E3)', 
         nowMs: () => currentTimeMs,
         primaryOptions: {
           async onApply(batch) {
-            if (failNextPrimaryApply && batch.streamKey === agentStreamKey(scopeA, 'main')) {
+            if (failNextPrimaryApply && batch.streamKey === agentStreamKey(scopeA, 'stats')) {
               failNextPrimaryApply = false;
               throw new Error('transient_primary_fail');
             }
@@ -2663,7 +2682,7 @@ describe('TransactionRecorder, DomainCommandPlanners, and StorageManager (E3)', 
       await manager.stats.usage.upsert(ctxA, obs);
 
       const batchA = primary.appliedBatches.find(
-        (b) => b.streamKey === agentStreamKey(scopeA, 'main'),
+        (b) => b.streamKey === agentStreamKey(scopeA, 'stats'),
       );
       assert.ok(
         batchA.mutations.some((m) => m.op === 'entity.delete' && m.entityType === 'model_usage'),
@@ -2673,7 +2692,7 @@ describe('TransactionRecorder, DomainCommandPlanners, and StorageManager (E3)', 
       // 2. Upsert on scopeB (different streamKey) at same timestamp must ALSO run retention cleanup!
       await manager.stats.usage.upsert(ctxB, obs);
       const batchB = primary.appliedBatches.find(
-        (b) => b.streamKey === agentStreamKey(scopeB, 'main'),
+        (b) => b.streamKey === agentStreamKey(scopeB, 'stats'),
       );
       assert.ok(
         batchB.mutations.some((m) => m.op === 'entity.delete' && m.entityType === 'model_usage'),
@@ -2770,6 +2789,108 @@ describe('TransactionRecorder, DomainCommandPlanners, and StorageManager (E3)', 
       const v4Bob = manager.goals.versions(scopeA, 'bob');
       assert.notEqual(v4Alice.tasksVersion, v3Alice.tasksVersion);
       assert.notEqual(v4Bob.tasksVersion, v3Bob.tasksVersion);
+
+      await manager.close();
+    });
+
+    it('runs main, events, planning, and stats concurrently within the same PA without blocking or false OCC conflicts', async () => {
+      const { manager } = createManagerPair();
+
+      let mainEntered;
+      let eventsEntered;
+      const mainReady = new Promise((resolve) => {
+        mainEntered = resolve;
+      });
+      const eventsReady = new Promise((resolve) => {
+        eventsEntered = resolve;
+      });
+      let releaseBoth;
+      const bothReleased = new Promise((resolve) => {
+        releaseBoth = resolve;
+      });
+
+      const mainTx = manager.transaction(ctxA, async (tx) => {
+        // Range read on `main` records `streamWriteVersion(pa:...:main)`.
+        await tx.list('docs', { limit: 10 });
+        mainEntered();
+        await bothReleased;
+        await tx.put('docs', { id: 'doc-concurrent', expectedRevision: null, value: { ok: true } });
+      });
+
+      const eventsTx = manager.transaction(
+        ctxA,
+        async (tx) => {
+          eventsEntered();
+          await bothReleased;
+          await tx.put('events', {
+            id: 'ev-concurrent',
+            expectedRevision: null,
+            value: { ok: true },
+          });
+        },
+        { stream: 'events' },
+      );
+
+      // Both callbacks MUST enter concurrently before either finishes!
+      await Promise.all([mainReady, eventsReady]);
+
+      // Meanwhile, `planning` and `stats` on the SAME PA must commit concurrently without blocking
+      // behind `mainTx` or invalidating `mainTx`'s `streamWriteVersion`!
+      const goal = await manager.goals.create(scopeA, {
+        ownerPrincipalId: 'alice',
+        title: 'Concurrent Goal',
+        description: 'Planning stream isolated from main',
+        kind: 'deliverable',
+        homeConversationId: 'conv-1',
+      });
+      await manager.stats.usage.upsert(ctxA, {
+        id: 'usage-concurrent-1',
+        scenario: 'chat',
+        sessionId: 's-1',
+        title: 'Concurrent Usage',
+        occurredAt: '2026-12-07T07:00:00.000Z',
+        sequence: 1,
+        usage: { inputTokens: 10, outputTokens: 20 },
+      });
+
+      releaseBoth();
+      await Promise.all([mainTx, eventsTx]);
+
+      assert.equal((await manager.readRecordValue(ctxA, 'docs', 'doc-concurrent'))?.ok, true);
+      assert.equal((await manager.readRecordValue(ctxA, 'events', 'ev-concurrent'))?.ok, true);
+      assert.equal((await manager.goals.get(scopeA, goal.goalId))?.title, 'Concurrent Goal');
+
+      await manager.close();
+    });
+
+    it('fails closed with transaction_stream_mismatch when writing an event collection on the main queue or vice versa', async () => {
+      const { manager } = createManagerPair();
+
+      await assert.rejects(
+        () =>
+          manager.transaction(ctxA, async (tx) => {
+            await tx.put('events', { id: 'ev-wrong-queue', expectedRevision: null, value: {} });
+          }),
+        (err) =>
+          err instanceof ApplicationError &&
+          err.code === 'invalid_request' &&
+          /transaction_stream_mismatch/.test(err.message),
+      );
+
+      await assert.rejects(
+        () =>
+          manager.transaction(
+            ctxA,
+            async (tx) => {
+              await tx.put('docs', { id: 'doc-wrong-queue', expectedRevision: null, value: {} });
+            },
+            { stream: 'events' },
+          ),
+        (err) =>
+          err instanceof ApplicationError &&
+          err.code === 'invalid_request' &&
+          /transaction_stream_mismatch/.test(err.message),
+      );
 
       await manager.close();
     });

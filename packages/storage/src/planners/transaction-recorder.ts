@@ -18,14 +18,17 @@ import type {
   EventInboxMetadata,
   StorageService,
   StorageTransaction,
+  StorageTransactionOptions,
   StoredRecord,
 } from '../api.js';
 import type { LogicalMutation, LogicalMutationBatch } from '../core/mutations.js';
 import type { MultiWriteExecutor } from '../core/multi-write-executor.js';
 import type { PrimaryReadGateway } from '../core/read-gateway.js';
 import {
+  agentStreamKey,
   resolveRecordStreamDomain,
   resolveRecordStreamKey,
+  sharedStreamKey,
   type RecordScope,
   type RecordStreamDomain,
   type StreamKey,
@@ -40,13 +43,13 @@ export interface RecorderTransaction extends StorageTransaction {
   getForUpdate?<T>(collection: string, id: string): Promise<StoredRecord<T> | null>;
 }
 
-export interface TransactionRecorderCallOptions {
+export interface TransactionRecorderCallOptions extends StorageTransactionOptions {
   /** Acquire `StreamLock(pessimisticStreamKey)` up front before running the callback. */
   readonly pessimisticStreamKey?: StreamKey;
   /**
    * Concurrency isolation mode for `transaction()` / `accountTransaction()`:
-   * - `'serialized'` (default): serializes concurrent transactions on the same scope FIFO
-   *   (matching SQLite `BEGIN IMMEDIATE` semantics without spurious in-process conflicts).
+   * - `'serialized'` (default): serializes concurrent transactions on the target stream FIFO
+   *   (`shared`, `pa:<scope>:main`, or `pa:<scope>:events`) without spurious in-process conflicts.
    * - `'occ'`: lock-free optimistic execution relying on commit-time ReadSet validation.
    */
   readonly isolation?: 'serialized' | 'occ';
@@ -402,8 +405,8 @@ export class TransactionRecorder implements StorageService {
   private readonly locks: StreamLockManager;
   private readonly multiWrite: MultiWriteExecutor;
   private readonly now: () => string;
-  private readonly scopeQueues = new Map<string, Promise<void>>();
-  private readonly activeScopeChain = new AsyncLocalStorage<ReadonlySet<string>>();
+  private readonly streamQueues = new Map<StreamKey, Promise<void>>();
+  private readonly activeStreamChain = new AsyncLocalStorage<ReadonlySet<StreamKey>>();
 
   constructor(deps: TransactionRecorderDeps) {
     this.readGateway = deps.readGateway;
@@ -457,31 +460,44 @@ export class TransactionRecorder implements StorageService {
     operation: (transaction: RecorderTransaction) => Promise<T>,
     options?: TransactionRecorderCallOptions,
   ): Promise<T> {
-    const scopeKey = `${recordScope.tenantId}\0${recordScope.accountId}\0${recordScope.agentId}`;
-    const activeScopes = this.activeScopeChain.getStore();
-    if (options?.isolation === 'occ' || activeScopes?.has(scopeKey)) {
-      return this.executeAttempt(recordScope, operation, options);
+    const queueStreamKey: StreamKey =
+      options?.pessimisticStreamKey ??
+      (recordScope.agentId === ''
+        ? sharedStreamKey()
+        : agentStreamKey(
+            {
+              tenantId: recordScope.tenantId,
+              accountId: recordScope.accountId,
+              agentId: recordScope.agentId,
+            },
+            options?.stream ?? 'main',
+          ));
+    const enforcedStreamKey: StreamKey | null =
+      options?.isolation === 'occ' ? null : queueStreamKey;
+    const activeStreams = this.activeStreamChain.getStore();
+    if (options?.isolation === 'occ' || activeStreams?.has(queueStreamKey)) {
+      return this.executeAttempt(recordScope, operation, options, enforcedStreamKey);
     }
 
-    const previous = this.scopeQueues.get(scopeKey) ?? Promise.resolve();
+    const previous = this.streamQueues.get(queueStreamKey) ?? Promise.resolve();
     let releaseQueue!: () => void;
     const current = new Promise<void>((resolve) => {
       releaseQueue = resolve;
     });
     const tail = previous.then(() => current);
-    this.scopeQueues.set(scopeKey, tail);
+    this.streamQueues.set(queueStreamKey, tail);
 
     await previous;
-    const nextActiveScopes = new Set(activeScopes ?? []);
-    nextActiveScopes.add(scopeKey);
+    const nextActiveStreams = new Set(activeStreams ?? []);
+    nextActiveStreams.add(queueStreamKey);
     try {
-      return await this.activeScopeChain.run(nextActiveScopes, () =>
-        this.executeAttempt(recordScope, operation, options),
+      return await this.activeStreamChain.run(nextActiveStreams, () =>
+        this.executeAttempt(recordScope, operation, options, enforcedStreamKey),
       );
     } finally {
       releaseQueue();
-      if (this.scopeQueues.get(scopeKey) === tail) {
-        this.scopeQueues.delete(scopeKey);
+      if (this.streamQueues.get(queueStreamKey) === tail) {
+        this.streamQueues.delete(queueStreamKey);
       }
     }
   }
@@ -490,6 +506,7 @@ export class TransactionRecorder implements StorageService {
     recordScope: RecordScope,
     operation: (transaction: RecorderTransaction) => Promise<T>,
     options?: TransactionRecorderCallOptions,
+    enforcedStreamKey: StreamKey | null = null,
   ): Promise<T> {
     const readGateway = this.readGateway;
     const readSet = new Map<string, ReadSetEntry>();
@@ -528,10 +545,17 @@ export class TransactionRecorder implements StorageService {
       if (heldStreamKey !== null && heldStreamKey !== streamKey) {
         throw new ApplicationError('invalid_request', 'cross_stream_write_unsupported');
       }
+      if (targetStreamKey !== null && targetStreamKey !== streamKey) {
+        throw new ApplicationError('invalid_request', 'cross_stream_write_unsupported');
+      }
+      if (enforcedStreamKey !== null && streamKey !== enforcedStreamKey) {
+        throw new ApplicationError(
+          'invalid_request',
+          `transaction_stream_mismatch: expected ${enforcedStreamKey}, got ${streamKey}`,
+        );
+      }
       if (targetStreamKey === null) {
         targetStreamKey = streamKey;
-      } else if (targetStreamKey !== streamKey) {
-        throw new ApplicationError('invalid_request', 'cross_stream_write_unsupported');
       }
     };
 

@@ -883,13 +883,17 @@ test('E2E 1: legacy v1 -> v2 1+3N startup migration, all 9 stores, RecordCache, 
       value: { live: true },
     });
   });
-  await storage.transaction(ctxPa1, async (tx) => {
-    await tx.put('channel_checkpoints', {
-      id: 'chk-pa1-live',
-      expectedRevision: null,
-      value: { cursor: 'live-200' },
-    });
-  });
+  await storage.transaction(
+    ctxPa1,
+    async (tx) => {
+      await tx.put('channel_checkpoints', {
+        id: 'chk-pa1-live',
+        expectedRevision: null,
+        value: { cursor: 'live-200' },
+      });
+    },
+    { stream: 'events' },
+  );
   assert.deepEqual(
     (await storage.transaction(ctxPa1, (tx) => tx.get('custom-plugin-state', 'ext-alpha-live')))
       ?.value,
@@ -904,18 +908,22 @@ test('E2E 1: legacy v1 -> v2 1+3N startup migration, all 9 stores, RecordCache, 
   // 4. Cross-stream write rejection (`events` + `main` in one tx)
   await assert.rejects(
     () =>
-      storage.transaction(ctxPa1, async (tx) => {
-        await tx.put('events', {
-          id: 'cross-evt-1',
-          expectedRevision: null,
-          value: { bad: true },
-        });
-        await tx.put('custom-plugin-state', {
-          id: 'cross-main-1',
-          expectedRevision: null,
-          value: { bad: true },
-        });
-      }),
+      storage.transaction(
+        ctxPa1,
+        async (tx) => {
+          await tx.put('events', {
+            id: 'cross-evt-1',
+            expectedRevision: null,
+            value: { bad: true },
+          });
+          await tx.put('custom-plugin-state', {
+            id: 'cross-main-1',
+            expectedRevision: null,
+            value: { bad: true },
+          });
+        },
+        { stream: 'events' },
+      ),
     (error) =>
       error instanceof ApplicationError &&
       error.code === 'invalid_request' &&
@@ -1397,13 +1405,17 @@ test('E2E 2: 2-instance v2->v2 VACUUM INTO init, HybridPeerQueue spill/GC, onlin
       }),
     ),
     ...Array.from({ length: 6 }, (_, idx) =>
-      manager.transaction(ctxPa2, async (tx) => {
-        await tx.put('channel_checkpoints', {
-          id: `spill-pa2-chk-${idx}`,
-          expectedRevision: null,
-          value: { idx, cursor: `cur-${idx}-${payload}` },
-        });
-      }),
+      manager.transaction(
+        ctxPa2,
+        async (tx) => {
+          await tx.put('channel_checkpoints', {
+            id: `spill-pa2-chk-${idx}`,
+            expectedRevision: null,
+            value: { idx, cursor: `cur-${idx}-${payload}` },
+          });
+        },
+        { stream: 'events' },
+      ),
     ),
     manager.goals.create(PA1, {
       ownerPrincipalId: PRINCIPAL_ID,

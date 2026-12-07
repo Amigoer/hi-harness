@@ -22,9 +22,21 @@ export const EVENT_COLLECTIONS: ReadonlySet<string> = new Set([
   'memory-event-queue',
 ]);
 
-export type AgentStreamDomain = 'main' | 'events' | 'memory';
+/** Physical 3-per-PA SQLite file domains (`pa-main.sqlite`, `pa-events.sqlite`, `pa-memory.sqlite`). */
+export type PhysicalAgentDomain = 'main' | 'events' | 'memory';
+/**
+ * Logical per-PA stream domains for lock/queue/version isolation.
+ * `main`, `planning`, and `stats` are independent logical streams that map onto `pa-main.sqlite`
+ * in SQLite v2 while preserving zero cross-stream foreign keys or transactions.
+ */
+export type AgentStreamDomain = PhysicalAgentDomain | 'planning' | 'stats';
 export type StorageStreamDomain = 'shared' | AgentStreamDomain;
 export type RecordStreamDomain = 'shared' | 'main' | 'events';
+
+export function toPhysicalAgentDomain(domain: AgentStreamDomain): PhysicalAgentDomain {
+  if (domain === 'events' || domain === 'memory') return domain;
+  return 'main';
+}
 
 export type StreamKey = 'shared' | `pa:${string}:${string}:${string}:${AgentStreamDomain}`;
 
@@ -79,7 +91,13 @@ export function parseStreamKey(streamKey: StreamKey): ParsedStreamKey {
     throw new Error(`Invalid streamKey: ${streamKey}`);
   }
   const domain = parts[4];
-  if (domain !== 'main' && domain !== 'events' && domain !== 'memory') {
+  if (
+    domain !== 'main' &&
+    domain !== 'events' &&
+    domain !== 'memory' &&
+    domain !== 'planning' &&
+    domain !== 'stats'
+  ) {
     throw new Error(`Invalid streamKey domain: ${streamKey}`);
   }
   const scope: DataScope = {

@@ -99,8 +99,8 @@ describe('mutations (4 primitives, serialization, byte estimation)', () => {
     assert.equal(resolveEntityStreamDomain('guest_space'), 'shared');
     assert.equal(resolveEntityStreamDomain('outbox', ''), 'shared');
     assert.equal(resolveEntityStreamDomain('outbox', 'agent-a'), 'main');
-    assert.equal(resolveEntityStreamDomain('goal'), 'main');
-    assert.equal(resolveEntityStreamDomain('model_usage'), 'main');
+    assert.equal(resolveEntityStreamDomain('goal'), 'planning');
+    assert.equal(resolveEntityStreamDomain('model_usage'), 'stats');
     assert.equal(resolveEntityStreamDomain('memory_document'), 'memory');
     assert.equal(resolveEntityStreamDomain('recent_jsonl_chunk'), 'memory');
   });

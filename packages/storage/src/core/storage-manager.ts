@@ -278,7 +278,7 @@ export class StorageManager implements StorageService {
         this.readRecordValue(context, collection, id, signal),
       readHistory: (context, query, startedAt) => this.readHistory(context, query, startedAt),
       accountTransaction: (context, operation) => this.accountTransaction(context, operation),
-      transaction: (context, operation) => this.transaction(context, operation),
+      transaction: (context, operation, options) => this.transaction(context, operation, options),
       databasePath: meta.databasePath,
       schemaVersion: meta.schemaVersion,
       startup: meta.startup,

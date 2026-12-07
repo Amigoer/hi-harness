@@ -18,17 +18,23 @@ import {
   PA_MEMORY_SCHEMA_SQL,
   SHARED_SCHEMA_SQL,
 } from '@hh/sqlite-store-shared';
-import { parseStreamKey, type AgentStreamDomain, type StreamKey } from '@hh/storage';
+import {
+  parseStreamKey,
+  toPhysicalAgentDomain,
+  type AgentStreamDomain,
+  type PhysicalAgentDomain,
+  type StreamKey,
+} from '@hh/storage';
 
-const AGENT_DOMAINS: readonly AgentStreamDomain[] = ['main', 'events', 'memory'];
+const AGENT_DOMAINS: readonly PhysicalAgentDomain[] = ['main', 'events', 'memory'];
 
-const DOMAIN_FILENAMES: Readonly<Record<AgentStreamDomain, string>> = {
+const DOMAIN_FILENAMES: Readonly<Record<PhysicalAgentDomain, string>> = {
   main: 'pa-main.sqlite',
   events: 'pa-events.sqlite',
   memory: 'pa-memory.sqlite',
 };
 
-const DOMAIN_SCHEMAS: Readonly<Record<AgentStreamDomain, string>> = {
+const DOMAIN_SCHEMAS: Readonly<Record<PhysicalAgentDomain, string>> = {
   main: PA_MAIN_SCHEMA_SQL,
   events: PA_EVENTS_SCHEMA_SQL,
   memory: PA_MEMORY_SCHEMA_SQL,
@@ -190,7 +196,7 @@ export class SqliteV2Layout {
   }
 
   agentDbPath(scope: DataScope, domain: AgentStreamDomain): string {
-    return path.join(this.agentDirectory(scope), DOMAIN_FILENAMES[domain]);
+    return path.join(this.agentDirectory(scope), DOMAIN_FILENAMES[toPhysicalAgentDomain(domain)]);
   }
 
   private assertOpen(): void {
@@ -347,10 +353,11 @@ export class SqliteV2Layout {
     this.assertOpen();
     assertDataScope(scope);
 
+    const physicalDomain = toPhysicalAgentDomain(domain);
     const agentDir = computeAgentDirName(scope);
-    const fileKey = `${agentDir}:${domain}`;
-    const filePath = path.join(this.agentsDir, agentDir, DOMAIN_FILENAMES[domain]);
-    const slot = this.getOrCreateSlot(fileKey, filePath, DOMAIN_SCHEMAS[domain]);
+    const fileKey = `${agentDir}:${physicalDomain}`;
+    const filePath = path.join(this.agentsDir, agentDir, DOMAIN_FILENAMES[physicalDomain]);
+    const slot = this.getOrCreateSlot(fileKey, filePath, DOMAIN_SCHEMAS[physicalDomain]);
     if (slot.rw) return slot.rw;
 
     const pending = this.inFlightInit.get(fileKey);
@@ -442,8 +449,9 @@ export class SqliteV2Layout {
     this.assertOpen();
     assertDataScope(scope);
 
+    const physicalDomain = toPhysicalAgentDomain(domain);
     const agentDir = computeAgentDirName(scope);
-    const fileKey = `${agentDir}:${domain}`;
+    const fileKey = `${agentDir}:${physicalDomain}`;
     const existing = this.slots.get(fileKey);
     if (existing?.ro) {
       return existing.ro;
@@ -457,7 +465,7 @@ export class SqliteV2Layout {
 
     // Non-exclusive mode: an external process may have materialized this PA file after startup.
     // Probe disk before mutating `this.slots` so an RO CANTOPEN can never delete an in-flight RW slot.
-    const filePath = path.join(this.agentsDir, agentDir, DOMAIN_FILENAMES[domain]);
+    const filePath = path.join(this.agentsDir, agentDir, DOMAIN_FILENAMES[physicalDomain]);
     let ro: DatabaseSync;
     try {
       ro = new DatabaseSync(filePath, { readOnly: true });
@@ -477,7 +485,7 @@ export class SqliteV2Layout {
       throw error;
     }
 
-    const slot = this.getOrCreateSlot(fileKey, filePath, DOMAIN_SCHEMAS[domain]);
+    const slot = this.getOrCreateSlot(fileKey, filePath, DOMAIN_SCHEMAS[physicalDomain]);
     if (slot.ro) {
       closeQuietly(ro);
       return slot.ro;
@@ -594,9 +602,10 @@ export class SqliteV2Layout {
   ): readonly DatabaseSync[] {
     this.assertOpen();
     const result: DatabaseSync[] = [];
+    const physicalDomains = [...new Set(domains.map(toPhysicalAgentDomain))];
     for (const scope of this.sortedDiscoveredScopes()) {
       if (scope.tenantId !== tenantId || scope.accountId !== accountId) continue;
-      for (const domain of domains) {
+      for (const domain of physicalDomains) {
         const db = this.getReadOnlyDb(scope, domain);
         if (db) result.push(db);
       }

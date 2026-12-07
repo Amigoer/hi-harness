@@ -135,18 +135,22 @@ test('mention recheck confirms a live reply without an HH message and fails open
     timestamp: f.state.time.toISOString(),
     client: { app: 'test.im', os: 'service', detail: { mention_message_ids: ['ask'] } },
   };
-  await f.storage.transaction(context, async (tx) => {
-    await tx.put('events', {
-      id: 'original',
-      expectedRevision: null,
-      value: { received: { event } },
-    });
-    await tx.put('event_deliveries', {
-      id: origin.trigger.sourceId,
-      expectedRevision: null,
-      value: { batch: { events: [{ event, decision_result: { tag: 'do' } }] } },
-    });
-  });
+  await f.storage.transaction(
+    context,
+    async (tx) => {
+      await tx.put('events', {
+        id: 'original',
+        expectedRevision: null,
+        value: { received: { event } },
+      });
+      await tx.put('event_deliveries', {
+        id: origin.trigger.sourceId,
+        expectedRevision: null,
+        value: { batch: { events: [{ event, decision_result: { tag: 'do' } }] } },
+      });
+    },
+    { stream: 'events' },
+  );
   const writes = [];
   const reads = [];
   let answerId = 'reply';
@@ -576,8 +580,10 @@ test('runtime checks both live release quotes and independently verifies a cited
     timestamp: new Date().toISOString(),
     client: { os: 'service', app: 'test.im', detail: { mention_message_ids: ['source'] } },
   };
-  await f.storage.transaction(context, (t) =>
-    t.put('events', { id: 'evt', expectedRevision: null, value: { received: { event } } }),
+  await f.storage.transaction(
+    context,
+    (t) => t.put('events', { id: 'evt', expectedRevision: null, value: { received: { event } } }),
+    { stream: 'events' },
   );
   let quote = 'no such source';
   let attemptDuplicate = false,

@@ -112,7 +112,7 @@ function callReceiptPrefix(...parts: string[]): string {
 
 /**
  * Pure-TS deterministic command planners for `ModelUsageStore` and `PromptCaptureStore`
- * on `streamKey = agentStreamKey(scope, 'main')` (`pa-main.sqlite`).
+ * on `streamKey = agentStreamKey(scope, 'stats')` (`pa-main.sqlite`).
  */
 export function createStatsPlanners(deps: StatsPlannerDeps): PlannedStatsStores {
   const { readGateway, locks, multiWrite } = deps;
@@ -165,7 +165,7 @@ export function createStatsPlanners(deps: StatsPlannerDeps): PlannedStatsStores 
     if (mutations.length === 0) return;
     const batch: LogicalMutationBatch = {
       batchId: randomUUID(),
-      streamKey: agentStreamKey(context.scope, 'main'),
+      streamKey: agentStreamKey(context.scope, 'stats'),
       committedAt,
       mutations,
     };
@@ -190,7 +190,7 @@ export function createStatsPlanners(deps: StatsPlannerDeps): PlannedStatsStores 
 
     async upsert(context, observation) {
       assertDataScope(context.scope);
-      const streamKey = agentStreamKey(context.scope, 'main');
+      const streamKey = agentStreamKey(context.scope, 'stats');
       await locks.runExclusive(streamKey, async () => {
         const mutations: LogicalMutation[] = [];
         const currentMs = nowMs();
@@ -279,7 +279,7 @@ export function createStatsPlanners(deps: StatsPlannerDeps): PlannedStatsStores 
 
     async recordCall(context, observationId, call) {
       assertDataScope(context.scope);
-      const streamKey = agentStreamKey(context.scope, 'main');
+      const streamKey = agentStreamKey(context.scope, 'stats');
       await locks.runExclusive(streamKey, async () => {
         const recordScope: RecordScope = {
           tenantId: context.scope.tenantId,
@@ -369,7 +369,7 @@ export function createStatsPlanners(deps: StatsPlannerDeps): PlannedStatsStores 
         return { ...PROMPT_CAPTURE_LIMITS, enabled: enabledAt !== null };
       }
 
-      const streamKey = agentStreamKey(context.scope, 'main');
+      const streamKey = agentStreamKey(context.scope, 'stats');
       return locks.runExclusive(streamKey, async () => {
         if (enabled) {
           const existing = await readGateway.reader.stats.getPromptCaptureEnabledAt(context);
@@ -434,7 +434,7 @@ export function createStatsPlanners(deps: StatsPlannerDeps): PlannedStatsStores 
       const compressed = await compress(raw);
       const body = new Uint8Array(compressed.buffer, compressed.byteOffset, compressed.byteLength);
 
-      const streamKey = agentStreamKey(context.scope, 'main');
+      const streamKey = agentStreamKey(context.scope, 'stats');
       await locks.runExclusive(streamKey, async () => {
         // Re-check inside lock after compression so a disabled capture cannot be written late.
         const enabledAtNow = await readGateway.reader.stats.getPromptCaptureEnabledAt(context);
