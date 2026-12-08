@@ -61,6 +61,40 @@ test('an uncertain legacy receipt requires review without relabeling the success
   assert.equal(legacy.evaluation!.status, 'decided');
 });
 
+test('Webhook previews use readable fields or the actual JSON, including scalar values', () => {
+  const content = (body: EventRecord['received']['event']['body']) =>
+    eventContent({
+      ...event,
+      received: {
+        ...event.received,
+        event: {
+          ...event.received.event,
+          body,
+          client: { os: 'service', app: 'webhook', detail: { plugin_id: 'webhook' } },
+        },
+      },
+    });
+  const readable = content({ title: 'Docked', text: 'Ready', extra: 1 });
+  assert.equal(readable.title, 'Docked');
+  assert.equal(readable.text, 'Ready');
+  for (const body of [
+    { messages: [{ count: 3 }] },
+    { title: ' ', text: false },
+    [1, null],
+    null,
+    false,
+    0,
+    'text',
+    '',
+  ])
+    assert.deepEqual(JSON.parse(content(body).title), body);
+  assert.equal(
+    content({ b: 1, a: { d: 2, c: 3 } }).title,
+    content({ a: { c: 3, d: 2 }, b: 1 }).title,
+  );
+  assert.equal(content({ long: 'a'.repeat(300) }).title.length, 120);
+});
+
 test('batched activity keeps each new message in source order without including history', () => {
   const record: EventRecord = {
     ...event,

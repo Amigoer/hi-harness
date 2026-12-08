@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createChatClient, createGatewayClient } from '../../packages/client-sdk/dist/index.js';
 import { loadInstalledPlugins } from '../../packages/plugin-sdk/dist/index.js';
 import { manifest, apps } from '../fixtures/channel-applications.mjs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -44,6 +45,7 @@ test('an unknown plugin discovers apps and independently manages connections thr
     createChannelHost({
       storage,
       channels: [],
+      loadIngressKey: async () => crypto.randomUUID(),
       deployments: [
         deployment,
         {
@@ -99,7 +101,22 @@ test('an unknown plugin discovers apps and independently manages connections thr
   const calendar = await connect('calendar'),
     other = await connect('calendar'),
     docs = await connect('docs');
+  const { url } = await request('connections/' + calendar + '/ingest-url', {});
+  const receipt = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+  assert.deepEqual(await receipt.json(), [{ status: 'persisted', eventId: calendar }]);
+  assert.throws(() => host.ingressKey(context, docs), { code: 'unsupported' });
+  assert.deepEqual(await request('connections/' + docs + '/ingest', {}), [
+    { status: 'persisted', eventId: docs },
+  ]);
   const settings = 'connections/' + calendar + '/settings';
+  await assert.rejects(
+    host.configure(context, calendar, { action: 'identity', identity: { name: 'Override' } }),
+    { code: 'unsupported' },
+  );
   const route = 'connections/' + calendar + '/capabilities';
   const first = await request(route, { kind: 'tools', limit: 1 });
   assert.deepEqual(
@@ -215,6 +232,7 @@ test('Direct keeps the registered schema and scopes execution to the selected ac
   const ingestion = assembleIngestion(
     storage,
     {
+      dataDirectory: root,
       channels: [
         ...['second', 'first'].map((connectionId) => ({
           connectionId,
@@ -356,4 +374,154 @@ test('the full runtime routes installed application catalogs without an ingestio
   } finally {
     await service.stop();
   }
+});
+
+test('a failed receiver start leaves no channel and a retry creates one named source', async (t) => {
+  const { channelPlugin } = await import('../../plugins/channels/webhook/dist/index.js');
+  const root = await mkdtemp(join(tmpdir(), 'hh-create-channel-'));
+  const storage = await openSqliteStorage({ dataRoot: root });
+  const context = { principalId: 'owner', scope: { tenantId: 't', accountId: 'a', agentId: 'pa' } };
+  let available = false;
+  const host = createChannelHost({
+    storage,
+    channels: [],
+    deployments: [await channelPlugin.configure()],
+    loadIngressKey: async () => {
+      if (!available) throw Error('unavailable');
+      return crypto.randomUUID();
+    },
+    searchEvents: async () => ({ items: [] }),
+  });
+  t.after(async () => {
+    await host.close();
+    await storage.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const create = () => host.add(context, 'webhook', 'webhook', { name: 'SpaceTraders' });
+  await assert.rejects(create(), { code: 'unavailable' });
+  assert.deepEqual(await host.list(context), []);
+  available = true;
+  const { connectionId } = await create();
+  const result = await createSourceToolService({}, host).invoke(context, {
+    callId: 'list',
+    name: 'connections_discover',
+    input: { kind: 'connections' },
+  });
+  assert.deepEqual(result.output.items, [{ connectionId, name: 'SpaceTraders', account: null }]);
+});
+
+test('receiving URLs accept only events for the active connection and preserve JSON across restarts', async (t) => {
+  const { readConfig, startRuntimeService } = await import(
+    '../../apps/runtime-service/dist/index.js'
+  );
+  const root = await mkdtemp(join(tmpdir(), 'hh-ingress-'));
+  const token = crypto.randomUUID();
+  const otherToken = crypto.randomUUID();
+  const start = () =>
+    startRuntimeService(
+      readConfig(
+        {},
+        {
+          version: 1,
+          logLevel: 'silent',
+          gateway: { port: 0 },
+          storage: { dataRoot: root },
+          agent: { config: { workspaceRoot: join(root, 'pa') } },
+          accounts: [
+            { tenantId: 'test', accountId: 'owner', token },
+            { tenantId: 'test', accountId: 'other', token: otherToken },
+          ],
+        },
+      ),
+    );
+  let service = await start();
+  t.after(async () => {
+    await service.stop();
+    await rm(root, { recursive: true, force: true });
+  });
+  const gateway = (credential = token) =>
+    createGatewayClient({ baseUrl: service.url, token: credential });
+  const chat = createChatClient({
+    request: (path, method = 'GET', body) => gateway().request(method, path, body),
+  });
+  const app = (await chat.channelApplications({ search: 'webhook' })).applications.find(
+    (a) => a.pluginId === 'webhook',
+  );
+  assert.ok(app);
+  assert.equal(app.presentation.userCreated, true);
+  const before = (await chat.connections()).length;
+  for (const identity of [
+    undefined,
+    { name: '  ' },
+    { name: 'fake', logo: 'https://example.com/logo' },
+  ])
+    await assert.rejects(chat.addChannel(app, identity), { status: 400 });
+  assert.equal((await chat.connections()).length, before);
+  async function create(name) {
+    const { connectionId, state } = await chat.addChannel(app, { name });
+    assert.equal(state, 'connected');
+    const { url } = await chat.channelIngressUrl(connectionId);
+    assert.equal(new URL(url).origin, service.url);
+    return { connectionId, url, name };
+  }
+  const a = await create('SpaceTraders');
+  const b = await create('Artifacts');
+  assert.notEqual(a.connectionId, b.connectionId);
+  const post = (url, body) =>
+    fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const payload = { event_id: 'shared', target: 'untrusted', nested: [1, null, false] };
+  async function ingest(source, body, status = 'persisted') {
+    const result = await post(source.url, body);
+    assert.equal(result.status, 200);
+    const [receipt] = await result.json();
+    assert.equal(receipt.status, status);
+    const {
+      received: { event },
+    } = await gateway().request('GET', '/v1/events/' + receipt.eventId);
+    assert.deepEqual(event.body, body);
+    assert.equal(event.target, undefined);
+    assert.equal(event.client.detail.connection_id, source.connectionId);
+    assert.equal(event.client.detail.plugin_id, app.pluginId);
+    assert.equal(event.client.detail.app_name, source.name);
+  }
+  await ingest(a, payload);
+  await ingest(a, payload, 'duplicate');
+  await ingest(b, payload);
+  const identity = { name: 'Artifacts MMO', logo: 'data:image/jpeg;base64,/9j/2Q==' };
+  const edit = { action: 'identity', identity };
+  await assert.rejects(
+    gateway(otherToken).request('POST', '/v1/connections/' + b.connectionId + '/settings', edit),
+    { status: 409 },
+  );
+  await chat.configureChannel(b.connectionId, edit);
+  b.name = identity.name;
+  assert.equal((await chat.channelIngressUrl(b.connectionId)).url, b.url);
+  await ingest(b, { app_name: 'spoof' });
+  for (const value of [null, false, 3, 'text', [1, {}]]) await ingest(a, value);
+  assert.equal((await post(a.url.replace(a.connectionId, b.connectionId), payload)).status, 401);
+  assert.equal((await post(a.url.replace('/ingest?', '/disconnect?'), {})).status, 401);
+  assert.equal((await post(a.url.split('?')[0], {})).status, 401);
+  await assert.rejects(
+    gateway(otherToken).request('POST', '/v1/connections/' + a.connectionId + '/ingest-url', {}),
+    { status: 409 },
+  );
+  assert.equal(
+    JSON.stringify(await chat.connections()).includes(new URL(a.url).searchParams.get('key')),
+    false,
+  );
+  await chat.disconnectChannel(a.connectionId);
+  assert.equal((await post(a.url, payload)).status, 401);
+  await service.stop();
+  service = await start();
+  const restored = await chat.channelIngressUrl(b.connectionId);
+  assert.deepEqual(
+    (await chat.connections()).find((item) => item.connectionId === b.connectionId).identity,
+    identity,
+  );
+  assert.equal(restored.url, b.url.replace(new URL(b.url).origin, service.url));
+  await ingest({ ...b, url: restored.url }, { after: 'restart' });
 });
