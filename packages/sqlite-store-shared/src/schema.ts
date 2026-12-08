@@ -270,6 +270,17 @@ CREATE TABLE IF NOT EXISTS prompt_captures (
   body BLOB NOT NULL
 ) STRICT;`;
 
+export const WIKI_VISIBLE = `collection='memory-documents' AND
+  (json_extract(value,'$.type') <> 'observation' OR json_extract(value,'$.importance') IS NOT NULL
+    OR json_extract(value,'$.origin') = 'user')`;
+export const WIKI_INDEX_STATEMENTS = [
+  `CREATE INDEX IF NOT EXISTS records_wiki_visible_date ON records
+    (tenant,account,agent,json_extract(value,'$.createdAt') DESC,id) WHERE ${WIKI_VISIBLE};`,
+  `CREATE INDEX IF NOT EXISTS records_wiki_visible_type_date ON records
+    (tenant,account,agent,json_extract(value,'$.type'),json_extract(value,'$.createdAt') DESC,id)
+    WHERE ${WIKI_VISIBLE};`,
+];
+
 export const PA_MAIN_INDEX_STATEMENTS: readonly string[] = [
   'CREATE INDEX IF NOT EXISTS output_duplicate ON output_index(tenant,account,agent,principal,fingerprint,run) WHERE merged IS NULL;',
   'CREATE INDEX IF NOT EXISTS output_resume ON output_index(tenant,account,agent,principal,id) WHERE outstanding=1;',
@@ -299,12 +310,7 @@ export const PA_MAIN_INDEX_STATEMENTS: readonly string[] = [
   json_extract(value, '$.pending.delivery.target'),
   json_extract(value, '$.source.goalId'), coalesce(json_extract(value, '$.deleted'), 0)
 ) WHERE collection = 'schedules';`,
-  `CREATE INDEX IF NOT EXISTS records_wiki_date ON records
-  (tenant,account,agent,json_extract(value,'$.createdAt') DESC,id) WHERE collection='memory-documents' AND
-  (json_extract(value,'$.type') <> 'observation' OR json_extract(value,'$.importance') IS NOT NULL);`,
-  `CREATE INDEX IF NOT EXISTS records_wiki_type_date ON records
-  (tenant,account,agent,json_extract(value,'$.type'),json_extract(value,'$.createdAt') DESC,id) WHERE collection='memory-documents' AND
-  (json_extract(value,'$.type') <> 'observation' OR json_extract(value,'$.importance') IS NOT NULL);`,
+  ...WIKI_INDEX_STATEMENTS,
   `CREATE INDEX IF NOT EXISTS records_followup_conversation ON records (
   tenant, account, agent, json_extract(value,'$.owner'), json_extract(value,'$.conversationId'), json_extract(value,'$.state'), id
 ) WHERE collection='goal-followups';`,

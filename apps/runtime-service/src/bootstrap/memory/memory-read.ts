@@ -43,7 +43,7 @@ const verifiedSourceIdentity = z
 export interface LocalMemoryReader {
   store: Pick<MemoryService, 'get' | 'recall'>;
   projection: Pick<MemoryGenerationProjection, 'filterForConversation'>;
-  generated: Pick<GeneratedMemoryService, 'get'>;
+  generated: Pick<GeneratedMemoryService, 'get' | 'search'>;
 }
 
 /** What one memory_search_local call handed to a Goal run for history insight dedupe. */
@@ -261,7 +261,7 @@ export function withMemoryRead(
         {
           name: 'memory_search_local',
           description:
-            'Search local historical memory in your active Goal and shared PA memory. Supply currentSource when the distribution requires source verification. Results are candidate excerpts, with source identifiers and exact offsets. Generated memories also list their original evidence: where to reopen a captured chat or event, and userText when the user said it to the PA directly. A candidate marked publishable: false changed after recall and is only a lead. Verify related source records before treating a candidate as a current fact or using it in an insight.',
+            'In a direct main or side chat, search the current assistant’s local memory library. Results include the exact memoryId, revision and readPath for memory_modify and memory_get. In an active Goal, search its historical memory and shared PA memory. Supply currentSource when the distribution requires source verification. Results are candidate excerpts, with source identifiers and exact offsets. Generated memories also list their original evidence: where to reopen a captured chat or event, and userText when the user said it to the PA directly. A candidate marked publishable: false changed after recall and is only a lead. Verify related source records before treating a candidate as a current fact or using it in an insight.',
           inputSchema: z.toJSONSchema(searchInput, { target: 'draft-7', io: 'input' }) as Record<
             string,
             JsonValue
@@ -282,6 +282,31 @@ export function withMemoryRead(
         if (!origin) return error('managed_run_required');
         try {
           const conversation = await goalScope.getConversation(context, origin.conversationId);
+          if (conversation.purpose !== 'goal' && origin.trigger?.kind === 'human') {
+            if (args.data.currentSource !== undefined) return error('invalid_input');
+            const library = local()?.generated;
+            if (!library) return error('local_memory_unavailable');
+            const { items, total } = await library.search(context, {
+              text: args.data.query,
+              limit: historyRecallTopK,
+            });
+            return {
+              callId: call.callId,
+              isError: false,
+              output: {
+                source: 'local',
+                partial: total > items.length,
+                items: items.map(({ memoryId, revision, title, content, type }) => ({
+                  memoryId,
+                  revision,
+                  title,
+                  type,
+                  content: Array.from(content).slice(0, 800).join(''),
+                  readPath: `local/${generatedMemoryIdPrefix}${memoryId}`,
+                })),
+              },
+            };
+          }
           if (conversation.purpose !== 'goal' || !conversation.goalId)
             return error('active_goal_required');
           const goal = await goalScope.goals.get(context.scope, conversation.goalId);
@@ -404,11 +429,23 @@ export function withMemoryRead(
         });
       const id = path.slice(6);
       if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(id)) return error('invalid_path');
-      const store = local()?.store;
-      if (!store) return error('local_memory_unavailable');
+      const reader = local();
+      if (!reader) return error('local_memory_unavailable');
       try {
-        const doc = await store.get(context, id);
-        if (!doc || doc.status === 'deleted')
+        const origin = call.origin;
+        const readLibrary =
+          id.startsWith(generatedMemoryIdPrefix) &&
+          origin?.trigger?.kind === 'human' &&
+          (await goalScope.getConversation(context, origin.conversationId)).purpose !== 'goal';
+        const doc = readLibrary
+          ? await reader.generated
+              .get(context, id.slice(generatedMemoryIdPrefix.length))
+              .catch((e: unknown) => {
+                if (e instanceof ApplicationError && e.code === 'not_found') return null;
+                throw e;
+              })
+          : await reader.store.get(context, id);
+        if (!doc || ('status' in doc && doc.status === 'deleted'))
           return {
             callId: call.callId,
             isError: false,
@@ -429,6 +466,7 @@ export function withMemoryRead(
             from,
             lines: returned,
             totalLines: all.length,
+            ...(readLibrary ? { revision: doc.revision } : {}),
             truncated: text.length < excerpt.length || from - 1 + returned < all.length,
           },
         };

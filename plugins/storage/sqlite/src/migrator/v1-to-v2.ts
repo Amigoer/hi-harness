@@ -13,6 +13,7 @@ import {
   removePrivateFile,
 } from '@hh/fs';
 import {
+  applySqliteV1Migrations,
   assertSqlIdentifier,
   PA_EVENTS_INDEX_STATEMENTS,
   PA_EVENTS_TABLES_SQL,
@@ -22,9 +23,9 @@ import {
   PA_MEMORY_TABLES_SQL,
   SHARED_INDEX_STATEMENTS,
   SHARED_TABLES_SQL,
+  SQLITE_V1_LATEST_SCHEMA_VERSION,
   SQLITE_V2_SCHEMA_VERSION,
 } from '@hh/sqlite-store-shared';
-import { applySqliteV1Migrations } from '@hh/sqlite-store-shared';
 import { computeAgentDirName } from '../layout.js';
 import {
   advanceSqliteSequence,
@@ -71,7 +72,7 @@ import {
   type SqliteV2MigrationResult,
 } from './types.js';
 
-const TARGET_V1_SCHEMA_VERSION = 35;
+const TARGET_V1_SCHEMA_VERSION = SQLITE_V1_LATEST_SCHEMA_VERSION;
 
 interface ScopeSourceTableSpec {
   readonly table: string;

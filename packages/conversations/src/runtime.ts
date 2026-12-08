@@ -286,7 +286,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             (name) =>
               (!fresh || (allowsFreshBackgroundTool(name) && !interactive?.has(name))) &&
               (input.conversation.purpose !== 'goal' ||
-                (name !== 'goals_create' && name !== 'goals_advance')),
+                !['goals_create', 'goals_advance', 'memory_modify'].includes(name)),
           ),
         };
       }
