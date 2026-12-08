@@ -865,6 +865,7 @@ button .hh-loading {
 .chat-view {
   --chat-max-width: 1320px;
   --chat-header-space: 124px;
+  --chat-composer-fade-height: calc(var(--spacing) * 10);
   width: min(var(--chat-max-width), calc(100% - 48px));
   flex: 1;
   min-height: 0;
@@ -2679,12 +2680,12 @@ button.processing-bubble > svg:last-child {
 .chat-view .messages {
   flex: 1;
   --history-start: calc(var(--chat-header-height, var(--chat-header-space)) + 12px);
-  --history-end: calc(var(--chat-footer-height, 0px) + 8px);
+  --history-end: calc(var(--chat-footer-height, 0px) + var(--chat-composer-fade-height) + 8px);
   padding-block: var(--history-start) var(--history-end);
   scroll-padding-block: var(--history-start) var(--history-end);
 }
 .chat-view:has(.composer-inspiration) .messages {
-  --history-end: calc(var(--chat-footer-height, 0px) + 38px);
+  --history-end: calc(var(--chat-footer-height, 0px) + var(--chat-composer-fade-height) + 38px);
 }
 .chat-plugin-slot:not(:empty) {
   margin: 12px 0;
