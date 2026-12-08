@@ -112,7 +112,7 @@ test('managed event and schedule Goal runs read bounded Hybrid candidates and ex
   };
   const inactive = { ...candidate, memoryId: 'generated:e2', chunkId: 'mc_e2' };
   const chat = {
-    app: 'xhs.im',
+    app: 'demo.chat',
     connectionId: 'hi',
     id: 'chat-1',
     messages: [{ id: 'm-7' }],
@@ -374,7 +374,7 @@ test('live source verification sees only this Goal’s action entries and reread
       assert.equal(origin, eventSearch.origin);
       assert.deepEqual(source, liveSource);
       assert.deepEqual(events, [allowed.event]);
-      const response = await readSource('xhs_im_message', source);
+      const response = await readSource('demo_chat_message', source);
       return response.isError ? undefined : source;
     },
     {
@@ -394,7 +394,7 @@ test('live source verification sees only this Goal’s action entries and reread
       invoke: async (context, call) => {
         reads++;
         assert.equal(context, ctx);
-        assert.deepEqual(call, { ...eventSearch, name: 'xhs_im_message', input: liveSource });
+        assert.deepEqual(call, { ...eventSearch, name: 'demo_chat_message', input: liveSource });
         return { callId: call.callId, isError: !readable, output: {} };
       },
     },

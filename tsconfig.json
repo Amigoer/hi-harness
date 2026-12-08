@@ -104,10 +104,10 @@
       "path": "./plugins/agent-definitions/local"
     },
     {
-      "path": "./plugins/channels/gmail"
+      "path": "./plugins/channels/composio"
     },
     {
-      "path": "./plugins/channels/composio"
+      "path": "./plugins/channels/webhook"
     },
     {
       "path": "./plugins/channels/feishu"

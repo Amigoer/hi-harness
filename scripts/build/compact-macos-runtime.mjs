@@ -57,7 +57,7 @@ export async function compactMacRuntime(resources, stage) {
     join(modules, '.pnpm/node_modules/rregex/lib/rregex.wasm'),
     join(dist, 'rregex.wasm'),
   );
-  for (const channel of ['channel-dingtalk', 'channel-feishu', 'channel-gmail']) {
+  for (const channel of ['channel-dingtalk', 'channel-feishu']) {
     await include(
       join(hh, channel, 'dist/collection-worker.js'),
       channel + '-collection-worker',

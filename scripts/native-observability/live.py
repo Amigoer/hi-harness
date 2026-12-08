@@ -46,7 +46,7 @@ class Discovery:
        location=Path(data_root).expanduser();location=location if location.is_absolute() else Path(directory)/location
        roots.add(location);active_roots.add(location.resolve())
   projects=home/'workspace/project'
-  if projects.exists(): roots.update(p/'.runtime/data' for p in projects.iterdir() if p.is_dir() and p.name.startswith('hh-proactive-pa'))
+  if projects.exists(): roots.update(p/'.runtime/data' for p in projects.iterdir() if p.is_dir() and p.name.startswith('hi-harness'))
   files=set()
   for root in roots:
    files.add(root/'desktop-connection.json');files.update(root.glob('native/*/desktop-connection.json'))

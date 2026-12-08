@@ -408,7 +408,7 @@ export function ApplicationPicker({
                     {t(
                       connectError
                         ? 'settings.connections.retryConnection'
-                        : 'market.connectAccount',
+                        : 'settings.connections.connect',
                     )}
                   </button>
                 )

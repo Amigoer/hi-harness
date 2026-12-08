@@ -23,7 +23,7 @@
       "manifest": "manifest"
     },
     {
-      "module": "@hh/channel-gmail",
+      "module": "@hh/channel-webhook",
       "export": "channelPlugin",
       "manifest": "manifest"
     },

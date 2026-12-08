@@ -96,7 +96,7 @@ test('a failed bundled installation preserves the old CLI and a later corrected 
   );
   await writeFile(
     join(resources, 'codex-distribution.json'),
-    JSON.stringify({ distribution: 'xhs', mode: 'bundled', target: codexTarget, version }),
+    JSON.stringify({ distribution: 'hi-harness', mode: 'bundled', target: codexTarget, version }),
   );
   await writeFile(
     join(source, 'bin', cliName('codex-code-mode-host')),

@@ -14,7 +14,7 @@ Three new full runs per arm scored 102/101/99 with weighting and 104/101/100 wit
 
 After BM25/vector rank fusion, group eligible chunks by their source session. Sum the five largest chunk scores per session (or all if fewer). Rank sessions by this sum descending, breaking ties by session ID. Each eligible chunk receives an additive bonus of `0.5 / (10 + sessionRank)`, where the first session has rank 1. The disabled arm skips the bonus. Both arms then run the same remaining ranking stages. No new candidate or model call is introduced. [The hook](session-weight.mjs) uses the original experiment's `hit.memoryId` as the session ID for these directly ingested conversations.
 
-Both arms used the same [Linger benchmark revision](https://github.com/simplexai-labs/linger/tree/d4dd925502d4540788a31a8f43ac97996a3c29c7/apps/node-services/scripts/memory-benchmark), amb120 case order, ten conversation histories, 272 directly indexed sessions and 940 chunks. The frozen index used `towing/gte-small-zh`. The HH adapter used English BM25 and vector retrieval, a fused pool of at most 50 chunks, Luna reranking and the original search/read tools. Reranking, answering and official judging used `gpt-5.6-luna`. No memories were regenerated. Each arm produced one fresh answer per question with adaptive tool calls. The earlier 105/120 score identifies the configuration; the contemporaneous enabled arm is the comparator.
+Both arms used the same [Linger benchmark revision](https://github.com/simplexai-labs/linger/tree/d4dd925502d4540788a31a8f43ac97996a3c29c7/apps/node-services/scripts/memory-benchmark), amb120 case order, ten conversation histories, 272 directly indexed sessions and 940 chunks. The frozen index used `towing/gte-small-zh`. The hi harness adapter used English BM25 and vector retrieval, a fused pool of at most 50 chunks, Luna reranking and the original search/read tools. Reranking, answering and official judging used `gpt-5.6-luna`. No memories were regenerated. Each arm produced one fresh answer per question with adaptive tool calls. The earlier 105/120 score identifies the configuration; the contemporaneous enabled arm is the comparator.
 
 ## Historical single-run results
 
@@ -28,7 +28,7 @@ Both arms used the same [Linger benchmark revision](https://github.com/simplexai
 
 Eight questions passed only with weighting, five only without it (paired exact two-sided McNemar p=0.581). Both arms completed all questions. Reranking fell back to coarse order on 0/264 calls with weighting and 1/260 without. The enabled experiment issued 107 reads and the disabled experiment issued 115. Adaptive searches and answers can vary between runs. The gain in Pass@1 is an observation from one pair of runs; it does not establish a reliable uplift or justify changing the product default.
 
-For context, an earlier comparison using the same layout recorded 94/120 with Linger retrieval, 96/120 with HH coarse retrieval, 99/120 with Linger retrieval plus Luna, and 105/120 with HH plus Luna. These are different pipelines. The paired on/off experiment above isolates the configured session-weight change; the 105 vs 94 gap does not.
+For context, an earlier comparison using the same layout recorded 94/120 with Linger retrieval, 96/120 with hi harness coarse retrieval, 99/120 with Linger retrieval plus Luna, and 105/120 with hi harness plus Luna. These are different pipelines. The paired on/off experiment above isolates the configured session-weight change; the 105 vs 94 gap does not.
 
 ## Verify the recorded results
 

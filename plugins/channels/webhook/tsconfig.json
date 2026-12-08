@@ -13,12 +13,6 @@
     },
     {
       "path": "../../../packages/plugin-sdk"
-    },
-    {
-      "path": "../../../packages/fs"
-    },
-    {
-      "path": "../../../packages/credentials"
     }
   ]
 }
