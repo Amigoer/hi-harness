@@ -114,7 +114,7 @@ function seedRichLegacyV1Database(filePath) {
   try {
     db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
     const migrationInfo = migrateLegacyV1(db);
-    assert.equal(migrationInfo.schemaVersion, 36);
+    assert.equal(migrationInfo.schemaVersion, 37);
 
     db.exec('BEGIN IMMEDIATE');
 

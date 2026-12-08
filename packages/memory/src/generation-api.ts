@@ -261,7 +261,11 @@ export interface MemoryService {
   /** Memories whose evidence references the given original source (message or event). */
   bySource(context: RequestContext, sourceId: string): Promise<MemoryDocument[]>;
   /** 人工创建一条记忆并落库、写 wiki、同步向量。 */
-  create(context: RequestContext, input: MemoryManualInput): Promise<MemoryRecord>;
+  create(
+    context: RequestContext,
+    input: MemoryManualInput,
+    options?: { operationId: string },
+  ): Promise<MemoryRecord>;
   /** 人工编辑标题/正文等字段；已晋升条目会同步重写 USER.md 自动维护区。 */
   update(
     context: RequestContext,

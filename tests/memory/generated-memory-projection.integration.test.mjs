@@ -52,13 +52,15 @@ test('a failed generated-memory write is retried from storage and edits and dele
   const initialGeneration = createGenerationService(storage, model, {
     recallProjection: failingProjection,
   });
-  const initial = await initialGeneration.create(context, {
+  const input = {
     type: 'user',
     title: '部署时段',
     content: 'oldwindow2025',
     certainty: 'confirmed',
     applicability: 'workspace',
-  });
+  };
+  const operation = { operationId: 'test-manual-create' };
+  const initial = await initialGeneration.create(context, input, operation);
   const memoryId = `generated:${initial.memoryId}`;
   assert.equal(attempts, 1);
   assert.equal(await memoryStore.get(context, memoryId), null);
@@ -69,7 +71,10 @@ test('a failed generated-memory write is retried from storage and edits and dele
 
   const projection = createMemoryGenerationProjection(storage, memoryStore);
   const generation = createGenerationService(storage, model, { recallProjection: projection });
-  await projection.flush(context);
+  const replayed = await generation.create(context, input, operation);
+  assert.equal(replayed.memoryId, initial.memoryId);
+  assert.equal(replayed.revision, initial.revision);
+  assert.equal((await generation.search(context, { limit: 10 })).total, 1);
   const recall = (query) => memoryStore.recall(context, { query, mode: 'keyword', rerank: false });
   assert.equal((await recall('oldwindow2025')).items[0]?.memoryId, memoryId);
   const updated = await generation.update(context, initial.memoryId, initial.revision, {
@@ -80,6 +85,7 @@ test('a failed generated-memory write is retried from storage and edits and dele
   await generation.remove(context, initial.memoryId, updated.revision);
   assert.equal((await memoryStore.get(context, memoryId))?.status, 'deleted');
   assert.deepEqual((await recall('newwindow2025')).items, []);
+  await assert.rejects(generation.create(context, input, operation), { code: 'conflict' });
   assert.equal(modelCalls, 0);
 });
 

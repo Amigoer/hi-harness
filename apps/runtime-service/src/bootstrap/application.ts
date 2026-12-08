@@ -14,6 +14,7 @@ import {
   withMemoryRead,
   type LocalMemoryReader,
 } from './memory/memory-read.js';
+import { createMemoryModifyTools } from './memory/memory-modify.js';
 import {
   createModelUsageService,
   createBackgroundBudgetService,
@@ -766,7 +767,14 @@ async function startWithProvider(
   let resumeTaskConfirmations: ((context: RequestContext) => Promise<void>) | undefined;
   let memoryProcessing: ReturnType<typeof createMemoryProcessing> | undefined;
   let localMemoryReader: LocalMemoryReader | undefined;
+  let memoryWriter:
+    | ((context: RequestContext) => Promise<import('@hh/memory/generation').MemoryService>)
+    | undefined;
   let sourceTools: ToolService | undefined;
+  const memoryModifyTools = createMemoryModifyTools({
+    service: () => memoryWriter,
+    getConversation: (context, id) => conversations.get(context, id),
+  });
   const memoryEvidence = createIssuedMemoryEvidence(() => localMemoryReader);
   const memoryTools = withMemoryRead(
     plugins.tools,
@@ -1118,6 +1126,7 @@ async function startWithProvider(
             : {}),
           tools: () => [
             memoryTools,
+            memoryModifyTools,
             ...(processing ? [processing.tools] : []),
             ...(sourceTools ? [sourceTools] : []),
             skillTools,
@@ -2213,8 +2222,10 @@ async function startWithProvider(
     const memoryWikiReader = createMemoryGenerationService(hookedStorage, memoryModel, {
       ...(projection ? { recallProjection: projection } : {}),
     });
-    if (publishedMemoryStore && projection)
+    if (publishedMemoryStore && projection) {
+      memoryWriter = memoryWikiService;
       localMemoryReader = { store: publishedMemoryStore, projection, generated: memoryWikiReader };
+    }
     scopedPreferenceRules = memoryWikiReader.scopedPreferences;
     const ideaPlugins = config.memory?.enabled
       ? withMemoryIdeaSuggestions(plugins, {

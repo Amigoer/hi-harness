@@ -2116,7 +2116,7 @@ export function createMemoryService(
         return memories;
       });
     },
-    async create(context, input: MemoryManualInput) {
+    async create(context, input: MemoryManualInput, createOptions) {
       const value = manualSchema.parse(input);
       if (value.type === 'reflection' && value.certainty && value.certainty !== 'inferred')
         throw new ApplicationError('invalid_request', 'reflection must stay inferred');
@@ -2129,19 +2129,36 @@ export function createMemoryService(
         validFrom: null,
         validTo: null,
         evidence: [],
-        memoryId: `user-${randomUUID()}`,
+        memoryId: `user-${createOptions ? fingerprint(createOptions.operationId) : randomUUID()}`,
         batchId: 'manual',
         createdAt: now,
         origin: 'user',
         sources: [],
       };
       const stored = await storage.transaction(context, async (tx) => {
+        const state = await tx.get<MemoryState>('memory-state', 'current');
+        if (createOptions) {
+          if (state?.value.removed[document.memoryId] || state?.value.superseded[document.memoryId])
+            throw new ApplicationError(
+              'conflict',
+              'Memory created by this operation is no longer active',
+            );
+          const previous = await tx.get<MemoryDocument>('memory-documents', document.memoryId);
+          if (previous) {
+            if (
+              previous.value.type !== document.type ||
+              previous.value.title !== document.title ||
+              previous.value.content !== document.content
+            )
+              throw new ApplicationError('conflict', 'Memory creation operation was already used');
+            return previous;
+          }
+        }
         const record = await tx.put('memory-documents', {
           id: document.memoryId,
           expectedRevision: null,
           value: document,
         });
-        const state = await tx.get<MemoryState>('memory-state', 'current');
         await tx.put('memory-state', {
           id: 'current',
           expectedRevision: state?.revision ?? null,
@@ -2152,7 +2169,7 @@ export function createMemoryService(
         return record;
       });
       const wikiReady = await syncWikiEntry(context, document.memoryId);
-      await syncEmbeddings(context, [document]);
+      await syncEmbeddings(context, [stored.value]);
       await flushProjection(context);
       return {
         ...stored.value,
