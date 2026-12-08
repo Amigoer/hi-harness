@@ -153,7 +153,7 @@ async function createControlPlaneFixture(rootDir, options = {}) {
         cleanupProof: {
           targetPath: primaryIdentity.location,
           fileKey: primaryIdentity.cleanupFileKey,
-          capturedAt: nowIso(),
+          capturedAt: new Date().toISOString(),
         },
         updatedAt: nowIso(),
       },
@@ -167,7 +167,7 @@ async function createControlPlaneFixture(rootDir, options = {}) {
         cleanupProof: {
           targetPath: peerIdentity.location,
           fileKey: peerIdentity.cleanupFileKey,
-          capturedAt: nowIso(),
+          capturedAt: new Date().toISOString(),
         },
         updatedAt: nowIso(),
       },
@@ -291,7 +291,7 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
       // Mismatched fileKey is blocked.
       const wrongKeyOutcome = await verifyAndCleanupPrivateDirectory({
         targetPath: targetDir,
-        expectedFileKey: 'wrong:filekey',
+        expectedFileKey: `ino:${BigInt(identity.inode) + 1n}`,
         activeProtectedPaths: [protectedDir],
       });
       assert.equal(wrongKeyOutcome.status, 'blocked');
@@ -1198,7 +1198,7 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
                 kind: 'directory',
                 targetPath: v2Identity.location,
                 fileKey: v2Identity.cleanupFileKey,
-                capturedAt: nowIso(),
+                capturedAt: new Date().toISOString(),
               },
               updatedAt: nowIso(),
             },
@@ -1216,7 +1216,7 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
                 kind: 'file',
                 targetPath: v1Identity.location,
                 fileKey: v1Identity.cleanupFileKey,
-                capturedAt: nowIso(),
+                capturedAt: new Date().toISOString(),
               },
               updatedAt: nowIso(),
             },
@@ -1323,7 +1323,7 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
                 kind: 'file',
                 targetPath: v1File,
                 fileKey: v1Identity.cleanupFileKey,
-                capturedAt: nowIso(),
+                capturedAt: new Date().toISOString(),
               },
               updatedAt: nowIso(),
             },

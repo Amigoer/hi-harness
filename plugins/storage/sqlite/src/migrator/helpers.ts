@@ -409,14 +409,30 @@ export function countTableRows(
 }
 
 export function readSqliteSequence(db: DatabaseSync, tableName: string): number {
+  let maxSeq = 0;
   const hasSeqTable = Boolean(
     db
       .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'")
       .get(),
   );
-  if (!hasSeqTable) return 0;
-  const row = db.prepare('SELECT seq FROM sqlite_sequence WHERE name = ?').get(tableName);
-  return row ? Number(row['seq'] ?? 0) : 0;
+  if (hasSeqTable) {
+    const row = db.prepare('SELECT seq FROM sqlite_sequence WHERE name = ?').get(tableName);
+    maxSeq = Math.max(maxSeq, row ? Number(row['seq'] ?? 0) : 0);
+  }
+  const hasHwmTable = Boolean(
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sequence_high_water_marks'",
+      )
+      .get(),
+  );
+  if (hasHwmTable) {
+    const row = db
+      .prepare('SELECT max_seq FROM sequence_high_water_marks WHERE table_name = ?')
+      .get(tableName);
+    maxSeq = Math.max(maxSeq, row ? Number(row['max_seq'] ?? 0) : 0);
+  }
+  return maxSeq;
 }
 
 export function advanceSqliteSequence(
@@ -425,6 +441,21 @@ export function advanceSqliteSequence(
   minSeq: number,
 ): void {
   if (!Number.isSafeInteger(minSeq) || minSeq <= 0) return;
+  const hasHwmTable = Boolean(
+    targetDb
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sequence_high_water_marks'",
+      )
+      .get(),
+  );
+  if (hasHwmTable) {
+    targetDb
+      .prepare(
+        `INSERT INTO sequence_high_water_marks (table_name, max_seq) VALUES (?, ?)
+         ON CONFLICT(table_name) DO UPDATE SET max_seq = MAX(max_seq, excluded.max_seq)`,
+      )
+      .run(tableName, minSeq);
+  }
   const hasSeqTable = Boolean(
     targetDb
       .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'")

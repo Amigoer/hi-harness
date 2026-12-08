@@ -59,6 +59,8 @@ export interface HybridPeerQueueOptions {
   ) => Promise<void> | void;
   /** Optional append hook (defaults to `@hh/fs` `appendPrivateTextFile`), useful for fault-injection tests. */
   readonly appendSpillFile?: (filePath: string, payload: string) => Promise<void>;
+  /** Maximum number of unsettled timed-out spill writes allowed in flight concurrently (default 4). */
+  readonly maxTimedOutSpillWrites?: number;
   readonly now?: () => number;
 }
 
@@ -172,6 +174,7 @@ const DEFAULT_MAX_RETRY_DELAY_MS = 5_000;
 const DEFAULT_LOCAL_DRAIN_TIMEOUT_MS = 5_000;
 const DEFAULT_REMOTE_DRAIN_TIMEOUT_MS = 2_000;
 const DEFAULT_DIRTY_CLEAR_DELAY_MS = 5_000;
+const DEFAULT_MAX_TIMED_OUT_SPILL_WRITES = 4;
 
 const PERMANENT_APP_ERROR_CODES: ReadonlySet<string> = new Set([
   'invalid_request',
@@ -262,6 +265,7 @@ export class HybridPeerQueue {
   private readonly maxRetryWindowMs: number;
   private readonly applyTimeoutMs: number;
   private readonly spillWriteTimeoutMs: number;
+  private readonly maxTimedOutSpillWrites: number;
   private readonly initialRetryDelayMs: number;
   private readonly maxRetryDelayMs: number;
   private readonly defaultLocalDrainTimeoutMs: number;
@@ -296,6 +300,8 @@ export class HybridPeerQueue {
   private spillRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private spillFailureCount = 0;
   private lastSpillError: unknown = null;
+  private readonly timedOutSpillWrites = new Set<Promise<void>>();
+  private preserveQueueDirOnClose = false;
 
   // Dirty-state tracking for crash recovery markers (`.peer-dirty.json`).
   private dirty = false;
@@ -333,6 +339,8 @@ export class HybridPeerQueue {
     this.maxRetryWindowMs = options.maxRetryWindowMs ?? DEFAULT_MAX_RETRY_WINDOW_MS;
     this.applyTimeoutMs = options.applyTimeoutMs ?? DEFAULT_APPLY_TIMEOUT_MS;
     this.spillWriteTimeoutMs = options.spillWriteTimeoutMs ?? this.applyTimeoutMs;
+    this.maxTimedOutSpillWrites =
+      options.maxTimedOutSpillWrites ?? DEFAULT_MAX_TIMED_OUT_SPILL_WRITES;
     this.initialRetryDelayMs = options.initialRetryDelayMs ?? DEFAULT_INITIAL_RETRY_DELAY_MS;
     this.maxRetryDelayMs = options.maxRetryDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS;
     this.defaultLocalDrainTimeoutMs =
@@ -356,6 +364,7 @@ export class HybridPeerQueue {
     assertPositiveInt('maxRetryWindowMs', this.maxRetryWindowMs);
     assertPositiveInt('applyTimeoutMs', this.applyTimeoutMs);
     assertPositiveInt('spillWriteTimeoutMs', this.spillWriteTimeoutMs);
+    assertPositiveInt('maxTimedOutSpillWrites', this.maxTimedOutSpillWrites);
     assertPositiveInt('initialRetryDelayMs', this.initialRetryDelayMs);
     assertPositiveInt('maxRetryDelayMs', this.maxRetryDelayMs);
     if (!Number.isInteger(this.dirtyClearDelayMs) || this.dirtyClearDelayMs < 0) {
@@ -798,16 +807,30 @@ export class HybridPeerQueue {
     );
   }
 
-  private async appendSpillFileWithTimeout(filePath: string, payload: string): Promise<void> {
+  private async appendSpillFileWithTimeout(
+    segment: DiskSegment,
+    isNewSegment: boolean,
+    payload: string,
+  ): Promise<void> {
+    if (this.timedOutSpillWrites.size >= this.maxTimedOutSpillWrites) {
+      throw new Error(
+        `spill_write_abandoned_limit_exceeded (${this.timedOutSpillWrites.size}/${this.maxTimedOutSpillWrites})`,
+      );
+    }
+
+    const filePath = segment.path;
     const rawWrite = Promise.resolve().then(() => this.appendSpillFile(filePath, payload));
     // Prevent unhandled rejection if the underlying write settles after a timeout.
     rawWrite.catch(() => undefined);
+
+    let timedOut = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     try {
       await Promise.race([
         rawWrite,
         new Promise<never>((_resolve, reject) => {
           timer = setTimeout(() => {
+            timedOut = true;
             reject(
               new Error(`spill_write_timeout after ${this.spillWriteTimeoutMs}ms: ${filePath}`),
             );
@@ -815,6 +838,36 @@ export class HybridPeerQueue {
           timer.unref?.();
         }),
       ]);
+    } catch (error) {
+      if (timedOut) {
+        if (!isNewSegment) {
+          // Keep existing registered segment pinned until the late write settles so gc() cannot race with it.
+          segment.pinCount += 1;
+        }
+        let lateCleanup!: Promise<void>;
+        lateCleanup = rawWrite
+          .catch(() => undefined)
+          .then(async () => {
+            if (isNewSegment) {
+              // The segment was never registered in `this.segments`; remove any late-created file once settled.
+              await removePrivateFile(filePath).catch(() => undefined);
+            } else {
+              segment.pinCount = Math.max(0, segment.pinCount - 1);
+              if (this.closed) {
+                if (!this.preserveQueueDirOnClose) {
+                  await removePrivateFile(filePath).catch(() => undefined);
+                }
+              } else {
+                await this.gc(false);
+              }
+            }
+          })
+          .finally(() => {
+            this.timedOutSpillWrites.delete(lateCleanup);
+          });
+        this.timedOutSpillWrites.add(lateCleanup);
+      }
+      throw error;
     } finally {
       if (timer !== null) {
         clearTimeout(timer);
@@ -908,7 +961,7 @@ export class HybridPeerQueue {
       }
       try {
         const payload = staged.lines.join('');
-        await this.appendSpillFileWithTimeout(staged.segment.path, payload);
+        await this.appendSpillFileWithTimeout(staged.segment, staged.isNewSegment, payload);
 
         let offset = staged.segment.offsets[staged.segment.offsets.length - 1] ?? 0;
         for (const { entry, lineBytes } of staged.stagedEntries) {
@@ -1779,6 +1832,7 @@ export class HybridPeerQueue {
   async close(options: ClosePeerQueueOptions = {}): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.preserveQueueDirOnClose = Boolean(options.preserveQueueDir);
 
     this.cancelDirtyClearTimer();
     if (this.spillRetryTimer !== null) {
@@ -1823,6 +1877,12 @@ export class HybridPeerQueue {
     }
     if (spillCloseWaitMs > 0) {
       await this.waitWithDeadline(this.diskWriteQueue.idle(), Date.now() + spillCloseWaitMs);
+      if (this.timedOutSpillWrites.size > 0) {
+        await this.waitWithDeadline(
+          Promise.allSettled([...this.timedOutSpillWrites]),
+          Date.now() + spillCloseWaitMs,
+        );
+      }
     }
 
     this.memoryEntries.clear();

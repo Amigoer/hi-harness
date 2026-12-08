@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, readFile, rm, truncate, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -25,6 +25,16 @@ const mainStreamKey = agentStreamKey(scopeA, 'main');
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function pathExists(filePath) {
+  try {
+    await stat(filePath);
+    return true;
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return false;
+    throw error;
+  }
 }
 
 async function withTempDir(fn) {
@@ -2323,6 +2333,105 @@ describe('MultiWriteExecutor + HybridPeerQueue + TopologyCoordinator (E2)', () =
       assert.equal(timeoutDegraded.length, 1);
       assert.match(timeoutDegraded[0].reason, /spill_write_timeout/);
       await timeoutQueue.close({ quarantineWaitTimeoutMs: 20 });
+    });
+  });
+
+  it('tracks timed-out spill writes, cleans up late-succeeding segment files, and bounds unsettled timed-out writes', async () => {
+    await withTempDir(async (tmpDir) => {
+      const queueDir = path.join(tmpDir, '.queue-late-settle');
+      let releaseSlowPeer;
+      const slowPeerGate = new Promise((r) => {
+        releaseSlowPeer = r;
+      });
+      const slowPeer = createMockBackend('p-slow-late', {
+        async onApply() {
+          await slowPeerGate;
+        },
+      });
+
+      // 1. First spill write times out BEFORE creating its segment file, then eventually succeeds later.
+      // Second retry succeeds normally on a new segment filename.
+      // Once the late write settles, the orphaned first segment file MUST be removed automatically!
+      let releaseFirstWrite;
+      const firstWriteGate = new Promise((r) => {
+        releaseFirstWrite = r;
+      });
+      let firstSegmentPath = null;
+      let secondSegmentPath = null;
+      let attempt = 0;
+
+      const queue = new HybridPeerQueue({
+        queueDir,
+        maxMemoryBytes: 500,
+        hardMemoryCapBytes: 16_384,
+        spillWriteTimeoutMs: 35,
+        initialRetryDelayMs: 20,
+        maxRetryDelayMs: 40,
+        appendSpillFile: async (filePath, payload) => {
+          attempt += 1;
+          if (attempt === 1) {
+            firstSegmentPath = filePath;
+            // Wait until after timeout + immediate catch cleanup have already run, THEN create & write the file.
+            await firstWriteGate;
+            await mkdir(path.dirname(filePath), { recursive: true });
+            await writeFile(filePath, payload, { flag: 'a' });
+            return;
+          }
+          secondSegmentPath = filePath;
+          await mkdir(path.dirname(filePath), { recursive: true });
+          await writeFile(filePath, payload, { flag: 'a' });
+        },
+      });
+      queue.registerPeer(slowPeer);
+
+      await queue.enqueue(makeRecordBatch('late-1', 'k-1', 1, { payload: 'x'.repeat(280) }));
+      await queue.enqueue(makeRecordBatch('late-2', 'k-2', 2, { payload: 'x'.repeat(280) }));
+
+      // Wait until retry #2 has succeeded and registered its new segment on disk.
+      await waitUntil(() => attempt >= 2 && queue.stats().diskSegments === 1);
+      assert.ok(firstSegmentPath);
+      assert.ok(secondSegmentPath);
+      assert.notEqual(firstSegmentPath, secondSegmentPath);
+
+      // Now let the timed-out write #1 finish creating and writing firstSegmentPath.
+      releaseFirstWrite();
+      // Late cleanup must delete firstSegmentPath automatically while keeping secondSegmentPath intact.
+      await waitUntil(async () => !(await pathExists(firstSegmentPath)));
+      assert.equal(await pathExists(secondSegmentPath), true);
+
+      releaseSlowPeer();
+      await queue.close();
+
+      // 2. Verify maxTimedOutSpillWrites bounds concurrent unsettled timed-out writes.
+      const boundedQueueDir = path.join(tmpDir, '.queue-bounded-timeouts');
+      let hungCalls = 0;
+      const stuckPeer = createMockBackend('p-bounded', {
+        onApply() {
+          return new Promise(() => {});
+        },
+      });
+      const boundedQueue = new HybridPeerQueue({
+        queueDir: boundedQueueDir,
+        maxMemoryBytes: 500,
+        hardMemoryCapBytes: 16_384,
+        spillWriteTimeoutMs: 25,
+        initialRetryDelayMs: 15,
+        maxRetryDelayMs: 20,
+        maxTimedOutSpillWrites: 2,
+        appendSpillFile: () => {
+          hungCalls += 1;
+          return new Promise(() => {});
+        },
+      });
+      boundedQueue.registerPeer(stuckPeer);
+
+      await boundedQueue.enqueue(makeRecordBatch('b-1', 'k-1', 1, { payload: 'y'.repeat(280) }));
+      await boundedQueue.enqueue(makeRecordBatch('b-2', 'k-2', 2, { payload: 'y'.repeat(280) }));
+      await waitUntil(() => hungCalls === 2);
+      // Allow several retry ticks to pass: hungCalls must stay capped at 2!
+      await sleep(120);
+      assert.equal(hungCalls, 2, 'unsettled timed-out spill writes must stay bounded by cap');
+      await boundedQueue.close({ quarantineWaitTimeoutMs: 20 });
     });
   });
 

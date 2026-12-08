@@ -1593,7 +1593,7 @@ test('E2E 2: 2-instance v2->v2 VACUUM INTO init, HybridPeerQueue spill/GC, onlin
           cleanupProof: {
             targetPath: activePrimaryIdentity.location,
             fileKey: activePrimaryIdentity.cleanupFileKey,
-            capturedAt: nowIso(),
+            capturedAt: new Date().toISOString(),
           },
           updatedAt: mutatedAt,
         },

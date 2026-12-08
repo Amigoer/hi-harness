@@ -12,7 +12,9 @@ import {
 } from '@hh/contracts';
 import {
   acquireStorageProcessLock,
+  cleanupAbandonedStagedCleanupTarget,
   createPrivateDirectory,
+  extractPrivatePathInode,
   identifyPrivatePath,
   isLocalDirectoryEmptyOrMissing,
   isLocalRegularFile,
@@ -24,6 +26,7 @@ import {
   resolveCanonicalPath,
   resolveContainedLocalPath,
   syncPrivateFile,
+  verifyCleanupProofIdentity,
   writePrivateTextFile,
 } from '@hh/fs';
 import type {
@@ -336,6 +339,16 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function resolveProofCapturedAt(capturedAt: string, birthtimeMs: number | undefined): string {
+  const parsedRequested = Date.parse(capturedAt);
+  const floorMs = Math.max(
+    Number.isFinite(parsedRequested) ? parsedRequested : 0,
+    birthtimeMs !== undefined ? Math.ceil(birthtimeMs) : 0,
+    Date.now(),
+  );
+  return new Date(floorMs).toISOString();
+}
+
 async function captureOwnedCleanupProof(
   targetDir: string,
   capturedAt: string,
@@ -349,7 +362,7 @@ async function captureOwnedCleanupProof(
       kind: 'directory',
       targetPath: identity.location,
       fileKey: identity.cleanupFileKey,
-      capturedAt,
+      capturedAt: resolveProofCapturedAt(capturedAt, identity.birthtimeMs),
     };
   } catch {
     return undefined;
@@ -369,7 +382,7 @@ async function captureOwnedFileCleanupProof(
       kind: 'file',
       targetPath: identity.location,
       fileKey: identity.cleanupFileKey,
-      capturedAt,
+      capturedAt: resolveProofCapturedAt(capturedAt, identity.birthtimeMs),
     };
   } catch {
     return undefined;
@@ -582,7 +595,10 @@ async function assertOwnedReplaceAuthorized(
   } catch {
     throw new ApplicationError('conflict', 'storage_replace_proof_mismatch');
   }
-  if (identity.kind !== 'directory' || identity.cleanupFileKey !== proof.fileKey) {
+  if (
+    identity.kind !== 'directory' ||
+    verifyCleanupProofIdentity(identity, proof.fileKey, proof.capturedAt) !== undefined
+  ) {
     throw new ApplicationError('conflict', 'storage_replace_proof_mismatch');
   }
 }
@@ -1228,7 +1244,7 @@ export async function openRuntimeStorage(
               const expectedKind = proof.kind ?? 'directory';
               if (
                 identity.kind === expectedKind &&
-                (identity.cleanupFileKey === proof.fileKey || identity.fileKey === proof.fileKey)
+                verifyCleanupProofIdentity(identity, proof.fileKey, proof.capturedAt) === undefined
               ) {
                 recoveredAction = 'retired';
               } else {
@@ -1237,7 +1253,18 @@ export async function openRuntimeStorage(
               }
             } catch (error) {
               if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
-                recoveredAction = 'cleaned';
+                try {
+                  await cleanupAbandonedStagedCleanupTarget({
+                    targetPath: proof.targetPath,
+                    expectedKind: proof.kind ?? 'directory',
+                    expectedFileKey: proof.fileKey,
+                    capturedAt: proof.capturedAt,
+                  });
+                  recoveredAction = 'cleaned';
+                } catch {
+                  recoveredAction = 'blocked';
+                  blockedReason = 'cleanup_recovery_staged_delete_failed';
+                }
               } else {
                 recoveredAction = 'blocked';
                 blockedReason = 'cleanup_recovery_proof_mismatch';
@@ -1291,11 +1318,15 @@ export async function openRuntimeStorage(
             recovery.recovered === true &&
             (recovery.action === 'completed_swap' || recovery.action === 'cleaned_backup') &&
             candidate.cleanupProof?.fileKey &&
-            recovery.previousTargetFileKey === candidate.cleanupProof.fileKey &&
+            extractPrivatePathInode(recovery.previousTargetFileKey) !== undefined &&
+            extractPrivatePathInode(recovery.previousTargetFileKey) ===
+              extractPrivatePathInode(candidate.cleanupProof.fileKey) &&
             recovery.stagingFileKey &&
-            recovery.currentTargetFileKey === recovery.stagingFileKey
+            extractPrivatePathInode(recovery.currentTargetFileKey) ===
+              extractPrivatePathInode(recovery.stagingFileKey)
           ) {
-            const refreshedFileKey = recovery.currentTargetFileKey;
+            const refreshedFileKey = recovery.currentTargetFileKey!;
+            const refreshedIdentity = await identifyPrivatePath(targetDir).catch(() => undefined);
             await coordinator.mutateLayout(null, (current, mutatedAt) => {
               const index = current.instances.findIndex((item) => item.id === candidate.id);
               if (index === -1) return { layout: current, result: undefined };
@@ -1307,12 +1338,52 @@ export async function openRuntimeStorage(
                 cleanupProof: {
                   ...existing.cleanupProof,
                   fileKey: refreshedFileKey,
-                  capturedAt: mutatedAt,
+                  capturedAt: resolveProofCapturedAt(mutatedAt, refreshedIdentity?.birthtimeMs),
                 },
                 updatedAt: mutatedAt,
               };
               return { layout: { ...current, instances: nextInstances }, result: undefined };
             });
+          }
+        }
+
+        // Clear stale reboot-induced cleanupBlockedReason (`file_key_mismatch` / `unstable_file_key`)
+        // on retired owned instances whose target now verifies cleanly under unified (inode, capturedAt) checks.
+        for (const candidate of coordinator.getLayout().instances) {
+          if (
+            candidate.isRemote ||
+            candidate.state !== 'retired' ||
+            candidate.owned !== true ||
+            !candidate.cleanupProof?.targetPath ||
+            !candidate.cleanupProof.fileKey ||
+            (candidate.cleanupBlockedReason !== 'file_key_mismatch' &&
+              candidate.cleanupBlockedReason !== 'unstable_file_key')
+          ) {
+            continue;
+          }
+          try {
+            await assertLocalInstancePathAllowed(candidate, dataRoot, instancesRoot, legacyV1Path);
+            const identity = await identifyPrivatePath(candidate.cleanupProof.targetPath);
+            const expectedKind = candidate.cleanupProof.kind ?? 'directory';
+            if (
+              identity.kind === expectedKind &&
+              verifyCleanupProofIdentity(
+                identity,
+                candidate.cleanupProof.fileKey,
+                candidate.cleanupProof.capturedAt,
+              ) === undefined
+            ) {
+              await coordinator.mutateLayout(null, (current, mutatedAt) => {
+                const index = current.instances.findIndex((item) => item.id === candidate.id);
+                if (index === -1) return { layout: current, result: undefined };
+                const { cleanupBlockedReason: _cleared, ...rest } = current.instances[index]!;
+                const nextInstances = current.instances.slice();
+                nextInstances[index] = { ...rest, updatedAt: mutatedAt };
+                return { layout: { ...current, instances: nextInstances }, result: undefined };
+              });
+            }
+          } catch {
+            // Keep existing blocked state when path or identity cannot be verified.
           }
         }
 
@@ -1513,11 +1584,11 @@ export async function openRuntimeStorage(
                     ? await resolveV1DatabaseFilePath(pendingTarget, instancesRoot, legacyV1Path)
                     : resolveInstanceRootDir(pendingTarget, instancesRoot);
                 const identity = await identifyPrivatePath(targetPath);
-                const proofKey = pendingTarget.cleanupProof.fileKey;
-                // Opening an existing instance also accepts proofs from older layouts.
+                const proof = pendingTarget.cleanupProof;
                 if (
                   identity.kind !== expectedKind ||
-                  (identity.cleanupFileKey !== proofKey && identity.fileKey !== proofKey)
+                  verifyCleanupProofIdentity(identity, proof.fileKey, proof.capturedAt) !==
+                    undefined
                 ) {
                   throw new ApplicationError(
                     'conflict',

@@ -718,6 +718,7 @@ export function createStorageRetirementManager(
             readonly proofKind: 'directory' | 'file';
             readonly targetPath: string;
             readonly expectedFileKey: string;
+            readonly capturedAt: string;
             readonly activeProtectedPaths: readonly string[];
           };
 
@@ -819,6 +820,7 @@ export function createStorageRetirementManager(
                 proofKind: proof.kind ?? 'directory',
                 targetPath: proof.targetPath,
                 expectedFileKey: proof.fileKey,
+                capturedAt: proof.capturedAt,
                 activeProtectedPaths,
               },
             };
@@ -847,11 +849,13 @@ export function createStorageRetirementManager(
               ? await verifyAndCleanupPrivateFile({
                   targetPath: preparation.targetPath,
                   expectedFileKey: preparation.expectedFileKey,
+                  capturedAt: preparation.capturedAt,
                   activeProtectedPaths: preparation.activeProtectedPaths,
                 })
               : await verifyAndCleanupPrivateDirectory({
                   targetPath: preparation.targetPath,
                   expectedFileKey: preparation.expectedFileKey,
+                  capturedAt: preparation.capturedAt,
                   activeProtectedPaths: preparation.activeProtectedPaths,
                 });
         } catch (error) {

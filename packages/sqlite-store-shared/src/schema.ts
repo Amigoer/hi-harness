@@ -246,6 +246,10 @@ CREATE TABLE IF NOT EXISTS progress_legacy (
   recorded_at TEXT,
   published INT
 );
+CREATE TABLE IF NOT EXISTS sequence_high_water_marks (
+  table_name TEXT PRIMARY KEY,
+  max_seq INTEGER NOT NULL CHECK (max_seq >= 0)
+) STRICT;
 CREATE TABLE IF NOT EXISTS model_usage (
   tenant TEXT NOT NULL, account TEXT NOT NULL, agent TEXT NOT NULL,
   id TEXT NOT NULL, occurred_at TEXT NOT NULL, sequence INTEGER NOT NULL,
@@ -543,6 +547,10 @@ CREATE TABLE IF NOT EXISTS memory_recent_jsonl_chunks (
   occurred_at TEXT,
   indexed_at INTEGER NOT NULL,
   UNIQUE (import_id, line, part)
+) STRICT;
+CREATE TABLE IF NOT EXISTS sequence_high_water_marks (
+  table_name TEXT PRIMARY KEY,
+  max_seq INTEGER NOT NULL CHECK (max_seq >= 0)
 ) STRICT;
 CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(title_tokens, search_text, tokenize='unicode61');
 CREATE VIRTUAL TABLE IF NOT EXISTS memory_recent_fts USING fts5(search_text, tokenize='unicode61');

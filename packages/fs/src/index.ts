@@ -98,11 +98,15 @@ export { projectDirectory, resolveCanonicalPath, resolveContainedLocalPath } fro
 
 export { createPrivateFile, readLocalFileChunks } from './private-stream.js';
 export {
+  cleanupAbandonedStagedCleanupTarget,
   computeStableFileKey,
+  extractPrivatePathInode,
   identifyPrivatePath,
   privatePathsOverlap,
   verifyAndCleanupPrivateDirectory,
   verifyAndCleanupPrivateFile,
+  verifyCleanupProofIdentity,
+  type CleanupAbandonedStagedTargetOptions,
   type PrivatePathIdentity,
   type VerifyAndCleanupPrivateDirectoryOptions,
   type VerifyAndCleanupPrivateFileOptions,

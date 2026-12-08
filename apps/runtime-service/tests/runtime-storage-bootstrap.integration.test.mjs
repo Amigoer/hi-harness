@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { identifyPrivatePath } from '@hh/fs';
@@ -2110,8 +2110,13 @@ test('startup recovers crashed cleanupPending flags against persisted cleanupPro
   assert.equal(recAfterMatch?.cleanupBlockedReason, undefined);
   await closeRuntimeStorage(third);
 
-  // Case 2: Simulate crash mid-cleanup where disk dir was already deleted -> advances to 'cleaned'.
-  await rm(target1.cleanupProof.targetPath, { recursive: true, force: true });
+  // Case 2: Simulate crash mid-cleanup after atomic rename to `.cleanup-*` staging sibling.
+  // Recovery must finish deleting the matching staged sibling before advancing to 'cleaned'.
+  const stagedSibling = join(
+    dirname(target1.cleanupProof.targetPath),
+    '.cleanup-crashed-recovery-dir',
+  );
+  await rename(target1.cleanupProof.targetPath, stagedSibling);
   const layout2 = JSON.parse(await readFile(layoutPath, 'utf8'));
   const target2 = layout2.instances.find((item) => item.id === secondId);
   target2.cleanupPending = true;
@@ -2127,4 +2132,78 @@ test('startup recovers crashed cleanupPending flags against persisted cleanupPro
   const recAfterDeleted = fourth.storage.topology.getInstance(secondId);
   assert.equal(recAfterDeleted?.state, 'cleaned');
   assert.equal(recAfterDeleted?.cleanupPending, undefined);
+  await assert.rejects(() => stat(stagedSibling), { code: 'ENOENT' });
+});
+
+test('startup self-heals stale reboot file_key_mismatch on legacy <dev>:<ino> proof and allows cleanup', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-runtime-storage-reboot-heal-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const dataRoot = join(root, 'data');
+  const legacyDbPath = join(dataRoot, 'db', 'pa.sqlite');
+  const legacy = await openSqliteStorage({
+    dataRoot,
+    databasePath: legacyDbPath,
+    exclusive: true,
+  });
+  await legacy.close();
+  const installed = await createTestPluginCatalog(root);
+
+  const migrated = await openRuntimeStorage({
+    dataRoot,
+    databasePath: legacyDbPath,
+    exclusive: true,
+    retirementReconcileIntervalMs: 0,
+    installedPlugins: installed,
+  });
+  await closeRuntimeStorage(migrated);
+
+  // Case A: Future cleanupAt — startup self-heals stale reboot `file_key_mismatch` while keeping
+  // state 'retired', and manual cleanup succeeds once retention expires.
+  const layoutPath = join(dataRoot, 'db', 'db.json');
+  const rawLayout = JSON.parse(await readFile(layoutPath, 'utf8'));
+  const v1 = rawLayout.instances.find((item) => item.id === 'standard-sqlite-v1-001');
+  assert.ok(v1?.cleanupProof?.targetPath);
+  const identity = await identifyPrivatePath(v1.cleanupProof.targetPath);
+  assert.ok(identity.inode);
+  v1.cleanupProof.fileKey = `99999999:${identity.inode}`;
+  v1.cleanupBlockedReason = 'file_key_mismatch';
+  v1.cleanupAt = Date.now() + 60 * 60 * 1000;
+  await writeFile(layoutPath, `${JSON.stringify(rawLayout, null, 2)}\n`);
+
+  const reopened = await openRuntimeStorage({
+    dataRoot,
+    databasePath: legacyDbPath,
+    exclusive: true,
+    retirementReconcileIntervalMs: 0,
+    installedPlugins: installed,
+  });
+
+  const healed = reopened.storage.topology.getInstance('standard-sqlite-v1-001');
+  assert.equal(healed?.state, 'retired');
+  assert.equal(healed?.cleanupBlockedReason, undefined);
+  await closeRuntimeStorage(reopened);
+
+  // Case B: Past-due cleanupAt with stale `file_key_mismatch` — startup self-heals AND auto-cleans
+  // pa.sqlite cleanly without manual intervention.
+  const dueLayout = JSON.parse(await readFile(layoutPath, 'utf8'));
+  const dueV1 = dueLayout.instances.find((item) => item.id === 'standard-sqlite-v1-001');
+  dueV1.cleanupProof.fileKey = `88888888:${identity.inode}`;
+  dueV1.cleanupBlockedReason = 'file_key_mismatch';
+  dueV1.cleanupAt = Date.now() - 60_000;
+  await writeFile(layoutPath, `${JSON.stringify(dueLayout, null, 2)}\n`);
+
+  const autoCleaned = await openRuntimeStorage({
+    dataRoot,
+    databasePath: legacyDbPath,
+    exclusive: true,
+    retirementReconcileIntervalMs: 0,
+    installedPlugins: installed,
+  });
+  t.after(() => closeRuntimeStorage(autoCleaned));
+
+  const cleanedRec = autoCleaned.storage.topology.getInstance('standard-sqlite-v1-001');
+  assert.equal(cleanedRec?.state, 'cleaned');
+  assert.equal(cleanedRec?.cleanupBlockedReason, undefined);
+  await assert.rejects(() => stat(legacyDbPath), { code: 'ENOENT' });
 });
