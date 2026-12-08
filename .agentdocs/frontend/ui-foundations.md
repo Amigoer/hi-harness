@@ -2,7 +2,7 @@
 
 ## 范围与来源
 
-通用 UI、设计变量与工作台均在本仓维护。当前 `UI-调整相关` 分支从 2026-12-02 的最新开源版 `origin/main`（`382805c`）整合既有 UI 视觉增量，保留主干新增功能、接口和本地化。历史基线与验收记录仅适用于对应旧版本。
+通用 UI、设计变量与工作台均在本仓维护。
 
 产品以 HeroUI 3.2.8 为基础，叠加用户确认的产品样式。后续修改应以本文的当前约束和 `packages/design-tokens/src/theme.ts` 为准，不再将定制后的外观称为官网完全默认主题。原版预编译 CSS 位于 `apps/desktop/src/renderer/vendor/heroui-3.2.8.min.css`，不得直接修改；来源与许可保存在同目录。
 
@@ -192,7 +192,7 @@ DateInput/TimeInput 服务任务提醒/截止、诊断和用量日期。值仍�
 
 内容组织为基础规范、真实组件、场景、关键页面和图标。共享控件包含头像、开关、各类空态、窄宽度助手标签及分割线，场景包含 composer 与消息；官方 secondary 表单实样跟随同一产品主题。浏览器解析 var/calc/OKLCH 后显示实际像素或 sRGB，未编辑的值保留变量引用。
 
-关键页面通过单个同源 iframe 复用真实 App，支持 chat/ideas/goals/updates/todo/about/model-usage；切 hash 不重建实例，768/1024/1280/1440×820 视口可适宽缩放或 100% 滚动。进展和事项分别使用开源版现有的 `#updates`、`#todo` 路由，各有独立入口；不再使用旧 items 双栏/页内切换或把 updates 强行归为 items。事项保留新版单栏任务、筛选、选择与详情行为。加载和主题/模式变化同步到 iframe document；首载尚 about:blank 时保留待选页面。不得复制业务页面、伪造登录或读取/写入账号 token。
+关键页面通过单个同源 iframe 复用真实 App，支持 chat/ideas/goals/updates/todo/about/model-usage；切 hash 不重建实例，768/1024/1280/1440×820 视口可适宽缩放或 100% 滚动。进展和事项分别通过 `#updates`、`#todo` 进入。事项使用单栏布局，支持任务筛选、选择和查看详情。加载和主题/模式变化同步到 iframe document；首载尚 about:blank 时保留待选页面。不得复制业务页面、伪造登录或读取/写入账号 token。
 
 整页预览仅用于开发。子 frame 加载前隔离不可用 native 桥，使用显式 `HH_UI_PREVIEW_CONNECTION_FILE` 或 `HH_DATA_DIR/ui-workbench-preview.json` 的 connectionFile 启用同源浏览器代理；普通 native 开发不默认开启。凭据留在开发服务端，页面读取本机服务中当前账号的数据。连接不可用时显示加载或登录提示。
 
@@ -200,6 +200,4 @@ DateInput/TimeInput 服务任务提醒/截止、诊断和用量日期。值仍�
 
 ## 本机开源版预览与验收边界
 
-本机开源版开发预览直接使用 `pnpm dev --chat-only`。临时隔离验收数据已清理，工作台整页预览按实际账号加载。启动所需 Runtime、前端与 macOS 壳编译属于开发预览；具体界面验收与自动化结果分别记录。
-
-此前验证范围和具体时间点保存在 `../workflow/done/` 对应任务文档中；旧双仓截图、旧版本 0 errors 和历史交互证据不能沿用为本分支的验证结果。
+本机开源版开发预览直接使用 `pnpm dev --chat-only`。工作台整页预览加载当前账号的数据。启动所需 Runtime、前端与 macOS 壳编译属于开发预览；具体界面验收与自动化结果分别记录。
