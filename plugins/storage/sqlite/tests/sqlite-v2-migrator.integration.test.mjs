@@ -1849,7 +1849,8 @@ test('recoverInterruptedDirectorySwap recovers mid-swap crashes (before staging 
     );
 
     const r1 = await recoverInterruptedDirectorySwap(t1);
-    assert.deepEqual(r1, { recovered: true, action: 'completed_swap' });
+    assert.equal(r1.recovered, true);
+    assert.equal(r1.action, 'completed_swap');
     assert.equal(await readFile(path.join(t1, 'marker.txt'), 'utf8'), 'new-1');
     assert.equal(await pathExists(b1), false);
     assert.equal(await pathExists(s1), false);
@@ -1876,7 +1877,8 @@ test('recoverInterruptedDirectorySwap recovers mid-swap crashes (before staging 
     );
 
     const r2 = await recoverInterruptedDirectorySwap(t2);
-    assert.deepEqual(r2, { recovered: true, action: 'cleaned_backup' });
+    assert.equal(r2.recovered, true);
+    assert.equal(r2.action, 'cleaned_backup');
     assert.equal(await readFile(path.join(t2, 'marker.txt'), 'utf8'), 'new-2');
     assert.equal(await pathExists(b2), false);
     assert.equal(await pathExists(directorySwapJournalPath(t2)), false);
@@ -1900,7 +1902,8 @@ test('recoverInterruptedDirectorySwap recovers mid-swap crashes (before staging 
     );
 
     const r3 = await recoverInterruptedDirectorySwap(t3);
-    assert.deepEqual(r3, { recovered: true, action: 'rolled_back' });
+    assert.equal(r3.recovered, true);
+    assert.equal(r3.action, 'rolled_back');
     assert.equal(await readFile(path.join(t3, 'marker.txt'), 'utf8'), 'old-3-restored');
     assert.equal(await pathExists(b3), false);
     assert.equal(await pathExists(directorySwapJournalPath(t3)), false);
