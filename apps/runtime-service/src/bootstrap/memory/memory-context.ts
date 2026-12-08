@@ -1,10 +1,5 @@
 import { createHash } from 'node:crypto';
-import {
-  ChannelError,
-  DecisionProviderError,
-  type PromptMemoryRecall,
-  type RequestContext,
-} from '@hh/contracts';
+import { DecisionProviderError, type PromptMemoryRecall, type RequestContext } from '@hh/contracts';
 import type { MemoryReranker } from '@hh/memory';
 
 export interface MemoryContextAssessor {
@@ -61,7 +56,7 @@ export async function compileMemoryInjection(
     recalls: readonly PromptMemoryRecall[];
     previous?: readonly string[];
     assessor?: MemoryContextAssessor;
-    localFallback?: () => Promise<PromptMemoryRecall['items'][number] | undefined>;
+    useLocalRrfFallback?: boolean;
   },
 ): Promise<{
   text: string;
@@ -145,17 +140,7 @@ export async function compileMemoryInjection(
         if (judgedRelevant) relevant.add(item.hash);
       }
     } catch (error) {
-      assessmentUnavailable =
-        (error instanceof DecisionProviderError &&
-          (error.reason === 'timeout' ||
-            error.reason === 'connection_error' ||
-            // A judge that answered without a usable verdict is as unavailable as one that timed out.
-            error.reason === 'invalid_response' ||
-            (error.http_status !== undefined &&
-              ([401, 402, 403, 408, 429].includes(error.http_status) ||
-                error.http_status >= 500)))) ||
-        (error instanceof ChannelError &&
-          ['unauthorized', 'insufficient_scope', 'unavailable'].includes(error.code));
+      assessmentUnavailable = true;
       statuses.push({
         source: 'recall',
         partial: true,
@@ -176,29 +161,14 @@ export async function compileMemoryInjection(
         (item.confidence !== undefined && item.confidence > memoryInjectionMinConfidence),
     )
     .sort((a, b) => (b.confidence ?? 1) - (a.confidence ?? 1));
-  const initial = eligible.slice(0, memoryInjectionTopK);
-  let localFallbackHash: string | undefined;
-  if (
-    assessmentUnavailable &&
-    !initial.length &&
-    input.localFallback &&
-    unscored.some((item) => item.source === 'local')
-  ) {
-    const candidate = await input.localFallback();
-    const fallback = candidate?.memoryId
-      ? unscored.find(
-          (item) =>
-            item.source === 'local' &&
-            item.memoryId === candidate.memoryId &&
-            item.hash === fingerprint(candidate.content),
-        )
-      : undefined;
-    if (fallback) {
-      localFallbackHash = fallback.hash;
-      initial.push(fallback);
-    }
-  }
-  // Do not fill remembered Top3 slots with progressively weaker candidates on later turns.
+  // Unscored local hits retain the store's RRF order after stable sorting and deduplication.
+  // A successful rejection must never be overridden, and remote hits have no local rank.
+  const useRrf = input.useLocalRrfFallback && assessmentUnavailable && !eligible.length;
+  const initial = (useRrf ? unscored.filter((item) => item.source === 'local') : eligible).slice(
+    0,
+    memoryInjectionTopK,
+  );
+  // Do not backfill remembered slots with progressively weaker candidates on later turns.
   const selected = initial.filter((item) => !previous.has(item.hash));
   const partial = statuses.filter((status) => status.partial);
   const render = (selected: typeof items, emitted: string[]) => {
@@ -217,7 +187,7 @@ export async function compileMemoryInjection(
       source: item.source,
       path: item.readPath,
       confidence: item.confidence,
-      ...(item.hash === localFallbackHash ? { relevance: 'local_vector_fallback' } : {}),
+      ...(useRrf ? { relevance: 'rrf_fallback' } : {}),
       ...(dated && item.occurredAt ? { when: memoryAge(item.occurredAt, input.now!) } : {}),
       content: item.content,
     }));

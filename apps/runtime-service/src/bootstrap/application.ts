@@ -841,20 +841,10 @@ async function startWithProvider(
         }
       : undefined);
   type ConversationCompileInput = Parameters<ConversationContextPort['compile']>[1];
-  let recallEmbedding = config.memory?.embedding;
-  const supportsLocalRecallFallback = () =>
-    dependencies.embeddingSettings &&
-    recallEmbedding?.provider === 'local-onnx' &&
-    recallEmbedding.model === 'towing/gte-small-zh' &&
-    recallEmbedding.dimensions === 512 &&
-    recallEmbedding.dtype === 'q8';
-  // Cosine similarity for this bundled model is distinct from the cloud judge's confidence.
-  const localFallbackMinSimilarity = 0.82;
   let recallLocalMemory:
     | ((
         context: RequestContext,
         input: ConversationCompileInput,
-        fallbackMinSimilarity?: number,
       ) => Promise<PromptMemoryRecall | undefined>)
     | undefined;
   let scopedPreferenceRules:
@@ -873,15 +863,6 @@ async function startWithProvider(
                 input.background || input.conversation.purpose === 'history' || !recall
                   ? undefined
                   : observePreparation('context.recall_memory', () => recall(context, input));
-              const localFallback =
-                !input.background && isMain && supportsLocalRecallFallback() && recall
-                  ? () =>
-                      observePreparation(
-                        'context.recall_memory_fallback',
-                        async () =>
-                          (await recall(context, input, localFallbackMinSimilarity))?.items[0],
-                      )
-                  : undefined;
               const compileAndTransform = async () => {
                 const [agentDefinition, identity, scopedPreferences, replyStyleText] =
                   await Promise.all([
@@ -947,7 +928,6 @@ async function startWithProvider(
                           assessor: isMain
                             ? (mainMemoryAssessor ?? memoryAssessor)
                             : memoryAssessor,
-                          localFallback,
                         },
                     backgroundBudget.executionPolicy,
                   ),
@@ -2181,7 +2161,6 @@ async function startWithProvider(
           throw error;
         }
         embedding = next;
-        recallEmbedding = configuration;
       });
     }
     const projection = store ? createMemoryGenerationProjection(hookedStorage, store) : undefined;
@@ -2352,30 +2331,23 @@ async function startWithProvider(
         return describeGenerationConfig(context, saved);
       },
     };
-    recallLocalMemory = async (context, input, fallbackMinSimilarity) => {
+    recallLocalMemory = async (context, input) => {
       const query = Array.from(input.trigger.text.trim()).slice(0, 4096).join('');
       if (!query || !publishedMemoryStore) return undefined;
-      if (!embedding && fallbackMinSimilarity !== undefined) return undefined;
-      const mode = !embedding
-        ? 'keyword'
-        : fallbackMinSimilarity === undefined
-          ? 'hybrid'
-          : 'vector';
+      const mode = embedding ? 'hybrid' : 'keyword';
       try {
         // A short follow-up ("发布", "把 id 给我") only makes sense next to what came just before it.
         const previous = input.messages.filter((message) => message.seq < input.trigger.seq).at(-1);
         const recent = previous ? Array.from(previous.text.trim()).slice(-300).join('') : '';
         const result = await publishedMemoryStore.recall(context, {
           query,
-          // Keep verbatim evidence out of every automatic shortlist, including vector fallback.
+          // Keep verbatim evidence out of automatic recall, including the RRF fallback.
           filter: { excludeSourceKinds: ['original'] },
-          ...(recent && fallbackMinSimilarity === undefined ? { context: recent } : {}),
+          ...(recent ? { context: recent } : {}),
           mode,
           // Foreground recall ranks already extracted facts without waiting on the graph model.
           ...(mode === 'hybrid' ? { includeGraph: 'stored' as const } : {}),
-          ...(fallbackMinSimilarity === undefined
-            ? { topK: 5 }
-            : { topK: 1, minVectorScore: fallbackMinSimilarity }),
+          topK: 5,
           rerank: false,
           maxContentChars: 4_000,
           now: memorySourceTimeInZone(input.trigger.createdAt, hostTimezone()),

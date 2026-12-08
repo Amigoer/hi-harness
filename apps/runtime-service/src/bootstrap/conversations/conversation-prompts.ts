@@ -36,7 +36,6 @@ export async function transformConversationPrompt(
   memory: {
     local?: PromptMemoryRecall | Promise<PromptMemoryRecall | undefined> | undefined;
     assessor?: MemoryContextAssessor | undefined;
-    localFallback?: (() => Promise<PromptMemoryRecall['items'][number] | undefined>) | undefined;
   } = {},
   readBudgetPolicy?: ReadBudgetPolicy,
 ): Promise<ContextPack> {
@@ -132,9 +131,7 @@ export async function transformConversationPrompt(
           ...(recent ? { context: recent } : {}),
           ...(input.previousMemoryContext ? { previous: input.previousMemoryContext } : {}),
           ...(memory.assessor ? { assessor: memory.assessor } : {}),
-          ...(local?.items.length && memory.localFallback
-            ? { localFallback: memory.localFallback }
-            : {}),
+          useLocalRrfFallback: !!local && (input.conversation.purpose ?? 'main') === 'main',
         }),
       ),
     ),

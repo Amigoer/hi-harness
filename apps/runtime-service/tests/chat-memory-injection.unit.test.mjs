@@ -88,7 +88,7 @@ test('automatic recall uses native Codex Luna and degrades locally without spend
       query: '水杉项目由谁负责？',
       recalls: [recall([local]), recall([{ content: '菜单' }], 'remote')],
       assessor: { assess },
-      localFallback: async () => local,
+      useLocalRrfFallback: true,
     }).then(({ text }) => parse(text));
   assert.deepEqual(
     (await run()).items.map(({ content }) => content),
@@ -142,64 +142,90 @@ test('legacy recent originals never compete for assessment or any automatic inje
   );
 });
 
-test('desktop local fallback injects one verified local match when the judge is unavailable', async () => {
-  const local = { memoryId: 'local-match', content: '合成用户喜欢番茄。' };
+test('main chat reuses local RRF order with the same TopN as successful assessment', async () => {
+  const hits = ['Z', 'A', 'Z', 'B', 'C', 'D'].map((content, index) => ({
+    memoryId: String(index),
+    content,
+  }));
+  const input = {
+    query: 'q',
+    useLocalRrfFallback: true,
+    recalls: [recall(hits), recall([{ content: 'remote' }], 'remote')],
+  };
+  const judged = await compileMemoryInjection(context, {
+    ...input,
+    assessor: {
+      async assess(_context, { candidates }) {
+        return candidates.map(({ id }) => ({ id, relevant: true }));
+      },
+    },
+  });
+  const expected = parse(judged.text).items;
+  assert.deepEqual(
+    expected.map((item) => item.content),
+    ['Z', 'A', 'B'],
+  );
   for (const failure of [
+    undefined,
     new DecisionProviderError('http_error', 402),
     new DecisionProviderError('http_error', 503),
     new DecisionProviderError('timeout'),
     new DecisionProviderError('connection_error'),
     new DecisionProviderError('invalid_response'),
+    new Error('offline'),
   ]) {
     const result = await compileMemoryInjection(context, {
-      query: '我爱吃什么？',
-      recent: [recentMessage('m1', 'I like tomatoes.')],
-      recalls: [
-        recall([local, { memoryId: 'other', content: '另一条本地候选。' }]),
-        recall([{ content: '远端候选。' }], 'remote'),
-      ],
-      assessor: {
-        async assess() {
-          throw failure;
-        },
-      },
-      localFallback: async () => local,
+      ...input,
+      assessor: failure
+        ? {
+            async assess() {
+              throw failure;
+            },
+          }
+        : undefined,
     });
-    assert.deepEqual(parse(result.text).items, [
-      {
-        source: 'local',
-        path: 'local/local-match',
-        relevance: 'local_vector_fallback',
-        content: local.content,
-      },
-    ]);
-    assert.equal(parse(result.text).partial, true);
+    const payload = parse(result.text);
+    assert.equal(payload.partial, true);
+    assert.deepEqual(
+      payload.items,
+      expected.map((item) => ({ ...item, relevance: 'rrf_fallback' })),
+    );
+    assert.deepEqual(result.hashes, judged.hashes);
   }
+  const next = await compileMemoryInjection(context, { ...input, previous: judged.hashes });
+  assert.deepEqual(parse(next.text).items, []);
+  assert.equal(parse(next.initialText).items.length, expected.length);
 });
 
-test('local fallback preserves a valid low score and requires the same indexed candidate', async () => {
-  const local = { memoryId: 'local-match', content: '合成用户喜欢番茄。' };
-  const input = { query: '我爱吃什么？', recalls: [recall([local])] };
-  const low = await compileMemoryInjection(context, {
-    ...input,
-    assessor: {
-      async assess() {
-        return [{ id: '0', confidence: 0.4 }];
+test('RRF fallback respects rejection, source boundaries and existing scored results', async () => {
+  const local = { memoryId: 'match', content: 'local' };
+  const input = { query: 'q', useLocalRrfFallback: true, recalls: [recall([local])] };
+  for (const verdict of [{ confidence: 0.4 }, { relevant: false }]) {
+    const result = await compileMemoryInjection(context, {
+      ...input,
+      assessor: {
+        async assess() {
+          return [{ id: '0', ...verdict }];
+        },
       },
-    },
-    localFallback: async () => assert.fail('a valid score should not trigger fallback'),
-  });
-  assert.equal(parse(low.text).items.length, 0);
-  const noMatch = await compileMemoryInjection(context, {
+    });
+    assert.deepEqual(parse(result.text).items, []);
+  }
+  const disabled = await compileMemoryInjection(context, { ...input, useLocalRrfFallback: false });
+  assert.deepEqual(parse(disabled.text).items, []);
+  const remote = await compileMemoryInjection(context, {
     ...input,
-    assessor: {
-      async assess() {
-        throw new DecisionProviderError('http_error', 402);
-      },
-    },
-    localFallback: async () => ({ ...local, content: '不同的记录版本。' }),
+    recalls: [recall([local], 'remote')],
   });
-  assert.equal(parse(noMatch.text).items.length, 0);
+  assert.deepEqual(parse(remote.text).items, []);
+  const scored = await compileMemoryInjection(context, {
+    ...input,
+    recalls: [...input.recalls, recall([{ content: 'scored', confidence: 0.9 }], 'remote')],
+  });
+  assert.deepEqual(
+    parse(scored.text).items.map((item) => item.content),
+    ['scored'],
+  );
 });
 
 test('retrieved delimiters are escaped and empty successful recall emits no wrapper', async () => {
