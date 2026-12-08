@@ -9,11 +9,11 @@ Use the setting owned by the component you want to change. For example, changing
 | Event decisions                | Desktop decision settings                                 | Whether incoming events can be evaluated for proactive delivery. Public defaults start with this disabled.            |
 | Service state                  | `storage.dataRoot` in `hh.json`                           | Base directory for managed service state. Keep test state separate from your personal installation.                   |
 | Runtime profiles               | `runtimeConfigPath` in service configuration              | Runtime connection profiles. Relative file paths resolve using the owning configuration’s path rules.                 |
-| Open-source edition            | `distributions/public/config/` and `plugin-packages.json` | Default sources, release settings and installed plugins. A selected source can still require setup and authorization. |
+| Distribution settings          | `distributions/public/config/` and `plugin-packages.json` | Default sources, release settings and installed plugins. A selected source can still require setup and authorization. |
 
 ## Trace a setting to its owner
 
-For file path resolution and supported overrides, inspect `apps/runtime-service/src/config-paths.js`. For open-source build defaults, start with `distributions/public/distribution.json`. Model and source credentials belong to the corresponding settings flow. Avoid copying credentials into exported configuration examples or bug reports.
+For file path resolution and supported overrides, inspect `apps/runtime-service/src/config-paths.js`. For default build settings, start with `distributions/public/distribution.json`. Model and source credentials belong to the corresponding settings flow. Avoid copying credentials into exported configuration examples or bug reports.
 
 ## Runtime installation administrators
 

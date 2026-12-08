@@ -120,7 +120,7 @@ UiEmptyState 采用公开的 media/title/description/content 层级自实现。�
 
 可添加内容的列表确认没有数据时，图标、标题、说明和添加按钮在页头下方的可用内容区上下左右居中。按钮紧跟说明。有数据后，将同一添加入口移到页头。连接器采用此规则；加载、错误和筛选结果为空有各自的状态。
 
-主聊加号的灵感菜单最大宽 288px、上下内距各 10px、行最小高 48px、相邻选项间隔 4px，限高时纵向滚动。选项由左侧图标、标题和摘要组成，悬停时文字沿用原色。内置点子使用下文的柔彩图标，审批用 FileCheck、IM 待办用 ListCheck、巡检用 Binoculars，保留现有插件字段。开源版维护通用灵感入口与插件展示契约。
+主聊加号的灵感菜单最大宽 288px、上下内距各 10px、行最小高 48px、相邻选项间隔 4px，限高时纵向滚动。选项由左侧图标、标题和摘要组成，悬停时文字沿用原色。内置点子使用下文的柔彩图标，审批用 FileCheck、IM 待办用 ListCheck、巡检用 Binoculars，保留现有插件字段。本仓维护通用灵感入口与插件展示契约。
 
 非会话页隐藏原居中助手头部，`nonchat-layout.css` 默认设置 32px 顶内距，主会话保留浮动助手。点子、进展和事项共用 `card-tabs.css` 的通栏吸顶页头与全宽滚动区。页头的实色背景从滚动区顶边覆盖到标题下方，32px 页面顶留白和 4px 间距计入页头顶部。原生窗口以拖动带下方为定位原点。点子的网格按窗口宽度调整列数，事项和进展使用与标题对齐的单列横向卡片。事项标题在左，圆角筛选和批量操作在右，轨道使用 55% 主题中性灰。卡片使用均匀内距、细描边和随主题切换的 `surface` 底。注册到点子或创建目标位置的选择器占一列，独立表单和提示占整行。
 
@@ -156,7 +156,7 @@ UiEmptyState 采用公开的 media/title/description/content 层级自实现。�
 
 共享 More 图标在 16×16 视口下使用直径 2 的实心圆点，保留 Gravity 原有圆心和点间距。旁聊、其他更多入口和工作台共用同一图形。
 
-既有通用 IconName 语义保持兼容，图标清单和数量由 iconNames 动态生成。普通图形使用 `@gravity-ui/icons@2.24.0` 官方 SVG，搜索、关闭、箭头及勾选等基础控件使用 `@heroui/react@3.2.8` 内置图形。开源版新增的 edit、refresh、sidechats、wand、progress-feed、graph 分别映射官方 Pencil、ArrowsRotateRight、Comments、MagicWand、Timeline、NodesDown。实际来源由 iconMetadata 展示；icons.ts 保留 MIT 归属，control-icons.tsx 保留 Apache-2.0 许可。共享线型图标按实际 SVG 视口换算，标准笔画的最小可见线宽是 1.2 CSS px。`FilledIconOutline` 以 16×16 原路径的 1.5 单位名义线宽为基准，按尺寸沿边扣薄或补足。独立描边继续沿用默认 1.5 SVG 单位或对应控件规格，缩小时补到 1.2px。实心图形沿用填充几何。
+既有通用 IconName 语义保持兼容，图标清单和数量由 iconNames 动态生成。普通图形使用 `@gravity-ui/icons@2.24.0` 官方 SVG，搜索、关闭、箭头及勾选等基础控件使用 `@heroui/react@3.2.8` 内置图形。edit、refresh、sidechats、wand、progress-feed、graph 分别映射官方 Pencil、ArrowsRotateRight、Comments、MagicWand、Timeline、NodesDown。实际来源由 iconMetadata 展示；icons.ts 保留 MIT 归属，control-icons.tsx 保留 Apache-2.0 许可。共享线型图标按实际 SVG 视口换算，标准笔画的最小可见线宽是 1.2 CSS px。`FilledIconOutline` 以 16×16 原路径的 1.5 单位名义线宽为基准，按尺寸沿边扣薄或补足。独立描边继续沿用默认 1.5 SVG 单位或对应控件规格，缩小时补到 1.2px。实心图形沿用填充几何。
 
 导航图标的线型和实心层共用 `hh-navigation-icon-size:18px`，在固定的 36px 按钮里居中。未选中线型使用次级文字色 `muted`，静止时标准笔画按视口保持约 1.5 CSS px。主聊 CommentFill 来自同版本 Gravity 官方。进展使用 Timeline 竖轴和错落记录卡片，选中时填实卡片并保留中轴间隙。Bulb、SquareCheck、Timeline 和 SquareListUl 的选中面型由产品沿原图形推导。事项导航专用 rail-items 使用官方 SquareListUl 的封闭圆角框列表，选中时沿同一外轮廓保留列表负形。NavigationIcon 的悬停由固定按钮触发，图形层不参与命中。未选中时外层居中 `transform:scale(1.06)`，使用 180ms 缓出，SVG 视口固定以避免逐帧重算布局、线宽和遮罩。已选中时悬停保持静止，切换状态时两个图形层以 140ms 淡入淡出。工作台复用同一组件和尺寸参数，prefers-reduced-motion 关闭缩放和过渡。
 
@@ -198,6 +198,6 @@ DateInput/TimeInput 服务任务提醒/截止、诊断和用量日期。值仍�
 
 开发服务由 HH_UI_SOURCE_ROOT 指向真实 Git 检出目录，临时装配工作区不能作为正式源码修改目标。保存 API 仅开发模式可用，限制固定主题字段和允许的 CSS 表达式，使用版本冲突校验及原子写入；保存期间禁用参数编辑。`.decision-fields` 同时用于首登/设置，认证变量保留 canonical 回退；工作台纵向 skills-search 仅在展示容器清理横向 flex-basis。
 
-## 本机开源版预览与验收边界
+## 本机预览与验收边界
 
-本机开源版开发预览直接使用 `pnpm dev --chat-only`。工作台整页预览加载当前账号的数据。启动所需 Runtime、前端与 macOS 壳编译属于开发预览；具体界面验收与自动化结果分别记录。
+本机开发预览直接使用 `pnpm dev --chat-only`。工作台整页预览加载当前账号的数据。启动所需 Runtime、前端与 macOS 壳编译属于开发预览；具体界面验收与自动化结果分别记录。

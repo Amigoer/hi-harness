@@ -18,7 +18,7 @@ After the first sync, add a distinct line to the document, for example “Instal
 
 ## Check whether the change advances a goal
 
-Receiving a source event and deciding to act on it are separate steps. Event decisions are disabled by default in the open-source edition. To try automatic follow-up, configure and enable the decision service, keep **Friday release** active, then make a new relevant edit. Check the goal conversation and published updates. An unrelated change can be received without a goal update. See [A goal did not react](../troubleshooting/no-event.md).
+Receiving a source event and deciding to act on it are separate steps. Event decisions are disabled by default in hi harness. To try automatic follow-up, configure and enable the decision service, keep **Friday release** active, then make a new relevant edit. Check the goal conversation and published updates. An unrelated change can be received without a goal update. See [A goal did not react](../troubleshooting/no-event.md).
 
 ## Stop following
 

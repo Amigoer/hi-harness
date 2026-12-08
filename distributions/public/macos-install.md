@@ -1,10 +1,10 @@
-# hi harness 开源版 macOS 安装与更新
+# hi harness macOS 安装与更新
 
-开源版应用文件名为 `hi harness.app`。它使用 `~/Library/Application Support/hiharness` 保存配置、账号和会话。
+应用文件名为 `hi harness.app`。它使用 `~/Library/Application Support/hiharness` 保存配置、账号和会话。
 
 支持 Apple Silicon Mac 和 macOS 14 或更新版本。打开 DMG，将应用拖入「应用程序」，推出磁盘映像后从「应用程序」启动。
 
-带 `-sit.` 版本号的测试包使用 `hi harness-sit.app`，账号和会话保存在 `~/Library/Application Support/hiharness-sit`，可与开源版正式包并排安装。
+带 `-sit.` 版本号的测试包使用 `hi harness-sit.app`，账号和会话保存在 `~/Library/Application Support/hiharness-sit`，可与正式包并排安装。
 
 ## 首次使用
 
@@ -12,4 +12,4 @@
 
 ## 更新
 
-开源版默认通过安装包更新。从分发者取得新版 DMG 和对应的 SHA-256 校验文件，核对后退出运行中的应用并替换应用程序。升级时保留用户数据目录。维护者为发行版配置了在线更新服务时，可在「设置 → 通用 → 版本」查看更新状态。
+默认通过安装包更新。从分发者取得新版 DMG 和对应的 SHA-256 校验文件，核对后退出运行中的应用并替换应用程序。升级时保留用户数据目录。维护者为发行版配置了在线更新服务时，可在「设置 → 通用 → 版本」查看更新状态。

@@ -184,7 +184,7 @@ test(
 );
 
 test(
-  'the open-source app launched without arguments uses its own Application Support directory',
+  'the desktop app launched without arguments uses its own Application Support directory',
   {
     skip:
       process.platform !== 'darwin' ||

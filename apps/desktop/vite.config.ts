@@ -75,7 +75,7 @@ const buildInfo = {
   builtAt: new Date().toISOString(),
 };
 export default defineConfig({
-  // Login needs the open-source edition default before an authenticated bridge exists.
+  // Login needs the distribution default before an authenticated bridge exists.
   // Compile its validated metadata into JS: bundled WebViews disallow fetch via CSP.
   define: {
     __HH_DESKTOP_ANALYTICS_ENDPOINT__: JSON.stringify(analytics?.endpoint ?? ''),

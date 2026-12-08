@@ -30,7 +30,7 @@ import { analyticsInfoPlist, macOSAppIdentity, nativeBuild } from './macos-distr
 const args = process.argv.slice(2);
 const universal = process.env.HH_MACOS_ARCH === 'universal';
 if (universal && distribution.package !== '@hh/distribution-public')
-  throw new Error('Universal packaging requires the open-source edition');
+  throw new Error('Universal packaging requires @hh/distribution-public');
 const architecture = universal ? 'universal' : 'arm64';
 const output = resolve(args[0] ?? join(root, '.runtime/macos-dist'));
 const identity = args[1] ?? process.env.IDENTITY ?? '-';
@@ -63,7 +63,7 @@ if (manualUpdates && (releaseConfig.manifestURL !== undefined || testVersion || 
 if (distribution.package === '@hh/distribution-public' && releaseConfig.manifestURL) {
   const { origin, protocol } = new URL(releaseConfig.manifestURL);
   if (protocol !== 'https:' || !distribution.updateOrigins?.includes(origin))
-    throw new Error('The update service for the open-source edition must be in updateOrigins');
+    throw new Error('The update service origin must be in updateOrigins');
   (await releasePolicy())?.auditUpdate(releaseConfig.manifestURL);
 }
 if (
