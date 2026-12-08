@@ -1403,7 +1403,6 @@ export class HybridPeerQueue {
         settled = true;
         resolve('timed_out');
       }, remainingMs);
-      timer.unref?.();
       promise.then(
         () => {
           if (settled) return;
@@ -1424,6 +1423,7 @@ export class HybridPeerQueue {
   /**
    * Waits up to a bounded absolute deadline for targeted (or all active) peers to catch up to the
    * `headSeq` snapshot captured when `drain()` was invoked.
+   * The deadline timers keep the process alive while this drain is pending.
    */
   async drain(options: DrainPeersOptions = {}): Promise<DrainResult> {
     const drainStartedAt = Date.now();
@@ -1522,7 +1522,6 @@ export class HybridPeerQueue {
           timer = setTimeout(() => {
             finish({ status: 'timed_out', cursor: peer.cursor });
           }, remainingMs);
-          timer.unref?.();
 
           this.wakePeer(peer);
           check();

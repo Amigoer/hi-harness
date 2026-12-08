@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { identifyPrivatePath } from '@hh/fs';
 import { loadInstalledPlugins } from '@hh/plugin-sdk';
 import { openLegacyV1Fixture as openSqliteStorage } from '../../../tests/support/legacy-v1-fixture.mjs';
 import { closeRuntimeStorage, openRuntimeStorage, startRuntimeService } from '../dist/index.js';
@@ -452,6 +453,31 @@ test('startRuntimeService mounts StorageManager and hostStorage control plane ov
   assert.equal(nextSnapshot.primaryStorageId, newInstanceId);
   assert.equal(nextSnapshot.pendingPrimaryStorageId, undefined);
   assert.equal(nextSnapshot.instances.find((item) => item.id === newInstanceId)?.state, 'active');
+
+  const previousPrimaryId = 'standard-sqlite-v2-001';
+  await restarted.controller.execute({
+    action: 'requestPrimary',
+    operationId: 'op-promote-legacy-layout-peer',
+    expectedRevision: nextSnapshot.configRevision,
+    targetId: previousPrimaryId,
+    online: false,
+  });
+  await closeRuntimeStorage(restarted);
+
+  const layoutPath = join(dataRoot, 'db', 'db.json');
+  const layout = JSON.parse(await readFile(layoutPath, 'utf8'));
+  const previousPrimary = layout.instances.find((item) => item.id === previousPrimaryId);
+  const identity = await identifyPrivatePath(previousPrimary.cleanupProof.targetPath);
+  previousPrimary.cleanupProof.fileKey = identity.fileKey;
+  await writeFile(layoutPath, JSON.stringify(layout));
+
+  const reopened = await openRuntimeStorage({
+    dataRoot,
+    exclusive: true,
+    installedPlugins: installed,
+  });
+  t.after(() => closeRuntimeStorage(reopened));
+  assert.equal(reopened.storage.topology.getPrimaryId(), previousPrimaryId);
 });
 
 test('failed create provisioning stays non-needs_rebuild, never replaces unrelated non-empty dir, and retiring it leaves dir untouched', async (t) => {
