@@ -65,7 +65,7 @@ struct GitHubReleaseUpdate {
         guard version > current else { return result("up_to_date") }
         for architecture in architectures {
             let suffix = "-\(latest)-\(architecture).dmg"
-            let names = ["HH-Public", "hi.harness", "hi harness"].map { $0 + suffix }
+            let names = ["hi-harness-public", "HH-Public", "hi.harness", "hi harness"].map { $0 + suffix }
             guard let asset = names.lazy.compactMap({ name in
                 release.assets.first { $0.name == name && $0.state == "uploaded" }
             }).first else { continue }

@@ -111,6 +111,16 @@ private final class ReleaseProtocol: URLProtocol {
             let matched = try github.evaluate(fixture, architectures: ["arm64", "universal"])
             expect(matched.state == "update_available" && matched.downloadURL == url && matched.size == 8)
             expect(try github.evaluate(fixture, architectures: ["universal"]).state == "no_compatible_asset")
+            let publicName = "hi-harness-public-0.3.24-universal.dmg"
+            let publicURL = URL(string: "https://github.com/\(repository)/releases/download/\(tag)/\(publicName)")!
+            var publicAsset = asset
+            publicAsset["name"] = publicName
+            publicAsset["browser_download_url"] = publicURL.absoluteString
+            let publicFixture = try githubData([publicAsset])
+            for architectures in [["arm64", "universal"], ["universal"]] {
+                let publicUpdate = try github.evaluate(publicFixture, architectures: architectures)
+                expect(publicUpdate.state == "update_available" && publicUpdate.downloadURL == publicURL)
+            }
             expect(try GitHubReleaseUpdate(repository: repository, currentVersion: "0.3.25")
                 .evaluate(fixture, architectures: ["arm64"]).state == "up_to_date")
             for invalid in [try githubData([asset], prerelease: true),
