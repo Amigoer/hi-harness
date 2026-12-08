@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import type { RecallMode } from '@hh/contracts';
+import { pluginPackageSpec, pluginInstallCommand, type RecallMode } from '@hh/contracts';
 import { createChatClient } from './chat.js';
 import { createGatewayClient, GatewayClientError } from './client.js';
 import { createMemoryClient } from './memory.js';
 
 const usage = `Usage
+  hh install <package>[@version]    Install and enable a trusted npm extension in this Agent
   hh memory generate --profile ID --text TEXT [--request-id ID] [--wait-seconds SECONDS]
   hh memory recall --query TEXT [--mode hybrid|keyword|vector|graph] [--top-k COUNT]
   hh chat send --text TEXT [--profile ID | --conversation ID] [--request-id ID] [--wait-seconds SECONDS]
@@ -130,6 +131,12 @@ async function send(args: string[]) {
       : values.profile === undefined
         ? (await chat.mainConversation()).conversationId
         : (await chat.main(required(values.profile, '--profile'))).conversationId;
+  const spec = pluginInstallCommand(text);
+  if (spec) {
+    const result = await chat.installPluginFromChat(conversationId, text, requestId);
+    const message = result.messages.find((item) => item.clientMessageId === requestId);
+    return { status: 'accepted', conversationId, requestId, messageId: message?.id };
+  }
   const accepted = await chat.send(conversationId, text, requestId);
   const message = accepted.messages.find(
     (item) => item.role === 'user' && item.clientMessageId === requestId,
@@ -185,6 +192,12 @@ async function main([group, command, ...args]: string[]) {
     console.log(usage);
     return;
   }
+  if (group === 'install') {
+    if (!command || args.length || !pluginPackageSpec(command))
+      throw new Error('Usage: hh install <package>[@version]');
+    console.log(JSON.stringify(await clients().chat.installPlugin(command)));
+    return;
+  }
   if (group === 'memory' && command === 'recall') {
     console.log(JSON.stringify(await recall(args)));
     return;
@@ -201,7 +214,7 @@ async function main([group, command, ...args]: string[]) {
 void main(process.argv.slice(2)).catch((error: unknown) => {
   const message =
     error instanceof GatewayClientError
-      ? `Gateway request failed (${error.status} ${error.code})${error.requestId ? ' request ' + error.requestId : ''}`
+      ? `${process.argv[2] === 'install' ? error.message + ' ' : ''}Gateway request failed (${error.status} ${error.code})${error.requestId ? ' request ' + error.requestId : ''}`
       : error instanceof Error
         ? error.message
         : 'Command failed';

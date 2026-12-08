@@ -10,6 +10,58 @@ Start with the bundled debug tools extension. Its status endpoint lets you check
 | Registration | The definition and its factory, `create(context)`.                                                  | Grants, initial enablement and any writable storage collections. Declaring a capability does not grant it. |
 | Runtime      | Registered handlers or tools. A plugin with background work supplies a lifecycle with `stop()`.     | The scoped context, cancellation and the lifetime of the instance.                                         |
 
+## Install a trusted npm extension without restarting
+
+Set `HH_URL` and `HH_API_TOKEN` as described in [Run from source](source-dev.md). Use `HH_AGENT_ID` to select an assistant. The caller needs both plugin management and Runtime installation privileges (`manageHarnesses: true` for a provisioned account). On an owned desktop the device can authorize installation for the signed-in assistant.
+
+Run `./hh install @example/clock@1.2.3` from the Runtime product directory, `hh.cmd install @example/clock@1.2.3` on Windows, or `pnpm hh install @example/clock@1.2.3` in a built checkout. You can also type `hh install @example/clock@1.2.3` or `install plugin @example/clock` directly into Main Chat. The example name is a placeholder. Use your own published package. Only an explicit command is handled locally, without asking a model to run a shell.
+
+**Install only packages you trust.** The Runtime uses the public npm registry with install scripts disabled. The extension and its dependencies run as Node code with the Runtime's OS privileges. SDK grants do not sandbox that code. File paths, URLs, aliases and version ranges are rejected.
+
+Include the following `package.json` and compiled `index.js` in the npm archive. For a named export, set `hhPlugin.export`. Entries are package-relative JavaScript files.
+
+```json
+{
+  "name": "@example/clock",
+  "version": "1.2.3",
+  "type": "module",
+  "hhPlugin": { "kind": "extension", "entry": "index.js" }
+}
+```
+
+```js
+export default {
+  manifest: {
+    id: 'example-clock',
+    kind: 'extension',
+    version: '1.2.3',
+    contractVersion: 1,
+    implementation: 'implemented',
+    capabilities: ['tools:register'],
+  },
+  async create(ctx) {
+    ctx.tools.register(
+      {
+        name: 'utc_now',
+        description: 'Read the current UTC time',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      },
+      async () => ({ utc: new Date().toISOString() }),
+    );
+  },
+};
+```
+
+After installation, ask the assistant to use the clock. Even existing sessions can use `plugins_discover` and `plugins_execute` with `pluginId: "example-clock"`, `name: "utc_now"` and `arguments: {}`. The supported grants are `tools:register`, `http:register`, `prompt:transform`, `storage:read` and `storage:write` for private plugin data. Other plugin kinds still use distribution packaging.
+
+The first unpinned install resolves the latest version. Success enables the plugin for the selected assistant and persists the resolved version across restarts. Installing it again reuses that version and re-enables it if needed. A different version or conflicting ID is rejected. Disable it in plugin settings. If activation fails, the new registration stays unpublished and the Runtime removes the staged files.
+
+### Add a desktop settings page
+
+The repository includes an unpublished local test package in `tests/fixtures/clock`. In `package.json`, declare `contractVersion: 1`, `entries.desktop`, `files` and `contributions` under `hhPlugin.ui`. The browser JS entry exports `mount(element, context)`. List each file with its `path` relative to the package's `ui/` directory and its hex `sha256` digest. Update the digests when editing files. Only settings pages with `kind: "page"`, `target: "app.navigation"` and `mode: "append"` are supported. Only install trusted UI code, as it runs in the desktop WebView.
+
+After installing the local fixture, open **Settings → Test clock**. The page reads the time, account and assistant ID from the plugin's `GET /status`. Switch between local time and UTC or sync manually. Disabling the plugin removes the page and revokes its asset URLs. Run `node --import ./scripts/dev/distribution.mjs --test tests/plugins/npm-install.integration.test.mjs` from the repository root to test installation and asset retrieval against a temporary local npm registry.
+
 ## Verify the example
 
 Run the local development service. In plugin settings, enable **Debug tools** for the assistant you are testing. From an authenticated client, read `GET /v1/plugins/debug-tools/http/status`. The SDK equivalent is `pluginRequest('debug-tools', 'GET', '/status')`.

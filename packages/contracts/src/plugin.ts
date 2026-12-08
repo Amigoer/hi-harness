@@ -169,3 +169,31 @@ export interface FuturePluginHookMap {
   'goal.beforeExecute': { goalId: string; goalSessionId: string; generation: number };
   'run.beforeDispatch': { requestKey: string; owner: RunOwner; runtimeProfileId: string };
 }
+
+/** A registry package, optionally pinned to one exact version. No npm aliases, URLs or paths. */
+export function pluginPackageSpec(value: string) {
+  if (value.length > 300) return;
+  const match =
+    /^((?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*)(?:@((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?))?$/.exec(
+      value,
+    );
+  if (!match || match[1]!.length > 214 || ['node_modules', 'favicon.ico'].includes(match[1]!))
+    return;
+  return { name: match[1]!, version: match[2] };
+}
+
+/** Match only a whole, directly submitted command. Never extract commands from quoted material. */
+export function pluginInstallCommand(text: string) {
+  const match =
+    /^(?:hh install |(?:请)?(?:帮我)?安装[ \t]*(?:npm[ \t]*)?插件[ \t]*|(?:please )?install (?:the )?(?:npm )?plugin )([^\s]+)$/iu.exec(
+      text.trim(),
+    );
+  return match && pluginPackageSpec(match[1]!) ? match[1] : undefined;
+}
+
+export interface PluginInstallation {
+  name: string;
+  version: string;
+  pluginId: string;
+  state: 'enabled';
+}

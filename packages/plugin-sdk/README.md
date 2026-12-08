@@ -105,3 +105,9 @@ Event 队列元数据查询只选择宿主运行账本候选，inbox 条目沿�
 ChannelPluginDefinition 的可选字段 `toolExposure` 默认为 `discovery`，模型通过 `connections_discover` 和 `connections_execute` 使用该连接的工具。声明 `direct` 时，模型直接使用插件声明的静态工具，并通过 `connectionId` 选择账号。两种模式都可通过 `connections_subscribe` 管理适配器支持的订阅。
 
 桌面插件可通过可选的 `PluginUiContext.showFeedback(source, message, tone, persistent?)` 在当前页面或弹窗显示本地化提示。操作指引与完成回执使用 `default`，失败和异常使用 `danger`。 缺少必需环境时调用 `showFeedback(source, message, 'danger', true)`，让用户手动关闭提示。
+
+## 运行中安装扩展
+
+配置 `PluginHostDependencies.packages` 后，`install(context, spec)` 为当前作用域安装并启用可信 npm 扩展。发行目录保持静态，作用域目录由 `initialize(context)` 后的 `catalog(context)` 读取。新实例在启动和设置提交成功后发布。已停用的扩展恢复时不导入模块。工具通过稳定的 `plugins_discover` 和 `plugins_execute` 按插件 ID 路由，继续沿用可用性检查、调用排空和撤销。兼容范围及示例见[插件指南](../../docs/zh/developers/plugin.md)。
+
+可信 npm 扩展可在 `package.json` 的 `hhPlugin.ui` 中声明追加到桌面设置的页面。接口与发行插件复用同一份 UI 文件清单、SHA-256 校验、激活标识和资源读取授权。资源路径相对于包内 `ui/`，安装前校验完整清单，读取时再次检查内容。示例见 [测试时钟](../../tests/fixtures/clock/package.json)。

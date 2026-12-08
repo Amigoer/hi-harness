@@ -144,3 +144,5 @@ Schedule.pauseReason 可标记 background_budget_exhausted；这是自动交付�
 `DesktopDiagnosticReport` 定义桌面脱敏的自动崩溃与性能报告，采集设备提供稳定报告 ID、原始时间、设备系统和材料。`DesktopDiagnosticSubmission` 可附上旧版文件与通知的交付状态。账号与 PA 归属来自接收请求的认证上下文。
 
 跟进契约描述方案、版本化确认与目标动态。
+
+`pluginPackageSpec` 校验 npm 包名及可选精确版本，`pluginInstallCommand` 识别整条主聊安装指令。`PluginInstallation` 返回实际包名、版本、插件 ID 和已启用状态。

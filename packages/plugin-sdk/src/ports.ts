@@ -12,6 +12,11 @@ import type {
 import type { StorageService } from '@hh/storage';
 
 export interface PluginHostDependencies {
+  /** Trusted installation authority on the Runtime machine. The host chooses the target. */
+  packages?: {
+    root: string;
+    install(spec: string, target: string): Promise<void>;
+  };
   displayLanguage?(): Promise<IdeaLocale>;
   ideaBindings?(
     pluginId: string,

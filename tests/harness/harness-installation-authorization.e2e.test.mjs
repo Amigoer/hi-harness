@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { desktopAccounts } from '../../apps/desktop/dev/accounts.mjs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -143,7 +143,28 @@ test('custom authentication authorizes scoped connect independently of host mana
 test('signed-in employee keeps account scope; only an owned desktop can use its device credential for installation', async (t) => {
   const device = localAccount('local-user', true);
   let employee;
+  let pluginInstalls = 0;
   const { url, request, calls } = await start(t, [device], {
+    async installPluginPackage(name, target) {
+      pluginInstalls++;
+      const dir = join(target, 'node_modules', name);
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, 'package.json'),
+        JSON.stringify({
+          name,
+          version: '1.0.0',
+          hhPlugin: { kind: 'extension', entry: 'index.mjs' },
+        }),
+      );
+      await writeFile(
+        join(dir, 'index.mjs'),
+        `export default {
+        manifest:{id:'scope-test',kind:'extension',version:'1',contractVersion:1,implementation:'implemented'},
+        async create(ctx){if(ctx.request.scope.accountId!==${JSON.stringify(employee)}) throw Error('Wrong account');}
+      }`,
+      );
+    },
     accountLoginProviders: [
       {
         id: 'test-sso',
@@ -203,8 +224,9 @@ test('signed-in employee keeps account scope; only an owned desktop can use its 
     await once(server, 'listening');
     const origin = 'http://127.0.0.1:' + server.address().port;
     t.after(() => new Promise((done) => server.close(done)));
-    async function call(suffix, method) {
-      const res = await fetch(origin + '/hh-api/v1/harness-installations' + suffix, {
+    async function call(suffix, method, body = {}) {
+      const path = suffix === '/plugins/install' ? suffix : '/harness-installations' + suffix;
+      const res = await fetch(origin + '/hh-api/v1' + path, {
         method,
         headers: {
           origin,
@@ -212,15 +234,20 @@ test('signed-in employee keeps account scope; only an owned desktop can use its 
           cookie: 'hh_desktop_session=' + Buffer.from(identity).toString('base64url'),
           'x-hh-identity': createHash('sha256').update(identity).digest('hex'),
         },
-        ...(method === 'POST' ? { body: '{}' } : {}),
+        ...(method === 'POST' ? { body: JSON.stringify(body) } : {}),
       });
       return { status: res.status, body: await res.json() };
     }
+    assert.equal(
+      (await call('/plugins/install', 'POST', { spec: 'scope-test' })).status,
+      ownsManagementTarget ? 200 : 403,
+    );
     assert.equal((await call('', 'GET')).body.canManage, ownsManagementTarget);
     assert.equal((await call('/pi/install', 'POST')).status, ownsManagementTarget ? 200 : 403);
     assert.deepEqual((await call('/opencode/connect', 'POST')).body, {
       profileId: 'employee-opencode',
     });
   }
+  assert.equal(pluginInstalls, 1);
   assert.deepEqual(calls, ['pi']);
 });

@@ -1,3 +1,7 @@
+import { resolve } from 'node:path';
+import { removeDirectory } from '@hh/fs';
+import { packageRegistration, prepareExtension, type ExtensionSource } from './loader.js';
+import { discoverPackages, executePackage, packageTools } from './package-tools.js';
 import {
   ideaDefinitionSchema,
   ideaPreparationSchema,
@@ -11,6 +15,8 @@ import {
   ApplicationError,
   ChannelError,
   dataScopeKey,
+  pluginPackageSpec,
+  type PluginInstallation,
   type ConversationRunDetail,
   type DiagnosticRange,
   type JsonValue,
@@ -64,7 +70,12 @@ const promptTransformResult = z.strictObject({
     .optional(),
 });
 
-type Settings = { version: string; enabled: boolean; config: Record<string, JsonValue> };
+type Settings = {
+  source?: ExtensionSource;
+  version: string;
+  enabled: boolean;
+  config: Record<string, JsonValue>;
+};
 type Route = Parameters<PluginHostContext['http']['register']>[0];
 interface Instance {
   activationId: string;
@@ -267,6 +278,17 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         register(definition, handle, available) {
           granted('tools:register', true);
           if (
+            entry.settings.source &&
+            (typeof handle !== 'function' ||
+              typeof definition.name !== 'string' ||
+              typeof definition.description !== 'string' ||
+              !definition.description.trim() ||
+              !definition.inputSchema ||
+              typeof definition.inputSchema !== 'object' ||
+              Array.isArray(definition.inputSchema))
+          )
+            throw new ApplicationError('invalid_request', 'Invalid extension tool');
+          if (
             !/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(definition.name) ||
             entry.tools.some((tool) => tool.definition.name === definition.name)
           )
@@ -462,6 +484,44 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       throw error;
     }
   }
+  function newInstance(
+    context: RequestContext,
+    registration: PluginRegistration,
+    settings?: Settings,
+  ): Instance {
+    return {
+      registration,
+      context: structuredClone(context),
+      settings: structuredClone(
+        registration.staticConfiguration
+          ? {
+              version: registration.definition.manifest.version,
+              enabled: registration.staticConfiguration.enabled,
+              config: registration.staticConfiguration.config ?? {},
+            }
+          : settings
+            ? settings
+            : {
+                version: registration.definition.manifest.version,
+                enabled: registration.defaults?.enabled ?? false,
+                config: registration.defaults?.config ?? {},
+              },
+      ),
+      state: 'registered',
+      activationId: randomUUID(),
+      abort: new AbortController(),
+      ideas: new Map(),
+      routes: [],
+      tools: [],
+      outputs: [],
+      prompts: [],
+      storage: [],
+      pending: new Set(),
+    };
+  }
+  function reserved(id: string) {
+    return catalog.list().some((item) => item.manifest.id === id) || Boolean(catalog.policy(id));
+  }
   async function initialize(context: RequestContext) {
     available();
     const scopeKey = key(context);
@@ -476,35 +536,13 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         const entries = new Map<string, Instance>();
         scopes.set(scopeKey, entries);
         for (const [id, registration] of registrations) {
-          const entry: Instance = {
+          const entry = newInstance(
+            context,
             registration,
-            context: structuredClone(context),
-            settings: structuredClone(
-              registration.staticConfiguration
-                ? {
-                    version: registration.definition.manifest.version,
-                    enabled: registration.staticConfiguration.enabled,
-                    config: registration.staticConfiguration.config ?? {},
-                  }
-                : settings && Object.hasOwn(settings, id)
-                  ? settings[id]!
-                  : {
-                      version: registration.definition.manifest.version,
-                      enabled: registration.defaults?.enabled ?? false,
-                      config: registration.defaults?.config ?? {},
-                    },
-            ),
-            state: 'registered',
-            activationId: randomUUID(),
-            abort: new AbortController(),
-            ideas: new Map(),
-            routes: [],
-            tools: [],
-            outputs: [],
-            prompts: [],
-            storage: [],
-            pending: new Set(),
-          };
+            settings && Object.hasOwn(settings, id) && !settings[id]?.source
+              ? settings[id]
+              : undefined,
+          );
           entries.set(id, entry);
           if (entry.settings.enabled) {
             if (entry.settings.version !== registration.definition.manifest.version) {
@@ -513,6 +551,23 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
             } else await activate(entry, false).catch(() => undefined);
           }
         }
+        if (deps.packages)
+          for (const [id, saved] of Object.entries(settings ?? {})) {
+            if (!saved.source || reserved(id)) continue;
+            try {
+              const registration = packageRegistration(deps.packages.root, saved.source);
+              if (
+                registration.definition.manifest.id !== id ||
+                saved.version !== registration.definition.manifest.version
+              )
+                throw new Error('Invalid stored extension identity');
+              const entry = newInstance(context, registration, saved);
+              entries.set(id, entry);
+              if (saved.enabled) await activate(entry, false).catch(() => undefined);
+            } catch (error) {
+              deps.onError?.(error, id);
+            }
+          }
       })();
       initializing.set(scopeKey, pending);
       void pending.catch(() => {
@@ -542,6 +597,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
     const entries = [...(scopes.get(key(context))?.values() ?? [])];
     const failed = entries.find(
       (entry) =>
+        !entry.settings.source &&
         entry.settings.enabled &&
         entry.state === 'error' &&
         entry.registration.definition.manifest.capabilities?.includes(capability),
@@ -578,7 +634,95 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
     return deps.ideaBindings(pluginId, ideaId);
   }
   const host: PluginHost = {
-    catalog: () => catalog.list(),
+    catalog(context) {
+      const result = [...catalog.list()];
+      if (context)
+        for (const entry of scopes.get(key(context))?.values() ?? []) {
+          if (entry.settings.source)
+            result.push({
+              manifest: structuredClone(entry.registration.definition.manifest),
+              configurationSource: 'host',
+              enabledByConfiguration: true,
+              installation: {
+                state:
+                  entry.state === 'enabled'
+                    ? 'loaded'
+                    : entry.state === 'error'
+                      ? 'error'
+                      : 'unloaded',
+              },
+            });
+        }
+      return result;
+    },
+    async install(context, spec) {
+      const packages = deps.packages;
+      if (!packages)
+        throw new ApplicationError('not_implemented', 'Package installation is unavailable');
+      const request = pluginPackageSpec(spec);
+      if (!request)
+        throw new ApplicationError(
+          'invalid_request',
+          'Use an npm package name with an optional exact version',
+        );
+      return mutate<PluginInstallation>(context, async () => {
+        const entries = scopes.get(key(context))!;
+        for (const entry of entries.values()) {
+          const source = entry.settings.source;
+          if (source?.name !== request.name) continue;
+          if (request.version && request.version !== source.version)
+            throw new ApplicationError(
+              'conflict',
+              'A different version of this package is installed',
+            );
+          if (entry.state !== 'enabled')
+            await activate(entry, true).catch(() => {
+              throw new ApplicationError('unavailable', 'Extension activation failed');
+            });
+          return {
+            name: source.name,
+            version: source.version,
+            pluginId: source.manifest.id,
+            state: 'enabled',
+          };
+        }
+        const directory = randomUUID();
+        const target = resolve(packages.root, directory);
+        try {
+          await packages.install(spec, target);
+          available();
+          const { registration, source } = await prepareExtension(
+            packages.root,
+            directory,
+            request.name,
+            request.version,
+          ).catch(() => {
+            throw new ApplicationError(
+              'invalid_request',
+              'Invalid or unsupported hi harness extension package',
+            );
+          });
+          const id = source.manifest.id;
+          if (entries.has(id) || reserved(id))
+            throw new ApplicationError('conflict', 'Plugin ID is already registered');
+          const entry = newInstance(context, registration, {
+            version: source.manifest.version,
+            enabled: false,
+            config: {},
+            source,
+          });
+          await activate(entry, true).catch(() => {
+            throw new ApplicationError('unavailable', 'Extension activation failed');
+          });
+          entries.set(id, entry);
+          return { name: source.name, version: source.version, pluginId: id, state: 'enabled' };
+        } catch (error) {
+          await removeDirectory(target).catch((cleanup) => deps.onError?.(cleanup, request.name));
+          if (error instanceof ApplicationError) throw error;
+          throw new ApplicationError('unavailable', 'Could not install npm package');
+        }
+      });
+    },
     register(registration) {
       available();
       if (initializing.size)
@@ -655,9 +799,9 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
     tools: {
       async list(context, _runId, catalog) {
         await initialize(context);
-        const tools = active(context, 'tools:register').flatMap((entry) =>
-          entry.tools.map((tool) => ({ entry, tool })),
-        );
+        const tools = active(context, 'tools:register')
+          .filter((entry) => !entry.settings.source)
+          .flatMap((entry) => entry.tools.map((tool) => ({ entry, tool })));
         const listed = await Promise.all(
           tools.map(async ({ entry, tool }) => {
             const available = tool.available;
@@ -671,6 +815,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
           }),
         );
         const result = listed.flat();
+        if (deps.packages) result.push(...structuredClone(packageTools));
         if (catalog === 'registered') {
           // Native sessions fix their schema at startup. Keeping a declaration here
           // does not make an inactive or unavailable handler callable.
@@ -693,11 +838,38 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       },
       async invoke(context, call) {
         await initialize(context);
-        const matches = active(context, 'tools:register').flatMap((entry) =>
-          entry.tools
-            .filter((tool) => tool.definition.name === call.name)
-            .map((tool) => ({ entry, tool })),
-        );
+        const enabled = active(context, 'tools:register');
+        let selected: string | undefined;
+        if (deps.packages && call.name === 'plugins_discover') {
+          const input = discoverPackages.safeParse(call.input);
+          if (!input.success)
+            throw new ApplicationError('invalid_request', 'Invalid plugin discovery');
+          const tools = [];
+          for (const entry of enabled) {
+            const pluginId = entry.settings.source?.manifest.id;
+            if (!pluginId || (input.data.pluginId && pluginId !== input.data.pluginId)) continue;
+            for (const tool of entry.tools) {
+              const available = tool.available;
+              if (!available || (await invoke(context, () => tracked(entry, available))))
+                tools.push({ ...tool.definition, pluginId });
+            }
+          }
+          return { callId: call.callId, isError: false, output: json(tools) };
+        }
+        if (deps.packages && call.name === 'plugins_execute') {
+          const input = executePackage.safeParse(call.input);
+          if (!input.success)
+            throw new ApplicationError('invalid_request', 'Invalid plugin tool call');
+          selected = input.data.pluginId;
+          call = { ...call, name: input.data.name, input: input.data.arguments };
+        }
+        const matches = enabled
+          .filter((entry) => entry.settings.source?.manifest.id === selected)
+          .flatMap((entry) =>
+            entry.tools
+              .filter((tool) => tool.definition.name === call.name)
+              .map((tool) => ({ entry, tool })),
+          );
         if (matches.length !== 1)
           throw new ApplicationError('not_found', 'Unique enabled plugin tool not found');
         const { entry, tool } = matches[0]!;

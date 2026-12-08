@@ -120,3 +120,5 @@ task(taskId) 通过 GET /v1/tasks/:taskId 读取单条可见任务及其 revisio
 `modelUsage(query)` 转发可选 source=user/background/unknown，保持原日期和账号隔离。
 
 技能客户端用 `syncSkills(sourceId)` 同步发行提供的来源，读取和删除时使用列表中的 `source` 与安装名。
+
+`hh install <package>[@version]` 调用 `chat.installPlugin(spec)`。主聊直接提交安装命令使用 `installPluginFromChat(conversationId, text, clientMessageId)`。两个入口均不自动重试。权限和包格式见[插件指南](../../docs/zh/developers/plugin.md)。

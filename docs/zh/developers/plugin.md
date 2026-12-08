@@ -10,6 +10,58 @@
 | 注册   | 插件定义及工厂 `create(context)`。                                        | 实际授权、初始启用状态和可写集合。声明能力后仍需宿主授予权限。 |
 | 运行时 | 已注册的处理函数或工具。有后台工作的插件还需提供带 `stop()` 的生命周期。  | 有作用域的上下文、取消信号和实例的存活时间。                   |
 
+## 安装可信 npm 扩展，无需重启
+
+按[从源码运行](source-dev.md)设置 `HH_URL` 和 `HH_API_TOKEN`，可用 `HH_AGENT_ID` 选择助手。调用人需要同时具备插件管理权限和 Runtime 安装权限，预设账号通过 `manageHarnesses: true` 授予后者。桌面应用管理本机 Runtime 时，可以使用设备凭据授权，插件仍归当前登录账号的助手。
+
+在 Runtime 产物目录执行 `./hh install @example/clock@1.2.3`，Windows 使用 `hh.cmd install @example/clock@1.2.3`。已编译的源码仓可以运行 `pnpm hh install @example/clock@1.2.3`。也可以在主聊直接输入 `hh install @example/clock@1.2.3` 或 `帮我安装插件 @example/clock`。示例包名是占位符，请换成已发布的实际包名。主聊直接处理整条安装命令，无需模型执行 Shell。
+
+**只安装可信的包。** Runtime 从公共 npm 仓库安装，禁用安装脚本。插件及其依赖以 Runtime 的系统权限执行 Node 代码，SDK 授权不提供沙箱隔离。安装入口拒绝文件路径、URL、别名和版本范围。
+
+npm 包中包含以下 `package.json` 和编译好的 `index.js`。入口使用包内相对路径，具名导出可通过 `hhPlugin.export` 指定。
+
+```json
+{
+  "name": "@example/clock",
+  "version": "1.2.3",
+  "type": "module",
+  "hhPlugin": { "kind": "extension", "entry": "index.js" }
+}
+```
+
+```js
+export default {
+  manifest: {
+    id: 'example-clock',
+    kind: 'extension',
+    version: '1.2.3',
+    contractVersion: 1,
+    implementation: 'implemented',
+    capabilities: ['tools:register'],
+  },
+  async create(ctx) {
+    ctx.tools.register(
+      {
+        name: 'utc_now',
+        description: 'Read the current UTC time',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      },
+      async () => ({ utc: new Date().toISOString() }),
+    );
+  },
+};
+```
+
+安装后可让助手读取时钟。已有会话通过 `plugins_discover` 发现工具，再通过 `plugins_execute` 传入 `pluginId: "example-clock"`、`name: "utc_now"` 和 `arguments: {}` 调用。支持的授权包括 `tools:register`、`http:register`、`prompt:transform` 及插件私有数据的 `storage:read` 和 `storage:write`。其他类型的插件仍由发行包装配。
+
+首次省略版本时取最新版本。安装成功后立即对当前助手启用，重启后沿用落盘版本。重复安装会复用已有版本，停用后再次安装会启用它。指定不同版本或与已有插件 ID 冲突时拒绝安装。可在插件设置中停用。首次激活失败时，宿主不会发布注册项，并会清理本次安装目录。
+
+### 添加桌面设置页
+
+仓库中的 `tests/fixtures/clock` 是一份完整的本地测试包，未发布到 npm。在 `package.json` 的 `hhPlugin.ui` 中声明 `contractVersion: 1`、`entries.desktop`、`files` 和 `contributions`。入口是导出 `mount(element, context)` 的浏览器 JS 模块。每个文件列出相对包内 `ui/` 的 `path` 和内容的十六进制 `sha256`，修改资源后需更新摘要。只允许以 `kind: "page"`、`target: "app.navigation"` 和 `mode: "append"` 新增设置页。界面脚本在桌面 WebView 中运行，也必须可信。
+
+本地测试包安装后，打开 **设置 → 测试时钟**。页面从插件的 `GET /status` 读取时间、账号和助手 ID，可切换本地时区与 UTC，也可手动同步。停用插件会移除页面并撤销旧资源地址。在仓库根目录运行 `node --import ./scripts/dev/distribution.mjs --test tests/plugins/npm-install.integration.test.mjs`，可用临时本机 npm 仓库验证安装和资源读取。
+
 ## 验证示例
 
 运行本地开发服务，在插件设置中为测试助手启用 **Debug tools**。使用已认证的客户端请求 `GET /v1/plugins/debug-tools/http/status`，对应的 SDK 调用为 `pluginRequest('debug-tools', 'GET', '/status')`。

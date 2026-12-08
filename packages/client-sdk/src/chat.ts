@@ -403,6 +403,12 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       const search = query.toString();
       return request<Page<GoalUpdate>>('/v1/goal-updates' + (search ? '?' + search : ''));
     },
+    installPlugin: (spec: string) =>
+      request<import('@hh/contracts').PluginInstallation>('/v1/plugins/install', 'POST', { spec }),
+    async installPluginFromChat(conversationId: string, text: string, clientMessageId: string) {
+      await request('/v1/plugins/install', 'POST', { conversationId, text, clientMessageId });
+      return get(conversationId);
+    },
     pluginCatalog: () => request<readonly PluginCatalogEntry[]>('/v1/plugins/catalog'),
     pets: () => request<import('@hh/contracts').PetCatalog>('/v1/pets?petApiVersion=1'),
     deletePet: (id: string, contentDigest: string) =>

@@ -1,6 +1,7 @@
 import { isLocalExecutableFile } from '@hh/fs';
 import { homedir } from 'node:os';
-import { harnessKinds } from '../install/harness-tools.js';
+import { harnessKinds, installPluginPackage } from '../install/harness-tools.js';
+import { installFromChat } from '../plugins/install-command.js';
 import { builtInIdeas } from '../plugins/ideas.js';
 import { createRuntimeFollowups } from './conversations/followups.js';
 import { currentModelUsageSource, withModelUsageSource } from '@hh/model-usage';
@@ -629,6 +630,10 @@ async function startWithProvider(
     join(config.storage.dataRoot, 'auth', 'plugin-secrets.json'),
   );
   const plugins = createPluginHost({
+    packages: {
+      root: resolve(config.storage.dataRoot, 'plugins', 'npm'),
+      install: dependencies.installPluginPackage ?? installPluginPackage,
+    },
     displayLanguage: () => readAppDisplayLanguage(deviceEnvironmentFile),
     secrets: (context, pluginId) =>
       createScopedSecretStore(pluginSecrets, context, 'plugin', pluginId),
@@ -2513,18 +2518,19 @@ async function startWithProvider(
         nativeRuntime!.runtimes.registerHarnessProfile(profile);
       },
     };
+    async function canManageInstallations(context: RequestContext, bearer: string) {
+      if (dependencies.canManageHarnesses) return dependencies.canManageHarnesses(context);
+      return (
+        !dependencies.authenticate &&
+        config.accounts.some(
+          (account) => account.manageHarnesses === true && sameToken(account.token, bearer),
+        )
+      );
+    }
     const installs = dependencies.harnessInstallations;
     const harnessInstallations: import('@hh/gateway').GatewayServices['harnessInstallations'] =
       installs && {
-        async canManage(context, bearer) {
-          if (dependencies.canManageHarnesses) return dependencies.canManageHarnesses(context);
-          return (
-            !dependencies.authenticate &&
-            config.accounts.some(
-              (account) => account.manageHarnesses === true && sameToken(account.token, bearer),
-            )
-          );
-        },
+        canManage: canManageInstallations,
         async codexStatus(context, selectedOnly) {
           const status = await installs.codexStatus(selectedOnly);
           const active = nativeRuntime?.runtimes.defaultEntryPath(context, 'codex');
@@ -2776,6 +2782,16 @@ async function startWithProvider(
           }
         : {}),
       plugins: ideaPlugins,
+      canManageInstallations,
+      async installPluginFromChat(context, input) {
+        await installFromChat(
+          context,
+          input,
+          conversations,
+          plugins,
+          await readAppDisplayLanguage(deviceEnvironmentFile),
+        );
+      },
       async verifyAccountSession(context, providerId) {
         const provider = dependencies.accountLoginProviders?.find((item) => item.id === providerId);
         return (await provider?.verifySession?.(context)) ?? 'unavailable';

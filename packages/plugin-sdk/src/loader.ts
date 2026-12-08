@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import { dirname, extname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -5,6 +6,7 @@ import { readLocalConfigText, readPackageAsset } from '@hh/fs';
 import {
   ApplicationError,
   pluginDisplayLocalizationSchema,
+  pluginPackageSpec,
   pluginLocaleTagSchema,
   type PluginManifest,
   type PluginCatalogEntry,
@@ -243,6 +245,21 @@ const mime: Record<string, string> = {
   '.webp': 'image/webp',
   '.woff2': 'font/woff2',
 };
+async function readUiAsset(
+  root: string,
+  files: NonNullable<PluginManifest['ui']>['files'],
+  path: string,
+  prefix = '',
+) {
+  const file = files.find((file) => file.path === path);
+  const contentType = mime[extname(path)];
+  if (!file || !contentType) throw new ApplicationError('not_found', 'Plugin asset not found');
+  const bytes = await readPackageAsset(root, prefix + file.path);
+  if (createHash('sha256').update(bytes).digest('hex') !== file.sha256)
+    throw new ApplicationError('unavailable', 'Plugin asset integrity check failed');
+  return { bytes, contentType };
+}
+
 /** Local installation authority. Neither the catalog path nor module specifiers come from HTTP. */
 export async function loadInstalledPlugins(
   filename: string,
@@ -493,15 +510,8 @@ export async function loadInstalledPlugins(
         ...(entry.manifest.ui
           ? {
               async readAsset(path: string) {
-                const file = entry.manifest.ui!.files.find((file) => file.path === path);
-                const contentType = mime[extname(path)];
-                if (!file || !contentType)
-                  throw new ApplicationError('not_found', 'Plugin asset not found');
                 const root = resolve(dirname(fileURLToPath(url(entry))), entry.assets ?? '.');
-                const bytes = await readPackageAsset(root, file.path);
-                if (createHash('sha256').update(bytes).digest('hex') !== file.sha256)
-                  throw new ApplicationError('unavailable', 'Plugin asset integrity check failed');
-                return { bytes, contentType };
+                return readUiAsset(root, entry.manifest.ui!.files, path);
               },
             }
           : {}),
@@ -568,6 +578,135 @@ export async function loadInstalledPlugins(
       const plugin = (await load(entry)) as DecisionProviderPlugin;
       if (typeof plugin.parseConfig !== 'function') throw new Error('Invalid decision parser');
       return plugin;
+    },
+  };
+}
+
+// Runtime-installed packages run as trusted Node code. Only grant scoped extension APIs.
+const packageUi = ui.refine(
+  ({ entries, contributions }) =>
+    entries.desktop?.endsWith('.js') &&
+    Object.keys(entries).length === 1 &&
+    contributions.length > 0 &&
+    contributions.every(
+      (item) => item.kind === 'page' && item.target === 'app.navigation' && item.mode === 'append',
+    ),
+  'An npm UI may only append desktop settings pages',
+);
+const serverManifest = manifest.omit({ ui: true }).extend({
+  kind: z.literal('extension'),
+  contractVersion: z.literal(1),
+  implementation: z.enum(['implemented', 'experimental']),
+  capabilities: z
+    .array(
+      z.enum([
+        'tools:register',
+        'http:register',
+        'prompt:transform',
+        'storage:read',
+        'storage:write',
+      ]),
+    )
+    .optional(),
+});
+const packageManifest = serverManifest.extend({ ui: packageUi.optional() });
+const packageMetadata = z.object({
+  name: z.string(),
+  version: z.string(),
+  hhPlugin: z.strictObject({
+    kind: z.literal('extension'),
+    ui: packageUi.optional(),
+    entry: z
+      .string()
+      .transform((value) => value.replace(/^\.\//, ''))
+      .pipe(assetPath.regex(/\.(?:cjs|mjs|js)$/)),
+    export: z
+      .string()
+      .regex(/^[a-zA-Z_$][\w$]*$/)
+      .default('default'),
+  }),
+});
+const sourceSchema = z.strictObject({
+  directory: z.uuid(),
+  name: z.string(),
+  version: z.string(),
+  manifest: packageManifest,
+});
+export type ExtensionSource = z.infer<typeof sourceSchema>;
+
+async function packageDefinition(
+  root: string,
+  source: Pick<ExtensionSource, 'name' | 'directory'>,
+  version?: string,
+) {
+  const directory = resolve(root, source.directory, 'node_modules', source.name);
+  const bytes = await readPackageAsset(directory, 'package.json');
+  const metadata = packageMetadata.parse(JSON.parse(new TextDecoder().decode(bytes)));
+  if (
+    metadata.name !== source.name ||
+    (version && metadata.version !== version) ||
+    !pluginPackageSpec(metadata.name + '@' + metadata.version)
+  )
+    throw new Error('Unexpected npm package identity');
+  const { entry, export: key, ui } = metadata.hhPlugin;
+  // Validate the complete UI before publishing a page or running the extension.
+  if (ui) {
+    for (const file of ui.files) await readUiAsset(directory, ui.files, file.path, 'ui/');
+  }
+  // Validate the local entry's containment, size and file type before importing it.
+  await readPackageAsset(directory, entry);
+  const namespace = await import(pathToFileURL(resolve(directory, entry)).href);
+  const definition = namespace[key] as PluginDefinition;
+  if (typeof definition?.create !== 'function') throw new Error('Missing extension factory');
+  return {
+    definition,
+    version: metadata.version,
+    manifest: { ...serverManifest.parse(definition.manifest), ...(ui && { ui }) },
+  };
+}
+
+export async function prepareExtension(
+  root: string,
+  directory: string,
+  name: string,
+  version?: string,
+) {
+  const loaded = await packageDefinition(root, { directory, name }, version);
+  const source = { directory, name, version: loaded.version, manifest: loaded.manifest };
+  return { source, registration: packageRegistration(root, source, loaded.definition) };
+}
+
+export function packageRegistration(
+  root: string,
+  saved: ExtensionSource,
+  loaded?: PluginDefinition,
+): PluginRegistration {
+  const source = sourceSchema.parse(saved);
+  if (pluginPackageSpec(source.name + '@' + source.version)?.name !== source.name)
+    throw new Error('Invalid stored package');
+  const files = source.manifest.ui?.files;
+  return {
+    ...(files && {
+      readAsset: (path: string) =>
+        readUiAsset(
+          resolve(root, source.directory, 'node_modules', source.name),
+          files,
+          path,
+          'ui/',
+        ),
+    }),
+    grants: source.manifest.capabilities ?? [],
+    definition: {
+      manifest: source.manifest as PluginManifest,
+      async create(context) {
+        if (!loaded) {
+          const current = await packageDefinition(root, source, source.version);
+          if (!isDeepStrictEqual(current.manifest, source.manifest))
+            throw new Error('Installed extension manifest changed');
+          loaded = current.definition;
+        }
+        return loaded.create(context);
+      },
     },
   };
 }

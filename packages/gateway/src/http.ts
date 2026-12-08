@@ -870,7 +870,40 @@ export class PluginController {
     return this.host();
   }
   @Get('catalog') async catalog(@Req() request: GatewayRequest) {
-    return (await this.manage(request)).catalog();
+    const host = await this.manage(request);
+    await host.initialize(request.context);
+    return host.catalog(request.context);
+  }
+  @Post('install')
+  @HttpCode(200)
+  async install(@Req() request: GatewayRequest) {
+    const host = await this.manage(request);
+    const deps = this.gateway.dependencies!;
+    const credential =
+      request.headers['x-hh-install-credential'] ?? request.headers.authorization!.slice(7);
+    if (
+      typeof credential !== 'string' ||
+      !(await deps.canManageInstallations?.(request.context, credential))
+    )
+      throw new ApplicationError(
+        'forbidden',
+        'Installing code requires Runtime installation privileges',
+      );
+    const input = await body(request, 4096);
+    const { spec, conversationId, clientMessageId, text } = input;
+    if (Object.keys(input).length === 1 && typeof spec === 'string')
+      return host.install(request.context, spec);
+    if (
+      Object.keys(input).length === 3 &&
+      typeof text === 'string' &&
+      typeof conversationId === 'string' &&
+      typeof clientMessageId === 'string' &&
+      deps.installPluginFromChat
+    ) {
+      await deps.installPluginFromChat(request.context, { text, conversationId, clientMessageId });
+      return {};
+    }
+    throw new ApplicationError('invalid_request', 'Expected one plugin package');
   }
   @Get('ui') async ui(@Req() request: GatewayRequest) {
     const url = new URL(request.url!, 'http://localhost');

@@ -116,6 +116,8 @@ export interface RuntimeServiceDependencies {
   harnessInstallations?: ReturnType<
     typeof import('./install/harness-tools.js').createHarnessInstallations
   >;
+  /** Optional distribution installer for trusted registry packages. */
+  installPluginPackage?(spec: string, target: string): Promise<void>;
   canManageHarnesses?(context: RequestContext): Promise<boolean>;
   connectManagedHarness?: ReturnType<
     typeof import('./launch/managed-harnesses.js').createManagedHarnesses

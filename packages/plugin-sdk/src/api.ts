@@ -277,7 +277,11 @@ export interface PluginStaticConfiguration {
 export interface PluginHost {
   outputs(context: RequestContext): Promise<OutputChannel[]>;
   tools: ToolService;
-  catalog(): readonly import('./registry.js').PluginCatalogEntry[];
+  catalog(context?: RequestContext): readonly import('./registry.js').PluginCatalogEntry[];
+  install(
+    context: RequestContext,
+    spec: string,
+  ): Promise<import('@hh/contracts').PluginInstallation>;
   register(registration: PluginRegistration): void;
   initialize(context: RequestContext): Promise<void>;
   list(context: RequestContext): Promise<readonly PluginView[]>;

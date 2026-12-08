@@ -62,11 +62,12 @@ export function desktopAccounts(
       return null;
     }
   }
-  async function upstream(identity, path, method = 'GET', body, signal) {
+  async function upstream(identity, path, method = 'GET', body, signal, authorizeInstall = false) {
     const response = await fetch(new URL(path, connection.url), {
       method,
       headers: {
         'content-type': 'application/json',
+        ...(authorizeInstall ? { 'x-hh-install-credential': initial.token } : {}),
         ...(identity
           ? { authorization: 'Bearer ' + identity.token, 'x-agent-id': identity.agentId }
           : {}),
@@ -76,11 +77,13 @@ export function desktopAccounts(
       signal:
         signal ??
         AbortSignal.timeout(
-          method === 'POST' && path.startsWith('/v1/harness-installations/')
-            ? 1_200_000
-            : method === 'POST' && path.endsWith('/reconnect')
-              ? 600_000
-              : 120_000,
+          path === '/v1/plugins/install'
+            ? 1_900_000
+            : method === 'POST' && path.startsWith('/v1/harness-installations/')
+              ? 1_200_000
+              : method === 'POST' && path.endsWith('/reconnect')
+                ? 600_000
+                : 120_000,
         ),
     });
     const value = await response.json();
@@ -373,6 +376,7 @@ export function desktopAccounts(
           const runtimeProfileRoute =
             (request.method === 'POST' &&
               [
+                '/v1/plugins/install',
                 '/v1/harness-installations/codex/select',
                 '/v1/harness-installations/codex/update',
               ].includes(target)) ||
@@ -412,20 +416,30 @@ export function desktopAccounts(
             throw error('forbidden', 403);
           thisIdentity();
           let credential = identity;
+          let authorizeInstall = false;
           if (
             ownsManagementTarget &&
             installedHost &&
             !identity.local &&
-            (target === '/v1/harness-installations' ||
+            (target === '/v1/plugins/install' ||
+              target === '/v1/harness-installations' ||
               target.startsWith('/v1/harness-installations/')) &&
             !target.endsWith('/connect')
           ) {
             await upstream(identity, '/v1/auth/session');
             thisIdentity();
             if (!active || generation !== requestedGeneration) throw error('identity_changed', 409);
-            credential = initial;
+            if (target === '/v1/plugins/install') authorizeInstall = true;
+            else credential = initial;
           }
-          const value = await upstream(credential, target, request.method, body);
+          const value = await upstream(
+            credential,
+            target,
+            request.method,
+            body,
+            undefined,
+            authorizeInstall,
+          );
           if (retired.has(previous) || generation !== requestedGeneration)
             throw error('identity_changed', 409);
           send(200, value);
