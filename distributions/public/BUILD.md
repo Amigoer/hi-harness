@@ -36,4 +36,4 @@ $env:HH_MSIX_CERT_SHA1 = '<测试签名证书的指纹>'
 pnpm package:win:exe --test-zip
 ```
 
-在 `.runtime/windows-dist/` 取 `HH-Open-Source-Setup-<版本>-x64-TEST.zip` 和同名 `.sha256` 文件。ZIP 内只有已签名的 Test EXE。安装器内置公开证书，设备尚未信任它时会显示证书确认并请求 UAC 授权，批准后将证书导入本机「受信任的人」证书库。此流程用于测试分发。正式官网包使用正式签名并运行 `pnpm package:win:exe`。
+在 `.runtime/windows-dist/` 取 `HH-Public-Setup-<版本>-x64-TEST.zip` 和同名 `.sha256` 文件。ZIP 内只有已签名的 Test EXE。安装器内置公开证书，设备尚未信任它时会显示证书确认并请求 UAC 授权，批准后将证书导入本机「受信任的人」证书库。此流程用于测试分发。正式官网包使用正式签名并运行 `pnpm package:win:exe`。

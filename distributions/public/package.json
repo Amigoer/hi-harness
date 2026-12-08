@@ -41,7 +41,7 @@
     "endpoint": "https://api-eu.mixpanel.com/track/"
   },
   "hhWindowsBuild": {
-    "artifactPrefix": "HH-Open-Source"
+    "artifactPrefix": "HH-Public"
   },
   "devDependencies": {
     "@hh/desktop": "workspace:*",

@@ -1,6 +1,6 @@
 # hi harness 开源版 macOS 安装与更新
 
-开源版应用文件名为 `hi harness.app`。它使用 `~/Library/Application Support/hiharness` 保存配置、账号和会话。从使用 `~/Library/Application Support/HH` 数据目录的旧版本升级时，请重新完成设置。原有数据仍保存在旧目录中。
+开源版应用文件名为 `hi harness.app`。它使用 `~/Library/Application Support/hiharness` 保存配置、账号和会话。
 
 支持 Apple Silicon Mac 和 macOS 14 或更新版本。打开 DMG，将应用拖入「应用程序」，推出磁盘映像后从「应用程序」启动。
 
