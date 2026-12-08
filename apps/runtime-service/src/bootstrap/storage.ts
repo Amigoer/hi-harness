@@ -241,13 +241,13 @@ async function captureOwnedCleanupProof(
 ): Promise<StorageInstanceCleanupProof | undefined> {
   try {
     const identity = await identifyPrivatePath(targetDir);
-    if (identity.kind !== 'directory' || !identity.fileKey) {
+    if (identity.kind !== 'directory' || !identity.cleanupFileKey) {
       return undefined;
     }
     return {
       kind: 'directory',
       targetPath: identity.location,
-      fileKey: identity.fileKey,
+      fileKey: identity.cleanupFileKey,
       capturedAt,
     };
   } catch {
@@ -261,13 +261,13 @@ async function captureOwnedFileCleanupProof(
 ): Promise<StorageInstanceCleanupProof | undefined> {
   try {
     const identity = await identifyPrivatePath(targetFile);
-    if (identity.kind !== 'file' || !identity.fileKey) {
+    if (identity.kind !== 'file' || !identity.cleanupFileKey) {
       return undefined;
     }
     return {
       kind: 'file',
       targetPath: identity.location,
-      fileKey: identity.fileKey,
+      fileKey: identity.cleanupFileKey,
       capturedAt,
     };
   } catch {
@@ -481,7 +481,7 @@ async function assertOwnedReplaceAuthorized(
   } catch {
     throw new ApplicationError('conflict', 'storage_replace_proof_mismatch');
   }
-  if (identity.kind !== 'directory' || !identity.fileKey || identity.fileKey !== proof.fileKey) {
+  if (identity.kind !== 'directory' || identity.cleanupFileKey !== proof.fileKey) {
     throw new ApplicationError('conflict', 'storage_replace_proof_mismatch');
   }
 }
@@ -1301,10 +1301,11 @@ export async function openRuntimeStorage(
                     ? await resolveV1DatabaseFilePath(pendingTarget, instancesRoot, legacyV1Path)
                     : resolveInstanceRootDir(pendingTarget, instancesRoot);
                 const identity = await identifyPrivatePath(targetPath);
+                const proofKey = pendingTarget.cleanupProof.fileKey;
+                // Opening an existing instance also accepts proofs from older layouts.
                 if (
                   identity.kind !== expectedKind ||
-                  !identity.fileKey ||
-                  identity.fileKey !== pendingTarget.cleanupProof.fileKey
+                  (identity.cleanupFileKey !== proofKey && identity.fileKey !== proofKey)
                 ) {
                   throw new ApplicationError(
                     'conflict',

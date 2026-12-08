@@ -1,5 +1,15 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -142,7 +152,7 @@ async function createControlPlaneFixture(rootDir, options = {}) {
         owned: true,
         cleanupProof: {
           targetPath: primaryIdentity.location,
-          fileKey: primaryIdentity.fileKey,
+          fileKey: primaryIdentity.cleanupFileKey,
           capturedAt: nowIso(),
         },
         updatedAt: nowIso(),
@@ -156,7 +166,7 @@ async function createControlPlaneFixture(rootDir, options = {}) {
         owned: true,
         cleanupProof: {
           targetPath: peerIdentity.location,
-          fileKey: peerIdentity.fileKey,
+          fileKey: peerIdentity.cleanupFileKey,
           capturedAt: nowIso(),
         },
         updatedAt: nowIso(),
@@ -235,12 +245,12 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
 
       const identity = await identifyPrivatePath(targetDir);
       assert.equal(identity.kind, 'directory');
-      assert.ok(identity.fileKey.length > 0);
+      assert.ok(identity.cleanupFileKey.length > 0);
 
       // Symlink target is blocked and untouched.
       const symlinkOutcome = await verifyAndCleanupPrivateDirectory({
         targetPath: symlinkPath,
-        expectedFileKey: identity.fileKey,
+        expectedFileKey: identity.cleanupFileKey,
         activeProtectedPaths: [protectedDir],
       });
       assert.equal(symlinkOutcome.status, 'blocked');
@@ -250,7 +260,7 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
       // Protected path overlap (exact match and ancestor) is blocked.
       const overlapExact = await verifyAndCleanupPrivateDirectory({
         targetPath: protectedDir,
-        expectedFileKey: (await identifyPrivatePath(protectedDir)).fileKey,
+        expectedFileKey: (await identifyPrivatePath(protectedDir)).cleanupFileKey,
         activeProtectedPaths: [protectedDir],
       });
       assert.equal(overlapExact.status, 'blocked');
@@ -259,7 +269,7 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
       const rootIdentity = await identifyPrivatePath(rootDir);
       const overlapAncestor = await verifyAndCleanupPrivateDirectory({
         targetPath: rootDir,
-        expectedFileKey: rootIdentity.fileKey,
+        expectedFileKey: rootIdentity.cleanupFileKey,
         activeProtectedPaths: [protectedDir],
       });
       assert.equal(overlapAncestor.status, 'blocked');
@@ -270,7 +280,7 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
         await chmod(targetDir, 0o755);
         const modeOutcome = await verifyAndCleanupPrivateDirectory({
           targetPath: targetDir,
-          expectedFileKey: identity.fileKey,
+          expectedFileKey: identity.cleanupFileKey,
           activeProtectedPaths: [protectedDir],
         });
         assert.equal(modeOutcome.status, 'blocked');
@@ -291,7 +301,7 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
       // Valid proof succeeds and removes target while keeping protectedDir intact.
       const cleaned = await verifyAndCleanupPrivateDirectory({
         targetPath: targetDir,
-        expectedFileKey: identity.fileKey,
+        expectedFileKey: identity.cleanupFileKey,
         activeProtectedPaths: [protectedDir],
       });
       assert.equal(cleaned.status, 'cleaned');
@@ -301,7 +311,7 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
       // Missing directory reports missing cleanly.
       const missing = await verifyAndCleanupPrivateDirectory({
         targetPath: targetDir,
-        expectedFileKey: identity.fileKey,
+        expectedFileKey: identity.cleanupFileKey,
         activeProtectedPaths: [protectedDir],
       });
       assert.equal(missing.status, 'missing');
@@ -583,8 +593,9 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
         // Advance past minimum 1h retention window so cleanup reaches proof verification.
         fixture.advanceMs(1 * HOUR_MS);
 
-        // Replace peerDir with a brand new directory at the same path (different inode/fileKey!).
-        await rm(fixture.peerDir, { recursive: true, force: true });
+        // Keep the old directory to prevent inode reuse in the replacement fixture.
+        const originalPeerDir = path.join(rootDir, 'original-peer');
+        await rename(fixture.peerDir, originalPeerDir);
         await mkdir(fixture.peerDir, { mode: 0o700 });
         await writeFile(path.join(fixture.peerDir, 'important-new-data.txt'), 'keep me\n', {
           mode: 0o600,
@@ -600,7 +611,7 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
             }),
           (err) => err instanceof ApplicationError && err.code === 'conflict',
         );
-        // Recreated directory MUST still exist and instance stays retired with blocked reason.
+        assert.equal(await pathExists(path.join(originalPeerDir, 'marker.txt')), true);
         assert.equal(await pathExists(path.join(fixture.peerDir, 'important-new-data.txt')), true);
         const afterMismatch = await fixture.controller.execute({ action: 'list' });
         const peerAfterMismatch = afterMismatch.snapshot.instances.find(
@@ -1186,7 +1197,7 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
               cleanupProof: {
                 kind: 'directory',
                 targetPath: v2Identity.location,
-                fileKey: v2Identity.fileKey,
+                fileKey: v2Identity.cleanupFileKey,
                 capturedAt: nowIso(),
               },
               updatedAt: nowIso(),
@@ -1204,7 +1215,7 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
               cleanupProof: {
                 kind: 'file',
                 targetPath: v1Identity.location,
-                fileKey: v1Identity.fileKey,
+                fileKey: v1Identity.cleanupFileKey,
                 capturedAt: nowIso(),
               },
               updatedAt: nowIso(),
@@ -1311,7 +1322,7 @@ describe('Task E7: Proof-based private cleanup & storage control plane', () => {
               cleanupProof: {
                 kind: 'file',
                 targetPath: v1File,
-                fileKey: v1Identity.fileKey,
+                fileKey: v1Identity.cleanupFileKey,
                 capturedAt: nowIso(),
               },
               updatedAt: nowIso(),

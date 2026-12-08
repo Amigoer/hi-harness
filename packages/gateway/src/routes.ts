@@ -1,11 +1,13 @@
 import { withModelUsageSource } from '@hh/model-usage';
+import { isPrivateTempDirectoryError } from '@hh/fs';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   ApplicationError,
   assertDataScope,
   ChannelError,
-  channelChangeSchema,
+  channelIdentitySchema,
+  channelSettingsChangeSchema,
   channelDiscoverySchema,
   type JsonValue,
 } from '@hh/contracts';
@@ -17,7 +19,7 @@ import { requestContext, type GatewayRequest } from './nest-context.js';
 import { featureRouteTemplate } from './route-template.js';
 
 const digest = (value: string) => createHash('sha256').update(value).digest();
-export function createApplicationHandler(services: GatewayServices) {
+export function createApplicationHandler(services: GatewayServices, origin: () => string) {
   if (!services.authenticate && (!services.token || services.token.length < 32))
     throw new Error('Gateway token must contain at least 32 characters');
   const token = digest(`Bearer ${services.token}`);
@@ -52,15 +54,6 @@ export function createApplicationHandler(services: GatewayServices) {
       response.writeHead(status);
       response.end(JSON.stringify(value));
     };
-    // Desktop WebView calls the native bridge; browser pages never receive this bearer token.
-    if (
-      !services.authenticate &&
-      (request.headers.origin ||
-        !timingSafeEqual(token, digest(request.headers.authorization ?? '')))
-    ) {
-      send(401, { error: 'unauthenticated' });
-      return;
-    }
     const host = request.headers.host;
     if (!host) {
       send(400, { error: 'invalid_host' });
@@ -68,6 +61,28 @@ export function createApplicationHandler(services: GatewayServices) {
     }
     try {
       const url = new URL(request.url ?? '/', `http://${host}`);
+      // A receiving URL authorizes only this POST. Never promote it to a session.
+      const ingress =
+        request.method === 'POST' &&
+        /^\/v1\/connections\/([a-zA-Z0-9_-]+)\/ingest$/.exec(url.pathname);
+      if (ingress && url.searchParams.has('key')) {
+        if (!services.channels || !services.events || request.headers.origin)
+          throw new ChannelError('unauthorized');
+        const id = ingress[1]!;
+        const owner = services.channels.resolveIngress(id, url.searchParams.get('key')!);
+        request.context = requestContext(owner, request.requestId);
+        send(200, await services.channels.receive(request.context, id, await body(request)));
+        return;
+      }
+      // Desktop WebView calls the native bridge; browser pages never receive this bearer token.
+      if (
+        !services.authenticate &&
+        (request.headers.origin ||
+          !timingSafeEqual(token, digest(request.headers.authorization ?? '')))
+      ) {
+        send(401, { error: 'unauthenticated' });
+        return;
+      }
       let identity = services.context;
       const auth = request.headers.authorization;
       if (services.authenticate) {
@@ -356,7 +371,14 @@ export function createApplicationHandler(services: GatewayServices) {
           value.applicationId.length > 256
         )
           throw new ChannelError('invalid_input');
-        send(201, await services.channels.add(context, value.pluginId, value.applicationId));
+        const identity = channelIdentitySchema
+          .optional()
+          .safeParse('identity' in value ? value.identity : undefined);
+        if (!identity.success) throw new ChannelError('invalid_input');
+        send(
+          201,
+          await services.channels.add(context, value.pluginId, value.applicationId, identity.data),
+        );
         return;
       }
       if (
@@ -376,7 +398,7 @@ export function createApplicationHandler(services: GatewayServices) {
           return;
         }
         if (request.method === 'POST') {
-          const result = channelChangeSchema.safeParse(await body(request));
+          const result = channelSettingsChangeSchema.safeParse(await body(request));
           if (!result.success) throw new ChannelError('invalid_input');
           await services.channels.configure(context, parts[2]!, result.data);
           send(200, {});
@@ -422,6 +444,14 @@ export function createApplicationHandler(services: GatewayServices) {
             await services.channels.sync(context, id);
             send(200, { status: 'synced' });
             return;
+          case 'ingest-url': {
+            const secret = services.channels.ingressKey(context, id);
+            const endpoint = new URL('/v1/connections/' + id + '/ingest', origin());
+            endpoint.searchParams.set('key', secret);
+            response.setHeader('Cache-Control', 'no-store');
+            send(200, { url: endpoint.href });
+            return;
+          }
           case 'ingest':
             send(200, await services.channels.receive(context, id, await body(request)));
             return;
@@ -517,7 +547,9 @@ export function createApplicationHandler(services: GatewayServices) {
       const code =
         error instanceof ChannelError || error instanceof ApplicationError
           ? error.code
-          : 'unavailable';
+          : isPrivateTempDirectoryError(error)
+            ? error.code
+            : 'unavailable';
       send(
         code === 'invalid_input' || code === 'invalid_request'
           ? 400
@@ -533,7 +565,8 @@ export function createApplicationHandler(services: GatewayServices) {
                     ? 413
                     : code === 'unavailable' ||
                         code === 'unknown_outcome' ||
-                        code === 'cli_install_failed'
+                        code === 'cli_install_failed' ||
+                        code === 'temp_dir_unavailable'
                       ? 503
                       : 409,
         { error: code },

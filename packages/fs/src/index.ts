@@ -88,7 +88,9 @@ export {
   hashLocalFile,
   createPrivateTempDirectory,
   installPrivateDirectory,
+  isPrivateTempDirectoryError,
   openPrivateAppendFile,
+  PrivateTempDirectoryError,
   withPrivateTempDirectory,
 } from './private-install.js';
 export { projectDirectory, resolveCanonicalPath } from './local.js';
