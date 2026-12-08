@@ -446,7 +446,7 @@ export const zhCN = {
   'settings.codexAccount.usingLocal': '正在使用本机 Codex 账号…',
   'settings.codexAccount.applying': '正在更新登录状态，当前任务完成后生效。',
   'settings.codexAccount.windowsRestart':
-    '账号变更已准备好。任务结束后，请从托盘退出并重新打开 HH。',
+    '账号变更已准备好。任务结束后，请从托盘退出并重新打开 hi harness。',
   'settings.codexAccount.failed': '操作未完成，请重新检测登录状态。',
   'settings.codexAccount.localInNote': '已使用本机 Codex 账号。',
   'settings.codexAccount.browserInNote': '已通过浏览器登录 Codex。',
@@ -598,7 +598,7 @@ export const zhCN = {
   'settings.egoLiteInstall.windowsSetup': '下载安装后，打开 Ego Lite 完成首次设置。',
   'settings.egoLiteInstall.windowsDownload': '前往官网下载',
   'settings.egoLiteInstall.windowsInstallNote':
-    'HH 会下载安装包、校验签名并启动安装器。请按提示确认。',
+    'hi harness 会下载安装包、校验签名并启动安装器。请按提示确认。',
   'settings.version.download': '仅下载',
   'settings.version.autoDownload': '自动预下载更新',
   'settings.version.autoDownloadUnavailable': '当前环境不支持',
@@ -3401,7 +3401,7 @@ export const en = {
   'settings.codexAccount.usingLocal': 'Using your local Codex account…',
   'settings.codexAccount.applying': 'Updating sign-in after active tasks finish.',
   'settings.codexAccount.windowsRestart':
-    'Account change is ready. After active tasks finish, quit HH from the tray and reopen it.',
+    'Account change is ready. After active tasks finish, quit hi harness from the tray and reopen it.',
   'settings.codexAccount.failed': 'The change did not finish. Check sign-in status again.',
   'settings.codexAccount.localInNote': 'Using the local Codex account.',
   'settings.codexAccount.browserInNote': 'Signed in to Codex through the browser.',
@@ -3566,7 +3566,7 @@ export const en = {
   'settings.egoLiteInstall.windowsSetup': 'After installing, open Ego Lite to finish setup.',
   'settings.egoLiteInstall.windowsDownload': 'Download from Ego Lite',
   'settings.egoLiteInstall.windowsInstallNote':
-    'HH downloads and verifies the installer before opening it. Follow the prompts to confirm.',
+    'hi harness downloads and verifies the installer before opening it. Follow the prompts to confirm.',
   'settings.version.download': 'Download only',
   'settings.version.autoDownload': 'Auto-download updates',
   'settings.version.autoDownloadUnavailable': 'Unavailable in this environment',
