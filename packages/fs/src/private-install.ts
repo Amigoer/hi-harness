@@ -7,37 +7,61 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { renameAfterUnlock } from './rename.js';
 
+export class PrivateTempDirectoryError extends Error {
+  readonly code = 'temp_dir_unavailable';
+
+  constructor(cause: unknown) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    super(`temp_dir_unavailable: ${detail}`, { cause });
+    this.name = 'PrivateTempDirectoryError';
+  }
+}
+
+export function isPrivateTempDirectoryError(error: unknown): error is PrivateTempDirectoryError {
+  return error instanceof PrivateTempDirectoryError;
+}
+
 /** Create a temporary directory whose children inherit private permissions on Windows. */
 export async function createPrivateTempDirectory(prefix: string): Promise<string> {
   if (!/^[\w-]+$/.test(prefix)) throw new Error('Invalid temporary directory prefix');
-  if (process.platform !== 'win32') return mkdtemp(join(tmpdir(), prefix));
+  if (process.platform !== 'win32') {
+    try {
+      return await mkdtemp(join(tmpdir(), prefix));
+    } catch (error) {
+      throw new PrivateTempDirectoryError(error);
+    }
+  }
   const directory = join(tmpdir(), prefix + randomUUID());
   const powershell = join(
     process.env.SystemRoot!,
     'System32/WindowsPowerShell/v1.0/powershell.exe',
   );
-  await promisify(execFile)(
-    powershell,
-    [
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
+  try {
+    await promisify(execFile)(
+      powershell,
       [
-        "$ErrorActionPreference = 'Stop'",
-        '$acl = New-Object System.Security.AccessControl.DirectorySecurity',
-        '$acl.SetAccessRuleProtection($true, $false)',
-        '$owner = [System.Security.Principal.WindowsIdentity]::GetCurrent().User',
-        '$acl.SetOwner($owner)',
-        "$acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($owner, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))",
-        '[void][System.IO.Directory]::CreateDirectory($env:HH_PRIVATE_TEMP_PATH, $acl)',
-      ].join('\n'),
-    ],
-    {
-      windowsHide: true,
-      timeout: 30_000,
-      env: { ...process.env, HH_PRIVATE_TEMP_PATH: directory },
-    },
-  );
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        [
+          "$ErrorActionPreference = 'Stop'",
+          '$acl = New-Object System.Security.AccessControl.DirectorySecurity',
+          '$acl.SetAccessRuleProtection($true, $false)',
+          '$owner = [System.Security.Principal.WindowsIdentity]::GetCurrent().User',
+          '$acl.SetOwner($owner)',
+          "$acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($owner, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))",
+          '[void][System.IO.Directory]::CreateDirectory($env:HH_PRIVATE_TEMP_PATH, $acl)',
+        ].join('\n'),
+      ],
+      {
+        windowsHide: true,
+        timeout: 30_000,
+        env: { ...process.env, HH_PRIVATE_TEMP_PATH: directory },
+      },
+    );
+  } catch (error) {
+    throw new PrivateTempDirectoryError(error);
+  }
   return directory;
 }
 

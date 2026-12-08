@@ -14,6 +14,7 @@ import {
   installPrivateDirectory,
   isLocalExecutableFile,
   isLocalRegularFile,
+  isPrivateTempDirectoryError,
   listDirectories,
 } from '@hh/fs';
 import { createHarness, selectedHarnesses } from '@hh/harness-adapter';
@@ -181,7 +182,8 @@ export async function probeHarnessVersion(entry: Entry) {
       });
       return /\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/.exec(stdout)?.[0];
     });
-  } catch {
+  } catch (error) {
+    if (isPrivateTempDirectoryError(error)) throw error;
     return undefined;
   }
 }
@@ -228,7 +230,8 @@ export async function probeHarness(kind: InstallKind, entry: Entry) {
       }
       return version;
     });
-  } catch {
+  } catch (error) {
+    if (isPrivateTempDirectoryError(error)) throw error;
     return;
   }
 }
