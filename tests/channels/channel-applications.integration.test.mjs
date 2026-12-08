@@ -113,6 +113,10 @@ test('an unknown plugin discovers apps and independently manages connections thr
     { status: 'persisted', eventId: docs },
   ]);
   const settings = 'connections/' + calendar + '/settings';
+  await assert.rejects(
+    host.configure(context, calendar, { action: 'identity', identity: { name: 'Override' } }),
+    { code: 'unsupported' },
+  );
   const route = 'connections/' + calendar + '/capabilities';
   const first = await request(route, { kind: 'tools', limit: 1 });
   assert.deepEqual(
@@ -372,6 +376,40 @@ test('the full runtime routes installed application catalogs without an ingestio
   }
 });
 
+test('a failed receiver start leaves no channel and a retry creates one named source', async (t) => {
+  const { channelPlugin } = await import('../../plugins/channels/webhook/dist/index.js');
+  const root = await mkdtemp(join(tmpdir(), 'hh-create-channel-'));
+  const storage = await openSqliteStorage({ dataRoot: root });
+  const context = { principalId: 'owner', scope: { tenantId: 't', accountId: 'a', agentId: 'pa' } };
+  let available = false;
+  const host = createChannelHost({
+    storage,
+    channels: [],
+    deployments: [await channelPlugin.configure()],
+    loadIngressKey: async () => {
+      if (!available) throw Error('unavailable');
+      return crypto.randomUUID();
+    },
+    searchEvents: async () => ({ items: [] }),
+  });
+  t.after(async () => {
+    await host.close();
+    await storage.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const create = () => host.add(context, 'webhook', 'webhook', { name: 'SpaceTraders' });
+  await assert.rejects(create(), { code: 'unavailable' });
+  assert.deepEqual(await host.list(context), []);
+  available = true;
+  const { connectionId } = await create();
+  const result = await createSourceToolService({}, host).invoke(context, {
+    callId: 'list',
+    name: 'connections_discover',
+    input: { kind: 'connections' },
+  });
+  assert.deepEqual(result.output.items, [{ connectionId, name: 'SpaceTraders', account: null }]);
+});
+
 test('receiving URLs accept only events for the active connection and preserve JSON across restarts', async (t) => {
   const { readConfig, startRuntimeService } = await import(
     '../../apps/runtime-service/dist/index.js'
@@ -410,15 +448,24 @@ test('receiving URLs accept only events for the active connection and preserve J
     (a) => a.pluginId === 'webhook',
   );
   assert.ok(app);
-  async function create() {
-    const { connectionId } = await chat.addChannel(app);
-    await chat.connectChannel(connectionId);
+  assert.equal(app.presentation.userCreated, true);
+  const before = (await chat.connections()).length;
+  for (const identity of [
+    undefined,
+    { name: '  ' },
+    { name: 'fake', logo: 'https://example.com/logo' },
+  ])
+    await assert.rejects(chat.addChannel(app, identity), { status: 400 });
+  assert.equal((await chat.connections()).length, before);
+  async function create(name) {
+    const { connectionId, state } = await chat.addChannel(app, { name });
+    assert.equal(state, 'connected');
     const { url } = await chat.channelIngressUrl(connectionId);
     assert.equal(new URL(url).origin, service.url);
-    return { connectionId, url };
+    return { connectionId, url, name };
   }
-  const a = await create();
-  const b = await create();
+  const a = await create('SpaceTraders');
+  const b = await create('Artifacts');
   assert.notEqual(a.connectionId, b.connectionId);
   const post = (url, body) =>
     fetch(url, {
@@ -439,10 +486,21 @@ test('receiving URLs accept only events for the active connection and preserve J
     assert.equal(event.target, undefined);
     assert.equal(event.client.detail.connection_id, source.connectionId);
     assert.equal(event.client.detail.plugin_id, app.pluginId);
+    assert.equal(event.client.detail.app_name, source.name);
   }
   await ingest(a, payload);
   await ingest(a, payload, 'duplicate');
   await ingest(b, payload);
+  const identity = { name: 'Artifacts MMO', logo: 'data:image/jpeg;base64,/9j/2Q==' };
+  const edit = { action: 'identity', identity };
+  await assert.rejects(
+    gateway(otherToken).request('POST', '/v1/connections/' + b.connectionId + '/settings', edit),
+    { status: 409 },
+  );
+  await chat.configureChannel(b.connectionId, edit);
+  b.name = identity.name;
+  assert.equal((await chat.channelIngressUrl(b.connectionId)).url, b.url);
+  await ingest(b, { app_name: 'spoof' });
   for (const value of [null, false, 3, 'text', [1, {}]]) await ingest(a, value);
   assert.equal((await post(a.url.replace(a.connectionId, b.connectionId), payload)).status, 401);
   assert.equal((await post(a.url.replace('/ingest?', '/disconnect?'), {})).status, 401);
@@ -460,6 +518,10 @@ test('receiving URLs accept only events for the active connection and preserve J
   await service.stop();
   service = await start();
   const restored = await chat.channelIngressUrl(b.connectionId);
+  assert.deepEqual(
+    (await chat.connections()).find((item) => item.connectionId === b.connectionId).identity,
+    identity,
+  );
   assert.equal(restored.url, b.url.replace(new URL(b.url).origin, service.url));
   await ingest({ ...b, url: restored.url }, { after: 'restart' });
 });

@@ -5,7 +5,8 @@ import type {
   Page,
   ChannelCapability,
   ChannelSettings,
-  ChannelChange,
+  ChannelIdentity,
+  ChannelSettingsChange,
   RequestContext,
   ToolDefinition,
   ChannelConnection,
@@ -26,7 +27,12 @@ export interface ChannelHost {
     context: RequestContext,
     query?: ChannelCatalogQuery,
   ): Promise<ChannelApplicationPage & { unavailable: readonly string[] }>;
-  add(context: RequestContext, pluginId: string, applicationId: string): Promise<ChannelConnection>;
+  add(
+    context: RequestContext,
+    pluginId: string,
+    applicationId: string,
+    identity?: ChannelIdentity,
+  ): Promise<ChannelConnection>;
   listDirectTools(
     context: RequestContext,
     catalog?: 'registered',
@@ -44,7 +50,7 @@ export interface ChannelHost {
     args: Record<string, JsonValue>,
   ): Promise<JsonValue>;
   settings(context: RequestContext, id: string): Promise<ChannelSettings>;
-  configure(context: RequestContext, id: string, change: ChannelChange): Promise<void>;
+  configure(context: RequestContext, id: string, change: ChannelSettingsChange): Promise<void>;
   catalog(context: RequestContext): Promise<readonly ChannelConnectionView[]>;
   beginConnection(
     context: RequestContext,

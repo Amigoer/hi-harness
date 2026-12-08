@@ -24,6 +24,7 @@ export const manifest = {
 } as const satisfies PluginManifest;
 
 const presentation: ChannelPresentation = {
+  userCreated: true,
   name: manifest.name,
   description: manifest.description,
   summary: manifest.description,
@@ -77,10 +78,8 @@ export const channelPlugin: ChannelPluginFactory = {
             manifest,
             presentation,
             async create(host) {
-              const label = connectionId.slice(0, 8);
               return {
                 capabilities: () => ({ ingress: ['webhook'], outbound: false, resumable: false }),
-                account: () => label,
                 async start() {},
                 async stop() {},
                 async deliver() {
@@ -95,7 +94,7 @@ export const channelPlugin: ChannelPluginFactory = {
                     client: {
                       os: 'service',
                       app: manifest.id,
-                      detail: { app_name: manifest.name + ' ' + label },
+                      detail: { app_name: manifest.name },
                     },
                     body: body as Event['body'],
                   });

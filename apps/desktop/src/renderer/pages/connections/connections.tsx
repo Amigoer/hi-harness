@@ -16,7 +16,7 @@ import { connectionAccountLabel, desktopLanguage, t } from '../../i18n/locale.js
 import { SettingsListCount } from '../settings/settings.js';
 import { SettingsListRow } from '../settings/settings-list-row.js';
 import { SettingsFormCopy } from '../settings/settings-form-row.js';
-import { copyRequest } from '../chat/event-reference.js';
+import { WebhookForm, WebhookDetail, IngressAddress } from './webhook.js';
 import { onboardingApplications } from '../onboarding/onboarding-state.js';
 import { installedWindows, windowsHost, windowsRequest } from '../../host/desktop-bridge.js';
 import { useEffect, useRef, useState } from 'react';
@@ -24,6 +24,7 @@ import type {
   AccountSessionView,
   ChannelApplication,
   ChannelConnectionView,
+  ChannelIdentity,
   ChannelIcon,
   PluginUiView,
 } from '@hh/contracts';
@@ -286,41 +287,6 @@ function BrowserPairingRow() {
   );
 }
 
-function IngressAddress({ connectionId }: { connectionId: string }) {
-  const [state, setState] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle');
-  async function copy() {
-    setState('copying');
-    try {
-      const { url } = await client.channelIngressUrl(connectionId);
-      await copyRequest(url);
-      setState('copied');
-    } catch {
-      setState('failed');
-    }
-  }
-  return (
-    <section>
-      <div className="market-section-heading">
-        <h3>{t('connection.ingressUrl')}</h3>
-        <Button
-          className="pill primary"
-          size="sm"
-          isPending={state === 'copying'}
-          onPress={() => void copy()}
-        >
-          <Icon name="copy" />
-          {t('connection.copyUrl')}
-        </Button>
-      </div>
-      <p className="settings-form-description">{t('connection.ingressHelp')}</p>
-      {state === 'copied' && <FeedbackToast>{t('connection.urlCopied')}</FeedbackToast>}
-      {state === 'failed' && (
-        <FeedbackToast tone="danger">{t('connection.copyFailed')}</FeedbackToast>
-      )}
-    </section>
-  );
-}
-
 export function ConnectionsPanel({
   cache,
   authorization,
@@ -362,6 +328,10 @@ export function ConnectionsPanel({
   const marketTrigger = useRef<HTMLButtonElement>(null);
   const marketOrigin = useRef<HTMLButtonElement>(null);
   const [marketApp, setMarketApp] = useState<ChannelApplication>();
+  const [webhookForm, setWebhookForm] = useState<{
+    app: ChannelApplication;
+    editing?: ChannelConnectionView;
+  }>();
   const [error, setError] = useState('');
   const [catalogError, setCatalogError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -482,6 +452,14 @@ export function ConnectionsPanel({
   const manager = (id: string) =>
     composePluginUi('connections.manage.' + id, 'slot', [], plugins, desktopLanguage()).items[0];
   const selected = visibleItems?.find((item) => item.connectionId === selectedId);
+  const channelApp =
+    selected?.presentation.userCreated && selected.applicationId
+      ? {
+          pluginId: selected.pluginId,
+          applicationId: selected.applicationId,
+          presentation: selected.presentation,
+        }
+      : undefined;
   const management = selected && manager(selected.pluginId);
   const selectedError = authorization.errorId === selectedId ? authorization.error : '';
   const detailTabs = composePluginUi(
@@ -669,7 +647,7 @@ export function ConnectionsPanel({
         key={item.connectionId}
         name={
           <>
-            {item.presentation.name}
+            {item.identity?.name ?? item.presentation.name}
             {presentation &&
               item.pluginId === presentation.channelId &&
               connectorCli.needsAttention && (
@@ -685,15 +663,17 @@ export function ConnectionsPanel({
           onboarding && item.presentation.deviceCapability === 'system-notifications' ? (
             <Icon name="computer" />
           ) : (
-            item.presentation.logo
+            (item.identity?.logo ?? item.presentation.logo)
           )
         }
         description={
-          onboarding && windowsDevice(item) && connected(item)
-            ? windowsSelection
-            : onboarding
-              ? [account, label(item)].filter(Boolean).join(' · ')
-              : (account ?? '')
+          item.identity
+            ? item.presentation.name
+            : onboarding && windowsDevice(item) && connected(item)
+              ? windowsSelection
+              : onboarding
+                ? [account, label(item)].filter(Boolean).join(' · ')
+                : (account ?? '')
         }
         ready={connected(item)}
         status={label(item)}
@@ -726,7 +706,33 @@ export function ConnectionsPanel({
         item.pluginId === app.pluginId &&
         (item.applicationId ?? item.pluginId) === app.applicationId,
     ) ?? [];
+  async function saveWebhook(identity: ChannelIdentity) {
+    if (!webhookForm) return;
+    const { app, editing } = webhookForm;
+    if (editing) {
+      await client.configureChannel(editing.connectionId, { action: 'identity', identity });
+      setItems((current) =>
+        current?.map((row) =>
+          row.connectionId === editing.connectionId ? { ...row, identity } : row,
+        ),
+      );
+    } else {
+      const connection = await client.addChannel(app, identity);
+      setItems((current) => [
+        ...(current ?? []).filter((row) => row.connectionId !== connection.connectionId),
+        { ...connection, presentation: app.presentation },
+      ]);
+      if (marketOpen) closeMarket();
+      setSelectedId(connection.connectionId);
+    }
+    setWebhookForm(undefined);
+    setRevision((n) => n + 1);
+  }
   async function addAccount(application: ChannelApplication) {
+    if (application.presentation.userCreated) {
+      setWebhookForm({ app: application });
+      return;
+    }
     const connection = await client.addChannel(application);
     const item = visibleItems?.find((row) => row.connectionId === connection.connectionId) ?? {
       ...connection,
@@ -1016,6 +1022,10 @@ export function ConnectionsPanel({
                 : undefined
             }
             onChoose={(app) => {
+              if (app.presentation.userCreated) {
+                setWebhookForm({ app });
+                return true;
+              }
               const existing = matches(app).find(
                 (item) =>
                   item.state !== 'disconnected' ||
@@ -1143,7 +1153,20 @@ export function ConnectionsPanel({
       </div>
       <OverlayPresence>
         {selected &&
-          (connectedApp && directory ? (
+          (connectedApp && channelApp ? (
+            <WebhookDetail
+              key={selected.connectionId}
+              item={selected}
+              onClose={close}
+              onEdit={() => setWebhookForm({ app: channelApp, editing: selected })}
+              onNew={() => setWebhookForm({ app: channelApp })}
+              onDisconnect={async () => {
+                await client.disconnectChannel(selected.connectionId, true);
+                close();
+                setRevision((n) => n + 1);
+              }}
+            />
+          ) : connectedApp && directory ? (
             <CapabilityDirectory
               connection={selected}
               kind={directory}
@@ -1597,6 +1620,14 @@ export function ConnectionsPanel({
             </Drawer>
           ))}
       </OverlayPresence>
+      {webhookForm && (
+        <WebhookForm
+          app={webhookForm.app.presentation}
+          editing={webhookForm.editing}
+          onClose={() => setWebhookForm(undefined)}
+          onSave={saveWebhook}
+        />
+      )}
     </section>
   );
 }

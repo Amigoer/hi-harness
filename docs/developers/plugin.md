@@ -46,9 +46,9 @@ The installed Windows desktop app offers **Windows notifications** during setup 
 
 ## Receive events from a script
 
-In **Settings → Connections → Add connection**, select **Webhook**, connect and choose **Copy URL**. Create another connection for each independent source. Anyone with the URL can send events to that connection. Keep it private and use a reachable HTTPS Gateway for remote senders.
+In **Settings → Connections → Add connection**, select **Webhook**. Name the channel, optionally choose an image, then select **Create** and **Copy URL**. Create a separate channel for each source. Editing its name or icon keeps the same URL. Anyone with the URL can send events to that channel. Keep it private and use a reachable HTTPS Gateway for remote senders.
 
-Set `WEBHOOK_URL` to the copied address and send any JSON value.
+Set `WEBHOOK_URL` to the copied address and send any JSON value. In **Activity**, each event shows its channel name and icon. If the payload has a `title` and `text`, they appear first. Otherwise you can read the JSON preview. Open the event details to view and copy the full JSON.
 
 ```sh
 curl --json '{"event_id":"build-184","project":"Atlas","status":"failed"}' "$WEBHOOK_URL"

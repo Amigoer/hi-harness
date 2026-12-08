@@ -5,7 +5,8 @@ import {
   ApplicationError,
   assertDataScope,
   ChannelError,
-  channelChangeSchema,
+  channelIdentitySchema,
+  channelSettingsChangeSchema,
   channelDiscoverySchema,
   type JsonValue,
 } from '@hh/contracts';
@@ -369,7 +370,14 @@ export function createApplicationHandler(services: GatewayServices, origin: () =
           value.applicationId.length > 256
         )
           throw new ChannelError('invalid_input');
-        send(201, await services.channels.add(context, value.pluginId, value.applicationId));
+        const identity = channelIdentitySchema
+          .optional()
+          .safeParse('identity' in value ? value.identity : undefined);
+        if (!identity.success) throw new ChannelError('invalid_input');
+        send(
+          201,
+          await services.channels.add(context, value.pluginId, value.applicationId, identity.data),
+        );
         return;
       }
       if (
@@ -389,7 +397,7 @@ export function createApplicationHandler(services: GatewayServices, origin: () =
           return;
         }
         if (request.method === 'POST') {
-          const result = channelChangeSchema.safeParse(await body(request));
+          const result = channelSettingsChangeSchema.safeParse(await body(request));
           if (!result.success) throw new ChannelError('invalid_input');
           await services.channels.configure(context, parts[2]!, result.data);
           send(200, {});
