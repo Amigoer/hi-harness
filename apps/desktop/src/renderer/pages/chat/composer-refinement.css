@@ -38,7 +38,7 @@
   content: '';
   position: absolute;
   inset: auto 0 100%;
-  height: calc(var(--spacing) * 10);
+  height: var(--chat-composer-fade-height);
   background: linear-gradient(to bottom, transparent, var(--app));
   pointer-events: none;
 }

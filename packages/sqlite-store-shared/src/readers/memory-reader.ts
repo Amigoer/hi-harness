@@ -125,6 +125,12 @@ function filtersSql(filter: BackendMemorySearchFilter): { sql: string; values: S
     );
     values.push(...filter.sourceKinds);
   }
+  if (filter.excludeSourceKinds?.length) {
+    clauses.push(
+      `json_extract(d.document,'$.source.kind') NOT IN (${filter.excludeSourceKinds.map(() => '?').join(',')})`,
+    );
+    values.push(...filter.excludeSourceKinds);
+  }
   if (filter.types?.length) {
     clauses.push(`json_extract(d.document,'$.type') IN (${filter.types.map(() => '?').join(',')})`);
     values.push(...filter.types);

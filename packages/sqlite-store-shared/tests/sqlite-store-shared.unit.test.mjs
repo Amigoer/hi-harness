@@ -505,7 +505,21 @@ describe('@hh/sqlite-store-shared', () => {
         await tx.put('memory-documents', {
           id: 'wiki-1',
           expectedRevision: null,
-          value: { type: 'concept', createdAt: '2026-01-03T08:00:00.000Z' },
+          value: { type: 'concept', origin: 'user', createdAt: '2026-01-03T08:00:00.000Z' },
+        });
+        await tx.put('memory-documents', {
+          id: 'wiki-2',
+          expectedRevision: null,
+          value: {
+            type: 'observation',
+            evidence: [{ sourceId: 'm-1', quote: 'needle' }],
+            createdAt: '2026-01-02T08:00:00.000Z',
+          },
+        });
+        await tx.put('memory-documents', {
+          id: 'wiki-unverified',
+          expectedRevision: null,
+          value: { type: 'observation', evidence: [], createdAt: '2026-01-04T08:00:00.000Z' },
         });
       });
 
@@ -527,8 +541,11 @@ describe('@hh/sqlite-store-shared', () => {
         const fuStatus = await tx.followupStatus('user-1', ['fu-1'], 'plug-1', 'idea-1', false);
         assert.deepEqual(fuStatus, [{ id: 'fu-1', state: 'ready', goalId: 'g-1' }]);
         const wiki = await tx.wikiPage({ offset: 0, limit: 10, superseded: [] });
-        assert.deepEqual(wiki.ids, ['wiki-1']);
-        assert.deepEqual(wiki.counts, [{ type: 'concept', count: 1 }]);
+        assert.deepEqual(wiki.ids, ['wiki-1', 'wiki-2']);
+        assert.deepEqual(wiki.counts, [
+          { type: 'concept', count: 1 },
+          { type: 'observation', count: 1 },
+        ]);
       });
 
       const history = await manager.readHistory(ctxA, {
@@ -1447,7 +1464,7 @@ describe('@hh/sqlite-store-shared', () => {
     }
   });
 
-  it('matches origin/main 0001-0035 tables, columns, defaults, FKs, index/trigger/FTS5 SQL, and 1+3N split placement with zero drift', async () => {
+  it('matches the migrated v1 schema in v2 tables, columns, defaults, FKs, index/trigger/FTS5 SQL, and 1+3N split placement', async () => {
     const { applySqliteV1Migrations: migrate } = await import(
       '../../../plugins/storage/sqlite/dist/index.js'
     );
@@ -1528,7 +1545,7 @@ describe('@hh/sqlite-store-shared', () => {
           .map((f) => `${f.table}|${f.from}|${f.to}|${f.on_update}|${f.on_delete}`)
           .sort();
 
-      // 1. UNIFIED_SCHEMA_SQL vs origin/main 0001-0035 (plus v2-only internal metadata tables)
+      // 1. UNIFIED_SCHEMA_SQL vs the migrated v1 schema (plus v2-only internal metadata tables)
       const v1Tables = listObjects(v1Db, 'table');
       const unionTables = listObjects(sharedUnionDb, 'table');
       assert.equal(unionTables.includes('migration_quarantine'), true);
@@ -1538,7 +1555,7 @@ describe('@hh/sqlite-store-shared', () => {
           (name) => name !== 'migration_quarantine' && name !== 'sequence_high_water_marks',
         ),
         v1Tables,
-        'table names (excluding v2 internal metadata tables) must match 0001-0035',
+        'table names (excluding v2 internal metadata tables) must match the migrated v1 schema',
       );
 
       for (const tableName of v1Tables) {
@@ -1559,7 +1576,7 @@ describe('@hh/sqlite-store-shared', () => {
       assert.deepEqual(
         [...unionIndexes.entries()],
         [...v1Indexes.entries()],
-        'normalized index SQL (including partial predicates) must match 0001-0035',
+        'normalized index SQL (including partial predicates) must match the migrated v1 schema',
       );
 
       const v1Triggers = sqlMap(v1Db, 'trigger');
@@ -1567,7 +1584,7 @@ describe('@hh/sqlite-store-shared', () => {
       assert.deepEqual(
         [...unionTriggers.entries()],
         [...v1Triggers.entries()],
-        'normalized trigger SQL must match 0001-0035',
+        'normalized trigger SQL must match the migrated v1 schema',
       );
 
       for (const ftsTable of ['memory_fts', 'memory_recent_fts', 'memory_recent_jsonl_fts']) {
@@ -1684,17 +1701,17 @@ describe('@hh/sqlite-store-shared', () => {
       assert.deepEqual(
         [...splitTableSet].sort(),
         v1Tables,
-        'union of split tables must cover 0001-0035',
+        'union of split tables must cover the migrated v1 schema',
       );
       assert.deepEqual(
         [...splitIndexUnion.entries()].sort(([a], [b]) => a.localeCompare(b)),
         [...v1Indexes.entries()],
-        'union of split indexes must match 0001-0035 SQL identically',
+        'union of split indexes must match the migrated v1 schema SQL identically',
       );
       assert.deepEqual(
         [...splitTriggerUnion.entries()].sort(([a], [b]) => a.localeCompare(b)),
         [...v1Triggers.entries()],
-        'union of split triggers must match 0001-0035 SQL identically',
+        'union of split triggers must match the migrated v1 schema SQL identically',
       );
 
       for (const ftsTable of ['memory_fts', 'memory_recent_fts', 'memory_recent_jsonl_fts']) {

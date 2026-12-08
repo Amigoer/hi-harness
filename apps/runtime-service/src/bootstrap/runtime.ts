@@ -600,6 +600,9 @@ export async function assembleRuntime(
     get sidechatToolNames() {
       return [
         'manage_config_variable',
+        'memory_get',
+        'memory_search_local',
+        'memory_modify',
         ...(integration?.sidechatBrowserTool ? [integration.sidechatBrowserTool] : []),
         ...(conversationIntegration?.sidechatToolNames ?? []),
       ];
