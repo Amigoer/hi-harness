@@ -9,7 +9,7 @@ const event: EventRecord = {
     event: {
       request_id: 'mail-1',
       timestamp: '2026-11-01T08:00:00Z',
-      client: { os: 'service', app: 'gmail', detail: {} },
+      client: { os: 'service', app: 'mail', detail: {} },
       body: { subject: '周末行程', from: '我自己', text: '周六上午出发。\n请准备随身清单。' },
     },
     receive_timestamp: '2026-11-01T08:00:01Z',

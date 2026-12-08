@@ -23,11 +23,6 @@
       "manifest": "manifest"
     },
     {
-      "module": "@hh/channel-gmail",
-      "export": "channelPlugin",
-      "manifest": "manifest"
-    },
-    {
       "module": "@hh/channel-composio",
       "export": "channelPlugin",
       "manifest": "manifest"

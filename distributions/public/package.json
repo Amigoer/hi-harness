@@ -21,7 +21,6 @@
     "@hh/decision-llm": "workspace:*",
     "@hh/decision-jev": "workspace:*",
     "@hh/channel-macos-notifications": "workspace:*",
-    "@hh/channel-gmail": "workspace:*",
     "@hh/model-openai-images": "workspace:*",
     "@hh/plugin-hi-harness-chrome": "workspace:*",
     "@hh/plugin-devtools": "workspace:*",

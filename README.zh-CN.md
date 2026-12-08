@@ -43,7 +43,7 @@ https://github.com/user-attachments/assets/8b33a90d-f2cd-44fe-af43-394365571d1f
 
 ### 主动处理
 
-hi harness 通过 Channel Plugin 接入 Gmail、飞书、钉钉及桌面系统通知，并通过 Composio 扩展至更丰富的应用生态。
+hi harness 通过渠道插件接入飞书、钉钉和桌面系统通知，通过 Composio 连接 Gmail 等应用。
 
 外部事件不会直接触发 Harness 执行。独立的 Decision Model 结合用户上下文、目标和当前进展，判断事件的相关性与处理时机：立即处理、等待更多信息，或仅作记录。决策层支持多种模型服务，也可以与负责执行的 Harness 分开配置。
 

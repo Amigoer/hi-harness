@@ -55,9 +55,6 @@ importers:
       '@hh/channel-feishu':
         specifier: workspace:*
         version: link:../../plugins/channels/feishu
-      '@hh/channel-gmail':
-        specifier: workspace:*
-        version: link:../../plugins/channels/gmail
       '@hh/channel-macos-notifications':
         specifier: workspace:*
         version: link:../../plugins/channels/macos-notifications
@@ -1031,27 +1028,6 @@ importers:
       "@hh/contracts":
         specifier: workspace:*
         version: link:../../../packages/contracts
-      "@hh/plugin-sdk":
-        specifier: workspace:*
-        version: link:../../../packages/plugin-sdk
-      zod:
-        specifier: 4.1.12
-        version: 4.1.12
-    devDependencies:
-      "@types/node":
-        specifier: 22.20.5
-        version: 22.20.5
-  plugins/channels/gmail:
-    dependencies:
-      "@hh/contracts":
-        specifier: workspace:*
-        version: link:../../../packages/contracts
-      "@hh/credentials":
-        specifier: workspace:*
-        version: link:../../../packages/credentials
-      "@hh/fs":
-        specifier: workspace:*
-        version: link:../../../packages/fs
       "@hh/plugin-sdk":
         specifier: workspace:*
         version: link:../../../packages/plugin-sdk
