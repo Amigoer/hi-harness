@@ -1226,7 +1226,10 @@ export async function openRuntimeStorage(
             try {
               const identity = await identifyPrivatePath(proof.targetPath);
               const expectedKind = proof.kind ?? 'directory';
-              if (identity.kind === expectedKind && identity.fileKey === proof.fileKey) {
+              if (
+                identity.kind === expectedKind &&
+                (identity.cleanupFileKey === proof.fileKey || identity.fileKey === proof.fileKey)
+              ) {
                 recoveredAction = 'retired';
               } else {
                 recoveredAction = 'blocked';

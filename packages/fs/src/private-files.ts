@@ -851,7 +851,9 @@ async function executeDirectorySwapRecoveryUnderLock(
 
   const readCurrentTargetFileKey = async (): Promise<string | undefined> => {
     const identity = await identifyPrivatePath(canonicalTarget).catch(() => undefined);
-    return identity?.kind === 'directory' ? identity.fileKey : undefined;
+    return identity?.kind === 'directory'
+      ? (identity.cleanupFileKey ?? identity.fileKey)
+      : undefined;
   };
 
   const identityFields = (
@@ -1033,9 +1035,13 @@ export async function publishStagedPrivateDirectory(
   );
   const stagingIdentity = await identifyPrivatePath(normalizedStaging).catch(() => undefined);
   const previousTargetFileKey =
-    previousTargetIdentity?.kind === 'directory' ? previousTargetIdentity.fileKey : undefined;
+    previousTargetIdentity?.kind === 'directory'
+      ? (previousTargetIdentity.cleanupFileKey ?? previousTargetIdentity.fileKey)
+      : undefined;
   const stagingFileKey =
-    stagingIdentity?.kind === 'directory' ? stagingIdentity.fileKey : undefined;
+    stagingIdentity?.kind === 'directory'
+      ? (stagingIdentity.cleanupFileKey ?? stagingIdentity.fileKey)
+      : undefined;
   const journal: DirectorySwapJournal = {
     version: 1,
     targetDir: normalizedDestination,
