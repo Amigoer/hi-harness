@@ -187,13 +187,11 @@ export function IngressAddress({ connectionId }: { connectionId: string }) {
 export function WebhookDetail({
   item,
   onEdit,
-  onNew,
   onDisconnect,
   onClose,
 }: {
   item: ChannelConnectionView;
   onEdit(): void;
-  onNew(): void;
   onDisconnect(): Promise<void>;
   onClose(): void;
 }) {
@@ -247,7 +245,6 @@ export function WebhookDetail({
         </>
       ) : (
         <div className="webhook-line">
-          <button onClick={onNew}>{t('connection.addAnother')}</button>
           <button className="webhook-disconnect webhook-end" onClick={() => setConfirm(true)}>
             {t('settings.connections.disconnect')}
           </button>

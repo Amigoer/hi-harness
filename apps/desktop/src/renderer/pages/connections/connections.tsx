@@ -1159,7 +1159,6 @@ export function ConnectionsPanel({
               item={selected}
               onClose={close}
               onEdit={() => setWebhookForm({ app: channelApp, editing: selected })}
-              onNew={() => setWebhookForm({ app: channelApp })}
               onDisconnect={async () => {
                 await client.disconnectChannel(selected.connectionId, true);
                 close();
