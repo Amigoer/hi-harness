@@ -8,6 +8,7 @@ import {
   readFile,
   rm,
   symlink,
+  realpath,
   writeFile,
 } from 'node:fs/promises';
 import os from 'node:os';
@@ -1586,7 +1587,11 @@ test('migrator safety guardrails: alias, nesting, initialize vs replace, AbortSi
     await writeFile(keepFile, 'keep-file', 'utf8');
 
     const removed = await cleanupAbandonedStagingDirectories(cleanupParent);
-    assert.deepEqual([...removed].sort(), [stale1, stale2].sort());
+    const canonicalCleanupParent = await realpath(cleanupParent);
+    assert.deepEqual(
+      [...removed].sort(),
+      [stale1, stale2].map((d) => path.join(canonicalCleanupParent, path.basename(d))).sort(),
+    );
     assert.equal(await pathExists(stale1), false);
     assert.equal(await pathExists(stale2), false);
     assert.equal(await pathExists(keepDir), true);
@@ -2407,8 +2412,11 @@ test('cleanupAbandonedStagingDirectories handles hyphenated UUID target dirs and
       'utf8',
     );
 
+    const canonicalWorkDir = await realpath(workDir);
     const removedParentScan = await cleanupAbandonedStagingDirectories(workDir);
-    assert.deepEqual(removedParentScan, [abandonedSibling]);
+    assert.deepEqual(removedParentScan, [
+      path.join(canonicalWorkDir, path.basename(abandonedSibling)),
+    ]);
     assert.equal(await pathExists(swapStaging), true, 'swap-referenced staging dir must survive');
     assert.equal(await pathExists(abandonedSibling), false);
 
