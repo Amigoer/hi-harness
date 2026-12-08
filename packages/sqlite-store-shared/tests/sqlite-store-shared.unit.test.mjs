@@ -1447,7 +1447,7 @@ describe('@hh/sqlite-store-shared', () => {
     }
   });
 
-  it('matches origin/main 0001-0035 tables, columns, defaults, FKs, index/trigger/FTS5 SQL, and 1+3N split placement with zero drift', async () => {
+  it('matches the migrated v1 schema in v2 tables, columns, defaults, FKs, index/trigger/FTS5 SQL, and 1+3N split placement', async () => {
     const { applySqliteV1Migrations: migrate } = await import(
       '../../../plugins/storage/sqlite/dist/index.js'
     );
@@ -1528,14 +1528,14 @@ describe('@hh/sqlite-store-shared', () => {
           .map((f) => `${f.table}|${f.from}|${f.to}|${f.on_update}|${f.on_delete}`)
           .sort();
 
-      // 1. UNIFIED_SCHEMA_SQL vs origin/main 0001-0035 (plus v2-only migration_quarantine)
+      // 1. UNIFIED_SCHEMA_SQL vs the migrated v1 schema (plus v2-only migration_quarantine)
       const v1Tables = listObjects(v1Db, 'table');
       const unionTables = listObjects(sharedUnionDb, 'table');
       assert.equal(unionTables.includes('migration_quarantine'), true);
       assert.deepEqual(
         unionTables.filter((name) => name !== 'migration_quarantine'),
         v1Tables,
-        'table names (excluding migration_quarantine) must match 0001-0035',
+        'table names (excluding migration_quarantine) must match the migrated v1 schema',
       );
 
       for (const tableName of v1Tables) {
@@ -1556,7 +1556,7 @@ describe('@hh/sqlite-store-shared', () => {
       assert.deepEqual(
         [...unionIndexes.entries()],
         [...v1Indexes.entries()],
-        'normalized index SQL (including partial predicates) must match 0001-0035',
+        'normalized index SQL (including partial predicates) must match the migrated v1 schema',
       );
 
       const v1Triggers = sqlMap(v1Db, 'trigger');
@@ -1564,7 +1564,7 @@ describe('@hh/sqlite-store-shared', () => {
       assert.deepEqual(
         [...unionTriggers.entries()],
         [...v1Triggers.entries()],
-        'normalized trigger SQL must match 0001-0035',
+        'normalized trigger SQL must match the migrated v1 schema',
       );
 
       for (const ftsTable of ['memory_fts', 'memory_recent_fts', 'memory_recent_jsonl_fts']) {
@@ -1677,17 +1677,17 @@ describe('@hh/sqlite-store-shared', () => {
       assert.deepEqual(
         [...splitTableSet].sort(),
         v1Tables,
-        'union of split tables must cover 0001-0035',
+        'union of split tables must cover the migrated v1 schema',
       );
       assert.deepEqual(
         [...splitIndexUnion.entries()].sort(([a], [b]) => a.localeCompare(b)),
         [...v1Indexes.entries()],
-        'union of split indexes must match 0001-0035 SQL identically',
+        'union of split indexes must match the migrated v1 schema SQL identically',
       );
       assert.deepEqual(
         [...splitTriggerUnion.entries()].sort(([a], [b]) => a.localeCompare(b)),
         [...v1Triggers.entries()],
-        'union of split triggers must match 0001-0035 SQL identically',
+        'union of split triggers must match the migrated v1 schema SQL identically',
       );
 
       for (const ftsTable of ['memory_fts', 'memory_recent_fts', 'memory_recent_jsonl_fts']) {
