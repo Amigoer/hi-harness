@@ -179,8 +179,6 @@ Thanks to [Codex](https://github.com/openai/codex), [Pi](https://github.com/eare
 
 Thanks to [Composio](https://composio.dev) for event integration.
 
-<!-- Enable after the public contributor and star endpoints return project data.
-
 ## Contributors
 
 Code, documentation, and integration contributions are credited in the [GitHub contributors graph](https://github.com/hi-harness/hi-harness/graphs/contributors).
@@ -191,13 +189,12 @@ Code, documentation, and integration contributions are credited in the [GitHub c
 
 [See who has starred hi harness on GitHub](https://github.com/hi-harness/hi-harness/stargazers). The chart tracks stars over time.
 
-<a href="https://www.star-history.com/hi-harness/hi-harness"><picture>
-
-  <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=hi-harness/hi-harness&amp;type=date&amp;legend=top-left&amp;theme=dark">
-  <img src="https://api.star-history.com/chart?repos=hi-harness/hi-harness&amp;type=date&amp;legend=top-left" alt="hi harness Star History">
-</picture></a>
-
--->
+<a href="https://www.star-history.com/hi-harness/hi-harness">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=hi-harness/hi-harness&amp;type=date&amp;legend=top-left&amp;theme=dark">
+    <img src="https://api.star-history.com/chart?repos=hi-harness/hi-harness&amp;type=date&amp;legend=top-left" alt="hi harness Star History">
+  </picture>
+</a>
 
 ## License
 
