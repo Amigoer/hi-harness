@@ -187,8 +187,6 @@ Windows：
 
 感谢 [Composio](https://composio.dev) 提供事件接入能力。
 
-<!-- 仓库公开且头像与 Star 接口返回真实数据后，可移除本段注释。
-
 ## 贡献者
 
 代码、文档与集成的贡献记录可以在 [GitHub 贡献者页面](https://github.com/hi-harness/hi-harness/graphs/contributors) 查看。
@@ -199,13 +197,12 @@ Windows：
 
 [在 GitHub 查看关注项目的人](https://github.com/hi-harness/hi-harness/stargazers)。趋势图记录项目的 Star 变化。
 
-<a href="https://www.star-history.com/hi-harness/hi-harness"><picture>
-
-  <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=hi-harness/hi-harness&amp;type=date&amp;legend=top-left&amp;theme=dark">
-  <img src="https://api.star-history.com/chart?repos=hi-harness/hi-harness&amp;type=date&amp;legend=top-left" alt="hi harness Star History">
-</picture></a>
-
--->
+<a href="https://www.star-history.com/hi-harness/hi-harness">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=hi-harness/hi-harness&amp;type=date&amp;legend=top-left&amp;theme=dark">
+    <img src="https://api.star-history.com/chart?repos=hi-harness/hi-harness&amp;type=date&amp;legend=top-left" alt="hi harness Star History">
+  </picture>
+</a>
 
 ## 许可证
 
