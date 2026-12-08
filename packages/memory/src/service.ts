@@ -499,6 +499,9 @@ export async function createMemoryService(
       const filter = {
         ...(input.filter?.types ? { types: input.filter.types } : {}),
         ...(input.filter?.sourceKinds ? { sourceKinds: input.filter.sourceKinds } : {}),
+        ...(input.filter?.excludeSourceKinds
+          ? { excludeSourceKinds: input.filter.excludeSourceKinds }
+          : {}),
         ...(input.filter?.tags ? { tags: input.filter.tags } : {}),
         ...(input.goalId ? { goalId: input.goalId } : {}),
       };
@@ -537,6 +540,9 @@ export async function createMemoryService(
       const filter = {
         ...(input.filter?.types ? { types: input.filter.types } : {}),
         ...(input.filter?.sourceKinds ? { sourceKinds: input.filter.sourceKinds } : {}),
+        ...(input.filter?.excludeSourceKinds
+          ? { excludeSourceKinds: input.filter.excludeSourceKinds }
+          : {}),
         ...(input.filter?.tags ? { tags: input.filter.tags } : {}),
         ...(input.goalId ? { goalId: input.goalId } : {}),
       };
@@ -573,6 +579,9 @@ export async function createMemoryService(
       const document = {
         ...(input.type === undefined ? {} : { type: input.type }),
         ...(input.title === undefined ? {} : { title: input.title }),
+        ...(input.evidenceConfidence === undefined
+          ? {}
+          : { evidenceConfidence: input.evidenceConfidence }),
         content: input.content,
         format: input.format,
         source: input.source,

@@ -329,6 +329,7 @@ export interface BackendMemoryReceipt {
 export interface BackendMemorySearchFilter {
   goalId?: string;
   sourceKinds?: readonly string[];
+  excludeSourceKinds?: readonly string[];
   tags?: readonly string[];
   types?: readonly string[];
 }
