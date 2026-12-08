@@ -2623,7 +2623,7 @@ export function ChatView({
               aria-label={panelTabLabel(tab)}
               data-ui-tooltip={panelTabLabel(tab)}
             >
-              <Icon name={tab === 'runs' ? 'list' : tab === 'schedules' ? 'clock' : 'person'} />
+              <span className="runs-tab-label">{panelTabLabel(tab)}</span>
               <Tabs.Indicator />
             </Tabs.Tab>
           ))}
