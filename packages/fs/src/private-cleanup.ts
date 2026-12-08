@@ -8,6 +8,8 @@ import { renameAfterUnlock } from './rename.js';
 export interface PrivatePathIdentity {
   readonly location: string;
   readonly fileKey: string | undefined;
+  /** Identifies the file or directory generation for destructive operations. */
+  readonly cleanupFileKey: string | undefined;
   readonly kind: 'directory' | 'file';
 }
 
@@ -38,6 +40,19 @@ export function computeStableFileKey(stat: BigIntStats): string | undefined {
     return `${stat.dev.toString(10)}:${stat.ino.toString(10)}`;
   }
   return undefined;
+}
+
+function computeCleanupFileKey(stat: BigIntStats): string | undefined {
+  // Filesystems can recycle an inode after the original path has been removed.
+  if (stat.ino === 0n || stat.birthtimeNs <= 0n) return undefined;
+  return `v2:${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+}
+
+function checkCleanupFileKey(identity: PrivatePathIdentity, expected: string): string | undefined {
+  if (identity.cleanupFileKey === undefined || identity.fileKey === expected) {
+    return 'unstable_file_key';
+  }
+  return identity.cleanupFileKey === expected ? undefined : 'file_key_mismatch';
 }
 
 function checkPosixOwnershipAndMode(
@@ -132,6 +147,10 @@ export async function identifyPrivatePath(targetPath: string): Promise<PrivatePa
   return {
     location: canonicalPath,
     fileKey: computeStableFileKey(canonicalStat),
+    cleanupFileKey:
+      canonicalStat.birthtimeNs === stat.birthtimeNs
+        ? computeCleanupFileKey(canonicalStat)
+        : undefined,
     kind,
   };
 }
@@ -172,7 +191,7 @@ export async function verifyAndCleanupPrivateDirectory(
   if (!stat.isDirectory()) {
     return { status: 'blocked', reason: 'not_a_directory' };
   }
-  if (computeStableFileKey(stat) === undefined) {
+  if (computeCleanupFileKey(stat) === undefined) {
     return { status: 'blocked', reason: 'unstable_file_key' };
   }
 
@@ -222,11 +241,9 @@ export async function verifyAndCleanupPrivateDirectory(
   if (identity.kind !== 'directory') {
     return { status: 'blocked', reason: 'not_a_directory' };
   }
-  if (identity.fileKey === undefined) {
-    return { status: 'blocked', reason: 'unstable_file_key' };
-  }
-  if (identity.fileKey !== expectedFileKey) {
-    return { status: 'blocked', reason: 'file_key_mismatch' };
+  const keyFailure = checkCleanupFileKey(identity, expectedFileKey);
+  if (keyFailure) {
+    return { status: 'blocked', reason: keyFailure };
   }
 
   // Stage to a sibling directory before recursive removal to close TOCTOU swap windows.
@@ -251,11 +268,11 @@ export async function verifyAndCleanupPrivateDirectory(
     };
   }
 
-  if (stagedIdentity.fileKey === undefined) {
+  if (stagedIdentity.cleanupFileKey === undefined) {
     await renameAfterUnlock(stagedPath, canonicalTarget).catch(() => undefined);
     return { status: 'blocked', reason: 'unstable_file_key' };
   }
-  if (stagedIdentity.fileKey !== expectedFileKey) {
+  if (stagedIdentity.cleanupFileKey !== expectedFileKey) {
     await renameAfterUnlock(stagedPath, canonicalTarget).catch(() => undefined);
     return { status: 'blocked', reason: 'file_key_changed_during_cleanup' };
   }
@@ -314,7 +331,7 @@ export async function verifyAndCleanupPrivateFile(
   if (!stat.isFile()) {
     return { status: 'blocked', reason: 'not_a_file' };
   }
-  if (computeStableFileKey(stat) === undefined) {
+  if (computeCleanupFileKey(stat) === undefined) {
     return { status: 'blocked', reason: 'unstable_file_key' };
   }
 
@@ -366,11 +383,9 @@ export async function verifyAndCleanupPrivateFile(
   if (identity.kind !== 'file') {
     return { status: 'blocked', reason: 'not_a_file' };
   }
-  if (identity.fileKey === undefined) {
-    return { status: 'blocked', reason: 'unstable_file_key' };
-  }
-  if (identity.fileKey !== expectedFileKey) {
-    return { status: 'blocked', reason: 'file_key_mismatch' };
+  const keyFailure = checkCleanupFileKey(identity, expectedFileKey);
+  if (keyFailure) {
+    return { status: 'blocked', reason: keyFailure };
   }
 
   // Stage to a sibling file in the same parent directory before unlinking to close TOCTOU swap windows.
@@ -399,11 +414,11 @@ export async function verifyAndCleanupPrivateFile(
     await renameAfterUnlock(stagedPath, canonicalTarget).catch(() => undefined);
     return { status: 'blocked', reason: 'not_a_file' };
   }
-  if (stagedIdentity.fileKey === undefined) {
+  if (stagedIdentity.cleanupFileKey === undefined) {
     await renameAfterUnlock(stagedPath, canonicalTarget).catch(() => undefined);
     return { status: 'blocked', reason: 'unstable_file_key' };
   }
-  if (stagedIdentity.fileKey !== expectedFileKey) {
+  if (stagedIdentity.cleanupFileKey !== expectedFileKey) {
     await renameAfterUnlock(stagedPath, canonicalTarget).catch(() => undefined);
     return { status: 'blocked', reason: 'file_key_changed_during_cleanup' };
   }

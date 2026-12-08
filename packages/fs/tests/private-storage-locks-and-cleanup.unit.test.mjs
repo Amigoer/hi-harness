@@ -77,10 +77,10 @@ describe('Private cleanup path overlap, stable fileKey, and race-free storage pr
 
       // Cleanup of ..archive child when parentDir is protected MUST be blocked.
       const childIdentity = await identifyPrivatePath(dotDotArchiveChild);
-      assert.ok(childIdentity.fileKey);
+      assert.ok(childIdentity.cleanupFileKey);
       const childBlocked = await verifyAndCleanupPrivateDirectory({
         targetPath: dotDotArchiveChild,
-        expectedFileKey: childIdentity.fileKey,
+        expectedFileKey: childIdentity.cleanupFileKey,
         activeProtectedPaths: [parentDir],
       });
       assert.equal(childBlocked.status, 'blocked');
@@ -89,10 +89,10 @@ describe('Private cleanup path overlap, stable fileKey, and race-free storage pr
 
       // Cleanup of parentDir when ..archive child is protected MUST also be blocked.
       const parentIdentity = await identifyPrivatePath(parentDir);
-      assert.ok(parentIdentity.fileKey);
+      assert.ok(parentIdentity.cleanupFileKey);
       const parentBlocked = await verifyAndCleanupPrivateDirectory({
         targetPath: parentDir,
-        expectedFileKey: parentIdentity.fileKey,
+        expectedFileKey: parentIdentity.cleanupFileKey,
         activeProtectedPaths: [dotDotArchiveChild],
       });
       assert.equal(parentBlocked.status, 'blocked');
@@ -101,7 +101,7 @@ describe('Private cleanup path overlap, stable fileKey, and race-free storage pr
     });
   });
 
-  it('requires rename-stable dev:ino fileKey and blocks unstable/fallback keys before staging', async () => {
+  it('rejects directory cleanup when the proof lacks or mismatches the creation time', async () => {
     assert.equal(computeStableFileKey({ dev: 0n, ino: 0n }), undefined);
     assert.equal(computeStableFileKey({ dev: 42n, ino: 99n }), '42:99');
 
@@ -111,14 +111,24 @@ describe('Private cleanup path overlap, stable fileKey, and race-free storage pr
       await chmod(targetDir, 0o700);
       await writeFile(path.join(targetDir, 'keep.txt'), 'safe\n', { mode: 0o600 });
 
-      const outcome = await verifyAndCleanupPrivateDirectory({
-        targetPath: targetDir,
-        expectedFileKey: 'fallback:deadbeef',
-        activeProtectedPaths: [],
-      });
-      assert.equal(outcome.status, 'blocked');
-      assert.equal(outcome.reason, 'unstable_file_key');
-      assert.equal(await pathExists(path.join(targetDir, 'keep.txt')), true);
+      const identity = await identifyPrivatePath(targetDir);
+      assert.ok(identity.fileKey);
+      assert.ok(identity.cleanupFileKey);
+      const [version, device, inode, birthtime] = identity.cleanupFileKey.split(':');
+
+      for (const [expectedFileKey, reason] of [
+        ['fallback:deadbeef', 'unstable_file_key'],
+        [identity.fileKey, 'unstable_file_key'],
+        [[version, device, inode, BigInt(birthtime) + 1n].join(':'), 'file_key_mismatch'],
+      ]) {
+        const outcome = await verifyAndCleanupPrivateDirectory({
+          targetPath: targetDir,
+          expectedFileKey,
+          activeProtectedPaths: [],
+        });
+        assert.deepEqual(outcome, { status: 'blocked', reason });
+        assert.equal(await pathExists(path.join(targetDir, 'keep.txt')), true);
+      }
     });
   });
 
@@ -518,13 +528,13 @@ describe('Private cleanup path overlap, stable fileKey, and race-free storage pr
 
       const identity = await identifyPrivatePath(targetFile);
       assert.equal(identity.kind, 'file');
-      assert.ok(identity.fileKey);
+      assert.ok(identity.cleanupFileKey);
 
       // 1. Directory target is rejected as not_a_file.
       const dirIdentity = await identifyPrivatePath(v2Dir);
       const dirBlocked = await verifyAndCleanupPrivateFile({
         targetPath: v2Dir,
-        expectedFileKey: dirIdentity.fileKey,
+        expectedFileKey: dirIdentity.cleanupFileKey,
         activeProtectedPaths: [],
       });
       assert.equal(dirBlocked.status, 'blocked');
@@ -536,7 +546,7 @@ describe('Private cleanup path overlap, stable fileKey, and race-free storage pr
       await symlink(targetFile, symlinkFile);
       const symlinkBlocked = await verifyAndCleanupPrivateFile({
         targetPath: symlinkFile,
-        expectedFileKey: identity.fileKey,
+        expectedFileKey: identity.cleanupFileKey,
         activeProtectedPaths: [v2Dir],
       });
       assert.equal(symlinkBlocked.status, 'blocked');
@@ -544,21 +554,27 @@ describe('Private cleanup path overlap, stable fileKey, and race-free storage pr
       assert.equal(await pathExists(targetFile), true);
       await rm(symlinkFile, { force: true });
 
-      // 3. Mismatched fileKey is rejected and leaves file + sidecars untouched.
-      const mismatchBlocked = await verifyAndCleanupPrivateFile({
-        targetPath: targetFile,
-        expectedFileKey: 'wrong:filekey',
-        activeProtectedPaths: [v2Dir],
-      });
-      assert.equal(mismatchBlocked.status, 'blocked');
-      assert.equal(mismatchBlocked.reason, 'file_key_mismatch');
-      assert.equal(await pathExists(targetFile), true);
-      assert.equal(await pathExists(walFile), true);
+      // 3. Missing or mismatched creation time leaves the file and its sidecars untouched.
+      assert.ok(identity.fileKey);
+      const [version, device, inode, birthtime] = identity.cleanupFileKey.split(':');
+      for (const [expectedFileKey, reason] of [
+        [identity.fileKey, 'unstable_file_key'],
+        [[version, device, inode, BigInt(birthtime) + 1n].join(':'), 'file_key_mismatch'],
+      ]) {
+        const outcome = await verifyAndCleanupPrivateFile({
+          targetPath: targetFile,
+          expectedFileKey,
+          activeProtectedPaths: [v2Dir],
+        });
+        assert.deepEqual(outcome, { status: 'blocked', reason });
+        assert.equal(await pathExists(targetFile), true);
+        assert.equal(await pathExists(walFile), true);
+      }
 
       // 4. Protected-path overlap (exact file or ancestor directory) is rejected.
       const exactOverlap = await verifyAndCleanupPrivateFile({
         targetPath: targetFile,
-        expectedFileKey: identity.fileKey,
+        expectedFileKey: identity.cleanupFileKey,
         activeProtectedPaths: [targetFile],
       });
       assert.equal(exactOverlap.status, 'blocked');
@@ -566,7 +582,7 @@ describe('Private cleanup path overlap, stable fileKey, and race-free storage pr
 
       const ancestorOverlap = await verifyAndCleanupPrivateFile({
         targetPath: targetFile,
-        expectedFileKey: identity.fileKey,
+        expectedFileKey: identity.cleanupFileKey,
         activeProtectedPaths: [dbDir],
       });
       assert.equal(ancestorOverlap.status, 'blocked');
@@ -577,7 +593,7 @@ describe('Private cleanup path overlap, stable fileKey, and race-free storage pr
         await chmod(targetFile, 0o644);
         const broadMode = await verifyAndCleanupPrivateFile({
           targetPath: targetFile,
-          expectedFileKey: identity.fileKey,
+          expectedFileKey: identity.cleanupFileKey,
           activeProtectedPaths: [v2Dir],
         });
         assert.equal(broadMode.status, 'blocked');
@@ -592,7 +608,7 @@ describe('Private cleanup path overlap, stable fileKey, and race-free storage pr
       // 7. Valid proof cleans ONLY targetFile + real SQLite sidecars, leaving db.json, instances/, and sibling untouched!
       const cleaned = await verifyAndCleanupPrivateFile({
         targetPath: targetFile,
-        expectedFileKey: identity.fileKey,
+        expectedFileKey: identity.cleanupFileKey,
         activeProtectedPaths: [v2Dir],
         sidecarSuffixes: ['-wal', '-shm', '-custom'],
       });
@@ -613,7 +629,7 @@ describe('Private cleanup path overlap, stable fileKey, and race-free storage pr
       // 8. Re-running on missing file returns status='missing'.
       const missing = await verifyAndCleanupPrivateFile({
         targetPath: targetFile,
-        expectedFileKey: identity.fileKey,
+        expectedFileKey: identity.cleanupFileKey,
         activeProtectedPaths: [v2Dir],
       });
       assert.equal(missing.status, 'missing');
