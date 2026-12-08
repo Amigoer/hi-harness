@@ -1969,8 +1969,12 @@ test('control-plane create and inspectInstance enforce instancesRoot path contai
   const instancesRoot = join(dataRoot, 'db', 'instances');
   const escapedLink = join(instancesRoot, 'escaped-link');
   const danglingLink = join(instancesRoot, 'dangling-link');
+  const internalLink = join(instancesRoot, 'internal-link');
+  const externalAliasToInstances = join(root, 'instances-alias');
   await symlink(outsideDir, escapedLink);
   await symlink(join(root, 'nonexistent-outside'), danglingLink);
+  await symlink(join(instancesRoot, 'standard-sqlite-v2-001'), internalLink);
+  await symlink(instancesRoot, externalAliasToInstances);
 
   const invalidConfigs = [
     { rootDir: outsideDir },
@@ -1978,6 +1982,9 @@ test('control-plane create and inspectInstance enforce instancesRoot path contai
     { rootDir: '../outside-secret' },
     { rootDir: escapedLink },
     { rootDir: danglingLink },
+    { rootDir: internalLink },
+    { rootDir: join(internalLink, 'nested') },
+    { rootDir: join(externalAliasToInstances, 'via-external-alias') },
     { path: join(instancesRoot, 'via-path') },
     { databasePath: join(instancesRoot, 'via-db-path') },
   ];

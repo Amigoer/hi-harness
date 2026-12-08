@@ -413,6 +413,7 @@ describe('MultiWriteExecutor + HybridPeerQueue + TopologyCoordinator (E2)', () =
       const queue = new HybridPeerQueue({
         queueDir,
         maxMemoryBytes: 1024,
+        hardMemoryCapBytes: 16_384,
         segmentTargetBytes: 512,
         revertMemoryRatio: 0.5,
         maxRetryWindowMs: 5000,
@@ -582,6 +583,7 @@ describe('MultiWriteExecutor + HybridPeerQueue + TopologyCoordinator (E2)', () =
       const queue = new HybridPeerQueue({
         queueDir,
         maxMemoryBytes: 500,
+        hardMemoryCapBytes: 16_384,
         segmentTargetBytes: 300,
         maxDiskBytes: 1200,
         maxRetryWindowMs: 60_000,
@@ -1185,6 +1187,7 @@ describe('MultiWriteExecutor + HybridPeerQueue + TopologyCoordinator (E2)', () =
       const queue = new HybridPeerQueue({
         queueDir,
         maxMemoryBytes: 600,
+        hardMemoryCapBytes: 16_384,
         segmentTargetBytes: 400,
         maxRetryWindowMs: 5000,
         initialRetryDelayMs: 20,
@@ -1270,7 +1273,11 @@ describe('MultiWriteExecutor + HybridPeerQueue + TopologyCoordinator (E2)', () =
       });
 
       // Trigger spill failure by exceeding maxMemoryBytes and hardMemoryCapBytes while p-lagging is stuck.
-      for (let i = 1; i <= 4; i++) {
+      for (let i = 1; i <= 2; i++) {
+        await executor.commit(makeRecordBatch(`io-${i}`, `k-${i}`, i, { data: 'd'.repeat(300) }));
+      }
+      await sleep(20);
+      for (let i = 3; i <= 4; i++) {
         await executor.commit(makeRecordBatch(`io-${i}`, `k-${i}`, i, { data: 'd'.repeat(300) }));
       }
 
@@ -1344,6 +1351,7 @@ describe('MultiWriteExecutor + HybridPeerQueue + TopologyCoordinator (E2)', () =
       const queue2 = new HybridPeerQueue({
         queueDir,
         maxMemoryBytes: 400,
+        hardMemoryCapBytes: 16_384,
         segmentTargetBytes: 300,
         defaultLocalDrainTimeoutMs: 60,
       });
@@ -1533,6 +1541,7 @@ describe('MultiWriteExecutor + HybridPeerQueue + TopologyCoordinator (E2)', () =
       const queue = new HybridPeerQueue({
         queueDir,
         maxMemoryBytes: 500,
+        hardMemoryCapBytes: 16_384,
         segmentTargetBytes: 1024,
         appendSpillFile: async (filePath, payload) => {
           spillCalls += 1;
@@ -1693,6 +1702,7 @@ describe('MultiWriteExecutor + HybridPeerQueue + TopologyCoordinator (E2)', () =
 
       for (let i = 1; i <= 5; i++) {
         await queue.enqueue(makeRecordBatch(`hard-${i}`, `k-${i}`, i, { body: 'x'.repeat(300) }));
+        await waitUntil(() => queue.stats().peers['p-fast']?.cursor === i);
       }
       await waitUntil(() => queue.stats().peers['p-fast']?.cursor === 5);
       await waitUntil(() => !queue.hasPeer('p-slow'));
@@ -2219,5 +2229,158 @@ describe('MultiWriteExecutor + HybridPeerQueue + TopologyCoordinator (E2)', () =
       timeout: 15000,
     });
     assert.equal(stdout, 'KEEPALIVE_OK');
+  });
+
+  it('enforces hardMemoryCapBytes even while a hung spill write is still in-flight (before spillWriteTimeoutMs), and times out stuck disk writes', async () => {
+    await withTempDir(async (tmpDir) => {
+      const queueDir = path.join(tmpDir, '.queue');
+      const degraded = [];
+      let spillCalls = 0;
+
+      const stuckPeer = createMockBackend('p-stuck', {
+        onApply() {
+          return new Promise(() => {});
+        },
+      });
+      const queue = new HybridPeerQueue({
+        queueDir,
+        maxMemoryBytes: 500,
+        hardMemoryCapBytes: 1_500,
+        applyTimeoutMs: 5_000,
+        spillWriteTimeoutMs: 60_000,
+        appendSpillFile: () => {
+          spillCalls += 1;
+          return new Promise(() => {});
+        },
+        onPeerNeedsRebuild: async (peerId, reason) => {
+          degraded.push({ peerId, reason });
+        },
+      });
+      queue.registerPeer(stuckPeer);
+
+      // Cross maxMemoryBytes (500) while staying below hardMemoryCapBytes (1500) so the hung write starts.
+      await queue.enqueue(makeRecordBatch('hung-spill-1', 'k-1', 1, { payload: 'z'.repeat(250) }));
+      await queue.enqueue(makeRecordBatch('hung-spill-2', 'k-2', 2, { payload: 'z'.repeat(250) }));
+      await waitUntil(() => spillCalls === 1);
+
+      // While appendSpillFile is still hung (spillRetryTimer === null, timeout 60s away),
+      // crossing hardMemoryCapBytes MUST immediately degrade the lagging peer and bound RAM.
+      const startedAt = Date.now();
+      for (let i = 3; i <= 6; i++) {
+        await queue.enqueue(
+          makeRecordBatch(`hung-spill-${i}`, `k-${i}`, i, { payload: 'z'.repeat(350) }),
+        );
+      }
+      assert.ok(Date.now() - startedAt < 500, 'hard cap enforcement must not wait for 60s timeout');
+      assert.equal(degraded.length, 1);
+      assert.equal(degraded[0].peerId, 'p-stuck');
+      assert.match(degraded[0].reason, /hard_memory_cap_exceeded/);
+      assert.equal(queue.hasPeer('p-stuck'), false);
+      assert.equal(queue.stats().memoryEntries, 0);
+      assert.equal(queue.stats().memoryBytes, 0);
+
+      await queue.close({ quarantineWaitTimeoutMs: 20 });
+
+      // Also verify spillWriteTimeoutMs breaks a hung spill write and triggers spill_write_timeout retry/recovery.
+      const timeoutQueueDir = path.join(tmpDir, '.queue-timeout');
+      const timeoutDegraded = [];
+      let timeoutSpillCalls = 0;
+      const stuckPeer2 = createMockBackend('p-stuck-2', {
+        onApply() {
+          return new Promise(() => {});
+        },
+      });
+      const timeoutQueue = new HybridPeerQueue({
+        queueDir: timeoutQueueDir,
+        maxMemoryBytes: 500,
+        hardMemoryCapBytes: 1_500,
+        applyTimeoutMs: 5_000,
+        spillWriteTimeoutMs: 40,
+        initialRetryDelayMs: 20,
+        maxRetryDelayMs: 40,
+        appendSpillFile: () => {
+          timeoutSpillCalls += 1;
+          return new Promise(() => {});
+        },
+        onPeerNeedsRebuild: async (peerId, reason) => {
+          timeoutDegraded.push({ peerId, reason });
+        },
+      });
+      timeoutQueue.registerPeer(stuckPeer2);
+      await timeoutQueue.enqueue(
+        makeRecordBatch('to-spill-1', 'k-1', 1, { payload: 'w'.repeat(250) }),
+      );
+      await timeoutQueue.enqueue(
+        makeRecordBatch('to-spill-2', 'k-2', 2, { payload: 'w'.repeat(250) }),
+      );
+      await waitUntil(() => timeoutSpillCalls >= 2);
+      // After timeout entered retry backoff, crossing hardMemoryCapBytes includes spill_write_timeout context.
+      for (let i = 3; i <= 5; i++) {
+        await timeoutQueue.enqueue(
+          makeRecordBatch(`to-spill-${i}`, `k-${i}`, i, { payload: 'w'.repeat(350) }),
+        );
+      }
+      assert.equal(timeoutDegraded.length, 1);
+      assert.match(timeoutDegraded[0].reason, /spill_write_timeout/);
+      await timeoutQueue.close({ quarantineWaitTimeoutMs: 20 });
+    });
+  });
+
+  it('waits for registerPeer dirty-marker persistence (and propagates failure) before subsequent beginPrimaryCommit proceeds', async () => {
+    let resolveDirtyWrite;
+    let rejectDirtyWrite;
+    let dirtyAttempts = 0;
+
+    const queue = new HybridPeerQueue({
+      dirtyClearDelayMs: 60_000,
+      onDirtyStateChange: async (dirty) => {
+        if (!dirty) return;
+        dirtyAttempts += 1;
+        await new Promise((resolve, reject) => {
+          resolveDirtyWrite = resolve;
+          rejectDirtyWrite = reject;
+        });
+      },
+    });
+
+    // Primary commit #1 starts while 0 peers exist -> inFlightPrimaryCommits === 1.
+    const endCommit1 = await queue.beginPrimaryCommit();
+    assert.equal(dirtyAttempts, 0);
+
+    // Register a peer while commit #1 is in-flight -> triggers strict dirty persistence.
+    const peer = createMockBackend('p-reg-race');
+    queue.registerPeer(peer);
+    await waitUntil(() => dirtyAttempts === 1);
+
+    // Primary commit #2 MUST wait on the same in-flight dirty persistence before proceeding.
+    let commit2Resolved = false;
+    let commit2Error = null;
+    const commit2Promise = queue
+      .beginPrimaryCommit()
+      .then((end) => {
+        commit2Resolved = true;
+        return end;
+      })
+      .catch((err) => {
+        commit2Error = err;
+      });
+
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(commit2Resolved, false, 'commit #2 must not proceed before dirty marker finishes');
+
+    // Fail the dirty-marker write -> commit #2 MUST abort, and dirty resets to false so commit #3 retries.
+    rejectDirtyWrite(new Error('ENOSPC: dirty marker failed'));
+    await commit2Promise;
+    assert.ok(commit2Error);
+    assert.match(String(commit2Error.message), /ENOSPC/);
+
+    // Commit #3 retries dirty persistence and succeeds once the dirty write resolves.
+    const commit3Promise = queue.beginPrimaryCommit();
+    await waitUntil(() => dirtyAttempts === 2);
+    resolveDirtyWrite();
+    const endCommit3 = await commit3Promise;
+    endCommit3();
+    endCommit1();
+    await queue.close();
   });
 });

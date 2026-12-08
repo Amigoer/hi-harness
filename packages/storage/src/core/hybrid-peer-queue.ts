@@ -39,6 +39,8 @@ export interface HybridPeerQueueOptions {
   readonly maxBatchBytes?: number;
   readonly maxRetryWindowMs?: number;
   readonly applyTimeoutMs?: number;
+  /** Max duration to wait for a single disk spill append before treating it as a spill I/O failure (default `applyTimeoutMs`). */
+  readonly spillWriteTimeoutMs?: number;
   readonly initialRetryDelayMs?: number;
   readonly maxRetryDelayMs?: number;
   readonly defaultLocalDrainTimeoutMs?: number;
@@ -259,6 +261,7 @@ export class HybridPeerQueue {
   private readonly maxBatchBytes: number;
   private readonly maxRetryWindowMs: number;
   private readonly applyTimeoutMs: number;
+  private readonly spillWriteTimeoutMs: number;
   private readonly initialRetryDelayMs: number;
   private readonly maxRetryDelayMs: number;
   private readonly defaultLocalDrainTimeoutMs: number;
@@ -292,6 +295,7 @@ export class HybridPeerQueue {
   private spillFlushRequested = false;
   private spillRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private spillFailureCount = 0;
+  private lastSpillError: unknown = null;
 
   // Dirty-state tracking for crash recovery markers (`.peer-dirty.json`).
   private dirty = false;
@@ -317,10 +321,10 @@ export class HybridPeerQueue {
     this.maxMemoryEntries = options.maxMemoryEntries ?? DEFAULT_MAX_MEMORY_ENTRIES;
     this.maxMemoryBytes = options.maxMemoryBytes ?? DEFAULT_MAX_MEMORY_BYTES;
     this.hardMemoryCapBytes =
-      options.hardMemoryCapBytes ?? Math.max(this.maxMemoryBytes * 2, this.maxMemoryBytes + 1);
+      options.hardMemoryCapBytes ?? Math.max(this.maxMemoryBytes * 4, this.maxMemoryBytes + 1);
     this.hardMemoryCapEntries =
       options.hardMemoryCapEntries ??
-      Math.max(this.maxMemoryEntries * 2, this.maxMemoryEntries + 1);
+      Math.max(this.maxMemoryEntries * 4, this.maxMemoryEntries + 1);
     this.revertMemoryRatio = options.revertMemoryRatio ?? DEFAULT_REVERT_MEMORY_RATIO;
     this.maxDiskBytes = options.maxDiskBytes ?? DEFAULT_MAX_DISK_BYTES;
     this.segmentTargetBytes = options.segmentTargetBytes ?? DEFAULT_SEGMENT_TARGET_BYTES;
@@ -328,6 +332,7 @@ export class HybridPeerQueue {
     this.maxBatchBytes = options.maxBatchBytes ?? DEFAULT_MAX_BATCH_BYTES;
     this.maxRetryWindowMs = options.maxRetryWindowMs ?? DEFAULT_MAX_RETRY_WINDOW_MS;
     this.applyTimeoutMs = options.applyTimeoutMs ?? DEFAULT_APPLY_TIMEOUT_MS;
+    this.spillWriteTimeoutMs = options.spillWriteTimeoutMs ?? this.applyTimeoutMs;
     this.initialRetryDelayMs = options.initialRetryDelayMs ?? DEFAULT_INITIAL_RETRY_DELAY_MS;
     this.maxRetryDelayMs = options.maxRetryDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS;
     this.defaultLocalDrainTimeoutMs =
@@ -350,6 +355,7 @@ export class HybridPeerQueue {
     assertPositiveInt('maxBatchBytes', this.maxBatchBytes);
     assertPositiveInt('maxRetryWindowMs', this.maxRetryWindowMs);
     assertPositiveInt('applyTimeoutMs', this.applyTimeoutMs);
+    assertPositiveInt('spillWriteTimeoutMs', this.spillWriteTimeoutMs);
     assertPositiveInt('initialRetryDelayMs', this.initialRetryDelayMs);
     assertPositiveInt('maxRetryDelayMs', this.maxRetryDelayMs);
     if (!Number.isInteger(this.dirtyClearDelayMs) || this.dirtyClearDelayMs < 0) {
@@ -445,9 +451,8 @@ export class HybridPeerQueue {
     peer.loopPromise = this.runPeerLoop(peer);
     if (startSeq < this.headSeq || this.inFlightPrimaryCommits > 0) {
       this.cancelDirtyClearTimer();
-      if (!this.dirty && this.onDirtyStateChange) {
-        this.dirty = true;
-        this.lastDirtyTruePromise = this.enqueueDirtyTransition(true);
+      if (this.onDirtyStateChange) {
+        void this.persistDirtyTrueStrict().catch(() => undefined);
       }
       if (startSeq < this.headSeq) {
         this.wakePeer(peer);
@@ -541,8 +546,8 @@ export class HybridPeerQueue {
         (error) => {
           if (this.inFlightDirtyTruePromise === pending) {
             this.inFlightDirtyTruePromise = null;
+            this.dirty = false;
           }
-          this.dirty = false;
           throw error;
         },
       );
@@ -615,6 +620,7 @@ export class HybridPeerQueue {
       this.dirtyClearTimer = null;
       if (!this.canClearDirty(false)) return;
       this.dirty = false;
+      this.inFlightDirtyTruePromise = null;
       this.lastDirtyTruePromise = null;
       void this.enqueueDirtyTransition(false);
     };
@@ -672,10 +678,12 @@ export class HybridPeerQueue {
       try {
         await this.enqueueDiskWrite(() => this.flushEntriesToDisk(entriesToSpill));
         this.spillFailureCount = 0;
+        this.lastSpillError = null;
         await this.gc();
         await this.enforceDiskLimitIfNeeded();
       } catch (spillError) {
         this.spillFailureCount += 1;
+        this.lastSpillError = spillError;
         await this.handleSpillFailure(spillError);
         if (!this.closed && this.pendingSpillEntries.size > 0 && this.peers.size > 0) {
           const retryDelayMs = Math.min(
@@ -712,14 +720,9 @@ export class HybridPeerQueue {
     }
 
     this.cancelDirtyClearTimer();
-    const becameDirty = !this.dirty;
-    let dirtyTransitionPromise: Promise<void> | null = this.inFlightDirtyTruePromise;
-    if (becameDirty) {
-      this.dirty = true;
-      if (this.onDirtyStateChange) {
-        dirtyTransitionPromise = this.enqueueDirtyTransition(true);
-        this.lastDirtyTruePromise = dirtyTransitionPromise;
-      }
+    let dirtyTransitionPromise: Promise<void> | null = null;
+    if (this.onDirtyStateChange && (!this.dirty || this.inFlightDirtyTruePromise !== null)) {
+      dirtyTransitionPromise = this.persistDirtyTrueStrict().catch(() => undefined);
     }
 
     const ownedBatch = cloneMutationBatch(batch);
@@ -744,11 +747,14 @@ export class HybridPeerQueue {
           }
           this.memoryEntries.clear();
           this.memoryBytes = 0;
+          this.wakeAllWorkers();
+          this.scheduleSpillFlush();
+          if (this.isOverHardMemoryCap()) {
+            await this.enforceHardMemoryCap();
+          }
           if (dirtyTransitionPromise) {
             await dirtyTransitionPromise;
           }
-          this.wakeAllWorkers();
-          this.scheduleSpillFlush();
         } else {
           if (dirtyTransitionPromise) {
             await dirtyTransitionPromise;
@@ -763,25 +769,17 @@ export class HybridPeerQueue {
         this.wakeAllWorkers();
       }
     } else {
-      // Currently in spill mode: stage in RAM hot tail in O(1), enforce hard memory cap when
-      // disk spill is currently backed off on failure, and wake background spill flusher.
+      // Currently in spill mode: stage in RAM hot tail in O(1), unconditionally enforce the
+      // hard memory cap (even while a disk spill write or retry is still in-flight/hung),
+      // and wake the background spill flusher.
       this.pendingSpillEntries.set(seq, entry);
       this.pendingSpillBytes += bytes;
-      if (dirtyTransitionPromise) {
-        await dirtyTransitionPromise.catch(() => undefined);
-      }
       this.wakeAllWorkers();
-      if (this.spillRetryTimer !== null) {
-        const totalRamEntries = this.memoryEntries.size + this.pendingSpillEntries.size;
-        const totalRamBytes = this.memoryBytes + this.pendingSpillBytes;
-        const singleOversizedExempt =
-          totalRamEntries === 1 && totalRamEntries <= this.hardMemoryCapEntries;
-        if (
-          !singleOversizedExempt &&
-          (totalRamBytes > this.hardMemoryCapBytes || totalRamEntries > this.hardMemoryCapEntries)
-        ) {
-          await this.enforceHardMemoryCap();
-        }
+      if (this.isOverHardMemoryCap()) {
+        await this.enforceHardMemoryCap();
+      }
+      if (dirtyTransitionPromise) {
+        await dirtyTransitionPromise;
       }
       this.scheduleSpillFlush();
     }
@@ -789,8 +787,43 @@ export class HybridPeerQueue {
     return seq;
   }
 
+  private isOverHardMemoryCap(): boolean {
+    const totalRamEntries = this.memoryEntries.size + this.pendingSpillEntries.size;
+    const totalRamBytes = this.memoryBytes + this.pendingSpillBytes;
+    const singleOversizedExempt =
+      totalRamEntries === 1 && totalRamEntries <= this.hardMemoryCapEntries;
+    return (
+      !singleOversizedExempt &&
+      (totalRamBytes > this.hardMemoryCapBytes || totalRamEntries > this.hardMemoryCapEntries)
+    );
+  }
+
+  private async appendSpillFileWithTimeout(filePath: string, payload: string): Promise<void> {
+    const rawWrite = Promise.resolve().then(() => this.appendSpillFile(filePath, payload));
+    // Prevent unhandled rejection if the underlying write settles after a timeout.
+    rawWrite.catch(() => undefined);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      await Promise.race([
+        rawWrite,
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => {
+            reject(
+              new Error(`spill_write_timeout after ${this.spillWriteTimeoutMs}ms: ${filePath}`),
+            );
+          }, this.spillWriteTimeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+    }
+  }
+
   private async enforceHardMemoryCap(): Promise<void> {
-    await this.gc();
+    await this.gc(false);
     while (
       this.peers.size > 0 &&
       (this.memoryBytes + this.pendingSpillBytes > this.hardMemoryCapBytes ||
@@ -802,12 +835,18 @@ export class HybridPeerQueue {
       }
       const slowest = this.findSlowestLaggingPeer();
       if (!slowest) break;
+      const spillDetail =
+        this.lastSpillError !== null
+          ? `; last spill_io_error: ${formatErrorMessage(this.lastSpillError)}`
+          : '';
       await this.degradePeer(
         slowest,
-        `hard_memory_cap_exceeded (${this.memoryBytes + this.pendingSpillBytes} bytes / ${totalRamEntries} entries)`,
+        `hard_memory_cap_exceeded (${this.memoryBytes + this.pendingSpillBytes} bytes / ${totalRamEntries} entries${spillDetail})`,
+        this.lastSpillError ?? undefined,
+        false,
       );
     }
-    await this.gc();
+    await this.gc(false);
   }
 
   private async handleSpillFailure(error: unknown): Promise<void> {
@@ -869,7 +908,7 @@ export class HybridPeerQueue {
       }
       try {
         const payload = staged.lines.join('');
-        await this.appendSpillFile(staged.segment.path, payload);
+        await this.appendSpillFileWithTimeout(staged.segment.path, payload);
 
         let offset = staged.segment.offsets[staged.segment.offsets.length - 1] ?? 0;
         for (const { entry, lineBytes } of staged.stagedEntries) {
@@ -1401,7 +1440,12 @@ export class HybridPeerQueue {
     }
   }
 
-  private async degradePeer(peer: PeerWorkerState, reason: string, error?: unknown): Promise<void> {
+  private async degradePeer(
+    peer: PeerWorkerState,
+    reason: string,
+    error?: unknown,
+    awaitDiskUnlink = true,
+  ): Promise<void> {
     if (peer.status !== 'active') return;
     peer.status = 'degrading';
     this.peers.delete(peer.id);
@@ -1416,7 +1460,7 @@ export class HybridPeerQueue {
     this.degradingPeers.set(peer.id, finalize);
 
     try {
-      await this.gc();
+      await this.gc(awaitDiskUnlink);
       if (this.onPeerNeedsRebuild) {
         try {
           await this.onPeerNeedsRebuild(peer.id, reason, error);
@@ -1435,7 +1479,7 @@ export class HybridPeerQueue {
     }
   }
 
-  private async gc(): Promise<void> {
+  private async gc(awaitDiskUnlink = true): Promise<void> {
     let nextMin = this.headSeq;
     if (this.peers.size > 0) {
       nextMin = Number.POSITIVE_INFINITY;
@@ -1487,11 +1531,16 @@ export class HybridPeerQueue {
     if (this.segments.length === 0) this.diskBytes = 0;
 
     if (pathsToUnlink.length > 0) {
-      await this.enqueueDiskWrite(async () => {
+      const unlinkPromise = this.enqueueDiskWrite(async () => {
         for (const segPath of pathsToUnlink) {
           await removePrivateFile(segPath).catch(() => undefined);
         }
       });
+      if (awaitDiskUnlink) {
+        await unlinkPromise;
+      } else {
+        void unlinkPromise.catch(() => undefined);
+      }
     }
 
     // Auto-revert spill -> memory once all disk segments are unlinked AND queued bytes < revertMemoryRatio * maxMemoryBytes.
@@ -1765,10 +1814,16 @@ export class HybridPeerQueue {
       );
     }
 
+    const spillCloseWaitMs = options.quarantineWaitTimeoutMs ?? this.defaultLocalDrainTimeoutMs;
     if (this.spillFlushPromise) {
-      await this.spillFlushPromise.catch(() => undefined);
+      await this.waitWithDeadline(
+        this.spillFlushPromise.catch(() => undefined),
+        Date.now() + spillCloseWaitMs,
+      );
     }
-    await this.diskWriteQueue.idle();
+    if (spillCloseWaitMs > 0) {
+      await this.waitWithDeadline(this.diskWriteQueue.idle(), Date.now() + spillCloseWaitMs);
+    }
 
     this.memoryEntries.clear();
     this.memoryBytes = 0;
@@ -1787,6 +1842,7 @@ export class HybridPeerQueue {
       !this.hasFailedDegradePersistence;
     if (shouldClearDirty) {
       this.dirty = false;
+      this.inFlightDirtyTruePromise = null;
       this.lastDirtyTruePromise = null;
       await this.enqueueDirtyTransition(false);
     } else {
