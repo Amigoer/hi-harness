@@ -221,6 +221,8 @@ internal class Setup {
             "if (!$desktop) { exit 1 }; $path=Join-Path $desktop 'hi harness.lnk'; " +
             "$shell=New-Object -ComObject WScript.Shell; $link=$shell.CreateShortcut($path); " +
             "$target=Join-Path $env:windir 'explorer.exe'; $launch='shell:AppsFolder\\' + $p.PackageFamilyName + '!HH'; " +
+            "if ((Test-Path -LiteralPath $path) -and ($link.TargetPath -ne $target -or $link.Arguments -ne $launch)) { " +
+            "$edition=if ($p.Name -eq 'HH.Desktop.Public') { 'Public' } else { 'Employee' }; $path=Join-Path $desktop ('hi harness (' + $edition + ').lnk'); $link=$shell.CreateShortcut($path) }; " +
             "if ((Test-Path -LiteralPath $path) -and ($link.TargetPath -ne $target -or $link.Arguments -ne $launch)) { exit 1 }; " +
             "$link.TargetPath=$target; $link.Arguments=$launch; " +
             "$link.IconLocation=(Join-Path $p.InstallLocation 'HH.Desktop.Windows.exe') + ',0'; " +

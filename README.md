@@ -4,7 +4,7 @@
 
 <p align="center"><strong>Turn the Harness you already use into a proactive personal assistant.</strong></p>
 
-<p align="center">Bring Your Own Harness · Proactive AI</p>
+<p align="center">Open Source · Bring Your Own Harness · Proactive AI</p>
 
 <p align="center">
   <a href="#getting-started"><img src="docs/assets/readme/links/start.png" alt="Quick start" width="114" height="28"></a>&nbsp;

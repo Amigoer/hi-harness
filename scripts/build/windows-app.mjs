@@ -36,7 +36,7 @@ if (!stageOnly && process.argv.length !== (testSigning ? 4 : withSetup ? 3 : 2))
     'Usage: pnpm package:win [--stage] or pnpm package:win:exe [--local-candidate | --test-zip]',
   );
 if (testZip && distribution.package !== '@hh/distribution-public')
-  throw new Error('--test-zip requires @hh/distribution-public.');
+  throw new Error('--test-zip requires the public distribution.');
 const publisher = process.env.HH_MSIX_PUBLISHER?.trim();
 if (!publisher?.startsWith('CN=') || /[\r\n]/.test(publisher))
   throw new Error('Set HH_MSIX_PUBLISHER to the fixed certificate subject.');

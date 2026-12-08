@@ -4,7 +4,7 @@
 
 <p align="center"><strong>让你熟悉的 Harness 成为主动工作的个人助手。</strong></p>
 
-<p align="center">自选 Harness · 主动式 AI</p>
+<p align="center">开源 · 自选 Harness · 主动式 AI</p>
 
 <p align="center">
   <a href="#快速开始"><img src="docs/assets/readme/links/start-zh.png" alt="快速开始" width="69" height="28"></a>&nbsp;

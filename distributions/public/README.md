@@ -1,4 +1,4 @@
-# hi harness
+# @hh/distribution-public
 
 hi harness 通过 `package.json` 的 `hhDesktopAnalytics` 选择[桌面埋点适配器](src/desktop-analytics.ts)和欧盟接收地址，适配器向 [Mixpanel 插件](../../plugins/observability/mixpanel/README.md)传入项目令牌。插件只在构建桌面前端时引入，独立 Runtime 无需安装该 SDK。
 
@@ -12,7 +12,7 @@ hi harness 选择插件包、构建安装清单，并启动通用 Runtime Servic
 
 构建输入 distributions/public/config/desktop-ingestion.json 选择初次安装的来源；macos 的空对象表示由插件生成本机标识，飞书的空对象表示随包安装官方 CLI，用户首次连接时创建应用并授权。Gmail 只有显式应用注册参数才会进入安装默认项。删除安装默认项不会删除已存配置。
 
-独立构建、测试及安装包操作见 [构建说明](BUILD.md)。本发行配置使用本目录 config 内的桌面默认配置和发布版本。macOS 的 Application Support 和 Windows 的 LocalAppData 均以 `hiharness` 为应用的数据根目录。Windows 的通知和 Pet 导入使用 `hiharness-public://` 唤起应用。
+独立构建、测试及安装包操作见 [构建说明](BUILD.md)。桌面默认配置和发布版本位于本目录的 config 中。macOS 的 Application Support 和 Windows 的 LocalAppData 均以 `hiharness` 为应用的数据根目录。Windows 的通知和 Pet 导入使用 `hiharness-public://` 唤起应用。
 
 通用 JEV 协议和默认小嗨形象随应用发布。登录表单根据已安装提供方声明的独占策略展示邮箱切换入口；默认使用邮箱。
 

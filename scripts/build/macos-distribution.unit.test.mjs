@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { macOSAppIdentity } from './macos-distribution.mjs';
 
-test('macOS installations keep distinct application identities, preferences and data roots', () => {
+test('public and employee installations keep distinct applications, preferences and data roots', () => {
   for (const [edition, sit, appName, bundleIdentifier, dataDirectoryName, artifactPrefix] of [
     ['public', false, 'hi harness', 'dev.hh.desktop.public', 'hiharness', 'hi harness'],
     ['public', true, 'hi harness-sit', 'dev.hh.desktop.public.sit', 'hiharness-sit', 'hi harness'],
-    ['custom', false, 'hi harness', 'dev.hh.desktop', 'HH', 'HH'],
-    ['custom', true, 'hi harness sit', 'dev.hh.desktop.sit', 'HH SIT', 'HH'],
+    ['employee', false, 'hi harness', 'dev.hh.desktop', 'HH', 'HH'],
+    ['employee', true, 'hi harness sit', 'dev.hh.desktop.sit', 'HH SIT', 'HH'],
   ]) {
     assert.deepEqual(macOSAppIdentity('@hh/distribution-' + edition, sit), {
       appName,

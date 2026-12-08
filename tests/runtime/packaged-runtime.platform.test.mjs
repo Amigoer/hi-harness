@@ -184,7 +184,7 @@ test(
 );
 
 test(
-  'the desktop app launched without arguments uses its own Application Support directory',
+  'a public app launched without arguments uses its own Application Support directory',
   {
     skip:
       process.platform !== 'darwin' ||
@@ -197,10 +197,10 @@ test(
     const { directory: home, options, resources } = await installation(t, candidate);
     const release = JSON.parse(await readFile(join(resources, 'release-config.json'), 'utf8'));
     const support = join(home, 'Library', 'Application Support');
-    const legacyData = join(support, release.testVersion ? 'HH SIT' : 'HH');
+    const employee = join(support, release.testVersion ? 'HH SIT' : 'HH');
     const expected = join(support, release.testVersion ? 'hiharness-sit' : 'hiharness');
-    await mkdir(legacyData, { recursive: true });
-    await writeFile(join(legacyData, 'desktop-settings.json'), 'legacy settings sentinel');
+    await mkdir(employee, { recursive: true });
+    await writeFile(join(employee, 'desktop-settings.json'), 'employee settings sentinel');
     const child = spawn(resolve(candidate, 'Contents/MacOS/HHCollector'), [], {
       ...options,
       stdio: 'ignore',
@@ -223,10 +223,10 @@ test(
       if (child.exitCode === null && child.signalCode === null) child.kill();
       await closed;
     }
-    assert.deepEqual(await readdir(legacyData), ['desktop-settings.json']);
+    assert.deepEqual(await readdir(employee), ['desktop-settings.json']);
     assert.equal(
-      await readFile(join(legacyData, 'desktop-settings.json'), 'utf8'),
-      'legacy settings sentinel',
+      await readFile(join(employee, 'desktop-settings.json'), 'utf8'),
+      'employee settings sentinel',
     );
   },
 );
