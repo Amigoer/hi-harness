@@ -259,7 +259,7 @@ internal sealed class DesktopWindow : Window
                 Codex = new WindowsCodex(petData, Path.Combine(petData, "resources"), node, hostEntry, RequireDevIdentity);
         }
         profileFolder = Path.Combine(PrivateStorage.Root(runtime != null), "WebView2", profile);
-        Title = "HH";
+        Title = "hi harness";
         ShowActivated = false;
         ShowInTaskbar = false;
         SourceInitialized += (_, _) => CloakStartupWindow(true);
@@ -281,7 +281,7 @@ internal sealed class DesktopWindow : Window
         using (var decoded = new System.Drawing.Icon(stream, Forms.SystemInformation.SmallIconSize))
             trayIcon = (System.Drawing.Icon)decoded.Clone();
         tray.Icon = trayIcon;
-        tray.Text = "HH";
+        tray.Text = "hi harness";
         tray.ContextMenuStrip = menu;
         tray.DoubleClick += (_, _) => RestoreWindow();
         if (runtime != null) {
@@ -614,12 +614,12 @@ internal sealed class DesktopWindow : Window
         CloseStartupPet();
         var key = missingWebView ? "startup.webviewMissing" : "startup.runtimeUnavailable";
         var message = (key, english) switch {
-            ("startup.webviewMissing", true) => "Install Microsoft Edge WebView2 Runtime, then open HH again.",
-            ("startup.webviewMissing", false) => "请安装 Microsoft Edge WebView2 Runtime，然后重新打开 HH。",
-            (_, true) => "The local service is unavailable. Close HH and open it again.",
-            _ => "本地服务不可用，请关闭 HH 后重新打开。"
+            ("startup.webviewMissing", true) => "Install Microsoft Edge WebView2 Runtime, then open hi harness again.",
+            ("startup.webviewMissing", false) => "请安装 Microsoft Edge WebView2 Runtime，然后重新打开 hi harness。",
+            (_, true) => "The local service is unavailable. Close hi harness and open it again.",
+            _ => "本地服务不可用，请关闭 hi harness 后重新打开。"
         };
-        MessageBox.Show(this, message, "HH", MessageBoxButton.OK, MessageBoxImage.Error);
+        MessageBox.Show(this, message, "hi harness", MessageBoxButton.OK, MessageBoxImage.Error);
     }
 
     internal void RefreshLanguage() => SetMenuLanguage(runtime?.Language == "en");
@@ -627,8 +627,8 @@ internal sealed class DesktopWindow : Window
     private void SetMenuLanguage(bool english)
     {
         this.english = english;
-        open.Text = english ? "Open HH" : "打开 HH";
-        quit.Text = english ? "Quit HH" : "退出 HH";
+        open.Text = english ? "Open hi harness" : "打开 hi harness";
+        quit.Text = english ? "Quit hi harness" : "退出 hi harness";
         togglePet.Name = PetVisible ? "tray.hidePet" : "tray.showPet";
         togglePet.Text = PetText(togglePet.Name!);
         pet?.RefreshAppearance();

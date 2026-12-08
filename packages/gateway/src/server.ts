@@ -83,7 +83,7 @@ export async function startGateway(
     draining: false,
     allowRegistration: !options.publicUrl,
     health: {
-      service: 'hh-proactive-pa',
+      service: 'hi-harness',
       status: 'ok',
       stage: dependencies || services ? 'mvp' : 'scaffold',
       agentExecution:

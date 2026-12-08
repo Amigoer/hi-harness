@@ -79,7 +79,7 @@ export interface GatewayHandle {
 
 /** 当前只代表进程存活，不代表业务、存储、渠道或 Agent Runtime 可用。 */
 export interface HealthSnapshot {
-  service: 'hh-proactive-pa';
+  service: 'hi-harness';
   status: 'ok';
   stage: 'scaffold' | 'mvp';
   agentExecution: 'not_configured' | 'debug_echo' | 'external';
