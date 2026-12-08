@@ -62,7 +62,8 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
       const initialized = await tx.get(progress, 'initialized');
       const cleaned = await tx.get(progress, 'scored-observations-v1');
       const gated = await tx.get(progress, 'automatic-preference-scope-v2');
-      if (initialized && cleaned && gated) return;
+      const manualObservations = await tx.get(progress, 'manual-observations-v1');
+      if (initialized && cleaned && gated && manualObservations) return;
       const state = (await tx.get<GenerationState>('memory-state', 'current'))?.value;
       let cursor: string | undefined;
       do {
@@ -72,11 +73,16 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
         });
         for (const item of page.items) {
           const eligible = isMemoryRecallEligible(item.value);
+          const live = !state?.superseded[item.id] && !state?.removed[item.id];
+          const manualObservation =
+            item.value.origin === 'user' &&
+            item.value.type === 'observation' &&
+            item.value.importance == null;
           if (!cleaned && !eligible) await tx.delete('memory-embeddings', item.id);
           const needsProjection =
             (!eligible && !cleaned) ||
             (!gated && eligible && !canRecall(item.value, state)) ||
-            (!initialized && !state?.superseded[item.id] && !state?.removed[item.id]);
+            (live && (!initialized || (!manualObservations && manualObservation)));
           if (needsProjection && !(await tx.get(collection, item.id)))
             await enqueue(tx, item.id, 'historical');
         }
@@ -93,6 +99,12 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
       if (!gated)
         await tx.put(progress, {
           id: 'automatic-preference-scope-v2',
+          expectedRevision: null,
+          value: true,
+        });
+      if (!manualObservations)
+        await tx.put(progress, {
+          id: 'manual-observations-v1',
           expectedRevision: null,
           value: true,
         });
