@@ -58,7 +58,7 @@ Runtime 选择器打开时立即展示当前页面缓存的目录，并异步查
 
 安装版发现新版后，在侧栏设置上方显示蓝色更新按钮。悬停或键盘聚焦可查看版本号和更新说明。点击后，侧栏和「设置 → 通用 → 版本」同步显示实际下载进度及校验、安装状态。支持 App 内安装的签名包会在校验通过后安装并重启，其他安装包下载后可手动打开。自动提醒及「稍后」行为不变。设置页和应用菜单继续提供手动检查。检查频率与安装包校验见 [发布说明](../../scripts/release/README.md)。
 
-macOS 公版安装为 `hi harness.app`，默认在 `~/Library/Application Support/hiharness` 下保存配置、账号、Codex Profile、会话和日志。员工版沿用原有应用标识和 `HH` 数据目录。SIT 分别使用 `hiharness-sit` 和 `HH SIT`。安装包按发行版区分应用标识，更新器校验目标标识。旧公版与员工版曾共用 `HH`，因此新公版首次运行会单独初始化。
+macOS 应用安装为 `hi harness.app`，默认在 `~/Library/Application Support/hiharness` 下保存配置、账号、Codex Profile、会话和日志。SIT 测试包使用 `hiharness-sit` 数据目录。更新器校验目标应用标识。
 
 PC React 界面与 macOS WebView 壳，主导航包含主聊、点子、目标、进展和事项。左下角头像菜单中的「设置」以双栏弹窗承载通用（账号与个人助理、外观、语言和版本）、连接器、Runtime、模型设置、技能、插件和活动记录，插件提供的扩展页面也集中到设置；打开与关闭设置保留当前流程页面及聊天草稿。所有设置分类共用弹窗尺寸，切换到「记忆」时不改变弹窗大小，超出内容在正文区域滚动。设置支持 Escape、点击遮罩关闭与键盘焦点恢复，窄窗口改为横向分类。原有连接、模型等页面 hash 仍可直接打开对应设置分类，插件覆盖页面和连接页签继续在设置内加载。「Runtime」管理执行器连接和主聊 Runtime；「模型设置」分别展示当前会话的 Runtime 模型和事件判断模型配置摘要。两者均在右侧打开配置弹框，保存后更新摘要；取消保留原配置。自定义模型可单独添加或导入。点击模型行即可编辑。行尾的更多菜单提供删除入口，确认后执行。主聊与目标会话可在输入框底栏选择模型、打开权限菜单，Runtime 统一从「设置 → Runtime」切换。执行器和 Codex/Pi 会话权限在主聊与所有目标会话统一生效；模型按会话独立生效——创建目标时默认使用主聊当前模型，之后在目标会话底栏或从该目标打开的「设置 → 模型设置」中切换模型仅影响当前目标，不影响主聊和其他目标；从主聊或其他页面打开「设置 → 模型设置」修改主聊模型及后续新建目标的默认模型。主聊通过 client-sdk → Gateway → Runtime Host 连接执行服务，支持文本输出、工具进展、一次审批及停止请求。模型取可用目录中的默认项。目标列表每四秒读取产品服务，详情同步更新任务与进展。列表展示目标和已结束分组，目标详情在窗口中央打开并展示动态时间线。目标详情的「进入会话」直接打开该 Goal 的专属会话并关闭详情弹窗，不往主聊填入草稿或自动发送消息。新建目标表单的「去主聊确认」将草稿带入主聊。目标菜单的编辑操作也追加草稿到主聊，用户发送后通过既有 Goal 工具确认。编辑草稿带实际目标编号；目标会话顶部可回看同一目标，详情菜单可打开目标会话及规则、任务和定时。暂停、恢复和确认结束通过版本校验直接保存，结束后仍可查看历史进展及会话。
 
@@ -104,7 +104,7 @@ Agent 回答与执行详情中的说明支持 Markdown 标题、列表、只读�
 
 浏览器开发：先启动 Runtime Service，再用 HH_DESKTOP_CONNECTION_FILE 指向服务生成的 desktop-connection.json 运行 pnpm desktop:dev。Vite 接入 React Fast Refresh，凭据只在代理进程读取，不进入页面脚本。消息和执行状态由产品服务保存，不以页面示例数据冒充执行结果。
 
-判断服务通过发行安装清单提供安全的 DesktopDecisionContribution。设置页和保存流程依据序列化描述展示选项、匹配登录来源及生成配置；具体认证、服务地址和凭据解析属于服务端插件。公开发行提供手动配置的判断服务，账号鉴权判断服务由专属发行装配。
+判断服务通过发行安装清单提供安全的 DesktopDecisionContribution。设置页和保存流程依据序列化描述展示选项、匹配登录来源及生成配置；具体认证、服务地址和凭据解析属于服务端插件。hi harness 提供手动配置的判断服务。
 
 账号鉴权判断服务的设置保存和启停不读写或清理手动模型 Token 存储。手动判断服务仅在启用且未提供新 Token 时读取同一服务的已存 Token；切换服务仍要求重新填写，关闭期间切换也会清理旧引用，防止把旧服务的 Token 发送到新服务。
 
@@ -152,7 +152,7 @@ macOS 原生开发（需要 Xcode Command Line Tools）：配置好本地 Runtim
 
 macOS 原生端在「设置 → 通用 → 本机工具与权限」提供 ego lite 安装入口，同组列出本机应用授权数量和撤销操作。浏览器入口整行可点击，悬停或键盘聚焦时高亮。安装器识别 `/Applications` 和 `~/Applications` 的已有安装。下载时显示进度，校验和安装期间显示安装状态，打开按钮与浏览器名称同行。Codex 推荐版本查不到时显示上一次成功查到的版本，安装时重新确认发布信息。安装版的操作步骤见 [macOS 安装说明](../../distributions/public/macos-install.md)。
 
-Apple Silicon DMG 随包提供 Node 与 Runtime Service。首次启动和更新方式见[公版安装说明](../../distributions/public/macos-install.md)，发行构建入口见[构建说明](../../distributions/public/BUILD.md)。退出时仅停止应用自有服务。
+Apple Silicon DMG 随包提供 Node 与 Runtime Service。首次启动和更新方式见[安装说明](../../distributions/public/macos-install.md)，发行构建入口见[构建说明](../../distributions/public/BUILD.md)。退出时仅停止应用自有服务。
 
 安装版将 Runtime 的标准输出和标准错误合并写入 `runtime.log`。单份最多 100 MiB，含当前文件保留最近 20 份。首次打开超过上限的旧日志时，仅保留末尾 100 MiB。问题反馈会按选定时段读取保留的归档和当前日志。
 
@@ -176,9 +176,9 @@ Apple Silicon DMG 随包提供 Node 与 Runtime Service。首次启动和更新�
 
 在「设置 → 连接器 → 添加连接」中搜索 Gmail，通过 Composio 授权邮箱。
 
-在左下角头像菜单或「设置 → 通用 → 账号与个人助理」退出登录后，主窗口返回登录页。公版 macOS 的本机引导只需填写称呼，中文预填「主人」，英文预填「Owner」，均可修改。使用邮箱注册的入口会预填相同的昵称，并生成可编辑的示例邮箱作为登录名。邮箱登录表单预填本设备上次成功登录的注册账号，旧版账号可继续使用原账号 ID。密码须重新输入。退出只结束当前会话，已有账号和各自的个人助理保留。账号设置支持修改显示昵称、修改注册账号的密码，以及创建、改名及切换 PA。点击账号昵称或任一助理名称即可原位编辑。悬停或键盘聚焦名称时显示铅笔，回车或勾号保存，Esc 或叉号取消。助理行右侧单独提供切换操作。昵称保存后更新当前页面，登录用户名保持不变；修改密码验证当前密码，并由 Swift 私有会话文件或浏览器 HttpOnly Cookie 保存轮换后的凭据，保留选中 PA 后重载。配置 Token 的本地账号没有登录密码。默认名称为小嗨（英文 hi bot）；“当前 PA 的名称”保存后更新标题与列表，不重载页面或清空草稿。每个 PA 保持唯一主聊及独立目标列表；切换后关闭旧订阅并重新加载页面，丢弃草稿、详情、授权 UI 和游标。Swift 使用当前服务对应的私有会话文件持有 Token 和 Agent 选择；浏览器开发代理使用 HttpOnly Cookie，不向 React 返回凭据。桌面登录页按发行版显示登录方式。既有本地连接配置继续由开发宿主使用。
+在左下角头像菜单或「设置 → 通用 → 账号与个人助理」退出登录后，主窗口返回登录页。macOS 的本机引导只需填写称呼，中文预填「主人」，英文预填「Owner」，均可修改。使用邮箱注册的入口会预填相同的昵称，并生成可编辑的示例邮箱作为登录名。邮箱登录表单预填本设备上次成功登录的注册账号。密码须重新输入。退出只结束当前会话，已有账号和各自的个人助理保留。账号设置支持修改显示昵称、修改注册账号的密码，以及创建、改名及切换 PA。点击账号昵称或任一助理名称即可原位编辑。悬停或键盘聚焦名称时显示铅笔，回车或勾号保存，Esc 或叉号取消。助理行右侧单独提供切换操作。昵称保存后更新当前页面，登录用户名保持不变；修改密码验证当前密码，并由 Swift 私有会话文件或浏览器 HttpOnly Cookie 保存轮换后的凭据，保留选中 PA 后重载。配置 Token 的本地账号没有登录密码。默认名称为小嗨（英文 hi bot）；“当前 PA 的名称”保存后更新标题与列表，不重载页面或清空草稿。每个 PA 保持唯一主聊及独立目标列表；切换后关闭旧订阅并重新加载页面，丢弃草稿、详情、授权 UI 和游标。Swift 使用当前服务对应的私有会话文件持有 Token 和 Agent 选择；浏览器开发代理使用 HttpOnly Cookie，不向 React 返回凭据。桌面登录页按发行版显示登录方式。既有本地连接配置继续由开发宿主使用。
 
-公版首次引导和退出页可切换到邮箱登录或注册。勾选「将本机未登录数据转入此邮箱」后，原来的聊天、目标、记忆和助理工作区由该邮箱继续使用，再进入未登录模式会使用独立的新空间。该选择默认关闭，邮箱已有本机业务记录或工作区文件时不会转入，可取消勾选继续登录。
+首次引导和退出页可切换到邮箱登录或注册。勾选「将本机未登录数据转入此邮箱」后，原来的聊天、目标、记忆和助理工作区由该邮箱继续使用，再进入未登录模式会使用独立的新空间。该选择默认关闭，邮箱已有本机业务记录或工作区文件时不会转入，可取消勾选继续登录。
 
 Chat API 使用 /v1/chat/conversations，Swift 白名单包含 main、Run 详情、Goal 的 tasks/progress/conversation 及 Agent 列表/创建。macOS 通知采集跟随当前登录账号与选中 PA，切换前停止并等待旧采集循环；队列、游标与状态按服务、账号、PA 和设备隔离。切回旧身份从本次切换时刻继续读取，保留该身份原有的待上传通知；同身份重启和凭据轮换继续原断点。桌面与安装引导中的登录切换、退出及会话失效都会记录停采边界，普通关闭窗口保留断点。独立无窗口采集仍使用启动配置。浏览器开发使用 HH_DESKTOP_CONNECTION_FILE 指向服务生成的 desktop-connection.json，原生插件专用 runtime-goals.json 不授予桌面或账号 API 权限。
 
@@ -440,7 +440,7 @@ Adapter 首文本等待链展示队列、权限、历史、上下文及可见会
 
 默认产品启动已接入原生阶段采集。原生事件经异步批量导出到本机，Runtime Trace 定期刷新可见的已报告阶段；执行尚未结束时可先查看原生会话时间线，首文本边界结束后关联回执行。原生连接、请求发送、首响应和后台模型分别保留来源名称。
 
-macOS 宿主按发行注册的 URL 协议启用宠物导入。公版通过「设置 → 宠物」管理宠物。
+macOS 宿主按发行注册的 URL 协议启用宠物导入。可通过「设置 → 宠物」管理宠物。
 
 Codex 原生模型只在当前执行器识别到所需的账号时显示。检测到可用的本机 ChatGPT 登录时，用户可确认复用该账号，也可改走浏览器授权。浏览器授权使用 hi harness 的独立 Codex 目录。账号变更在当前运行完成后生效。退出只清理 hi harness 侧登录。
 
@@ -502,7 +502,7 @@ Windows 安装版支持从聊天打开本地 Pet 导入链接。系统目录选�
 
 Windows 启动时将系统语言和时区写入当前工作区的设备快照。Runtime 同时读取桌面已保存的界面语言，因此重新加载界面后即可用所选语言作为交流默认值。
 
-Windows 公版安装包把宿主启动阶段和 Runtime 的标准错误写入 `%LOCALAPPDATA%\hiharness\workspaces\public\runtime.log`，达到 100 MiB 时轮转，最多保留当前文件及最近 19 个归档。同一目录的 `startup-*.log` 按次记录从宿主启动到主界面就绪或启动失败的日志。每次启动时在后台清理最后写入时间超过七天的启动日志。本地诊断 ZIP 按选定时段读取运行日志，在线反馈沿用诊断记录标识和汇总的上传范围。
+Windows 安装包把宿主启动阶段和 Runtime 的标准错误写入 `%LOCALAPPDATA%\hiharness\workspaces\public\runtime.log`，达到 100 MiB 时轮转，最多保留当前文件及最近 19 个归档。同一目录的 `startup-*.log` 按次记录从宿主启动到主界面就绪或启动失败的日志。每次启动时在后台清理最后写入时间超过七天的启动日志。本地诊断 ZIP 按选定时段读取运行日志，在线反馈沿用诊断记录标识和汇总的上传范围。
 
 Windows 安装版在首次设置和连接器设置中提供 Ego Lite 一键安装。宿主从官方 CDN 下载安装器，显示下载进度，校验 Authenticode 和发布者身份后启动官方交互式安装器。用户按官方安装器的提示确认，安装完成后可从同一入口打开 Ego Lite 并完成首次设置。Windows 开发壳提供官方下载入口。macOS 使用原有的原生安装流程。
 
@@ -514,7 +514,7 @@ Windows 和 macOS 共用 Runtime 中的钉钉 DWS 登录、账号管理和采集
 
 Windows 原生回归在 x64 Visual Studio 开发者终端运行。完成上述仓库构建后，执行 `dotnet build apps/desktop/native-windows/HH.Desktop.Windows -c Release`，再执行 `node --test tests/desktop/windows-runtime.platform.test.mjs`，覆盖首次创建及重开工作区、worker 进程回收和 DPAPI。
 
-默认从本工作区的发行入口启动专用 Node worker。每个工作区在公版的 `%LOCALAPPDATA%/hiharness-Development/workspaces` 或员工版的 `%LOCALAPPDATA%/HH-Development/workspaces` 下有独立的账号、数据库及资源目录。启动器取得本次 nonce 对应的就绪记录，以其凭据验证回环 Gateway 后再打开本机 4318 端口的开发页面。桌面宿主用 Job Object 监护 worker 及子进程。关闭主窗可从托盘唤回；从托盘退出时先关闭生命管道，让 worker 最多用 10 秒收尾，再回收本代进程。Codex 或本地记忆模型激活时，启动器重启 worker 并保留窗口。worker 意外退出时关闭开发会话。
+默认从本工作区的发行入口启动专用 Node worker。每个工作区在 `%LOCALAPPDATA%/hiharness-Development/workspaces` 下有独立的账号、数据库及资源目录。启动器取得本次 nonce 对应的就绪记录，以其凭据验证回环 Gateway 后再打开本机 4318 端口的开发页面。桌面宿主用 Job Object 监护 worker 及子进程。关闭主窗可从托盘唤回；从托盘退出时先关闭生命管道，让 worker 最多用 10 秒收尾，再回收本代进程。Codex 或本地记忆模型激活时，启动器重启 worker 并保留窗口。worker 意外退出时关闭开发会话。
 
 Windows 开发版和安装版的启动握手只在 Node 进程的主线程执行。采集 Worker 线程在已加入 Job Object 的进程内直接启动。
 
@@ -555,7 +555,7 @@ Windows 安装版的「存储空间」显示分类用量，并提供日志清理
 
 Windows 桌宠使用 WPF 透明置顶窗口。「设置 → 宠物」可切换当前账号和 PA 的宠物、导入 ZIP、导出选中的自定义宠物、调节大小（25% 至 500%），以及设置是否只在悬停时显示标签。单击浮窗查看进行中的任务、待处理事项和新消息，双击在桌宠所在显示器打开主聊。拖动松手后保存位置，托盘菜单和设置页均可切换桌宠显示。浮窗按当前 PA 的工作与待处理事项更新，跟随系统动画偏好。关闭主窗或最小化 5 分钟后，宿主可回收处于主聊底部的 WebView2，并在重新打开时从当前 Runtime 读取会话。普通文本草稿仅在宿主内存中按身份暂存，恢复后仍需用户发送。输入法组合、附件、引用、历史阅读位置、侧聊、设置和弹窗保留原页面。托盘、通知采集和桌宠的生命周期独立于网页。本机测试包已用独立通知来源验证系统采集与入库，取消全部订阅后可断开连接。主窗隐藏五分钟后，WebView2 子进程从 6 个降至 0 个，再次打开主窗可恢复未发送的文本草稿。
 
-在 Windows x64 的 Visual Studio x64 开发者终端构建，需要 .NET 10 SDK、Windows 11 SDK、MSVC、官方 Windows x64 Node 22.22.3 或更高的 22.x、pnpm 和发行依赖仓库访问权限。先执行 `pnpm install --frozen-lockfile`。将 `HH_MSIX_PUBLISHER` 设置为发行证书的完整主题，公版的包名为 `HH.Desktop.Public`。同一发布线沿用相同 Publisher。执行 `pnpm package:win --stage` 可以组装并检查安装目录。正式构建另外设置当前用户证书库中证书的 `HH_MSIX_CERT_SHA1` 和 RFC 3161 时间戳服务 `HH_MSIX_TIMESTAMP_URL`，例如 `http://timestamp.digicert.com`，运行 `pnpm package:win`。签名及验证成功后制品与 SHA-256 位于 `.runtime/windows-dist`。MSIX 版本使用 `<desktop-release.version>.<windowsRevision>`。仅更新 Windows 包时递增 `windowsRevision`，发布新的产品版本时可从 0 开始。
+在 Windows x64 的 Visual Studio x64 开发者终端构建，需要 .NET 10 SDK、Windows 11 SDK、MSVC、官方 Windows x64 Node 22.22.3 或更高的 22.x、pnpm 和发行依赖仓库访问权限。先执行 `pnpm install --frozen-lockfile`。将 `HH_MSIX_PUBLISHER` 设置为发行证书的完整主题，MSIX 包名为 `HH.Desktop.Public`。同一发布线沿用相同 Publisher。执行 `pnpm package:win --stage` 可以组装并检查安装目录。正式构建另外设置当前用户证书库中证书的 `HH_MSIX_CERT_SHA1` 和 RFC 3161 时间戳服务 `HH_MSIX_TIMESTAMP_URL`，例如 `http://timestamp.digicert.com`，运行 `pnpm package:win`。签名及验证成功后制品与 SHA-256 位于 `.runtime/windows-dist`。MSIX 版本使用 `<desktop-release.version>.<windowsRevision>`。仅更新 Windows 包时递增 `windowsRevision`，发布新的产品版本时可从 0 开始。
 
 运行端需要 WebView2 Evergreen Runtime。发行目录附带 `Install-HH.ps1`，用 Windows x64 PowerShell 执行 `.\Install-HH.ps1 -Package <签名包路径>`。脚本检测当前用户和整机的 Evergreen 注册信息，缺失时下载并校验微软签名的引导程序，安装成功后再注册 MSIX。离线发行时随包提供微软 x64 Evergreen Standalone Installer，并通过 `-WebView2Installer <离线安装程序路径>` 指定。[Microsoft WebView2 分发说明](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)
 
@@ -563,9 +563,9 @@ Windows 桌宠使用 WPF 透明置顶窗口。「设置 → 宠物」可切换�
 
 在开发机验证正式安装流程，可用本机测试发布者及其证书指纹运行 `pnpm package:win:exe --local-candidate`。输出名带 `-LOCAL-TEST.exe`，仅用于已信任测试证书的设备。制品内的 `build-info.json` 记录实际源码分支和提交。
 
-分发内置测试证书的公版 Test 安装包时，运行 `pnpm package:win:exe --test-zip`。签名配置和 ZIP 交付方式见[公版构建指南](../../distributions/public/BUILD.md#windows-公版-test-安装包)。
+分发内置测试证书的 Test 安装包时，运行 `pnpm package:win:exe --test-zip`。签名配置和 ZIP 交付方式见[构建指南](../../distributions/public/BUILD.md#windows-test-安装包)。
 
-公版 MSIX 将 `%LOCALAPPDATA%\hiharness\workspaces`、员工版将 `%LOCALAPPDATA%\HH\workspaces` 排除在文件系统写入虚拟化之外。这样宿主首次启动时能在该目录下自行创建发行版的工作区目录，设置仅当前用户及 SYSTEM 可访问的 DACL，并在后续启动时复核。若把排除项收窄到发行版子目录本身，Windows 可能先创建继承父目录权限的目录，导致安装版首次启动报 `workspace_permissions_invalid`。
+MSIX 将 `%LOCALAPPDATA%\hiharness\workspaces` 排除在文件系统写入虚拟化之外。这样宿主首次启动时能在该目录下自行创建发行版的工作区目录，设置仅当前用户及 SYSTEM 可访问的 DACL，并在后续启动时复核。若把排除项收窄到发行版子目录本身，Windows 可能先创建继承父目录权限的目录，导致安装版首次启动报 `workspace_permissions_invalid`。
 
 首登界面按发行构建。默认账号页支持本地注册和登录。发行可以通过桌面包导出的 DesktopPresentation 提供登录和连接视图、账号复查周期及默认模型识别。原生连接器状态查询要求当前账号的提供方与安装包声明一致。
 

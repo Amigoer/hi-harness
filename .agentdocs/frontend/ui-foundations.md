@@ -2,7 +2,7 @@
 
 ## 范围与来源
 
-通用 UI、设计变量与工作台均由公版 `dataclaw/hi-harness` 维护。当前 `UI-调整相关` 分支从 2026-12-02 的最新公版 `origin/main`（`382805c`）整合既有 UI 视觉增量，保留主干新增功能、接口和本地化；公司专属登录、OKR 和员工插件不迁入公版。历史基线与双仓验收记录仅适用于对应旧版本。
+通用 UI、设计变量与工作台均在本仓维护。
 
 产品以 HeroUI 3.2.8 为基础，叠加用户确认的产品样式。后续修改应以本文的当前约束和 `packages/design-tokens/src/theme.ts` 为准，不再将定制后的外观称为官网完全默认主题。原版预编译 CSS 位于 `apps/desktop/src/renderer/vendor/heroui-3.2.8.min.css`，不得直接修改；来源与许可保存在同目录。
 
@@ -120,7 +120,7 @@ UiEmptyState 采用公开的 media/title/description/content 层级自实现。�
 
 可添加内容的列表确认没有数据时，图标、标题、说明和添加按钮在页头下方的可用内容区上下左右居中。按钮紧跟说明。有数据后，将同一添加入口移到页头。连接器采用此规则；加载、错误和筛选结果为空有各自的状态。
 
-主聊加号的灵感菜单最大宽 288px、上下内距各 10px、行最小高 48px、相邻选项间隔 4px，限高时纵向滚动。选项由左侧图标、标题和摘要组成，悬停时文字沿用原色。内置点子使用下文的柔彩图标，审批用 FileCheck、IM 待办用 ListCheck、巡检用 Binoculars，保留现有插件字段。公版只维护通用灵感入口与插件展示契约；公司专属 OKR 选择器及其 Shadow DOM 样式留在员工发行。
+主聊加号的灵感菜单最大宽 288px、上下内距各 10px、行最小高 48px、相邻选项间隔 4px，限高时纵向滚动。选项由左侧图标、标题和摘要组成，悬停时文字沿用原色。内置点子使用下文的柔彩图标，审批用 FileCheck、IM 待办用 ListCheck、巡检用 Binoculars，保留现有插件字段。本仓维护通用灵感入口与插件展示契约。
 
 非会话页隐藏原居中助手头部，`nonchat-layout.css` 默认设置 32px 顶内距，主会话保留浮动助手。点子、进展和事项共用 `card-tabs.css` 的通栏吸顶页头与全宽滚动区。页头的实色背景从滚动区顶边覆盖到标题下方，32px 页面顶留白和 4px 间距计入页头顶部。原生窗口以拖动带下方为定位原点。点子的网格按窗口宽度调整列数，事项和进展使用与标题对齐的单列横向卡片。事项标题在左，圆角筛选和批量操作在右，轨道使用 55% 主题中性灰。卡片使用均匀内距、细描边和随主题切换的 `surface` 底。注册到点子或创建目标位置的选择器占一列，独立表单和提示占整行。
 
@@ -156,7 +156,7 @@ UiEmptyState 采用公开的 media/title/description/content 层级自实现。�
 
 共享 More 图标在 16×16 视口下使用直径 2 的实心圆点，保留 Gravity 原有圆心和点间距。旁聊、其他更多入口和工作台共用同一图形。
 
-既有通用 IconName 语义保持兼容，图标清单和数量由 iconNames 动态生成。普通图形使用 `@gravity-ui/icons@2.24.0` 官方 SVG，搜索、关闭、箭头及勾选等基础控件使用 `@heroui/react@3.2.8` 内置图形。公版新增的 edit、refresh、sidechats、wand、progress-feed、graph 分别映射官方 Pencil、ArrowsRotateRight、Comments、MagicWand、Timeline、NodesDown。实际来源由 iconMetadata 展示；icons.ts 保留 MIT 归属，control-icons.tsx 保留 Apache-2.0 许可。共享线型图标按实际 SVG 视口换算，标准笔画的最小可见线宽是 1.2 CSS px。`FilledIconOutline` 以 16×16 原路径的 1.5 单位名义线宽为基准，按尺寸沿边扣薄或补足。独立描边继续沿用默认 1.5 SVG 单位或对应控件规格，缩小时补到 1.2px。实心图形沿用填充几何。
+既有通用 IconName 语义保持兼容，图标清单和数量由 iconNames 动态生成。普通图形使用 `@gravity-ui/icons@2.24.0` 官方 SVG，搜索、关闭、箭头及勾选等基础控件使用 `@heroui/react@3.2.8` 内置图形。edit、refresh、sidechats、wand、progress-feed、graph 分别映射官方 Pencil、ArrowsRotateRight、Comments、MagicWand、Timeline、NodesDown。实际来源由 iconMetadata 展示；icons.ts 保留 MIT 归属，control-icons.tsx 保留 Apache-2.0 许可。共享线型图标按实际 SVG 视口换算，标准笔画的最小可见线宽是 1.2 CSS px。`FilledIconOutline` 以 16×16 原路径的 1.5 单位名义线宽为基准，按尺寸沿边扣薄或补足。独立描边继续沿用默认 1.5 SVG 单位或对应控件规格，缩小时补到 1.2px。实心图形沿用填充几何。
 
 导航图标的线型和实心层共用 `hh-navigation-icon-size:18px`，在固定的 36px 按钮里居中。未选中线型使用次级文字色 `muted`，静止时标准笔画按视口保持约 1.5 CSS px。主聊 CommentFill 来自同版本 Gravity 官方。进展使用 Timeline 竖轴和错落记录卡片，选中时填实卡片并保留中轴间隙。Bulb、SquareCheck、Timeline 和 SquareListUl 的选中面型由产品沿原图形推导。事项导航专用 rail-items 使用官方 SquareListUl 的封闭圆角框列表，选中时沿同一外轮廓保留列表负形。NavigationIcon 的悬停由固定按钮触发，图形层不参与命中。未选中时外层居中 `transform:scale(1.06)`，使用 180ms 缓出，SVG 视口固定以避免逐帧重算布局、线宽和遮罩。已选中时悬停保持静止，切换状态时两个图形层以 140ms 淡入淡出。工作台复用同一组件和尺寸参数，prefers-reduced-motion 关闭缩放和过渡。
 
@@ -192,14 +192,12 @@ DateInput/TimeInput 服务任务提醒/截止、诊断和用量日期。值仍�
 
 内容组织为基础规范、真实组件、场景、关键页面和图标。共享控件包含头像、开关、各类空态、窄宽度助手标签及分割线，场景包含 composer 与消息；官方 secondary 表单实样跟随同一产品主题。浏览器解析 var/calc/OKLCH 后显示实际像素或 sRGB，未编辑的值保留变量引用。
 
-关键页面通过单个同源 iframe 复用真实 App，支持 chat/ideas/goals/updates/todo/about/model-usage；切 hash 不重建实例，768/1024/1280/1440×820 视口可适宽缩放或 100% 滚动。进展和事项分别使用公版现有的 `#updates`、`#todo` 路由，各有独立入口；不再使用旧 items 双栏/页内切换或把 updates 强行归为 items。事项保留新版单栏任务、筛选、选择与详情行为。加载和主题/模式变化同步到 iframe document；首载尚 about:blank 时保留待选页面。不得复制业务页面、伪造登录或读取/写入账号 token。
+关键页面通过单个同源 iframe 复用真实 App，支持 chat/ideas/goals/updates/todo/about/model-usage；切 hash 不重建实例，768/1024/1280/1440×820 视口可适宽缩放或 100% 滚动。进展和事项分别通过 `#updates`、`#todo` 进入。事项使用单栏布局，支持任务筛选、选择和查看详情。加载和主题/模式变化同步到 iframe document；首载尚 about:blank 时保留待选页面。不得复制业务页面、伪造登录或读取/写入账号 token。
 
 整页预览仅用于开发。子 frame 加载前隔离不可用 native 桥，使用显式 `HH_UI_PREVIEW_CONNECTION_FILE` 或 `HH_DATA_DIR/ui-workbench-preview.json` 的 connectionFile 启用同源浏览器代理；普通 native 开发不默认开启。凭据留在开发服务端，页面读取本机服务中当前账号的数据。连接不可用时显示加载或登录提示。
 
 开发服务由 HH_UI_SOURCE_ROOT 指向真实 Git 检出目录，临时装配工作区不能作为正式源码修改目标。保存 API 仅开发模式可用，限制固定主题字段和允许的 CSS 表达式，使用版本冲突校验及原子写入；保存期间禁用参数编辑。`.decision-fields` 同时用于首登/设置，认证变量保留 canonical 回退；工作台纵向 skills-search 仅在展示容器清理横向 flex-basis。
 
-## 本机公版预览与验收边界
+## 本机预览与验收边界
 
-本机公版开发预览直接使用 `pnpm dev --chat-only`。临时隔离验收数据已清理，工作台整页预览按实际账号加载。启动所需 Runtime、前端与 macOS 壳编译属于开发预览；具体界面验收与自动化结果分别记录。
-
-此前验证范围和具体时间点保存在 `../workflow/done/` 对应任务文档中；旧双仓截图、旧版本 0 errors 和历史交互证据不能沿用为本分支的验证结果。
+本机开发预览直接使用 `pnpm dev --chat-only`。工作台整页预览加载当前账号的数据。启动所需 Runtime、前端与 macOS 壳编译属于开发预览；具体界面验收与自动化结果分别记录。
