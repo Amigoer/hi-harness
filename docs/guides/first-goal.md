@@ -42,4 +42,4 @@ You can also open the goal from **Goals** and look under **Activity**. If you se
 
 When you have verified the checksum, reopen the same goal conversation, add the result, and ask the assistant to update the task. For a check at a particular time, see [Schedule a check-in](schedules.md).
 
-_The figures show public desktop components rendered with example data._
+_The figures show open-source desktop components rendered with example data._

@@ -159,7 +159,7 @@ async function desktopFixture(dir, web, publicBuild) {
 }
 
 test(
-  'public desktop reports anonymous opens, actual screen transitions and manual queries',
+  'open-source desktop reports anonymous opens, actual screen transitions and manual queries',
   {
     skip: distribution.package !== '@hh/distribution-public',
   },

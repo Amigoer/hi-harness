@@ -6,7 +6,7 @@ Windows 开发模式通过父子进程的 IPC 连接管理 Runtime。父进程�
 
 ## 已配对的浏览器
 
-公开发行包从插件目录装配 [小嗨浏览器助手](../../plugins/extensions/hi-harness-chrome/README.md)。宿主提供现有的账号、会话和存储接口，浏览器授权恢复在后台执行。浏览器插件完成配对后，通过单一工具 `get_browser_state` 按需读取浏览器页面、在原段落下展示只读预览或恢复原文。Runtime 按已授权的账号、Agent 和浏览器连接路由请求，再结合调用会话的 Runtime 给出操作方式。自动快照按内容复用，最近七天使用过的文件继续保留，清理会避开未完成的会话工作。用户主动保存的摘录使用单独的目录。安装、可用范围和数据流见[浏览器扩展说明](../browser-extension/README.zh-CN.md)。
+开源版从插件目录装配 [小嗨浏览器助手](../../plugins/extensions/hi-harness-chrome/README.md)。宿主提供现有的账号、会话和存储接口，浏览器授权恢复在后台执行。浏览器插件完成配对后，通过单一工具 `get_browser_state` 按需读取浏览器页面、在原段落下展示只读预览或恢复原文。Runtime 按已授权的账号、Agent 和浏览器连接路由请求，再结合调用会话的 Runtime 给出操作方式。自动快照按内容复用，最近七天使用过的文件继续保留，清理会避开未完成的会话工作。用户主动保存的摘录使用单独的目录。安装、可用范围和数据流见[浏览器扩展说明](../browser-extension/README.zh-CN.md)。
 
 浏览器主动委托的待办沿用正式 Task。通过操作记录和原选区按需读取结果；具备真实运行来源的完成或待确认变更交给统一输出，并通知前台来源页。普通任务与 Agent 的中间步骤沿用各自的行为。
 
@@ -61,7 +61,7 @@ Pi 旁聊的原生历史根由装配层设置为 `dataRoot/native/pi`，Runtime 
 
 `hh.json.decision` 统一控制本地采集的判断开关、模型接口和凭据引用，显式配置优先于采集文件中的 captureOnly/decisionConfig。关闭时只持久化事件与待判断队列，之后启用真实 Decision 可继续处理已有队列；未声明时保留旧采集配置。默认不复用主聊 Harness 认证或 models 配置。macOS 新来源默认连接，enabledByDefault=false 可关闭首次自动连接，已保存的暂停状态始终优先。采集启动与系统磁盘权限分别检查。采集配置格式错误时报告文件路径、字段和错误类型，不记录配置值；文件读取失败保留原始错误。配置示例与启用步骤统一见 [配置](../../docs/api/configuration.md)。
 
-本机账号令牌映射到 tenant/account，AgentDirectory 校验 Agent 归属。AgentDefineProvider 可从本地或云端取得 PA 配置；公开发行的 local 插件从 agent.config 解析名称、Soul 路径与 PA workspace。Context 准备 PA 目录、读取 Soul，将名称和 PA workspace 编入产品 Prompt；装配层应用插件 Prompt hooks 后冻结本轮配置并交给 Runtime。Codex cwd 和 OpenClaw 原生 workspace 各自由底层配置，独立于 PA workspace。详见 [Agent 配置](../../docs/api/agent-definitions.md)。
+本机账号令牌映射到 tenant/account，AgentDirectory 校验 Agent 归属。AgentDefineProvider 可从本地或云端取得 PA 配置；开源版的 local 插件从 agent.config 解析名称、Soul 路径与 PA workspace。Context 准备 PA 目录、读取 Soul，将名称和 PA workspace 编入产品 Prompt；装配层应用插件 Prompt hooks 后冻结本轮配置并交给 Runtime。Codex cwd 和 OpenClaw 原生 workspace 各自由底层配置，独立于 PA workspace。详见 [Agent 配置](../../docs/api/agent-definitions.md)。
 
 每次会话编译从当前可信账号读取安全 AccountView，用 conversation.account-identity 渲染显示名称和登录标识，作为 userIdentity 交给 Context；与账号接口共用注册/外部账号及配置 Token 账号的解析。Agent 修改 USER.md 不会改变这份宿主资料，昵称修改在下次编译取得新值。无已知账号资料时省略，不采纳请求体、Agent 名称或文件声称的身份；不把显示昵称推断为真实姓名或团队，也不注入凭据。
 
@@ -105,7 +105,7 @@ Decision 各候选 Goal 保留完整职责、规则和执行状态，todo 仅提
 
 内置 Runtime 链支持 Pi / Codex / OpenClaw / OpenCode，复用 hh.json 的 models.providers 或账号模型设置注册自定义执行模型，详见[配置](../../docs/api/configuration.md)。Pi 配置为 `{profileId:"pi",kind:"pi",cwd:"./workspace"}`，不需要 CLI 或原生桥；Prompt、skill 和 memory 沿用 hi harness 原有上下文与工具。其他原生服务器由宿主维护；OpenCode 必须使用 Agent 独占实例及 hi harness 原生桥插件。
 
-Runtime Model Settings 由 @hh/runtime 提供，本应用装配 Storage、独立 auth/runtime-models.json SecretStore、账号模型发行贡献和 Conversation 引用校验。模型页面可在未配置 Harness 时管理配置；已有 hh.json 部署级模型继续只读供 Harness 使用。账号模型默认贡献为空，企业实现只在专属发行组合注册。
+Runtime Model Settings 由 @hh/runtime 提供，本应用装配 Storage、独立 auth/runtime-models.json SecretStore、账号模型发行贡献和 Conversation 引用校验。模型页面可在未配置 Harness 时管理配置；已有 hh.json 部署级模型继续只读供 Harness 使用。开源版默认无账号模型贡献。
 
 独立 startIngestionService 同样装配模型设置、账号来源、私密模型代理与关闭流程，页面配置路由和完整 Runtime Service 一致。
 
@@ -119,7 +119,7 @@ Runtime Model Settings 由 @hh/runtime 提供，本应用装配 Storage、独立
 
 服务只加载发行清单选中的驱动。
 
-专属发行通过 configurePlugin、referenceSources、skillSync 注入已有工作台数据根目录绑定、账号授权历史引用与技能同步；没有贡献时不提供对应同步入口。
+插件可通过 configurePlugin、referenceSources 和 skillSync 提供数据根目录绑定、账号授权历史引用和技能同步。提供技能同步的插件会启用相应入口。
 
 发行可通过 `defaultAccountModel(context, models, runtime)` 从当前执行器的可用目录选择账号默认模型；通用发行不注入此实现。宿主验证候选属于当前目录，再选目录默认项或首个可用项。已有统一选择保持不变。
 

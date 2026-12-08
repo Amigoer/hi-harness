@@ -1,8 +1,8 @@
-# hi harness 公版协作指南
+# hi harness 开源版协作指南
 
 [English](AGENTS.md) · **简体中文**
 
-本仓维护可独立构建的公版桌面端、Runtime、SDK 与通用插件。接到任务，先确定是产品行为、执行器协议、插件实现，还是发行默认值，再读所属模块的 README、公开导出和相关测试。源码开发入口见[中文说明](README.zh-CN.md)。新增文件和测试的位置见[目录约定](docs/zh/developers/file-layout.md)。
+本仓维护可独立构建的开源版桌面端、Runtime、SDK 与通用插件。接到任务，先确定是产品行为、执行器协议、插件实现，还是发行默认值，再读所属模块的 README、公开导出和相关测试。源码开发入口见[中文说明](README.zh-CN.md)。新增文件和测试的位置见[目录约定](docs/zh/developers/file-layout.md)。
 
 ## Agent 执行原则
 
@@ -40,15 +40,15 @@
 | 原生执行器接入                         | Adapter 定义公共操作与 `DriverPort`。各驱动分别维护原生协议、配置和错误映射，见 [Codex](packages/harness-driver-codex/README.md)、[Pi](packages/harness-driver-pi/README.md)、[OpenClaw](packages/harness-driver-openclaw/README.md) 和 [OpenCode](packages/harness-driver-opencode/README.md)。                                         |
 | 来源事件、目标推进、定时触发、对外通知 | 来源适配在渠道插件。事件判断与路由从 [events](packages/events/README.md) 查起，目标与任务归 [goals](packages/goals/README.md)，定时计划归 [scheduler](packages/scheduler/README.md)，通知审核与投递归 [notifications](packages/notifications/README.md)。                                                                                |
 | 模型收到的上下文、提示词和记忆         | [context](packages/context/README.md) 编译会话上下文，[prompts](packages/prompts/README.md) 维护通用提示词，[skills](packages/skills/README.md) 维护内置技能。[memory](packages/memory/README.md) 负责本地索引与召回，[memory-access](packages/memory-access/README.md) 将选定的记忆后端接为 Agent 工具。                                |
-| 默认启用哪些插件、随包交付哪些驱动     | 在[公版发行包](distributions/public/README.md)调整。[插件清单](distributions/public/plugin-packages.json)登记插件和默认值，[Harness 构建清单](distributions/public/harness.build.json)选择驱动。                                                                                                                                         |
+| 默认启用哪些插件、随包交付哪些驱动     | 在[开源版发行包](distributions/public/README.md)调整。[插件清单](distributions/public/plugin-packages.json)登记插件和默认值，[Harness 构建清单](distributions/public/harness.build.json)选择驱动。                                                                                                                                       |
 | 调试页面、官网、开发者文档             | [apps/website](apps/website/README.md) 是本地 Gateway 调试界面。[website](website/README.md) 维护公开官网，[docs](docs/README.md) 维护中英文文档站。                                                                                                                                                                                     |
 
 ## 公共接口与发行边界
 
 - 跨包使用 `package.json` 中的公开导出，工作区依赖声明为 `workspace:*`，同步维护 TypeScript 项目引用。保持依赖无环。`@hh/contracts` 和独立的 `@hh/harness-adapter` 各自保持工作区内零依赖。驱动在工作区内只依赖 Adapter。完整规则见[工作区检查](scripts/dev/check-workspace.mjs)。
-- 插件实现放在 [plugins/](plugins/)，具体插件依赖由发行包声明。桌面和服务通过 SDK 与安装清单加载插件。新增连接器、判断服务或桌宠时，先看[插件开发指南](docs/zh/developers/plugin.md)和同类插件，再决定是否加入公版默认清单。
+- 插件实现放在 [plugins/](plugins/)，具体插件依赖由发行包声明。桌面和服务通过 SDK 与安装清单加载插件。新增连接器、判断服务或桌宠时，先看[插件开发指南](docs/zh/developers/plugin.md)和同类插件，再决定是否加入开源版默认清单。
 - 通用协议可接受调用方提供的地址、认证方式和配置。例如 [JEV 客户端](packages/jev-client/README.md)负责协议，[JEV 决策插件](plugins/decisions/jev/README.md)负责接入产品。依赖组织专属身份、内网服务或私有数据的实现由下游发行维护，通过公开契约注入。
-- 需求跨仓时，先在本仓用通用输入复现问题，为公开契约和行为提 PR。公版合入后，下游发行再固定该提交并接入自己的实现。公开的文档、测试夹具和截图使用虚构账号、公开端点或本地测试服务。
+- 需求跨仓时，先在本仓用通用输入复现问题，为公开契约和行为提 PR。开源版合入后，下游发行再固定该提交并接入自己的实现。公开的文档、测试夹具和截图使用虚构账号、公开端点或本地测试服务。
 
 ## 代码组织与复用
 
@@ -78,7 +78,7 @@
 
 ## 开发、验证与贡献
 
-1. 在仓库根目录运行 `pnpm install --frozen-lockfile`。macOS 使用 `pnpm dev` 启动桌面和 Runtime，仅调服务使用 `pnpm runtime:dev`。独立服务和独立桌面端分别用 `pnpm build:runtime`、`pnpm build:desktop` 构建。安装包、平台要求和发布配置见[公版构建说明](distributions/public/BUILD.md)。
+1. 在仓库根目录运行 `pnpm install --frozen-lockfile`。macOS 使用 `pnpm dev` 启动桌面和 Runtime，仅调服务使用 `pnpm runtime:dev`。独立服务和独立桌面端分别用 `pnpm build:runtime`、`pnpm build:desktop` 构建。安装包、平台要求和发布配置见[开源版构建说明](distributions/public/BUILD.md)。
 2. 提交前运行 `pnpm check`，它覆盖工作区边界、格式和类型。另跑覆盖本次行为的测试。完整检查使用 `pnpm check:full`，包括构建及单元、集成、端到端和平台测试。原生功能说明实际验证的平台、入口和结果。涉及外部服务时，区分模拟响应与真实授权、执行或投递。
 3. 验证应与改动风险匹配：先执行相关测试，再执行适用的全局检查。若受环境、权限或外部依赖限制无法执行，说明未验证项和原因；不得声称检查通过。
 4. 对外行为有变化时，同步更新[英文](docs/developers/)和[中文](docs/zh/developers/)对应指南与示例。修改文档站页面后用 `pnpm docs:build` 构建，打开生成的页面检查内容和链接。
