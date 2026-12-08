@@ -118,6 +118,8 @@ export interface RuntimeServiceDependencies {
   >;
   /** Optional distribution installer for trusted registry packages. */
   installPluginPackage?(spec: string, target: string): Promise<void>;
+  /** A custom installer must supply its own registry lookup to enable plugin updates. */
+  latestPluginVersion?(name: string): Promise<string>;
   canManageHarnesses?(context: RequestContext): Promise<boolean>;
   connectManagedHarness?: ReturnType<
     typeof import('./launch/managed-harnesses.js').createManagedHarnesses

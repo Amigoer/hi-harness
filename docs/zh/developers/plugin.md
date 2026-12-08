@@ -56,6 +56,18 @@ export default {
 
 首次省略版本时取最新版本。安装成功后立即对当前助手启用，重启后沿用落盘版本。重复安装会复用已有版本，停用后再次安装会启用它。指定不同版本或与已有插件 ID 冲突时拒绝安装。可在插件设置中停用。首次激活失败时，宿主不会发布注册项，并会清理本次安装目录。
 
+### 检查和更新插件
+
+在终端或主聊中直接输入以下命令。Runtime 产物目录使用 `./hh`，Windows 使用 `hh.cmd`，已编译的源码仓使用 `pnpm hh`。
+
+- `hh update --check` 只检查版本，不下载或启用新代码。
+- `hh update` 检查当前助手已安装的全部 npm 扩展，发现新版就热更新。
+- `hh update @example/clock` 只更新指定的已安装包。加上 `--check` 可先查看可用更新。
+
+只有执行命令时才查询 npm 的 `latest` 标签。更新会跳过内置插件，按语义化版本比较，只升级到更高版本。最初指定精确版本安装的插件也会参与更新，可能跨主版本。建议先用 `--check` 核对新版。插件配置和启停状态会保留，检查或激活失败时继续使用原版本，其他插件继续更新。重启后沿用更新成功的版本。
+
+命令行按包输出 JSON 数组。`current` 表示无需更新，`available` 表示检查到新版，`updated` 表示已更新。出现 `failed` 时退出码为 1。
+
 ### 添加桌面设置页
 
 仓库中的 `tests/fixtures/clock` 是一份完整的本地测试包，未发布到 npm。在 `package.json` 的 `hhPlugin.ui` 中声明 `contractVersion: 1`、`entries.desktop`、`files` 和 `contributions`。入口是导出 `mount(element, context)` 的浏览器 JS 模块。每个文件列出相对包内 `ui/` 的 `path` 和内容的十六进制 `sha256`，修改资源后需更新摘要。只允许以 `kind: "page"`、`target: "app.navigation"` 和 `mode: "append"` 新增设置页。界面脚本在桌面 WebView 中运行，也必须可信。

@@ -145,6 +145,7 @@ test('signed-in employee keeps account scope; only an owned desktop can use its 
   let employee;
   let pluginInstalls = 0;
   const { url, request, calls } = await start(t, [device], {
+    latestPluginVersion: async () => '1.1.0',
     async installPluginPackage(name, target) {
       pluginInstalls++;
       const dir = join(target, 'node_modules', name);
@@ -225,7 +226,7 @@ test('signed-in employee keeps account scope; only an owned desktop can use its 
     const origin = 'http://127.0.0.1:' + server.address().port;
     t.after(() => new Promise((done) => server.close(done)));
     async function call(suffix, method, body = {}) {
-      const path = suffix === '/plugins/install' ? suffix : '/harness-installations' + suffix;
+      const path = suffix.startsWith('/plugins/') ? suffix : '/harness-installations' + suffix;
       const res = await fetch(origin + '/hh-api/v1' + path, {
         method,
         headers: {
@@ -242,6 +243,12 @@ test('signed-in employee keeps account scope; only an owned desktop can use its 
       (await call('/plugins/install', 'POST', { spec: 'scope-test' })).status,
       ownsManagementTarget ? 200 : 403,
     );
+    const updates = await call('/plugins/update', 'POST', { checkOnly: true });
+    assert.equal(updates.status, ownsManagementTarget ? 200 : 403);
+    if (ownsManagementTarget) {
+      assert.equal(updates.body[0].name, 'scope-test');
+      assert.equal(updates.body[0].status, 'available');
+    }
     assert.equal((await call('', 'GET')).body.canManage, ownsManagementTarget);
     assert.equal((await call('/pi/install', 'POST')).status, ownsManagementTarget ? 200 : 403);
     assert.deepEqual((await call('/opencode/connect', 'POST')).body, {

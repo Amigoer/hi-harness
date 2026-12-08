@@ -405,6 +405,12 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     },
     installPlugin: (spec: string) =>
       request<import('@hh/contracts').PluginInstallation>('/v1/plugins/install', 'POST', { spec }),
+    updatePlugins: (options: import('@hh/contracts').PluginUpdateOptions = {}) =>
+      request<import('@hh/contracts').PluginUpdateResult[]>('/v1/plugins/update', 'POST', options),
+    async updatePluginsFromChat(conversationId: string, text: string, clientMessageId: string) {
+      await request('/v1/plugins/update', 'POST', { conversationId, text, clientMessageId });
+      return get(conversationId);
+    },
     async installPluginFromChat(conversationId: string, text: string, clientMessageId: string) {
       await request('/v1/plugins/install', 'POST', { conversationId, text, clientMessageId });
       return get(conversationId);

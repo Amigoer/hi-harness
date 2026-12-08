@@ -877,6 +877,14 @@ export class PluginController {
   @Post('install')
   @HttpCode(200)
   async install(@Req() request: GatewayRequest) {
+    return this.packageCommand(request, 'install');
+  }
+  @Post('update')
+  @HttpCode(200)
+  async update(@Req() request: GatewayRequest) {
+    return this.packageCommand(request, 'update');
+  }
+  private async packageCommand(request: GatewayRequest, action: 'install' | 'update') {
     const host = await this.manage(request);
     const deps = this.gateway.dependencies!;
     const credential =
@@ -891,19 +899,41 @@ export class PluginController {
       );
     const input = await body(request, 4096);
     const { spec, conversationId, clientMessageId, text } = input;
-    if (Object.keys(input).length === 1 && typeof spec === 'string')
+    if (
+      action === 'update' &&
+      Object.keys(input).every((key) => key === 'name' || key === 'checkOnly')
+    ) {
+      const { name, checkOnly } = input;
+      if (
+        (name !== undefined && typeof name !== 'string') ||
+        (checkOnly !== undefined && typeof checkOnly !== 'boolean')
+      )
+        throw new ApplicationError(
+          'invalid_request',
+          'Expected a package name and optional checkOnly flag',
+        );
+      return host.update(request.context, {
+        ...(name !== undefined && { name }),
+        ...(checkOnly !== undefined && { checkOnly }),
+      });
+    }
+    if (action === 'install' && Object.keys(input).length === 1 && typeof spec === 'string')
       return host.install(request.context, spec);
     if (
       Object.keys(input).length === 3 &&
       typeof text === 'string' &&
       typeof conversationId === 'string' &&
       typeof clientMessageId === 'string' &&
-      deps.installPluginFromChat
+      deps.runPluginCommandFromChat
     ) {
-      await deps.installPluginFromChat(request.context, { text, conversationId, clientMessageId });
+      await deps.runPluginCommandFromChat(
+        request.context,
+        { text, conversationId, clientMessageId },
+        action,
+      );
       return {};
     }
-    throw new ApplicationError('invalid_request', 'Expected one plugin package');
+    throw new ApplicationError('invalid_request', 'Invalid plugin command');
   }
   @Get('ui') async ui(@Req() request: GatewayRequest) {
     const url = new URL(request.url!, 'http://localhost');

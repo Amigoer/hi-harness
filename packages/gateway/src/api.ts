@@ -41,9 +41,10 @@ export interface GatewayDependencies {
   debug?: boolean;
   plugins?: PluginHost;
   canManageInstallations?(context: RequestContext, bearer: string): Promise<boolean>;
-  installPluginFromChat?(
+  runPluginCommandFromChat?(
     context: RequestContext,
     input: { conversationId: string; clientMessageId: string; text: string },
+    action: 'install' | 'update',
   ): Promise<void>;
   pets?: import('@hh/plugin-sdk').PetCatalogPort;
   resolvePetArchive?(

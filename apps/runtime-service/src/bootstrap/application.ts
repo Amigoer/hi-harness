@@ -1,7 +1,11 @@
 import { isLocalExecutableFile } from '@hh/fs';
 import { homedir } from 'node:os';
-import { harnessKinds, installPluginPackage } from '../install/harness-tools.js';
-import { installFromChat } from '../plugins/install-command.js';
+import {
+  harnessKinds,
+  installPluginPackage,
+  latestPluginVersion,
+} from '../install/harness-tools.js';
+import { runPluginCommandFromChat } from '../plugins/install-command.js';
 import { builtInIdeas } from '../plugins/ideas.js';
 import { createRuntimeFollowups } from './conversations/followups.js';
 import { currentModelUsageSource, withModelUsageSource } from '@hh/model-usage';
@@ -629,10 +633,15 @@ async function startWithProvider(
   const pluginSecrets = createRuntimeSecretStore(
     join(config.storage.dataRoot, 'auth', 'plugin-secrets.json'),
   );
+  // A custom installer may use private package names. Never send them to npm by default.
+  const lookupVersion =
+    dependencies.latestPluginVersion ??
+    (dependencies.installPluginPackage ? undefined : latestPluginVersion);
   const plugins = createPluginHost({
     packages: {
       root: resolve(config.storage.dataRoot, 'plugins', 'npm'),
       install: dependencies.installPluginPackage ?? installPluginPackage,
+      ...(lookupVersion && { latestVersion: lookupVersion }),
     },
     displayLanguage: () => readAppDisplayLanguage(deviceEnvironmentFile),
     secrets: (context, pluginId) =>
@@ -2783,10 +2792,11 @@ async function startWithProvider(
         : {}),
       plugins: ideaPlugins,
       canManageInstallations,
-      async installPluginFromChat(context, input) {
-        await installFromChat(
+      async runPluginCommandFromChat(context, input, action) {
+        await runPluginCommandFromChat(
           context,
           input,
+          action,
           conversations,
           plugins,
           await readAppDisplayLanguage(deviceEnvironmentFile),

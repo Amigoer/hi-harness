@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import semver from 'semver';
 import { removeDirectory } from '@hh/fs';
 import { packageRegistration, prepareExtension, type ExtensionSource } from './loader.js';
 import { discoverPackages, executePackage, packageTools } from './package-tools.js';
@@ -17,6 +18,7 @@ import {
   dataScopeKey,
   pluginPackageSpec,
   type PluginInstallation,
+  type PluginUpdateResult,
   type ConversationRunDetail,
   type DiagnosticRange,
   type JsonValue,
@@ -633,6 +635,57 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       throw new ApplicationError('unavailable', 'Follow-up drafts unavailable');
     return deps.ideaBindings(pluginId, ideaId);
   }
+  // Keep the previous activation reachable until the new version is validated and committed.
+  async function deployPackage(
+    context: RequestContext,
+    packages: NonNullable<PluginHostDependencies['packages']>,
+    name: string,
+    version?: string,
+    previous?: Instance,
+  ) {
+    const entries = scopes.get(key(context))!;
+    const directory = randomUUID();
+    const target = resolve(packages.root, directory);
+    let source: ExtensionSource;
+    try {
+      await packages.install(version ? name + '@' + version : name, target);
+      available();
+      const prepared = await prepareExtension(packages.root, directory, name, version).catch(() => {
+        throw new ApplicationError(
+          'invalid_request',
+          'Invalid or unsupported hi harness extension package',
+        );
+      });
+      source = prepared.source;
+      const id = source.manifest.id;
+      if (reserved(id) || entries.get(id) !== previous)
+        throw new ApplicationError('conflict', 'Unexpected or already registered plugin ID');
+      const next = newInstance(context, prepared.registration, {
+        version: source.manifest.version,
+        enabled: previous?.settings.enabled ?? true,
+        config: previous?.settings.config ?? {},
+        source,
+      });
+      if (next.settings.enabled)
+        await activate(next, true).catch(() => {
+          throw new ApplicationError('unavailable', 'Extension activation failed');
+        });
+      else await save(next, next.settings);
+      entries.set(id, next);
+    } catch (error) {
+      await removeDirectory(target).catch((cleanup) => deps.onError?.(cleanup, name));
+      if (error instanceof ApplicationError) throw error;
+      throw new ApplicationError('unavailable', 'Could not install npm package');
+    }
+    if (previous?.settings.source) {
+      previous.state = 'disabling';
+      await dispose(previous).catch((error) => deps.onError?.(error, source.manifest.id));
+      await removeDirectory(resolve(packages.root, previous.settings.source.directory)).catch(
+        (error) => deps.onError?.(error, source.manifest.id),
+      );
+    }
+    return source;
+  }
   const host: PluginHost = {
     catalog(context) {
       const result = [...catalog.list()];
@@ -686,41 +739,63 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
             state: 'enabled',
           };
         }
-        const directory = randomUUID();
-        const target = resolve(packages.root, directory);
-        try {
-          await packages.install(spec, target);
+        const source = await deployPackage(context, packages, request.name, request.version);
+        return {
+          name: source.name,
+          version: source.version,
+          pluginId: source.manifest.id,
+          state: 'enabled',
+        };
+      });
+    },
+    async update(context, { name, checkOnly }) {
+      const packages = deps.packages;
+      const latestVersion = packages?.latestVersion?.bind(packages);
+      if (!packages || !latestVersion)
+        throw new ApplicationError('not_implemented', 'Package updates are unavailable');
+      if (name !== undefined && pluginPackageSpec(name)?.name !== name)
+        throw new ApplicationError('invalid_request', 'Expected an installed npm package name');
+      return mutate(context, async () => {
+        const results: PluginUpdateResult[] = [];
+        for (const entry of scopes.get(key(context))!.values()) {
+          const source = entry.settings.source;
+          if (!source || (name !== undefined && name !== source.name)) continue;
+          const result: PluginUpdateResult = {
+            name: source.name,
+            pluginId: source.manifest.id,
+            currentVersion: source.version,
+            status: 'current',
+          };
+          results.push(result);
           available();
-          const { registration, source } = await prepareExtension(
-            packages.root,
-            directory,
-            request.name,
-            request.version,
-          ).catch(() => {
-            throw new ApplicationError(
-              'invalid_request',
-              'Invalid or unsupported hi harness extension package',
-            );
-          });
-          const id = source.manifest.id;
-          if (entries.has(id) || reserved(id))
-            throw new ApplicationError('conflict', 'Plugin ID is already registered');
-          const entry = newInstance(context, registration, {
-            version: source.manifest.version,
-            enabled: false,
-            config: {},
-            source,
-          });
-          await activate(entry, true).catch(() => {
-            throw new ApplicationError('unavailable', 'Extension activation failed');
-          });
-          entries.set(id, entry);
-          return { name: source.name, version: source.version, pluginId: id, state: 'enabled' };
-        } catch (error) {
-          await removeDirectory(target).catch((cleanup) => deps.onError?.(cleanup, request.name));
-          if (error instanceof ApplicationError) throw error;
-          throw new ApplicationError('unavailable', 'Could not install npm package');
+          try {
+            const latest = await latestVersion(source.name);
+            if (
+              !semver.valid(latest) ||
+              pluginPackageSpec(source.name + '@' + latest)?.version !== latest
+            )
+              throw new Error('Invalid npm latest version');
+            const newer = semver.gt(latest, source.version);
+            result.latestVersion = latest;
+            if (!newer) continue;
+            if (checkOnly) {
+              result.status = 'available';
+              continue;
+            }
+            await deployPackage(context, packages, source.name, latest, entry);
+            result.status = 'updated';
+          } catch (error) {
+            result.status = 'failed';
+            result.error = result.latestVersion ? 'update_failed' : 'check_failed';
+            deps.onError?.(error, source.manifest.id);
+          }
         }
+        if (name && !results.length)
+          throw new ApplicationError(
+            'not_found',
+            'This npm package is not installed for this Agent',
+          );
+        return results;
       });
     },
     register(registration) {

@@ -9,6 +9,8 @@ export {
   pluginDisplayLocalizationSchema,
   pluginLocaleTagSchema,
   pluginInstallCommand,
+  pluginUpdateCommand,
+  pluginUpdateOptions,
   pluginPackageSpec,
 } from './plugin.js';
 export * from './pet.js';

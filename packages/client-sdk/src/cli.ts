@@ -1,13 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { pluginPackageSpec, pluginInstallCommand, type RecallMode } from '@hh/contracts';
+import {
+  pluginPackageSpec,
+  pluginInstallCommand,
+  pluginUpdateCommand,
+  pluginUpdateOptions,
+  type RecallMode,
+} from '@hh/contracts';
 import { createChatClient } from './chat.js';
 import { createGatewayClient, GatewayClientError } from './client.js';
 import { createMemoryClient } from './memory.js';
 
 const usage = `Usage
   hh install <package>[@version]    Install and enable a trusted npm extension in this Agent
+  hh update [package] [--check]     Update installed npm extensions or only check for newer versions
   hh memory generate --profile ID --text TEXT [--request-id ID] [--wait-seconds SECONDS]
   hh memory recall --query TEXT [--mode hybrid|keyword|vector|graph] [--top-k COUNT]
   hh chat send --text TEXT [--profile ID | --conversation ID] [--request-id ID] [--wait-seconds SECONDS]
@@ -131,9 +138,11 @@ async function send(args: string[]) {
       : values.profile === undefined
         ? (await chat.mainConversation()).conversationId
         : (await chat.main(required(values.profile, '--profile'))).conversationId;
-  const spec = pluginInstallCommand(text);
-  if (spec) {
-    const result = await chat.installPluginFromChat(conversationId, text, requestId);
+  const update = pluginUpdateCommand(text);
+  if (update || pluginInstallCommand(text)) {
+    const result = update
+      ? await chat.updatePluginsFromChat(conversationId, text, requestId)
+      : await chat.installPluginFromChat(conversationId, text, requestId);
     const message = result.messages.find((item) => item.clientMessageId === requestId);
     return { status: 'accepted', conversationId, requestId, messageId: message?.id };
   }
@@ -192,6 +201,14 @@ async function main([group, command, ...args]: string[]) {
     console.log(usage);
     return;
   }
+  if (group === 'update') {
+    const options = pluginUpdateOptions(command === undefined ? [] : [command, ...args]);
+    if (!options) throw new Error('Usage: hh update [package] [--check]');
+    const results = await clients().chat.updatePlugins(options);
+    console.log(JSON.stringify(results));
+    if (results.some((item) => item.status === 'failed')) process.exitCode = 1;
+    return;
+  }
   if (group === 'install') {
     if (!command || args.length || !pluginPackageSpec(command))
       throw new Error('Usage: hh install <package>[@version]');
@@ -214,7 +231,7 @@ async function main([group, command, ...args]: string[]) {
 void main(process.argv.slice(2)).catch((error: unknown) => {
   const message =
     error instanceof GatewayClientError
-      ? `${process.argv[2] === 'install' ? error.message + ' ' : ''}Gateway request failed (${error.status} ${error.code})${error.requestId ? ' request ' + error.requestId : ''}`
+      ? `${['install', 'update'].includes(process.argv[2] ?? '') ? error.message + ' ' : ''}Gateway request failed (${error.status} ${error.code})${error.requestId ? ' request ' + error.requestId : ''}`
       : error instanceof Error
         ? error.message
         : 'Command failed';

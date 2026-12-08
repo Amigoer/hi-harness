@@ -135,6 +135,20 @@ async function npmInstaller(scratch: string, local?: string) {
   return installWith;
 }
 
+export async function latestPluginVersion(name: string, registry = 'https://registry.npmjs.org/') {
+  if (pluginPackageSpec(name)?.name !== name) throw new Error('Invalid registry package name');
+  const response = await fetch(new URL(name + '/latest', registry), {
+    headers: { accept: 'application/json' },
+    redirect: 'error',
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw new Error('Could not read npm latest version');
+  const metadata = z
+    .object({ name: z.literal(name), version: z.string() })
+    .parse(await response.json());
+  return metadata.version;
+}
+
 export async function installPluginPackage(
   spec: string,
   target: string,

@@ -1,41 +1,80 @@
-import { ApplicationError, pluginInstallCommand, type RequestContext } from '@hh/contracts';
+import {
+  ApplicationError,
+  pluginInstallCommand,
+  pluginUpdateCommand,
+  type PluginUpdateResult,
+  type RequestContext,
+} from '@hh/contracts';
 import type { ConversationService } from '@hh/conversations';
 import type { PluginHost } from '@hh/plugin-sdk';
 
-export async function installFromChat(
+function updateReceipt(results: PluginUpdateResult[], zh: boolean) {
+  if (!results.length)
+    return zh
+      ? '当前助手没有已安装的 npm 插件。'
+      : 'This assistant has no installed npm extensions.';
+  return results
+    .map(({ name, currentVersion, latestVersion, status, error }) => {
+      const label = name + '@' + currentVersion;
+      if (status === 'failed') {
+        if (error === 'check_failed')
+          return zh ? label + ' 检查更新失败。' : 'Could not check ' + label + ' for updates.';
+        return zh
+          ? label + ' 更新失败，已保留原版本。'
+          : 'Could not update ' + label + '. The installed version was kept.';
+      }
+      if (status === 'current') return zh ? label + ' 无需更新。' : label + ' is up to date.';
+      const versions = label + ' → ' + latestVersion;
+      if (status === 'available') return (zh ? '有可用更新 ' : 'Update available for ') + versions;
+      return (zh ? '已更新 ' : 'Updated ') + versions;
+    })
+    .join('\n');
+}
+
+export async function runPluginCommandFromChat(
   context: RequestContext,
   input: { conversationId: string; clientMessageId: string; text: string },
+  action: 'install' | 'update',
   conversations: ConversationService,
   plugins: PluginHost,
   language: 'en' | 'zh-CN',
 ) {
-  const spec = pluginInstallCommand(input.text);
-  if (!spec || (await conversations.main(context)).conversationId !== input.conversationId)
-    throw new ApplicationError(
-      'invalid_request',
-      'Expected a plugin installation command in main chat',
-    );
+  const spec = action === 'install' ? pluginInstallCommand(input.text) : undefined;
+  const update = action === 'update' ? pluginUpdateCommand(input.text) : undefined;
+  if (
+    (!spec && !update) ||
+    (await conversations.main(context)).conversationId !== input.conversationId
+  )
+    throw new ApplicationError('invalid_request', 'Expected a plugin command in main chat');
   // Record the command with the ordinary client id, without starting or steering a model turn.
   const receipt = await conversations.deliver(context, { ...input, wake: 'next', steer: false });
   if (receipt.duplicate) return;
   const zh = language === 'zh-CN';
   let text;
   try {
-    const installed = await plugins.install(context, spec);
-    const label = installed.name + '@' + installed.version + ' (' + installed.pluginId + ')';
-    text = zh
-      ? '已安装并启用 ' + label + '，现在就可以使用。'
-      : 'Installed and enabled ' + label + '. It is ready to use.';
+    if (update) {
+      text = updateReceipt(await plugins.update(context, update), zh);
+    } else {
+      const installed = await plugins.install(context, spec!);
+      const label = installed.name + '@' + installed.version + ' (' + installed.pluginId + ')';
+      text = zh
+        ? '已安装并启用 ' + label + '，现在就可以使用。'
+        : 'Installed and enabled ' + label + '. It is ready to use.';
+    }
   } catch (error) {
     const code = error instanceof ApplicationError ? error.code : 'unavailable';
-    text = zh
-      ? '插件 ' + spec + ' 安装失败（' + code + '）。'
-      : 'Could not install ' + spec + ' (' + code + ').';
+    text = update
+      ? zh
+        ? '插件更新请求失败（' + code + '）。'
+        : 'Plugin update request failed (' + code + ').'
+      : zh
+        ? '插件 ' + spec + ' 安装失败（' + code + '）。'
+        : 'Could not install ' + spec + ' (' + code + ').';
   }
   await conversations.appendExternalMessage(context, {
     conversationId: input.conversationId,
-    messageKey: 'install-' + receipt.message.messageId,
+    messageKey: action + '-' + receipt.message.messageId,
     text,
-    sourceRef: 'plugin-install:' + receipt.message.messageId,
+    sourceRef: 'plugin-' + action + ':' + receipt.message.messageId,
   });
 }

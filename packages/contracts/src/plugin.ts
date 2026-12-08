@@ -197,3 +197,33 @@ export interface PluginInstallation {
   pluginId: string;
   state: 'enabled';
 }
+
+export interface PluginUpdateOptions {
+  name?: string;
+  checkOnly?: boolean;
+}
+
+/** The installed version is the version observed before this command. */
+export interface PluginUpdateResult {
+  name: string;
+  pluginId: string;
+  currentVersion: string;
+  latestVersion?: string;
+  status: 'current' | 'available' | 'updated' | 'failed';
+  error?: 'check_failed' | 'update_failed';
+}
+
+export function pluginUpdateOptions(args: readonly string[]): PluginUpdateOptions | undefined {
+  const options: PluginUpdateOptions = {};
+  for (const arg of args) {
+    if (arg === '--check' && !options.checkOnly) options.checkOnly = true;
+    else if (!options.name && pluginPackageSpec(arg)?.name === arg) options.name = arg;
+    else return;
+  }
+  return options;
+}
+
+export function pluginUpdateCommand(text: string) {
+  const [cli, command, ...args] = text.trim().split(/[ \t]+/);
+  if (cli === 'hh' && command === 'update') return pluginUpdateOptions(args);
+}

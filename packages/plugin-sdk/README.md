@@ -110,4 +110,6 @@ ChannelPluginDefinition 的可选字段 `toolExposure` 默认为 `discovery`，�
 
 配置 `PluginHostDependencies.packages` 后，`install(context, spec)` 为当前作用域安装并启用可信 npm 扩展。发行目录保持静态，作用域目录由 `initialize(context)` 后的 `catalog(context)` 读取。新实例在启动和设置提交成功后发布。已停用的扩展恢复时不导入模块。工具通过稳定的 `plugins_discover` 和 `plugins_execute` 按插件 ID 路由，继续沿用可用性检查、调用排空和撤销。兼容范围及示例见[插件指南](../../docs/zh/developers/plugin.md)。
 
+`update(context, { name, checkOnly })` 通过 `packages.latestVersion` 查询已安装扩展，按 SemVer 判断是否有更新。检查模式只查询版本。更新时在独立目录安装精确版本，核对插件 ID，保留配置和启停状态。启用中的插件需先成功启动新实例。持久化成功后才切换实例，等待旧调用结束并清理旧目录。失败按包返回，其他插件继续更新。
+
 可信 npm 扩展可在 `package.json` 的 `hhPlugin.ui` 中声明追加到桌面设置的页面。接口与发行插件复用同一份 UI 文件清单、SHA-256 校验、激活标识和资源读取授权。资源路径相对于包内 `ui/`，安装前校验完整清单，读取时再次检查内容。示例见 [测试时钟](../../tests/fixtures/clock/package.json)。

@@ -122,3 +122,5 @@ task(taskId) 通过 GET /v1/tasks/:taskId 读取单条可见任务及其 revisio
 技能客户端用 `syncSkills(sourceId)` 同步发行提供的来源，读取和删除时使用列表中的 `source` 与安装名。
 
 `hh install <package>[@version]` 调用 `chat.installPlugin(spec)`。主聊直接提交安装命令使用 `installPluginFromChat(conversationId, text, clientMessageId)`。两个入口均不自动重试。权限和包格式见[插件指南](../../docs/zh/developers/plugin.md)。
+
+`hh update [package] [--check]` 调用 `chat.updatePlugins({ name, checkOnly })`，输出逐包结果。主聊使用 `updatePluginsFromChat(conversationId, text, clientMessageId)`。省略包名时处理当前助手的全部 npm 插件，`--check` 只查询版本。

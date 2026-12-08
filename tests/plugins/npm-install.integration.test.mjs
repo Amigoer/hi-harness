@@ -8,9 +8,12 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import { composePluginUi } from '@hh/plugin-sdk/browser';
-import { pluginInstallCommand, pluginPackageSpec } from '@hh/contracts';
+import { pluginInstallCommand, pluginPackageSpec, pluginUpdateCommand } from '@hh/contracts';
 import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist/index.js';
-import { installPluginPackage } from '../../apps/runtime-service/dist/install/harness-tools.js';
+import {
+  installPluginPackage,
+  latestPluginVersion,
+} from '../../apps/runtime-service/dist/install/harness-tools.js';
 import { createGatewayClient, createChatClient } from '../../packages/client-sdk/dist/index.js';
 import { testDirectory } from '../support/test-directory.mjs';
 
@@ -44,37 +47,48 @@ function extension(id, fail = false) {
   };`;
 }
 
-async function registry(t) {
+async function registry(t, releases = [version]) {
   const root = await testDirectory('hh-npm-registry-');
   await cp(fixture, join(root, 'package'), { recursive: true });
   const pkg = JSON.parse(await readFile(new URL('package.json', fixture), 'utf8'));
+  const code = await readFile(new URL('index.js', fixture), 'utf8');
   // A failing postinstall proves that npm lifecycle scripts stay disabled.
   pkg.scripts = metadata(spec).scripts;
-  await writeFile(join(root, 'package/package.json'), JSON.stringify(pkg));
-  await exec('tar', ['-czf', 'clock.tgz', 'package'], { cwd: root });
-  const archive = await readFile(join(root, 'clock.tgz'));
+  const archives = new Map();
+  for (const release of releases) {
+    await writeFile(
+      join(root, 'package/package.json'),
+      JSON.stringify({ ...pkg, version: release }),
+    );
+    await writeFile(
+      join(root, 'package/index.js'),
+      code
+        .replace(version, release)
+        .replace('now: Date.now()', 'now: Date.now(),release:' + JSON.stringify(release)),
+    );
+    await exec('tar', ['-czf', 'clock.tgz', 'package'], { cwd: root });
+    archives.set(release, await readFile(join(root, 'clock.tgz')));
+  }
+  const latest = releases.at(-1);
   const server = createServer((req, res) => {
-    if (req.url === '/clock.tgz') return res.end(archive);
-    if (decodeURIComponent(req.url) !== '/' + spec) {
-      res.writeHead(404);
-      return res.end('{}');
+    const path = decodeURIComponent(req.url);
+    const versions = {};
+    for (const [release, archive] of archives) {
+      const file = release + '.tgz';
+      if (path === '/' + file) return res.end(archive);
+      versions[release] = {
+        ...pkg,
+        version: release,
+        dist: {
+          tarball: url + file,
+          integrity: 'sha512-' + createHash('sha512').update(archive).digest('base64'),
+        },
+      };
     }
     res.setHeader('Content-Type', 'application/json');
-    res.end(
-      JSON.stringify({
-        name: spec,
-        'dist-tags': { latest: version },
-        versions: {
-          [version]: {
-            ...pkg,
-            dist: {
-              tarball: url + 'clock.tgz',
-              integrity: 'sha512-' + createHash('sha512').update(archive).digest('base64'),
-            },
-          },
-        },
-      }),
-    );
+    if (path === '/' + spec + '/latest') return res.end(JSON.stringify(versions[latest]));
+    if (path !== '/' + spec) return res.writeHead(404).end('{}');
+    res.end(JSON.stringify({ name: spec, 'dist-tags': { latest }, versions }));
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -83,7 +97,16 @@ async function registry(t) {
   return url;
 }
 
-async function runtime(t, installPluginPackage) {
+async function updateCli(url, ...args) {
+  const { stdout } = await exec(
+    process.execPath,
+    ['packages/client-sdk/dist/cli.js', 'update', ...args],
+    { env: { ...process.env, HH_URL: url, HH_API_TOKEN: token, HH_AGENT_ID: 'default' } },
+  );
+  return JSON.parse(stdout);
+}
+
+async function runtime(t, installPluginPackage, latestPluginVersion) {
   const root = await testDirectory('hh-installed-');
   const runtimeConfigPath = join(root, 'runtimes.json');
   await writeFile(
@@ -107,7 +130,7 @@ async function runtime(t, installPluginPackage) {
   );
   let service;
   async function start() {
-    service = await startRuntimeService(config, { installPluginPackage });
+    service = await startRuntimeService(config, { installPluginPackage, latestPluginVersion });
   }
   await start();
   t.after(() => service.stop());
@@ -318,6 +341,8 @@ test('chat installation records the user command and receipt without dispatching
   await submit();
   await Promise.all([chat.installPlugin('clock'), chat.installPlugin('clock')]);
   assert.deepEqual(calls, ['clock']);
+  // A custom installer without its own version lookup must never query public npm.
+  await assert.rejects(chat.updatePlugins({ checkOnly: true }), { status: 501 });
   await assert.rejects(chat.installPlugin('duplicate'), { status: 409 });
   await assert.rejects(chat.installPlugin('broken'), { status: 503 });
   assert.ok(!(await chat.pluginCatalog()).some((item) => item.manifest.id === 'broken'));
@@ -344,4 +369,199 @@ test('invalid clock assets or a replacement contribution fail before publishing 
   await assert.rejects(chat.installPlugin(spec), { status: 400 });
   assert.deepEqual(await readdir(join(f.root, 'plugins/npm')), []);
   assert.ok(!(await chat.pluginUi('desktop')).items.some((i) => i.pluginId === 'test-clock'));
+});
+
+test('update only recognizes direct commands for installed names, with an optional check flag', () => {
+  assert.deepEqual(pluginUpdateCommand('hh update'), {});
+  assert.deepEqual(pluginUpdateCommand('hh update --check'), { checkOnly: true });
+  assert.deepEqual(pluginUpdateCommand('hh update ' + spec + ' --check'), {
+    name: spec,
+    checkOnly: true,
+  });
+  assert.deepEqual(pluginUpdateCommand('hh update --check ' + spec), {
+    name: spec,
+    checkOnly: true,
+  });
+  for (const text of [
+    'explain hh update',
+    '> hh update',
+    'hh update a b',
+    'hh update --force',
+    'hh update --check --check',
+    'hh update clock@1.2.3',
+    'hh update file:clock',
+    'hh update https://example.test',
+    'hh update\nhh update x',
+  ]) {
+    assert.equal(pluginUpdateCommand(text), undefined);
+  }
+});
+
+test('CLI checks and hot-updates the clock from a real npm registry without reinstalling current versions', async (t) => {
+  const latest = '1.10.0';
+  const url = await registry(t, [version, latest]);
+  const installs = [];
+  const f = await runtime(
+    t,
+    async (name, target) => {
+      installs.push(name);
+      await installPluginPackage(name, target, url);
+    },
+    (name) => latestPluginVersion(name, url),
+  );
+  const chat = f.chat();
+  const cli = (...args) => updateCli(f.url, ...args);
+  const page = async () =>
+    (await chat.pluginUi('desktop')).items.find((item) => item.pluginId === 'test-clock');
+  const asset = async (item) =>
+    fetch(
+      f.url +
+        '/v1/plugins/test-clock/assets/' +
+        item.version +
+        '/' +
+        item.activationId +
+        '/index.js',
+      { headers: { authorization: 'Bearer ' + token } },
+    );
+  const status = async () => (await chat.pluginRequest('test-clock', 'GET', '/status')).release;
+  assert.deepEqual(await chat.updatePlugins(), []);
+  await chat.installPlugin(spec + '@' + version);
+  const before = await page();
+  const expected = {
+    name: spec,
+    pluginId: 'test-clock',
+    currentVersion: version,
+    latestVersion: latest,
+  };
+  assert.deepEqual(await cli('--check'), [{ ...expected, status: 'available' }]);
+  assert.equal(await status(), version);
+  assert.equal((await page()).activationId, before.activationId);
+  assert.deepEqual(installs, [spec + '@' + version]);
+  const { conversationId } = await chat.mainConversation();
+  const preview = await chat.updatePluginsFromChat(
+    conversationId,
+    'hh update ' + spec + ' --check',
+    'preview',
+  );
+  assert.match(preview.messages.at(-1).text, /1\.2\.3 → 1\.10\.0/);
+  assert.equal(preview.runs?.length ?? 0, 0);
+  assert.deepEqual(await cli(spec), [{ ...expected, status: 'updated' }]);
+  assert.equal(await status(), latest);
+  assert.equal((await asset(before)).status, 404);
+  const after = await page();
+  assert.equal(after.version, latest);
+  assert.notEqual(after.activationId, before.activationId);
+  assert.equal((await asset(after)).status, 200);
+  assert.equal((await readdir(join(f.root, 'plugins/npm'))).length, 1);
+  assert.deepEqual(await cli(), [{ ...expected, currentVersion: latest, status: 'current' }]);
+  assert.deepEqual(installs, [spec + '@' + version, spec + '@' + latest]);
+  await f.restart();
+  assert.equal(await status(), latest);
+  assert.equal((await page()).version, latest);
+  assert.deepEqual(installs, [spec + '@' + version, spec + '@' + latest]);
+});
+
+test('updates respect scope, skip downgrades, preserve disabled configuration and isolate failures', async (t) => {
+  const latest = new Map([
+    ['broken', '2.0.0'],
+    ['clock', '1.0.1'],
+    ['offline', 'invalid'],
+    ['renamed', '1.5.0'],
+  ]);
+  const installs = [],
+    checks = [];
+  const f = await runtime(
+    t,
+    async (request, target) => {
+      installs.push(request);
+      const { name, version: release = '1.0.0' } = pluginPackageSpec(request);
+      const dir = join(target, 'node_modules', name);
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, 'package.json'),
+        JSON.stringify({ ...metadata(name), version: release }),
+      );
+      const id = name === 'renamed' && release === '1.5.0' ? 'different' : name;
+      const code = extension(id, name === 'broken' && release === '2.0.0')
+        .replace("version:'1.0.0'", "version:'" + release + "'")
+        .replace(
+          'body:ctx.request.scope',
+          'body:{config:ctx.config,release:' + JSON.stringify(release) + '}',
+        );
+      await writeFile(join(dir, 'index.js'), code);
+    },
+    async (name) => {
+      checks.push(name);
+      return latest.get(name);
+    },
+  );
+  const chat = f.chat();
+  for (const name of latest.keys()) await chat.installPlugin(name);
+  await assert.rejects(f.chat(other).updatePlugins(), { status: 403 });
+  const agent = await f.gateway().createAgent('Other');
+  assert.deepEqual(await f.chat(token, agent.agentId).updatePlugins(), []);
+  await assert.rejects(chat.updatePlugins({ name: 'unknown' }), { status: 404 });
+  for (const input of [
+    { name: 'clock@1.2.3' },
+    { checkOnly: 'false' },
+    { url: 'file:clock' },
+    { name: '' },
+    { name: null },
+    { spec: 'clock' },
+  ]) {
+    await assert.rejects(f.gateway().request('POST', '/v1/plugins/update', input), { status: 400 });
+  }
+  const { conversationId } = await chat.mainConversation();
+  await assert.rejects(chat.updatePluginsFromChat(conversationId, 'hh install clock', 'bad'), {
+    status: 400,
+  });
+  assert.deepEqual(checks, []);
+  await assert.rejects(updateCli(f.url, 'offline', '--check'), (error) => {
+    assert.equal(error.code, 1);
+    assert.deepEqual(JSON.parse(error.stdout), [
+      {
+        name: 'offline',
+        pluginId: 'offline',
+        currentVersion: '1.0.0',
+        status: 'failed',
+        error: 'check_failed',
+      },
+    ]);
+    return true;
+  });
+  assert.deepEqual(checks, ['offline']);
+  await chat.setPluginEnabled('clock', false);
+  await chat.configurePlugin('clock', { format: 'utc' });
+  const current = async (id) => chat.pluginRequest(id, 'GET', '/status');
+  const results = await chat.updatePlugins();
+  assert.deepEqual(
+    results.map((item) => [item.name, item.status, item.error]),
+    [
+      ['broken', 'failed', 'update_failed'],
+      ['clock', 'updated', undefined],
+      ['offline', 'failed', 'check_failed'],
+      ['renamed', 'failed', 'update_failed'],
+    ],
+  );
+  assert.equal((await current('broken')).release, '1.0.0');
+  assert.equal((await current('renamed')).release, '1.0.0');
+  assert.equal((await readdir(join(f.root, 'plugins/npm'))).length, 4);
+  await f.restart();
+  assert.equal((await current('broken')).release, '1.0.0');
+  const clock = (await chat.plugins()).items.find((v) => v.manifest.id === 'clock');
+  assert.equal(clock.desiredEnabled, false);
+  assert.deepEqual(clock.config, { format: 'utc' });
+  await chat.setPluginEnabled('clock', true);
+  assert.deepEqual(await current('clock'), { release: '1.0.1', config: { format: 'utc' } });
+  latest.set('clock', '1.0.1-beta.1');
+  const count = installs.length;
+  assert.equal((await chat.updatePlugins({ name: 'clock' }))[0].status, 'current');
+  assert.equal(installs.length, count);
+  latest.set('clock', '1.0.2');
+  const submit = () => chat.updatePluginsFromChat(conversationId, 'hh update clock', 'apply');
+  const receipt = await submit();
+  assert.match(receipt.messages.at(-1).text, /1\.0\.1 → 1\.0\.2/);
+  await submit();
+  assert.equal(installs.length, count + 1);
+  assert.deepEqual(await current('clock'), { release: '1.0.2', config: { format: 'utc' } });
 });

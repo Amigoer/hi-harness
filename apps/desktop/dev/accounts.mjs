@@ -77,7 +77,7 @@ export function desktopAccounts(
       signal:
         signal ??
         AbortSignal.timeout(
-          path === '/v1/plugins/install'
+          path === '/v1/plugins/install' || path === '/v1/plugins/update'
             ? 1_900_000
             : method === 'POST' && path.startsWith('/v1/harness-installations/')
               ? 1_200_000
@@ -377,6 +377,7 @@ export function desktopAccounts(
             (request.method === 'POST' &&
               [
                 '/v1/plugins/install',
+                '/v1/plugins/update',
                 '/v1/harness-installations/codex/select',
                 '/v1/harness-installations/codex/update',
               ].includes(target)) ||
@@ -416,12 +417,15 @@ export function desktopAccounts(
             throw error('forbidden', 403);
           thisIdentity();
           let credential = identity;
+          const pluginPackageRequest =
+            request.method === 'POST' &&
+            (target === '/v1/plugins/install' || target === '/v1/plugins/update');
           let authorizeInstall = false;
           if (
             ownsManagementTarget &&
             installedHost &&
             !identity.local &&
-            (target === '/v1/plugins/install' ||
+            (pluginPackageRequest ||
               target === '/v1/harness-installations' ||
               target.startsWith('/v1/harness-installations/')) &&
             !target.endsWith('/connect')
@@ -429,7 +433,7 @@ export function desktopAccounts(
             await upstream(identity, '/v1/auth/session');
             thisIdentity();
             if (!active || generation !== requestedGeneration) throw error('identity_changed', 409);
-            if (target === '/v1/plugins/install') authorizeInstall = true;
+            if (pluginPackageRequest) authorizeInstall = true;
             else credential = initial;
           }
           const value = await upstream(

@@ -16,6 +16,7 @@ export interface PluginHostDependencies {
   packages?: {
     root: string;
     install(spec: string, target: string): Promise<void>;
+    latestVersion?(name: string): Promise<string>;
   };
   displayLanguage?(): Promise<IdeaLocale>;
   ideaBindings?(

@@ -56,6 +56,18 @@ After installation, ask the assistant to use the clock. Even existing sessions c
 
 The first unpinned install resolves the latest version. Success enables the plugin for the selected assistant and persists the resolved version across restarts. Installing it again reuses that version and re-enables it if needed. A different version or conflicting ID is rejected. Disable it in plugin settings. If activation fails, the new registration stays unpublished and the Runtime removes the staged files.
 
+### Check for and apply updates
+
+Run these commands in a terminal or submit them directly in Main Chat. Use `./hh` in the Runtime product directory, `hh.cmd` on Windows or `pnpm hh` in a built checkout.
+
+- `hh update --check` lists available versions without downloading or activating new code.
+- `hh update` checks and updates all npm extensions installed for the selected assistant.
+- `hh update @example/clock` limits the update to one installed package. Add `--check` to preview it.
+
+The command queries npm’s `latest` tag only when requested. It skips bundled plugins and only installs higher versions according to SemVer. This includes major releases and extensions originally installed at an exact version. Review updates with `--check` before running new code. Configuration and enabled or disabled state are preserved. A failed check or activation leaves the previous version in place and other updates continue. Successful updates persist across restarts.
+
+The CLI prints a JSON array with a status for each package. `current` means no newer version was found, `available` means a newer version was found during a check, and `updated` means the new version was installed. A `failed` result sets the exit code to 1.
+
 ### Add a desktop settings page
 
 The repository includes an unpublished local test package in `tests/fixtures/clock`. In `package.json`, declare `contractVersion: 1`, `entries.desktop`, `files` and `contributions` under `hhPlugin.ui`. The browser JS entry exports `mount(element, context)`. List each file with its `path` relative to the package's `ui/` directory and its hex `sha256` digest. Update the digests when editing files. Only settings pages with `kind: "page"`, `target: "app.navigation"` and `mode: "append"` are supported. Only install trusted UI code, as it runs in the desktop WebView.

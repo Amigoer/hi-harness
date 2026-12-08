@@ -111,7 +111,7 @@ const transport: ChatTransport = {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       redirect: 'error',
       signal: AbortSignal.timeout(
-        path === '/v1/plugins/install'
+        path === '/v1/plugins/install' || path === '/v1/plugins/update'
           ? 1_900_000
           : path.startsWith('/v1/harness-installations')
             ? method === 'GET'
