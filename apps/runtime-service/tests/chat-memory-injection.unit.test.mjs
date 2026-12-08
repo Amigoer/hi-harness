@@ -121,68 +121,24 @@ test('automatic recall uses native Codex Luna and degrades locally without spend
   assert.equal(nativeCalls.length, 2);
 });
 
-test('one assessment combines bounded recent originals and durable memories with source attribution', async () => {
-  const original = recentMessage('m1', 'QA passed for this release.');
-  let calls = 0;
-  const result = await compileMemoryInjection(context, {
-    query: 'Can we release?',
-    recalls: [recall([{ memoryId: 'release', content: 'Security approval is required.' }])],
-    recent: [
-      original,
-      recentMessage('m2', 'The build took nine minutes.'),
-      recentMessage('m3', 'Third result'),
-    ],
-    assessor: {
-      async assess(_context, { candidates }) {
-        calls++;
-        assert.deepEqual(
-          candidates.map(({ snippets }) => snippets[0].content),
-          ['Security approval is required.', original.text, 'The build took nine minutes.'],
-        );
-        return [
-          { id: candidates[0].id, confidence: 0.83 },
-          { id: candidates[1].id, relevant: true },
-          { id: candidates[2].id, confidence: 0.7, relevant: true },
-        ];
-      },
-    },
-  });
-  assert.equal(calls, 1);
-  assert.deepEqual(parse(result.text).items, [
-    {
-      source: 'recent',
-      message: {
-        sourceKind: 'hi',
-        conversationId: 'launch-chat',
-        messageId: 'm1',
-        sentAt: original.sentAt,
-        authorId: 'qa',
-      },
-      content: original.text,
-    },
-    {
-      source: 'local',
-      path: 'local/release',
-      confidence: 0.83,
-      content: 'Security approval is required.',
-    },
-  ]);
-});
-
-test('one relevant original wins a tied verdict without displacing the durable context', async () => {
+test('legacy recent originals never compete for assessment or any automatic injection slot', async () => {
   const result = await compileMemoryInjection(context, {
     query: 'Release status?',
     recalls: [recall(['Plan', 'Approval', 'Owner'].map((content) => ({ content })))],
     recent: [recentMessage('m1', 'QA passed.'), recentMessage('m2', 'The build is ready.')],
     assessor: {
       async assess(_context, { candidates }) {
+        assert.deepEqual(
+          candidates.map((c) => c.snippets[0].content),
+          ['Plan', 'Approval', 'Owner'],
+        );
         return candidates.map(({ id }) => ({ id, relevant: true }));
       },
     },
   });
   assert.deepEqual(
     parse(result.text).items.map(({ content }) => content),
-    ['QA passed.', 'Plan', 'Approval'],
+    ['Plan', 'Approval', 'Owner'],
   );
 });
 

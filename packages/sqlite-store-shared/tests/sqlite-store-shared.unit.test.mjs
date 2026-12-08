@@ -505,7 +505,21 @@ describe('@hh/sqlite-store-shared', () => {
         await tx.put('memory-documents', {
           id: 'wiki-1',
           expectedRevision: null,
-          value: { type: 'concept', createdAt: '2026-01-03T08:00:00.000Z' },
+          value: { type: 'concept', origin: 'user', createdAt: '2026-01-03T08:00:00.000Z' },
+        });
+        await tx.put('memory-documents', {
+          id: 'wiki-2',
+          expectedRevision: null,
+          value: {
+            type: 'observation',
+            evidence: [{ sourceId: 'm-1', quote: 'needle' }],
+            createdAt: '2026-01-02T08:00:00.000Z',
+          },
+        });
+        await tx.put('memory-documents', {
+          id: 'wiki-unverified',
+          expectedRevision: null,
+          value: { type: 'observation', evidence: [], createdAt: '2026-01-04T08:00:00.000Z' },
         });
       });
 
@@ -527,8 +541,11 @@ describe('@hh/sqlite-store-shared', () => {
         const fuStatus = await tx.followupStatus('user-1', ['fu-1'], 'plug-1', 'idea-1', false);
         assert.deepEqual(fuStatus, [{ id: 'fu-1', state: 'ready', goalId: 'g-1' }]);
         const wiki = await tx.wikiPage({ offset: 0, limit: 10, superseded: [] });
-        assert.deepEqual(wiki.ids, ['wiki-1']);
-        assert.deepEqual(wiki.counts, [{ type: 'concept', count: 1 }]);
+        assert.deepEqual(wiki.ids, ['wiki-1', 'wiki-2']);
+        assert.deepEqual(wiki.counts, [
+          { type: 'concept', count: 1 },
+          { type: 'observation', count: 1 },
+        ]);
       });
 
       const history = await manager.readHistory(ctxA, {

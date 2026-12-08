@@ -71,6 +71,7 @@ export interface StoreMemoryInput {
 export interface MemorySearchFilter {
   goalId?: string;
   sourceKinds?: readonly string[];
+  excludeSourceKinds?: readonly string[];
   tags?: readonly string[];
   /** Caller-supplied document classification. Missing types includes unclassified documents. */
   types?: readonly string[];
