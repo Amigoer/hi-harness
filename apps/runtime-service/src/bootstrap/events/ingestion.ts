@@ -11,7 +11,8 @@ import {
 import { writePrivateTextFile } from '@hh/fs';
 import { join, resolve } from 'node:path';
 import { createRuntimeModelSettings } from '@hh/runtime';
-import { createRuntimeSecretStore } from '@hh/credentials';
+import { createRuntimeSecretStore, createScopedSecretStore } from '@hh/credentials';
+import { randomBytes } from 'node:crypto';
 import { closeRuntimeStorage, openRuntimeStorage } from '../storage.js';
 import { upgradeEventStorage, type EventService } from '@hh/events';
 import {
@@ -232,13 +233,24 @@ export function assembleIngestion(
   storage: import('@hh/storage').StorageService,
   options: Pick<
     IngestionServiceOptions,
-    'channels' | 'deployments' | 'authorization' | 'pollConnections'
+    'channels' | 'deployments' | 'authorization' | 'pollConnections' | 'dataDirectory'
   >,
   events: EventService,
   registry?: import('@hh/plugin-sdk').PluginRegistry,
 ) {
+  const secrets = createRuntimeSecretStore(
+    resolve(options.dataDirectory, 'auth/channel-ingress.json'),
+  );
   const channels = createChannelHost({
     storage,
+    async loadIngressKey(context, id) {
+      const scoped = createScopedSecretStore(secrets, context, 'channel-ingress', id);
+      const saved = await scoped.read('key');
+      if (saved) return saved;
+      const secret = randomBytes(32).toString('base64url');
+      await scoped.write('key', secret);
+      return secret;
+    },
     channels: options.channels,
     ...(options.deployments ? { deployments: options.deployments } : {}),
     ...(typeof registry !== 'undefined' ? { registry } : {}),

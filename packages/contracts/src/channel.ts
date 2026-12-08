@@ -132,6 +132,7 @@ export type ChannelPreparationProgress =
 
 export interface ChannelConnectionView extends ChannelConnection {
   supportsAdditionalAccounts?: boolean;
+  canCopyIngressUrl?: boolean;
   subscriptionsSupported?: boolean;
   toolsSupported?: boolean;
   canSubscribe?: boolean;

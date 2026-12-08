@@ -44,6 +44,18 @@ Windows 安装版与本机 Runtime 配对后，会在首次设置中提供 **Win
 | `plugins/channels/feishu/`                  | 消息、文档与邮件工具及各自的采集任务。 |
 | `distributions/public/plugin-packages.json` | 公版选择的插件和宿主授权。             |
 
+## 从脚本接收事件
+
+在**设置 → 连接器 → 添加连接**中选择 **Webhook**，连接后点击**复制地址**。每个来源可以单独创建一个连接。持有地址的人都能向该连接发送事件，请妥善保管。远程发送时请使用发送方能访问的 HTTPS Gateway。
+
+将复制的地址存入 `WEBHOOK_URL`，即可发送任意 JSON 值。
+
+```sh
+curl --json '{"event_id":"build-184","project":"Atlas","status":"failed"}' "$WEBHOOK_URL"
+```
+
+每次 POST 生成一个事件，原始 JSON 会成为事件正文。可选的非空字符串 `event_id` 用于在同一连接内对重试去重。响应包含一条回执，给出 `eventId` 和入库状态 `persisted` 或 `duplicate`。助手按当前事件路由设置异步处理。断开连接即可停止接收。Gateway 地址或端口变化后，需要重新复制地址。
+
 ## 连接浏览器扩展
 
 公开发行包提供可选的 Chrome 连接。首次使用时，在 Mac 的「设置 → 连接器 → 浏览器侧聊」点「连接」，再在扩展里选中对应实例。配对成功后，该 Agent 可以使用一个工具 `get_browser_state`。用 `read` 查看当前标签页，用 `read_viewport` 读取屏幕上的文字。保存全文快照时，对 `read` 指定 `includeContent: true`。Chrome 启动 Native Messaging 助手连接目标实例。插件通过宿主会话服务发送消息，侧栏通过 Client SDK 和 Gateway 读取历史。浏览器授权、页面采集和任务回执由插件处理。已配对实例在后台恢复连接。

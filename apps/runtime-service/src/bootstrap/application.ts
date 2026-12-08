@@ -1520,6 +1520,7 @@ async function startWithProvider(
         ingestion = assembleIngestion(
           hookedStorage,
           {
+            dataDirectory: config.storage.dataRoot,
             deployments: discoveredDeployments,
             channels: discoveredDeployments.flatMap((d) =>
               d.registration ? [d.registration] : [],

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createChatClient, createGatewayClient } from '../../packages/client-sdk/dist/index.js';
 import { loadInstalledPlugins } from '../../packages/plugin-sdk/dist/index.js';
 import { manifest, apps } from '../fixtures/channel-applications.mjs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -44,6 +45,7 @@ test('an unknown plugin discovers apps and independently manages connections thr
     createChannelHost({
       storage,
       channels: [],
+      loadIngressKey: async () => crypto.randomUUID(),
       deployments: [
         deployment,
         {
@@ -99,6 +101,17 @@ test('an unknown plugin discovers apps and independently manages connections thr
   const calendar = await connect('calendar'),
     other = await connect('calendar'),
     docs = await connect('docs');
+  const { url } = await request('connections/' + calendar + '/ingest-url', {});
+  const receipt = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+  assert.deepEqual(await receipt.json(), [{ status: 'persisted', eventId: calendar }]);
+  assert.throws(() => host.ingressKey(context, docs), { code: 'unsupported' });
+  assert.deepEqual(await request('connections/' + docs + '/ingest', {}), [
+    { status: 'persisted', eventId: docs },
+  ]);
   const settings = 'connections/' + calendar + '/settings';
   const route = 'connections/' + calendar + '/capabilities';
   const first = await request(route, { kind: 'tools', limit: 1 });
@@ -215,6 +228,7 @@ test('Direct keeps the registered schema and scopes execution to the selected ac
   const ingestion = assembleIngestion(
     storage,
     {
+      dataDirectory: root,
       channels: [
         ...['second', 'first'].map((connectionId) => ({
           connectionId,
@@ -356,4 +370,96 @@ test('the full runtime routes installed application catalogs without an ingestio
   } finally {
     await service.stop();
   }
+});
+
+test('receiving URLs accept only events for the active connection and preserve JSON across restarts', async (t) => {
+  const { readConfig, startRuntimeService } = await import(
+    '../../apps/runtime-service/dist/index.js'
+  );
+  const root = await mkdtemp(join(tmpdir(), 'hh-ingress-'));
+  const token = crypto.randomUUID();
+  const otherToken = crypto.randomUUID();
+  const start = () =>
+    startRuntimeService(
+      readConfig(
+        {},
+        {
+          version: 1,
+          logLevel: 'silent',
+          gateway: { port: 0 },
+          storage: { dataRoot: root },
+          agent: { config: { workspaceRoot: join(root, 'pa') } },
+          accounts: [
+            { tenantId: 'test', accountId: 'owner', token },
+            { tenantId: 'test', accountId: 'other', token: otherToken },
+          ],
+        },
+      ),
+    );
+  let service = await start();
+  t.after(async () => {
+    await service.stop();
+    await rm(root, { recursive: true, force: true });
+  });
+  const gateway = (credential = token) =>
+    createGatewayClient({ baseUrl: service.url, token: credential });
+  const chat = createChatClient({
+    request: (path, method = 'GET', body) => gateway().request(method, path, body),
+  });
+  const app = (await chat.channelApplications({ search: 'webhook' })).applications.find(
+    (a) => a.pluginId === 'webhook',
+  );
+  assert.ok(app);
+  async function create() {
+    const { connectionId } = await chat.addChannel(app);
+    await chat.connectChannel(connectionId);
+    const { url } = await chat.channelIngressUrl(connectionId);
+    assert.equal(new URL(url).origin, service.url);
+    return { connectionId, url };
+  }
+  const a = await create();
+  const b = await create();
+  assert.notEqual(a.connectionId, b.connectionId);
+  const post = (url, body) =>
+    fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const payload = { event_id: 'shared', target: 'untrusted', nested: [1, null, false] };
+  async function ingest(source, body, status = 'persisted') {
+    const result = await post(source.url, body);
+    assert.equal(result.status, 200);
+    const [receipt] = await result.json();
+    assert.equal(receipt.status, status);
+    const {
+      received: { event },
+    } = await gateway().request('GET', '/v1/events/' + receipt.eventId);
+    assert.deepEqual(event.body, body);
+    assert.equal(event.target, undefined);
+    assert.equal(event.client.detail.connection_id, source.connectionId);
+    assert.equal(event.client.detail.plugin_id, app.pluginId);
+  }
+  await ingest(a, payload);
+  await ingest(a, payload, 'duplicate');
+  await ingest(b, payload);
+  for (const value of [null, false, 3, 'text', [1, {}]]) await ingest(a, value);
+  assert.equal((await post(a.url.replace(a.connectionId, b.connectionId), payload)).status, 401);
+  assert.equal((await post(a.url.replace('/ingest?', '/disconnect?'), {})).status, 401);
+  assert.equal((await post(a.url.split('?')[0], {})).status, 401);
+  await assert.rejects(
+    gateway(otherToken).request('POST', '/v1/connections/' + a.connectionId + '/ingest-url', {}),
+    { status: 409 },
+  );
+  assert.equal(
+    JSON.stringify(await chat.connections()).includes(new URL(a.url).searchParams.get('key')),
+    false,
+  );
+  await chat.disconnectChannel(a.connectionId);
+  assert.equal((await post(a.url, payload)).status, 401);
+  await service.stop();
+  service = await start();
+  const restored = await chat.channelIngressUrl(b.connectionId);
+  assert.equal(restored.url, b.url.replace(new URL(b.url).origin, service.url));
+  await ingest({ ...b, url: restored.url }, { after: 'restart' });
 });

@@ -16,6 +16,7 @@ import { connectionAccountLabel, desktopLanguage, t } from '../../i18n/locale.js
 import { SettingsListCount } from '../settings/settings.js';
 import { SettingsListRow } from '../settings/settings-list-row.js';
 import { SettingsFormCopy } from '../settings/settings-form-row.js';
+import { copyRequest } from '../chat/event-reference.js';
 import { onboardingApplications } from '../onboarding/onboarding-state.js';
 import { installedWindows, windowsHost, windowsRequest } from '../../host/desktop-bridge.js';
 import { useEffect, useRef, useState } from 'react';
@@ -282,6 +283,41 @@ function BrowserPairingRow() {
         </Drawer>
       )}
     </>
+  );
+}
+
+function IngressAddress({ connectionId }: { connectionId: string }) {
+  const [state, setState] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle');
+  async function copy() {
+    setState('copying');
+    try {
+      const { url } = await client.channelIngressUrl(connectionId);
+      await copyRequest(url);
+      setState('copied');
+    } catch {
+      setState('failed');
+    }
+  }
+  return (
+    <section>
+      <div className="market-section-heading">
+        <h3>{t('connection.ingressUrl')}</h3>
+        <Button
+          className="pill primary"
+          size="sm"
+          isPending={state === 'copying'}
+          onPress={() => void copy()}
+        >
+          <Icon name="copy" />
+          {t('connection.copyUrl')}
+        </Button>
+      </div>
+      <p className="settings-form-description">{t('connection.ingressHelp')}</p>
+      {state === 'copied' && <FeedbackToast>{t('connection.urlCopied')}</FeedbackToast>}
+      {state === 'failed' && (
+        <FeedbackToast tone="danger">{t('connection.copyFailed')}</FeedbackToast>
+      )}
+    </section>
   );
 }
 
@@ -562,6 +598,7 @@ export function ConnectionsPanel({
         item.connectionId,
         confirmDisconnect === 'disconnect' && item.sharedAuthorizationAgentIds !== undefined,
       );
+      authorization.dismissResult();
       setConfirmDisconnect(false);
       setRevision((value) => value + 1);
     } catch (error) {
@@ -766,7 +803,7 @@ export function ConnectionsPanel({
         </ConnectionState>
       );
     }
-    if (authorization.result?.id === item.connectionId) {
+    if (authorization.result?.id === item.connectionId && !item.canCopyIngressUrl) {
       if (authorization.result.state === 'cancelled')
         return (
           <ConnectionState
@@ -1164,7 +1201,7 @@ export function ConnectionsPanel({
                         )}
                         {connectedApp && account && (
                           <div className="cap-identity-account">
-                            <Icon name="person" />
+                            <Icon name={selected.canCopyIngressUrl ? 'link' : 'person'} />
                             {account}
                           </div>
                         )}
@@ -1216,31 +1253,39 @@ export function ConnectionsPanel({
                       {!macNotifications && !connectedApp && selected.presentation.summary && (
                         <p className="channel-detail-summary">{selected.presentation.summary}</p>
                       )}
+                      {connectedApp && selected.canCopyIngressUrl && (
+                        <IngressAddress
+                          key={selected.connectionId}
+                          connectionId={selected.connectionId}
+                        />
+                      )}
                       {!management &&
                         connected(selected) &&
                         marketApp &&
                         selected.supportsAdditionalAccounts && (
                           <section className="market-account">
                             <div className="market-section-heading">
-                              <h3>{t('market.account')}</h3>
-                              {marketApp && selected.supportsAdditionalAccounts && (
-                                <button
-                                  className="market-another-account"
-                                  disabled={busy || Boolean(authorization.busyId)}
-                                  onClick={async () => {
-                                    setBusy(true);
-                                    try {
-                                      await addAccount(marketApp);
-                                    } catch (cause) {
-                                      setError(failure(cause));
-                                    } finally {
-                                      setBusy(false);
-                                    }
-                                  }}
-                                >
-                                  {t('market.anotherAccount')}
-                                </button>
-                              )}
+                              {!selected.canCopyIngressUrl && <h3>{t('market.account')}</h3>}
+                              <button
+                                className="market-another-account"
+                                disabled={busy || Boolean(authorization.busyId)}
+                                onClick={async () => {
+                                  setBusy(true);
+                                  try {
+                                    await addAccount(marketApp);
+                                  } catch (cause) {
+                                    setError(failure(cause));
+                                  } finally {
+                                    setBusy(false);
+                                  }
+                                }}
+                              >
+                                {t(
+                                  selected.canCopyIngressUrl
+                                    ? 'connection.addAnother'
+                                    : 'market.anotherAccount',
+                                )}
+                              </button>
                             </div>
                           </section>
                         )}

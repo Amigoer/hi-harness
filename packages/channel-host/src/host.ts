@@ -25,6 +25,7 @@ import type { ChannelHostDependencies } from './ports.js';
 
 type Active = {
   owner: RequestContext;
+  ingressKey?: string;
   adapter: ChannelAdapter;
   abort: AbortController;
   connection: ChannelConnection;
@@ -124,6 +125,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
     return registration?.syncGroups ?? registration?.pollingGroups;
   };
   const active = new Map<string, Active>();
+  const ingress = new Map<string, Active>();
   function sharedConnections(context: RequestContext, id: string) {
     return [...active.values()].filter(
       ({ owner, connection }) =>
@@ -910,7 +912,8 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
                 }),
               );
               const identity = key(context, connection.connectionId);
-              const adapter = active.get(identity)?.adapter;
+              const entry = active.get(identity);
+              const adapter = entry?.adapter;
               const preparation = Array.from(startingConnections.values()).find(
                 (entry) => entry.identity === identity && entry.preparation,
               )?.preparation;
@@ -926,6 +929,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
                   : {}),
                 ...(adapter?.discover && adapter.configure ? { canSubscribe: true } : {}),
                 ...(adapter?.settings ? { subscriptionsSupported: true } : {}),
+                ...(entry?.ingressKey ? { canCopyIngressUrl: true } : {}),
                 ...(preparation ? { preparation } : {}),
                 presentation,
                 ...(account ? { account } : {}),
@@ -1269,6 +1273,18 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
           entry = activeEntry;
           active.set(identity, activeEntry);
           await adapter.start(connection);
+          if (
+            deps.loadIngressKey &&
+            adapter.receive &&
+            adapter.capabilities().ingress.includes('webhook')
+          ) {
+            const secret = await deps.loadIngressKey(context, id);
+            signal.throwIfAborted();
+            if (!secret || ingress.has(secret)) throw new ChannelError('unavailable');
+            activeEntry.ingressKey = secret;
+            ingress.set(secret, activeEntry);
+            abort.signal.addEventListener('abort', () => ingress.delete(secret), { once: true });
+          }
           if (entry.connection.lastError === 'unauthorized') throw new ChannelError('unauthorized');
           signal.throwIfAborted();
           entry.connection = { ...entry.connection, state: 'connected' };
@@ -1412,6 +1428,21 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
           };
         }),
       );
+    },
+    ingressKey(context, id) {
+      const secret = requireActive(context, id).ingressKey;
+      if (!secret) throw new ChannelError('unsupported');
+      return secret;
+    },
+    resolveIngress(id, secret) {
+      const entry = ingress.get(secret);
+      if (
+        !entry ||
+        entry.connection.connectionId !== id ||
+        requireActive(entry.owner, id) !== entry
+      )
+        throw new ChannelError('unauthorized');
+      return entry.owner;
     },
     receive: (context, id, input) =>
       serial(context, id, async () => {

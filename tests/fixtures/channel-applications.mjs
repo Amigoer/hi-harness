@@ -43,6 +43,14 @@ export const channelPlugin = {
               let subscriptions = [];
               return {
                 account: () => app + ' account',
+                capabilities: () => ({
+                  ingress: [app === 'calendar' ? 'webhook' : 'device'],
+                  outbound: false,
+                  resumable: false,
+                }),
+                async receive() {
+                  return [{ status: 'persisted', eventId: connectionId }];
+                },
                 async start() {},
                 async stop() {},
                 async discover({ kind, id, query = '', cursor, limit = 12 }) {

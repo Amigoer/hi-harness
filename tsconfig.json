@@ -107,6 +107,9 @@
       "path": "./plugins/channels/composio"
     },
     {
+      "path": "./plugins/channels/webhook"
+    },
+    {
       "path": "./plugins/channels/feishu"
     },
     {

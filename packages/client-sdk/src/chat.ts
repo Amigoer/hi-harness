@@ -459,6 +459,12 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         pluginId: application.pluginId,
         applicationId: application.applicationId,
       }),
+    channelIngressUrl: (id: string) =>
+      request<{ url: string }>(
+        '/v1/connections/' + encodeURIComponent(id) + '/ingest-url',
+        'POST',
+        {},
+      ),
     channelSettings: (id: string) =>
       request<ChannelSettings>('/v1/connections/' + encodeURIComponent(id) + '/settings'),
     channelCapabilities: (id: string, query: ChannelDiscovery) =>

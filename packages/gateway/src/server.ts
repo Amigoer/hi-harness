@@ -41,11 +41,14 @@ export async function startGateway(
     : (input as GatewayServices | undefined);
   const hostStorageControl = dependencies?.hostStorage ?? services?.hostStorage;
   const hostStorage = hostStorageControl ? createHostStorageHandler(hostStorageControl) : undefined;
-  const nativeHandler = services && createApplicationHandler(services);
+  let serviceOrigin = options.publicUrl ?? '';
+  const nativeHandler = services && createApplicationHandler(services, () => serviceOrigin);
   const publicServices = services && { ...services };
   if (publicServices) delete publicServices.authenticateNative;
   const featureHandler =
-    options.publicUrl && publicServices ? createApplicationHandler(publicServices) : nativeHandler;
+    options.publicUrl && publicServices
+      ? createApplicationHandler(publicServices, () => serviceOrigin)
+      : nativeHandler;
   validateGatewayAddress(options);
   if (options.publicUrl && !dependencies?.authenticate && !services?.authenticate)
     throw new Error('Public Gateway requires service authentication');
@@ -58,7 +61,6 @@ export async function startGateway(
     : undefined;
   if (!Number.isInteger(options.port) || options.port < 0 || options.port > 65535)
     throw new Error('Gateway port must be an integer between 0 and 65535');
-  let serviceOrigin = options.publicUrl ?? '';
   let localOrigin = '';
   const isLocalHost = (request: IncomingMessage) =>
     localOrigin !== '' &&

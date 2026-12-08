@@ -74,6 +74,8 @@ export interface ChannelHost {
   list(context: RequestContext): Promise<readonly ChannelConnection[]>;
   sync(context: RequestContext, connectionId: string, groupId?: string): Promise<void>;
   diagnostics(context: RequestContext): Promise<readonly ChannelDiagnostic[]>;
+  ingressKey(context: RequestContext, connectionId: string): string;
+  resolveIngress(connectionId: string, key: string): RequestContext;
   receive(
     context: RequestContext,
     connectionId: string,
