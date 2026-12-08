@@ -194,6 +194,7 @@ struct Receipt: Decodable { let eventId: String; let status: String }
             if !cliSubmode {
                 let app = NSApplication.shared
                 app.setActivationPolicy(.regular)
+                app.activate(ignoringOtherApps: true)
                 let alert = NSAlert()
                 alert.alertStyle = .critical
                 alert.messageText = DesktopLanguage.text("无法启动 hi harness", "Could not start hi harness")

@@ -77,6 +77,7 @@ test(
       `<Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
       <TargetFramework>net10.0-windows</TargetFramework>
+      <UseWPF>true</UseWPF>
       <OutputType>Exe</OutputType>
       <Nullable>enable</Nullable>
     </PropertyGroup>

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { cp, mkdir, mkdtemp, open, rm } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, open, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -31,12 +31,15 @@ export async function createPrivateTempDirectory(prefix: string): Promise<string
       throw new PrivateTempDirectoryError(error);
     }
   }
-  const directory = join(tmpdir(), prefix + randomUUID());
-  const powershell = join(
-    process.env.SystemRoot!,
-    'System32/WindowsPowerShell/v1.0/powershell.exe',
-  );
   try {
+    const base = tmpdir();
+    const info = await lstat(base);
+    if (!info.isDirectory() || info.isSymbolicLink())
+      throw new Error('Temporary directory is unavailable');
+    const systemRoot = process.env.SystemRoot;
+    if (!systemRoot) throw new Error('SystemRoot is unavailable');
+    const directory = join(base, prefix + randomUUID());
+    const powershell = join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
     await promisify(execFile)(
       powershell,
       [
@@ -45,6 +48,9 @@ export async function createPrivateTempDirectory(prefix: string): Promise<string
         '-Command',
         [
           "$ErrorActionPreference = 'Stop'",
+          '$parent = [System.IO.Path]::GetDirectoryName($env:HH_PRIVATE_TEMP_PATH)',
+          "if (-not [System.IO.Directory]::Exists($parent)) { throw 'Temporary directory does not exist' }",
+          "if (([System.IO.File]::GetAttributes($parent) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Temporary directory is a reparse point' }",
           '$acl = New-Object System.Security.AccessControl.DirectorySecurity',
           '$acl.SetAccessRuleProtection($true, $false)',
           '$owner = [System.Security.Principal.WindowsIdentity]::GetCurrent().User',
@@ -59,10 +65,10 @@ export async function createPrivateTempDirectory(prefix: string): Promise<string
         env: { ...process.env, HH_PRIVATE_TEMP_PATH: directory },
       },
     );
+    return directory;
   } catch (error) {
     throw new PrivateTempDirectoryError(error);
   }
-  return directory;
 }
 
 /** Isolate temporary state created by a local CLI probe and remove it after completion. */
