@@ -139,7 +139,7 @@ runtime.goals@1.8.0 把常驻规则收进 conversation.system@1.1.0，自身只�
 创建或更新 hi harness 宠物默认使用 [hh-pet-builder-v2](skills/hh-pet-builder-v2/SKILL.md)，支持混合素材、动作候选和多语言。明确要求 V1 或适配旧版 hi harness 时使用 [hh-pet-builder](skills/hh-pet-builder/SKILL.md)。两个技能均可独立复制安装，不随产品默认启用。
 
 `goal.followup@1.2.0` 保留点子的取数和方案约束，需要用户补充或确认时使用可用的 `request_user_input`；没有该工具时沿用聊天。方案保存后真实回答可续接当前轮确认，方案变更后需重新提问，不复用旧回答。
-`runtime.sources@1.2.0` 只说明 hi harness 事件查询，不依赖 Gmail 是否注册。邮件查询、发送及授权和未知结果的处理规则归 Gmail 工具描述，随实际工具清单提供；旧模板保留供固定版本调用。
+`runtime.sources@1.2.0` 说明 hi harness 事件查询。连接器的具体操作和授权要求由各自的工具描述提供。
 
 conversation.context-updated@1.0.0 承载按成功交付快照比较的动态上下文更新；仅输出变化的部分或明确清空，不重写历史。文件内容按文件替换，Goal 继续按字段/条目增量，首次 Goal 快照与增量均以 system-reminder 包装。标签是轮次文本边界，不改变消息角色或免除压缩。
 

@@ -49,9 +49,6 @@ export async function prepareLocalConfig() {
     dingtalk,
     macos: { connectionId: 'macos-local', deviceId: 'local-mac' },
     ...distribution.developmentIngestion,
-    ...(distribution.developmentIngestion?.gmail && {
-      gmail: { ...distribution.developmentIngestion.gmail, initialAfter: new Date().toISOString() },
-    }),
   };
   await writeFile(join(root, ingestionPath), `${JSON.stringify(ingestion, null, 2)}\n`, {
     mode: 0o600,

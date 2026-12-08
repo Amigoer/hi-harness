@@ -43,7 +43,7 @@ https://github.com/user-attachments/assets/757df03d-48fa-49c3-8b6f-0ae78d23bb04
 
 ### Proactive Action
 
-Channel Plugins bring Gmail, Feishu, DingTalk, and desktop notifications into hi harness. Composio extends that reach to more apps.
+Channel plugins connect hi harness to Feishu, DingTalk, and desktop notifications. Use Composio to connect Gmail and other apps.
 
 A separate Decision Model weighs each incoming event against your context, goals, and progress. It can start work, wait for more information, or keep a record. You can configure the decision model independently of the Harness that does the work.
 

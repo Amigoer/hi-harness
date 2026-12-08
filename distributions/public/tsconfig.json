@@ -27,9 +27,6 @@
       "path": "../../plugins/channels/macos-notifications"
     },
     {
-      "path": "../../plugins/channels/gmail"
-    },
-    {
       "path": "../../plugins/channels/feishu"
     },
     {
