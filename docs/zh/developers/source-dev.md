@@ -82,4 +82,6 @@ Windows 安装包启动本机 Runtime Service。首次启动时，填写称呼�
 
 在 Apple 芯片的 Mac 上准备官方独立版 Node.js 22.x（22.22.3 或更高版本）、Xcode Command Line Tools，以及 PATH 中的 Swift 6.2 或更高版本。运行 `pnpm package:mac:unsigned` 构建本地验证包。DMG 和 SHA-256 校验文件位于 `.runtime/macos-dist/unsigned/`。安装包包含桌面端、运行服务、本地启动器和 Node.js。
 
+桌面端连接托管的 Codex CLI 时，会把交互式登录 zsh 中的工具目录（仅绝对路径）追加到 CLI 的 `PATH`。这样，指定工作目录的命令也能找到在 `~/.zshrc` 中配置的工具。运行服务自身的环境保持不变。如果 zsh 执行失败或超时，Codex 仍使用原来的路径。
+
 正式分发时，配置 Developer ID 签名身份，运行 `pnpm package:mac:signed` 并完成公证。默认手动更新，发行配置位于 `distributions/public/config/desktop-release.json`。

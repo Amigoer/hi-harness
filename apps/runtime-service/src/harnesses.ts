@@ -9,6 +9,7 @@ import {
 } from '@hh/runtime';
 import { startCodexNativeTiming, createLogger } from '@hh/observability';
 import type { CodexStartupEvent } from '@hh/harness-adapter/harness/codex';
+import { macOSCodexPath } from './install/environment.js';
 import { createNativeInference } from './native-inference.js';
 import type {
   RuntimeHarnessOptions,
@@ -90,13 +91,15 @@ function configureRuntimeProfile(
       commandArgs,
     };
   }
+  const managedEntry =
+    configured.kind === 'codex' &&
+    !!options.harnessInstallations &&
+    (!configured.options.command || configured.options.command === 'codex');
+  let desktopPath: Promise<string> | undefined;
   const protocols = configured.kind === 'registered' ? [] : harnessModelProtocols(configured.kind);
   return {
     ...base,
-    managedEntry:
-      configured.kind === 'codex' &&
-      !!options.harnessInstallations &&
-      (!configured.options.command || configured.options.command === 'codex'),
+    managedEntry,
     modelProtocols: protocols,
     desktopDefaultConnection: requireConnection === true,
     boundToolOrigin: configured.kind === 'codex' || configured.kind === 'pi',
@@ -247,12 +250,23 @@ function configureRuntimeProfile(
           );
         else if (config.kind === 'codex') {
           const native = nativeSession ? nativeCodexOptions(config) : config.options;
-          const resolved = await entry('codex', native);
+          // A command with its own cwd may bypass Codex's interactive shell snapshot.
+          const env: NodeJS.ProcessEnv = native.env ?? process.env;
+          if (process.platform === 'darwin' && requireConnection && managedEntry && env.PATH) {
+            const inherited = env.PATH;
+            desktopPath ??= macOSCodexPath(homedir(), inherited).catch(() => {
+              desktopPath = undefined;
+              startupLog.warn('runtime.codex.shell_path_unavailable');
+              return inherited;
+            });
+          }
+          const [resolved, path] = await Promise.all([entry('codex', native), desktopPath]);
           entryPath = resolved.command;
           recordStartup?.({ phase: 'spawn_requested' });
           harness = createHarness('codex', {
             ...native,
             ...resolved,
+            ...(path ? { env: { ...env, PATH: path } } : {}),
             ...(ephemeral ? { ephemeral: true } : {}),
             ...(onConnectionLost ? { onConnectionLost } : {}),
             ...(onConnectionRestored ? { onConnectionRestored } : {}),

@@ -82,4 +82,6 @@ Commands print JSON. Recall includes the server's partial-result status. Generat
 
 On Apple silicon, use the official standalone Node.js 22.x distribution (22.22.3 or later), Xcode Command Line Tools, and Swift 6.2 or later on your path. Run `pnpm package:mac:unsigned` for a local build. The DMG and SHA-256 checksum are written to `.runtime/macos-dist/unsigned/`. This package includes the desktop client, Runtime Service, local launcher, and Node.js.
 
+When the desktop connects to a managed Codex CLI, it adds absolute tool directories from an interactive login zsh to the end of the CLI's `PATH`. This lets commands with an explicit working directory find tools configured in `~/.zshrc`. The Runtime keeps its original environment. If the shell fails or times out, Codex uses the original path.
+
 To distribute a signed package, configure a Developer ID signing identity, run `pnpm package:mac:signed`, and notarize the result. hi harness uses manual updates by default. Release settings live in `distributions/public/config/desktop-release.json`.
