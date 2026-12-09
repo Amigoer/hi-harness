@@ -12,7 +12,13 @@
 
 ## 添加自定义模型
 
-打开模型设置，选择 **Add model**。填写服务的基础 URL、协议和准确的模型标识符，按提供方要求填写凭据，再取一个容易辨认的显示名称。示例的显示名称为 **Release assistant**，模型标识符为 **release-assistant**。图中服务地址仅供示意。
+1. 打开「自定义模型」，选择「添加模型」，再选择供应商。内置预设包括 OpenAI、xAI、DeepSeek、SiliconFlow、Google Gemini、Moonshot AI (Kimi)、OpenRouter 和阿里云百炼（Qwen）。Codex 提供 OpenAI、xAI 和 OpenRouter，Pi 提供全部八家。接入其他兼容 OpenAI 的端点时，选择「自定义兼容服务」，填写服务地址，并在出现协议选项时选择相应协议。
+2. Moonshot AI 需选择国际站或中国站。阿里云百炼需选择北京、新加坡或弗吉尼亚，并使用在同一地域创建的 API Key。填写「工作空间 ID」可使用工作空间专属端点，留空则使用共享端点。
+3. 填写 API Key，点击「验证 Key 并获取模型」，选中模型后点击「保存模型」。
+
+OpenRouter 的模型目录公开可读。即使 API Key 无效，也能加载模型列表，直到发送消息时才会报错。Claude 可以通过 OpenRouter 接入，也可以选择「自定义兼容服务」并填写提供 Claude 的兼容端点。
+
+下图展示了保存自定义兼容服务后，列表中的模型标识符和协议。
 
 ![自定义模型列表显示 Release assistant、模型标识符、Chat Completions 协议和服务地址。](../../assets/model/example.png)
 

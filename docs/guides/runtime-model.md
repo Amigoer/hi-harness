@@ -12,7 +12,13 @@ A runtime executes the agent and its tools. A model supplies its responses. Both
 
 ## Add a custom model
 
-Open model settings and choose **Add model**. Enter the provider’s base URL, protocol, and exact model identifier. Use the credentials issued for that provider if required. Give the entry a recognizable display name. In the example below the display name is **Release assistant** and the model identifier is **release-assistant**. The example domain is illustrative.
+1. Open **Custom models**, choose **Add model**, and select a provider. The built-in presets are OpenAI, xAI, DeepSeek, SiliconFlow, Google Gemini, Moonshot AI (Kimi), OpenRouter, and Alibaba Cloud Model Studio (Qwen). Codex lists OpenAI, xAI, and OpenRouter. Pi lists all eight. To connect another OpenAI-compatible endpoint, choose **Custom compatible service** and enter its base URL and protocol if prompted.
+2. For Moonshot AI, choose the global or China endpoint. For Alibaba Cloud Model Studio, select Beijing, Singapore, or Virginia and use an API key created in that region. Leave **Workspace ID** blank to use the shared endpoint, or enter it to use your workspace endpoint.
+3. Enter your **API key**, choose **Verify key and get models**, select a model, and choose **Save model**.
+
+OpenRouter's model catalog is public. An invalid OpenRouter key can still load the list and will return an error when you send a message. You can use Claude through OpenRouter or through **Custom compatible service** with a compatible endpoint that offers Claude.
+
+The saved example below shows the model ID and protocol for a custom compatible service.
 
 ![Custom models shows Release assistant, its model ID, Chat Completions protocol and a sample provider address.](../assets/model/example.png)
 
