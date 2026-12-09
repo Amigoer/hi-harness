@@ -279,7 +279,7 @@ export function withMemoryRead(
         {
           name: 'memory_search_local',
           description:
-            'In a direct main or side chat, search the current assistant’s local memory library. Results include the exact memoryId, revision and readPath for memory_modify and memory_get. In an active Goal, search its historical memory and shared PA memory. Supply currentSource when the distribution requires source verification. Results are candidate excerpts, with source identifiers and exact offsets. Generated memories also list their original evidence: where to reopen a captured chat or event, and userText when the user said it to the PA directly. A candidate marked publishable: false changed after recall and is only a lead. Verify related source records before treating a candidate as a current fact or using it in an insight.',
+            'Search the current user’s account-shared local memory library in a direct main chat, sidechat, or active Goal. Results include the exact memoryId, revision and readPath for memory_modify and memory_get. Supply currentSource when the distribution requires source verification. Results are candidate excerpts, with source identifiers and exact offsets. Generated memories also list their original evidence: where to reopen a captured chat or event, and userText when the user said it to the PA directly. A candidate marked publishable: false changed after recall and is only a lead. Verify related source records before treating a candidate as a current fact or using it in an insight.',
           inputSchema: z.toJSONSchema(searchInput, { target: 'draft-7', io: 'input' }) as Record<
             string,
             JsonValue
@@ -418,7 +418,6 @@ export function withMemoryRead(
           if (!reader) return error('local_memory_unavailable');
           const result = await reader.store.recall(context, {
             query: args.data.query,
-            goalId: goal.goalId,
             mode: 'hybrid',
             topK: historyRecallTopK,
             rerank: false,

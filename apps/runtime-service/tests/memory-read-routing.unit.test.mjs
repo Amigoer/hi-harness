@@ -157,7 +157,6 @@ test('managed event and schedule Goal runs read bounded Hybrid candidates and ex
         assert.equal(context, ctx);
         assert.deepEqual(args, {
           query: 'prior rollout limit',
-          goalId: activeGoal.goalId,
           mode: 'hybrid',
           topK: 5,
           rerank: false,
