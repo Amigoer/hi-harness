@@ -857,6 +857,9 @@ export const zhCN = {
   'settings.harnessSettings.usesYourConfiguredClaudeCode': '使用已配置的 Claude Code。',
   'settings.harnessSettings.usesYourConfiguredAntigravity':
     '使用本机已安装的 Antigravity CLI（agy）及其账号模型。',
+  'settings.harnessSettings.cliInstalled': '{runtime} CLI 已安装。',
+  'settings.harnessSettings.antigravitySignIn':
+    '首次对话前，请在服务主机终端运行 agy acp --login 登录 Antigravity 账号，再点击「重新检查」。',
   'settings.harnessSettings.startsADedicatedGatewayWith':
     '使用已安装的 OpenClaw CLI 启动独立的 Gateway。',
   'settings.harnessSettings.startsADedicatedServiceWith':
@@ -3866,6 +3869,9 @@ export const en = {
   'settings.harnessSettings.usesYourConfiguredClaudeCode': 'Uses your configured Claude Code.',
   'settings.harnessSettings.usesYourConfiguredAntigravity':
     'Uses your installed Antigravity CLI (agy) and account models.',
+  'settings.harnessSettings.cliInstalled': '{runtime} CLI is installed.',
+  'settings.harnessSettings.antigravitySignIn':
+    'Before the first conversation, run agy acp --login as the Runtime Service host user to sign in, then click Check again.',
   'settings.harnessSettings.startsADedicatedGatewayWith': 'Uses your installed OpenClaw CLI.',
   'settings.harnessSettings.startsADedicatedServiceWith': 'Uses your installed OpenCode CLI.',
   'settings.harnessSettings.checkingForCodexUpdates': 'Checking for Codex updates…',

@@ -43,6 +43,21 @@ export interface AcpModeInfo {
   description?: string;
 }
 
+export interface AcpConfigOptionValue {
+  value: string;
+  name?: string;
+  description?: string;
+}
+
+export interface AcpConfigOption {
+  id: string;
+  name?: string;
+  category?: string;
+  type?: string;
+  currentValue?: string;
+  options?: (AcpConfigOptionValue | { group?: string; options: AcpConfigOptionValue[] })[];
+}
+
 export interface AcpSessionResult {
   sessionId: string;
   models?: {
@@ -53,6 +68,7 @@ export interface AcpSessionResult {
     availableModes?: AcpModeInfo[];
     currentModeId?: string;
   };
+  configOptions?: AcpConfigOption[];
 }
 
 export interface AcpStartOptions {

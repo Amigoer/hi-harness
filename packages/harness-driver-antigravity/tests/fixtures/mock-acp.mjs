@@ -1,9 +1,11 @@
 import { createInterface } from 'node:readline';
 
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+const configOnly = process.env.MOCK_ACP_CONFIG_ONLY === '1';
 let currentModel = 'gemini-4-neon-high';
 let currentMode = 'default';
 let activePromptId = null;
+let activePromptText = '';
 let cancelTimer = null;
 let permissionId = 1;
 const sessions = new Map();
@@ -47,13 +49,29 @@ rl.on('line', async (line) => {
           id: msg.id,
           result: {
             sessionId: sid,
-            models: {
-              currentModelId: currentModel,
-              availableModels: [
-                { modelId: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' },
-                { modelId: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (High)' },
-              ],
-            },
+            ...(configOnly
+              ? {
+                  configOptions: [
+                    {
+                      id: 'model',
+                      category: 'model',
+                      currentValue: currentModel,
+                      options: [
+                        { value: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' },
+                        { value: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (High)' },
+                      ],
+                    },
+                  ],
+                }
+              : {
+                  models: {
+                    currentModelId: currentModel,
+                    availableModels: [
+                      { modelId: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' },
+                      { modelId: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (High)' },
+                    ],
+                  },
+                }),
             modes: {
               currentModeId: currentMode,
               availableModes: [
@@ -84,7 +102,21 @@ rl.on('line', async (line) => {
         break;
       }
       case 'session/set_model':
+        if (configOnly) {
+          send({
+            jsonrpc: '2.0',
+            id: msg.id,
+            error: { code: -32601, message: 'Method not found' },
+          });
+          break;
+        }
         currentModel = msg.params?.modelId;
+        send({ jsonrpc: '2.0', id: msg.id, result: {} });
+        break;
+      case 'session/set_config_option':
+        if (msg.params?.configId === 'model') {
+          currentModel = msg.params?.value;
+        }
         send({ jsonrpc: '2.0', id: msg.id, result: {} });
         break;
       case 'session/set_mode':
@@ -100,6 +132,11 @@ rl.on('line', async (line) => {
         const text = msg.params?.prompt?.[0]?.text ?? '';
         const session = sessions.get(sid);
         activePromptId = msg.id;
+        activePromptText = text;
+
+        if (text === 'STUCK_CANCEL') {
+          return;
+        }
 
         if (text === 'HANG') {
           cancelTimer = setTimeout(() => {
@@ -241,9 +278,13 @@ rl.on('line', async (line) => {
   }
 
   if (msg.method === 'session/cancel' && activePromptId !== null) {
+    if (activePromptText === 'STUCK_CANCEL') {
+      return;
+    }
     clearTimeout(cancelTimer);
     const id = activePromptId;
     activePromptId = null;
+    activePromptText = '';
     send({ jsonrpc: '2.0', id, result: { stopReason: 'cancelled' } });
     return;
   }

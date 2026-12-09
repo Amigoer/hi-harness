@@ -32,8 +32,11 @@ interface AntigravitySession {
   bridge?: McpHttpBridge;
   snapshot: Snapshot;
   version: string;
+  capabilities?: AcpInitializeResult['agentCapabilities'];
   activeModelId?: string;
+  modelConfigId?: string;
   activePermission?: Snapshot['permission'];
+  quarantined?: boolean;
   allowedKinds: Set<'command' | 'file-change' | 'tool'>;
   run?: {
     id: string;
@@ -103,19 +106,73 @@ function extractToolOutput(update: Record<string, unknown>): string | undefined 
   return undefined;
 }
 
+function findModelConfig(result: AcpSessionResult) {
+  return Array.isArray(result.configOptions)
+    ? result.configOptions.find((option) => option.category === 'model' || option.id === 'model')
+    : undefined;
+}
+
 function extractModels(result: AcpSessionResult): HarnessModel[] {
   const models = result.models?.availableModels;
-  if (!Array.isArray(models) || !models.length) return [];
-  const defaultId = result.models?.currentModelId;
-  return models
-    .filter((item) => typeof item.modelId === 'string' && item.modelId)
+  if (Array.isArray(models) && models.length) {
+    const defaultId = result.models?.currentModelId;
+    return models
+      .filter((item) => typeof item.modelId === 'string' && item.modelId)
+      .map((item) => ({
+        id: item.modelId,
+        name: item.name || item.modelId,
+        source: 'native' as const,
+        ...(item.description ? { description: item.description } : {}),
+        ...(item.modelId === defaultId ? { isDefault: true } : {}),
+      }));
+  }
+  const config = findModelConfig(result);
+  if (!config || !Array.isArray(config.options)) return [];
+  const entries = config.options.flatMap((entry) =>
+    'options' in entry && Array.isArray(entry.options) ? entry.options : [entry],
+  );
+  return entries
+    .filter(
+      (item): item is { value: string; name?: string; description?: string } =>
+        'value' in item && typeof item.value === 'string' && item.value.length > 0,
+    )
     .map((item) => ({
-      id: item.modelId,
-      name: item.name || item.modelId,
+      id: item.value,
+      name: item.name || item.value,
       source: 'native' as const,
       ...(item.description ? { description: item.description } : {}),
-      ...(item.modelId === defaultId ? { isDefault: true } : {}),
+      ...(item.value === config.currentValue ? { isDefault: true } : {}),
     }));
+}
+
+async function applySessionModel(
+  client: AcpClient,
+  nativeId: string,
+  modelId: string,
+  modelConfigId?: string,
+  preferConfigOption = false,
+): Promise<void> {
+  if (preferConfigOption && modelConfigId) {
+    await client.request(
+      'session/set_config_option',
+      { sessionId: nativeId, configId: modelConfigId, value: modelId },
+      15_000,
+    );
+    return;
+  }
+  try {
+    await client.request('session/set_model', { sessionId: nativeId, modelId }, 15_000);
+  } catch (error) {
+    if (error instanceof AcpRpcError && error.code === -32601 && modelConfigId) {
+      await client.request(
+        'session/set_config_option',
+        { sessionId: nativeId, configId: modelConfigId, value: modelId },
+        15_000,
+      );
+      return;
+    }
+    throw error;
+  }
 }
 
 function mapUsage(raw: unknown): TokenUsage | undefined {
@@ -157,6 +214,7 @@ export class AntigravityDriver implements DriverPort {
   private readonly sessions = new Map<string, AntigravitySession>();
   private readonly starting = new Set<Promise<unknown>>();
   private cachedModels?: HarnessModel[];
+  private lastCapabilities?: AcpInitializeResult['agentCapabilities'];
   private probing?: Promise<string | undefined>;
   private modelDiscovering?: Promise<readonly HarnessModel[]>;
   private disposed = false;
@@ -220,6 +278,7 @@ export class AntigravityDriver implements DriverPort {
   private async probe(): Promise<string | undefined> {
     try {
       const { client, info } = await this.startClient(this.options.cwd);
+      this.lastCapabilities = info.agentCapabilities;
       await client.stop();
       return info.agentInfo?.version ?? '1.0.0';
     } catch {
@@ -228,7 +287,7 @@ export class AntigravityDriver implements DriverPort {
   }
 
   async describe(): Promise<HarnessInfo> {
-    const active = [...this.sessions.values()].find((s) => s.client.alive);
+    const active = [...this.sessions.values()].find((s) => s.client.alive && !s.quarantined);
     const version = this.disposed
       ? undefined
       : active
@@ -236,12 +295,17 @@ export class AntigravityDriver implements DriverPort {
         : await (this.probing ??= this.probe().finally(() => {
             delete this.probing;
           }));
+    const caps = active?.capabilities ?? this.lastCapabilities;
+    const supportsResume = caps
+      ? Boolean(caps.sessionCapabilities?.resume || caps.loadSession)
+      : true;
     return {
       name: this.name,
       version: version ?? null,
       availability: version ? 'ready' : 'unavailable',
       capabilities: {
         ...this.capabilities,
+        resume: supportsResume,
         interrupt: true,
         steer: false,
         currentRunSteer: false,
@@ -256,6 +320,15 @@ export class AntigravityDriver implements DriverPort {
       info.availability === 'ready'
         ? { status: 'supported' }
         : { status: 'unavailable', reason: 'agy CLI is unavailable' };
+    const resume: CapabilityDescriptor =
+      info.availability !== 'ready'
+        ? ready
+        : info.capabilities.resume
+          ? { status: 'supported' }
+          : {
+              status: 'unsupported',
+              reason: 'Connected ACP peer does not advertise session resume',
+            };
     return {
       protocolVersion: 1,
       capabilities: {
@@ -272,7 +345,7 @@ export class AntigravityDriver implements DriverPort {
           reason: 'Native history read is not enabled on Antigravity Driver',
         },
         'session.create': ready,
-        'session.resume': ready,
+        'session.resume': resume,
         'session.fork': {
           status: 'unsupported',
           reason: 'Antigravity Driver does not implement native session fork',
@@ -345,7 +418,7 @@ export class AntigravityDriver implements DriverPort {
 
   async resume(nativeId: string, snapshot: Snapshot): Promise<void> {
     const existing = this.sessions.get(nativeId);
-    if (existing && existing.client.alive) {
+    if (existing && existing.client.alive && !existing.quarantined) {
       existing.snapshot = snapshot;
       existing.bridge?.updateTools(snapshot.tools);
       return;
@@ -366,6 +439,7 @@ export class AntigravityDriver implements DriverPort {
     try {
       const started = await this.startClient(cwd, snapshot.env);
       client = started.client;
+      this.lastCapabilities = started.info.agentCapabilities;
       const version = started.info.agentInfo?.version ?? '1.0.0';
       const mcpServers = bridge
         ? [
@@ -395,13 +469,21 @@ export class AntigravityDriver implements DriverPort {
       const models = extractModels(result);
       if (models.length) this.cachedModels = models;
 
-      let activeModelId = result.models?.currentModelId;
+      const hasNativeModels =
+        Array.isArray(result.models?.availableModels) && result.models.availableModels.length > 0;
+      const modelConfig = findModelConfig(result);
+      const modelConfigId = modelConfig?.id;
+      let activeModelId = hasNativeModels
+        ? result.models?.currentModelId
+        : (modelConfig?.currentValue ?? result.models?.currentModelId);
       const targetModelId = snapshot.model?.id ?? this.options.model;
       if (targetModelId && targetModelId !== activeModelId) {
-        await client.request(
-          'session/set_model',
-          { sessionId: nativeId, modelId: targetModelId },
-          15_000,
+        await applySessionModel(
+          client,
+          nativeId,
+          targetModelId,
+          modelConfigId,
+          !hasNativeModels && Boolean(modelConfigId),
         );
         activeModelId = targetModelId;
       }
@@ -426,7 +508,9 @@ export class AntigravityDriver implements DriverPort {
         ...(bridge ? { bridge } : {}),
         snapshot,
         version,
+        capabilities: started.info.agentCapabilities,
         ...(activeModelId ? { activeModelId } : {}),
+        ...(modelConfigId ? { modelConfigId } : {}),
         ...(activePermission ? { activePermission } : {}),
         allowedKinds: new Set(),
       };
@@ -442,12 +526,14 @@ export class AntigravityDriver implements DriverPort {
   async setSystemPrompt(nativeId: string, systemPrompt: string): Promise<void> {
     const session = this.sessions.get(nativeId);
     if (!session) throw new Error('Native session not found');
+    if (session.quarantined) throw new Error('Antigravity session retired after cancellation');
     session.snapshot.systemPrompt = systemPrompt;
   }
 
   setModel(nativeId: string, model?: ModelSelection): void {
     const session = this.sessions.get(nativeId);
     if (!session) throw new Error('Native session not found');
+    if (session.quarantined) throw new Error('Antigravity session retired after cancellation');
     if (model) session.snapshot.model = model;
     else delete session.snapshot.model;
   }
@@ -461,12 +547,15 @@ export class AntigravityDriver implements DriverPort {
   ): Promise<RunResult> {
     const session = this.sessions.get(nativeId);
     if (!session) throw new Error('Native session not bound');
+    if (session.quarantined) throw new Error('Antigravity session retired after cancellation');
     if (session.run) throw new Error('Antigravity session busy');
     if (!session.client.alive) throw new AcpTransportError('runtime_connection_lost');
     signal?.throwIfAborted();
 
     const idleTimeoutMs = this.options.timeoutMs ?? 180_000;
+    const cancelTimeoutMs = Math.min(this.options.timeoutMs ?? 15_000, 15_000);
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    let cancelTimer: ReturnType<typeof setTimeout> | undefined;
     let text = '';
     const activeNativeTools = new Map<string, { name: string }>();
 
@@ -481,6 +570,7 @@ export class AntigravityDriver implements DriverPort {
         clearTimeout(idleTimer);
         if (!run.finished && (run.cancelled || run.approvals.size === 0)) {
           idleTimer = setTimeout(() => {
+            session.quarantined = true;
             void session.client.stop('runtime_timeout').catch(() => {});
           }, idleTimeoutMs);
         }
@@ -490,6 +580,13 @@ export class AntigravityDriver implements DriverPort {
         run.cancelled = true;
         for (const id of run.approvals) execution?.expireApproval(id);
         run.activity();
+        // Quarantine and stop the underlying child if `session/prompt` refuses to settle in time,
+        // preventing late ACP notifications from leaking into a subsequent turn on this session.
+        cancelTimer = setTimeout(() => {
+          if (run.finished) return;
+          session.quarantined = true;
+          void session.client.stop('runtime_timeout').catch(() => {});
+        }, cancelTimeoutMs);
         session.client.notify('session/cancel', { sessionId: nativeId });
       },
     };
@@ -639,11 +736,7 @@ export class AntigravityDriver implements DriverPort {
     try {
       const targetModelId = session.snapshot.model?.id ?? this.options.model;
       if (targetModelId && targetModelId !== session.activeModelId) {
-        await session.client.request(
-          'session/set_model',
-          { sessionId: nativeId, modelId: targetModelId },
-          15_000,
-        );
+        await applySessionModel(session.client, nativeId, targetModelId, session.modelConfigId);
         session.activeModelId = targetModelId;
       }
 
@@ -704,12 +797,18 @@ export class AntigravityDriver implements DriverPort {
     } finally {
       run.finished = true;
       clearTimeout(idleTimer);
+      clearTimeout(cancelTimer);
       for (const id of run.approvals) execution?.expireApproval(id);
       signal?.removeEventListener('abort', onAbort);
       delete session.client.onNotification;
       delete session.client.onServerRequest;
       session.bridge?.deactivate();
       delete session.run;
+      if (session.quarantined) {
+        this.sessions.delete(nativeId);
+        await session.bridge?.close().catch(() => {});
+        await session.client.stop().catch(() => {});
+      }
     }
   }
 

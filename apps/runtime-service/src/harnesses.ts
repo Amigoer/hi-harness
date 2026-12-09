@@ -104,9 +104,11 @@ function configureRuntimeProfile(
   return {
     ...base,
     managedEntry:
-      configured.kind === 'codex' &&
+      (configured.kind === 'codex' || configured.kind === 'antigravity') &&
       !!options.harnessInstallations &&
-      (!configured.options.command || configured.options.command === 'codex'),
+      (!configured.options.command ||
+        configured.options.command === configured.kind ||
+        (configured.kind === 'antigravity' && configured.options.command === 'agy')),
     modelProtocols: protocols,
     desktopDefaultConnection: requireConnection === true,
     boundToolOrigin:

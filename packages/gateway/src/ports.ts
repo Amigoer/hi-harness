@@ -54,10 +54,10 @@ export interface GatewayServices {
       selectedOnly?: boolean,
     ): Promise<import('@hh/contracts').CodexInstallationStatus>;
     configureCodex(action: 'select' | 'update', value: string): Promise<void>;
-    status(): Promise<
-      Partial<Record<'pi' | 'codex' | 'openclaw' | 'opencode' | 'antigravity', boolean>>
-    >;
-    install(kind: 'pi' | 'codex' | 'openclaw' | 'opencode' | 'antigravity'): Promise<{
+    status(
+      kind?: import('@hh/contracts').InstallableHarnessKind,
+    ): Promise<import('@hh/contracts').HarnessInstallationStatus>;
+    install(kind: import('@hh/contracts').InstallableHarnessKind): Promise<{
       version: string;
     }>;
     connect(context: RequestContext, kind: 'openclaw' | 'opencode'): Promise<{ profileId: string }>;

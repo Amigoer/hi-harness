@@ -6,12 +6,13 @@ import { createHarness } from '@hh/harness-adapter';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures/mock-acp.mjs');
 
-function createScriptedHarness() {
+function createScriptedHarness(overrides = {}) {
   // Pass mock script path as the first argument to node, avoiding injecting `acp` before the script.
   return createHarness('antigravity', {
     cwd: process.cwd(),
     command: process.execPath,
     commandArgs: [fixture, 'acp'],
+    ...overrides,
   });
 }
 
@@ -100,4 +101,48 @@ test('Antigravity driver routes ACP permission requests and supports cancellatio
   const afterResume = await harness2.run(resumed.id, 'AFTER_RESUME');
   assert.equal(afterResume.status, 'completed');
   assert.match(afterResume.text, /msg=AFTER_RESUME/);
+});
+
+test('Antigravity driver quarantines session when cancellation times out', async (t) => {
+  const harness = createScriptedHarness({ timeoutMs: 250 });
+  t.after(() => harness.dispose());
+
+  const session = await harness.createConversation();
+  const receipt = { ...session };
+  const handle = harness.startRun(session.id, 'STUCK_CANCEL');
+  await handle.accepted;
+  await harness.interrupt(handle.id);
+
+  const cancelled = await handle.result;
+  assert.equal(cancelled.status, 'cancelled');
+
+  await assert.rejects(() => harness.run(session.id, 'AFTER_TIMEOUT'), /Native session not bound/);
+
+  const harness2 = createScriptedHarness({ timeoutMs: 250 });
+  t.after(() => harness2.dispose());
+  const recovered = await harness2.resumeSession(receipt);
+  const afterRecover = await harness2.run(recovered.id, 'RECOVERED');
+  assert.equal(afterRecover.status, 'completed');
+  assert.match(afterRecover.text, /msg=RECOVERED/);
+});
+
+test('Antigravity driver discovers models and switches via configOptions fallback', async (t) => {
+  const harness = createScriptedHarness({
+    env: { ...process.env, MOCK_ACP_CONFIG_ONLY: '1' },
+  });
+  t.after(() => harness.dispose());
+
+  const models = await harness.listModels();
+  assert.equal(models.length, 2);
+  assert.equal(models[0]?.id, 'gemini-4-neon-high');
+  assert.equal(models[0]?.isDefault, true);
+
+  const session = await harness.createConversation({
+    model: { id: 'claude-opus-5-5-high' },
+  });
+  const res = await harness.run(session.id, 'HELLO');
+  assert.equal(res.status, 'completed');
+  assert.match(res.text, /model=claude-opus-5-5-high/);
+
+  await harness.closeSession(session.id);
 });
