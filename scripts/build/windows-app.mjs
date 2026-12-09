@@ -18,6 +18,7 @@ import { buildBridge } from './windows-desktop.mjs';
 import { auditBundleCredentials } from './audit-bundle-credentials.mjs';
 import { installLocalHost } from './local-host.mjs';
 import { auditDistribution } from './audit-distribution.mjs';
+import { compactRuntime } from './compact-runtime.mjs';
 import { trimPackagedDependencies } from './trim-packaged-dependencies.mjs';
 import { desktopConfigRoot, distribution, distributionRoot } from '../dev/distribution.mjs';
 import { root } from '../dev/workspaces.mjs';
@@ -26,6 +27,7 @@ if (process.platform !== 'win32' || process.arch !== 'x64')
   throw new Error('Build the Windows package on Windows x64.');
 const manifestFile = JSON.parse(await readFile(join(distributionRoot, 'package.json'), 'utf8'));
 const { artifactPrefix } = manifestFile.hhWindowsBuild;
+const compact = distribution.package === '@hh/distribution-public';
 const stageOnly = process.argv.length === 3 && process.argv[2] === '--stage';
 const withSetup = process.argv[2] === '--exe';
 const setupFlavor = withSetup ? process.argv[3] : undefined;
@@ -196,6 +198,7 @@ async function rejectLinks(dir) {
 }
 await rejectLinks(payload);
 await auditBundleCredentials(payload);
+if (compact) await compactRuntime(resources, stage);
 // AppX evaluates each payload file. Remove declarations and known dependency development
 // files after auditing the complete package, while retaining runtime files and licenses.
 let omittedDeclarations = 0;
@@ -223,11 +226,14 @@ run(
   [
     '--input-type=commonjs',
     '-e',
-    "require('./node_modules/@hh/harness-adapter/dist/selected-harnesses.cjs')",
+    compact
+      ? "require('./dist/selected-harnesses.cjs'); require('./dist/selected-plugins.cjs')"
+      : "require('./node_modules/@hh/harness-adapter/dist/selected-harnesses.cjs')",
   ],
   app,
 );
 run(node, ['-e', "require('node:sqlite')"], app);
+if (compact) await auditBundleCredentials(app);
 if (stageOnly) {
   console.info('Validated package layout: ' + payload);
 } else {
