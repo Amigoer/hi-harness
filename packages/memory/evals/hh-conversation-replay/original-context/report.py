@@ -2,7 +2,13 @@
 import json
 import sys
 from pathlib import Path
-ARMS = 'ACND'
+LABELS = {
+    'A': 'Current tool',
+    'C': 'Matching message only',
+    'N': 'One per side in search',
+    'D': 'Two per side on open',
+}
+ARMS = tuple(LABELS)
 ROOT = Path(__file__).resolve().parent
 LIVE = ROOT.parent / 'local/abd/live'
 COUNTS = ('search', 'get', 'read', 'tokens', 'readTokens', 'input', 'cached', 'output')
@@ -35,12 +41,14 @@ def summarize(rows):
             total = {k: sum((row[a][k] for row in group.values())) for k in next(iter(group.values()))[a]}
             total['complete'] = sum((r[a]['readGT'] == r['required'] for r in group.values()))
             total['toolTokens'] = total['tokens'] + total['readTokens']
-            print(a, json.dumps(total, sort_keys=True))
+            print(LABELS[a], f"{total['passed']}/{len(group)} passed,",
+                  f"{total['readGT']} spans returned, {total['complete']} questions with all evidence,",
+                  f"{total['toolTokens']:,} tool tokens")
     for base, alt in ['AC', 'AN', 'AD', 'CN', 'CD', 'ND']:
 
         def wins(a, b):
             return sorted((k for k, r in rows.items() if r[a]['passed'] and (not r[b]['passed'])))
-        print(base, '->', alt, 'gains', wins(alt, base), 'losses', wins(base, alt))
+        print(LABELS[base], '->', LABELS[alt], 'gains', wins(alt, base), 'losses', wins(base, alt))
 if __name__ == '__main__':
     if sys.argv[1:] == ['--local']:
         rows = public(json.loads((LIVE / 'analysis.json').read_text()))
