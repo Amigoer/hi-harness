@@ -50,6 +50,7 @@ export interface Work {
 }
 export type Values = {
   'conversation-messages': MessageView;
+  'sidechat-title-policy': 'suggest' | 'manual';
   'conversation-work': Work;
   'conversation-views': ConversationView;
   'conversation-bindings': ConversationBinding;

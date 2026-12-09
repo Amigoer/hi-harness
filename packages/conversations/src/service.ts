@@ -38,7 +38,7 @@ import type {
   SendMessageInput,
 } from '@hh/contracts';
 import type { ConversationService, DeliveryReceipt } from './api.js';
-import type { ConversationDependencies, ConversationRunUpdate } from './ports.js';
+import type { ConversationDependencies, ConversationRunUpdate, OpeningExchange } from './ports.js';
 import { getRunBodies, getRunDetail, getRunDetails, putRunDetail } from './run-details.js';
 import {
   saveConversationArtifacts,
@@ -208,6 +208,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
   >();
   const retention = Math.max(10, deps.changeRetention ?? 1000);
   let closed = false;
+  const titleShutdown = new AbortController();
   let stopping = false;
   let dispatchPaused = false;
   const cursor = (state: ConversationRows) =>
@@ -265,11 +266,14 @@ export function createConversationService(deps: ConversationDependencies): Conve
       if (
         view.sidechatOrigin === 'hh' &&
         (!view.title || view.title === '新旁聊') &&
-        !(await state.lastMessageSeq(input.conversationId))
+        !(await state.lastMessageSeq(input.conversationId)) &&
+        (await state.get('sidechat-title-policy', input.conversationId)) !== 'manual'
       ) {
         const title = (input.displayText ?? input.text).replace(/\s+/g, ' ').trim();
         if (title) {
           view.title = Array.from(title).slice(0, 40).join('');
+          if (deps.generateSidechatTitle)
+            await state.put('sidechat-title-policy', input.conversationId, 'suggest');
           await change(state, { type: 'conversation.created', conversation: view });
         }
       }
@@ -440,10 +444,23 @@ export function createConversationService(deps: ConversationDependencies): Conve
       cursor = page.nextCursor ?? undefined;
     } while (cursor);
   }
+  async function suggestTitle(context: RequestContext, exchange: OpeningExchange) {
+    const signal = AbortSignal.any([titleShutdown.signal, AbortSignal.timeout(30_000)]);
+    if (await checkBackgroundPause(context)) return;
+    const title = (await deps.generateSidechatTitle!(context, exchange, signal))?.trim();
+    if (!title || signal.aborted || /[\r\n]/.test(title) || Array.from(title).length > 80) return;
+    await transaction(context, async (state) => {
+      if ((await state.get('sidechat-title-policy', exchange.conversationId)) !== 'suggest') return;
+      const view = await requireConversation(state, exchange.conversationId);
+      view.title = title;
+      await state.tx.delete('sidechat-title-policy', exchange.conversationId);
+      await change(state, { type: 'conversation.created', conversation: view });
+    });
+  }
   async function accept(context: RequestContext, turnId: string, result: ConversationRunUpdate) {
     if (dataScopeKey(result.scope) !== dataScopeKey(context.scope))
       throw new ApplicationError('conflict', 'Result scope does not match submitted work');
-    await transaction(context, async (state) => {
+    const opening = await transaction(context, async (state) => {
       const work = await state.get('conversation-work', turnId);
       if (
         !work?.requestRef ||
@@ -687,6 +704,34 @@ export function createConversationService(deps: ConversationDependencies): Conve
           work.outputIds.push(output.outputItemId);
         }
       if (result.state !== 'succeeded' || work.cancelRequested || !work.requestRef) return;
+      if (
+        deps.generateSidechatTitle &&
+        conversation.purpose === 'history' &&
+        conversation.sidechatOrigin === 'hh' &&
+        trigger.seq === 1 &&
+        human &&
+        !work.background &&
+        (await state.get('sidechat-title-policy', conversation.conversationId)) === 'suggest'
+      ) {
+        const assistant = result.outputs
+          .map((output) => output.displayText ?? output.text)
+          .join('\n')
+          .trim();
+        if (assistant) {
+          const profileId = result.detail?.session.profileId ?? conversation.runtimeProfileId;
+          if (!profileId) return;
+          return {
+            context: work.origin,
+            exchange: {
+              conversationId: conversation.conversationId,
+              profileId,
+              model: result.detail?.session.model,
+              user: trigger.displayText ?? trigger.text,
+              assistant,
+            },
+          };
+        }
+      }
       if (work.background || conversation.purpose === 'history' || trigger.replyToRunId) return;
       const humanMessages = await humanInputsForTurn(state, work, trigger, result.runId);
       if (!humanMessages.length || spoken || (recoveredReply && fallback)) return;
@@ -737,6 +782,11 @@ export function createConversationService(deps: ConversationDependencies): Conve
         message,
       );
     });
+    // Settlement is durable before inference, and the next turn can already proceed.
+    if (opening && !stopping)
+      void suggestTitle(opening.context, opening.exchange).catch(() => {
+        // A title is optional. Keep the opening-message fallback on failure.
+      });
     await deliverReplyFallbacks(context);
   }
   async function expireQueued(context: RequestContext, conversationId: string) {
@@ -1861,7 +1911,10 @@ export function createConversationService(deps: ConversationDependencies): Conve
         const view = await requireConversation(state, input.conversationId);
         if (view.purpose !== 'history' || view.sidechatOrigin !== 'hh')
           throw new ApplicationError('not_found', 'hi harness sidechat not found');
-        if (input.action === 'rename') view.title = input.name;
+        if (input.action === 'rename') {
+          view.title = input.name;
+          await state.put('sidechat-title-policy', input.conversationId, 'manual');
+        }
         if (input.action === 'move') {
           if (input.folderId) {
             if (!(await state.tx.get('sidechat-folders', input.folderId)))
@@ -3056,6 +3109,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
     },
     async close() {
       stopping = true;
+      titleShutdown.abort();
       clearInterval(timer);
       contexts.clear();
       await Promise.allSettled([...lanes.values()]);

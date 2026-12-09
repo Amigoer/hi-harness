@@ -427,3 +427,154 @@ for (const [shutdown, persisted] of [
     },
   );
 }
+
+async function titleFixture(t, { runtimes = fakeRuntimes(), ...options }) {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 15,
+    ...options,
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const side = await bundle.chat.createHistoryDraft(owner, 'codex', randomUUID());
+  const id = side.conversationId;
+  async function send(text) {
+    const { turn } = await bundle.conversations.send(owner, {
+      conversationId: id,
+      clientMessageId: randomUUID(),
+      text,
+    });
+    return turn.turnId;
+  }
+  function waitForTurn(turnId, state) {
+    return eventually(async () =>
+      (await bundle.conversations.snapshot(owner, id)).turns.some(
+        (turn) => turn.turnId === turnId && turn.state === state,
+      ),
+    );
+  }
+  return {
+    send,
+    waitForTurn,
+    async finishTurn(text) {
+      await waitForTurn(await send(text), 'succeeded');
+    },
+    rename: (name) =>
+      bundle.chat.manageSidechats(owner, { action: 'rename', conversationId: id, name }),
+    title: async () =>
+      (await bundle.chat.sidechats(owner)).sessions.find((s) => s.conversationId === id).title,
+  };
+}
+
+for (const [question, title] of [
+  [
+    'My build failed after the disk filled up. How do I find the largest files?',
+    'Disk space troubleshooting',
+  ],
+  ['编译时磁盘空间不足，如何找出最大的文件？', '磁盘空间排查'],
+]) {
+  test('side chat proposes a title only after the opening exchange: ' + title, async (t) => {
+    const runtimes = fakeRuntimes({ approvals: true });
+    const calls = [];
+    runtimes.complete = async (_ctx, profileId, request) => {
+      calls.push({ profileId, request });
+      return title;
+    };
+    const side = await titleFixture(t, {
+      runtimes,
+      defaultModel: async () => ({ id: 'fixture-model' }),
+    });
+    const turnId = await side.send(question);
+    await side.waitForTurn(turnId, 'awaiting_approval');
+    assert.equal(await side.title(), Array.from(question).slice(0, 40).join(''));
+    assert.equal(calls.length, 0);
+    runtimes.approval.resolve();
+    await side.waitForTurn(turnId, 'succeeded');
+    await eventually(async () => (await side.title()) === title);
+    const { profileId, request } = calls[0];
+    assert.equal(profileId, 'codex');
+    assert.equal(request.model, 'fixture-model');
+    assert.ok(request.prompt.includes(question));
+    assert.ok(request.prompt.includes('answer'));
+    assert.match(request.prompt, /language the user used/);
+    await side.finishTurn('Continue');
+    assert.equal(calls.length, 1);
+    assert.equal(await side.title(), title);
+  });
+}
+
+test('a late title cannot overwrite an explicit rename, even back to the fallback', async (t) => {
+  const response = Promise.withResolvers();
+  const requests = [];
+  const side = await titleFixture(t, {
+    defaultModel: async () => ({ id: 'custom-model', configurationId: 'saved-model' }),
+    completeConfiguredTitleModel: async (_ctx, request) => {
+      requests.push(request);
+      return response.promise;
+    },
+  });
+  const opening = 'Find large files';
+  await side.finishTurn(opening);
+  await eventually(() => requests.length === 1);
+  await side.rename('My investigation');
+  await side.rename(opening);
+  await side.finishTurn('Keep looking');
+  response.resolve('Disk space troubleshooting');
+  await side.finishTurn('Thanks');
+  assert.equal(await side.title(), opening);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].configurationId, 'saved-model');
+});
+
+for (const mode of [
+  'missing model',
+  'failed inference',
+  'invalid title',
+  'exhausted background budget',
+]) {
+  test('side chat keeps its opening title with ' + mode, async (t) => {
+    const runtimes = fakeRuntimes();
+    let calls = 0;
+    runtimes.complete = async () => {
+      calls++;
+      if (mode === 'failed inference') throw Error('provider unavailable');
+      return 'first line\nextra explanation';
+    };
+    const side = await titleFixture(t, {
+      runtimes,
+      canStartBackground: async () => mode !== 'exhausted background budget',
+      defaultModel: async () => (mode === 'missing model' ? undefined : { id: 'fixture-model' }),
+    });
+    const opening = 'Could you explain why this backup directory uses so much space?';
+    await side.finishTurn(opening);
+    await side.finishTurn('Next question');
+    assert.equal(await side.title(), Array.from(opening).slice(0, 40).join(''));
+    assert.equal(calls, mode === 'missing model' || mode === 'exhausted background budget' ? 0 : 1);
+  });
+}
+
+test('renaming a side chat before the opening turn settles suppresses inference', async (t) => {
+  const runtimes = fakeRuntimes({ approvals: true });
+  let calls = 0;
+  runtimes.complete = async () => {
+    calls++;
+    return 'Generated title';
+  };
+  const side = await titleFixture(t, {
+    runtimes,
+    defaultModel: async () => ({ id: 'test-model' }),
+  });
+  const turnId = await side.send('Opening question');
+  await side.waitForTurn(turnId, 'awaiting_approval');
+  await side.rename('My title');
+  runtimes.approval.resolve();
+  await side.waitForTurn(turnId, 'succeeded');
+  await side.finishTurn('Another question');
+  assert.equal(await side.title(), 'My title');
+  assert.equal(calls, 0);
+});

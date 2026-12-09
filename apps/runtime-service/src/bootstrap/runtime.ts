@@ -655,6 +655,9 @@ export async function assembleRuntime(
       ? { snapshotData: (...args) => conversationIntegration!.snapshotData(...args) }
       : {}),
     ...(integration?.modelUsage ? { modelUsage: integration.modelUsage } : {}),
+    ...(integration?.modelSettings && {
+      completeConfiguredTitleModel: integration.modelSettings.complete,
+    }),
     previewArtifactFile: previewRuntimeFile,
     storage: integration?.storage ?? storage,
     runtimes,
