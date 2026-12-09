@@ -8,6 +8,7 @@ import { DesktopToastLayer } from '../src/renderer/ui/result-toast';
 const model = 'fixture/model';
 const key = 'fixture-key';
 const openRouterUrl = 'https://openrouter.ai/api/v1';
+const deepSeekUrl = 'https://api.deepseek.com';
 const catalog = ['fixture/another-model', model];
 const message = (name) => t('settings.modelSettings.' + name);
 const dialog = () =>
@@ -117,23 +118,117 @@ async function verify(language, kind) {
     expect(link(), 'https://platform.openai.com/api-keys', 'Initial OpenAI key link');
     await fill(keyInput(), key);
     const providers = await options(providerLabel);
+    const expectedGroups = [
+      [
+        'providerGroupGlobal',
+        kind === 'codex'
+          ? [
+              'OpenAI',
+              'xAI',
+              'Mistral AI',
+              'Groq',
+              'Together AI',
+              'Fireworks AI',
+              'DeepInfra',
+              'Ollama Cloud',
+            ]
+          : [
+              'OpenAI',
+              'xAI',
+              'Google Gemini',
+              'Mistral AI',
+              'Groq',
+              'Together AI',
+              'Fireworks AI',
+              'Cerebras',
+              'DeepInfra',
+              'NVIDIA NIM',
+              'Ollama Cloud',
+            ],
+      ],
+      [
+        'providerGroupChina',
+        kind === 'codex'
+          ? [
+              'DeepSeek',
+              'MiniMax',
+              'Moonshot AI (Kimi)',
+              alibaba,
+              message('providerVolcengineArk'),
+              message('providerStepfun'),
+            ]
+          : [
+              'DeepSeek',
+              message('providerZhipuGlm'),
+              'MiniMax',
+              'Moonshot AI (Kimi)',
+              alibaba,
+              message('providerVolcengineArk'),
+              message('providerStepfun'),
+              message('providerXiaomiMimo'),
+              message('providerTencentHunyuan'),
+              'SiliconFlow',
+            ],
+      ],
+      [
+        'providerGroupCodingPlan',
+        kind === 'codex'
+          ? [message('providerVolcengineCodingPlan')]
+          : [
+              message('providerGlmCodingPlan'),
+              message('providerAlibabaCodingPlan'),
+              message('providerVolcengineCodingPlan'),
+              message('providerStepfunPlan'),
+              message('providerXiaomiTokenPlan'),
+            ],
+      ],
+      [
+        'providerGroupGateway',
+        kind === 'codex'
+          ? ['OpenRouter', 'Hugging Face']
+          : ['OpenRouter', 'Vercel AI Gateway', 'Hugging Face'],
+      ],
+    ];
+    const listbox = dialog().querySelector('[role="listbox"]');
+    const groups = [...listbox.querySelectorAll('[role="group"]')];
+    expect(
+      groups.map(
+        (group) => document.getElementById(group.getAttribute('aria-labelledby'))?.textContent,
+      ),
+      expectedGroups.map(([label]) => message(label)),
+      `Group titles for ${kind}`,
+    );
+    for (const [index, [label, expected]] of expectedGroups.entries()) {
+      expect(
+        [...groups[index].querySelectorAll('[role="option"]')].map((option) => option.textContent),
+        expected,
+        `Options in ${message(label)} for ${kind}`,
+      );
+    }
     expect(
       providers.map((option) => option.textContent),
-      kind === 'codex'
-        ? ['OpenAI', 'xAI', 'OpenRouter', custom]
-        : [
-            'OpenAI',
-            'xAI',
-            'DeepSeek',
-            'SiliconFlow',
-            'Google Gemini',
-            'Moonshot AI (Kimi)',
-            'OpenRouter',
-            alibaba,
-            custom,
-          ],
+      [...expectedGroups.flatMap(([, entries]) => entries), custom],
       `Provider options for ${kind}`,
     );
+    const lastOption = providers.at(-1);
+    expect(lastOption.closest('[role="group"]'), null, 'Custom is ungrouped');
+    expect(
+      lastOption.previousElementSibling?.classList.contains('ui-select-separator'),
+      true,
+      'Custom follows a separator',
+    );
+    const arrow = async (from, key) => {
+      await act(async () => {
+        from.focus();
+        from.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+    const lastProvider = providers.at(-2);
+    await arrow(lastProvider, 'ArrowDown');
+    expect(document.activeElement === lastOption, true, 'ArrowDown crosses the group boundary');
+    await arrow(lastOption, 'ArrowUp');
+    expect(document.activeElement === lastProvider, true, 'ArrowUp crosses the group boundary');
     await click(providers.find((option) => option.textContent === 'OpenRouter'));
     expect(link(), 'https://openrouter.ai/keys', 'OpenRouter key link');
     expect(keyInput().value, '', 'Switching providers clears the key');
@@ -141,7 +236,39 @@ async function verify(language, kind) {
     await fill(keyInput(), key);
     await verifyModels(openRouterUrl);
     await save(openRouterUrl, kind === 'codex' ? 'responses' : 'chat-completions');
+    await startAdd();
+    await choose(providerLabel, 'DeepSeek');
+    await fill(keyInput(), key);
+    await verifyModels(deepSeekUrl);
+    await save(deepSeekUrl, kind === 'codex' ? 'responses' : 'chat-completions');
     if (kind === 'codex') return;
+
+    const glmPlan = message('providerGlmCodingPlan');
+    const glmChinaUrl = 'https://open.bigmodel.cn/api/coding/paas/v4';
+    const glmGlobalUrl = 'https://api.z.ai/api/coding/paas/v4';
+    await startAdd();
+    await choose(providerLabel, glmPlan);
+    expect(select(regionLabel).textContent, message('endpointZhipuChina'), 'Default GLM site');
+    expect(
+      link(),
+      'https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys',
+      'China GLM Coding Plan key link',
+    );
+    await fill(keyInput(), key);
+    await verifyModels(glmChinaUrl);
+    await save(glmChinaUrl, 'chat-completions');
+
+    await startAdd();
+    await choose(providerLabel, glmPlan);
+    await fill(keyInput(), key);
+    await verifyModels(glmChinaUrl);
+    await choose(message('modelId'), model);
+    await choose(regionLabel, message('endpointZaiGlobal'));
+    expect(link(), 'https://z.ai/manage-apikey/apikey-list', 'Global GLM Coding Plan key link');
+    expect(keyInput().value, key, 'Changing GLM site preserves the key');
+    expect(select(message('modelId')), null, 'Changing GLM site clears a selected model');
+    await verifyModels(glmGlobalUrl);
+    await save(glmGlobalUrl, 'chat-completions');
 
     await startAdd();
     await choose(providerLabel, 'Moonshot AI (Kimi)');
@@ -151,6 +278,13 @@ async function verify(language, kind) {
       sites.map((option) => option.textContent),
       [message('endpointGlobal'), message('endpointChina')],
       'Moonshot sites',
+    );
+    expect(
+      [...sites[0].parentElement.children].every(
+        (child) => child.getAttribute('role') === 'option',
+      ),
+      true,
+      'The ungrouped Moonshot site picker renders only options',
     );
     await click(sites[1]);
     expect(link(), 'https://platform.kimi.com/console/api-keys', 'China Moonshot key link');

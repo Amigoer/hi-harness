@@ -1,15 +1,37 @@
 import { t } from '../i18n/locale.js';
-import { useId, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useId, useRef, useState, type ReactNode } from 'react';
 import * as Select from '@radix-ui/react-select';
 import { Icon } from './components.js';
 
 type PickerOption = {
   value: string;
   label: string;
+  group?: string;
   detail?: string;
   prefix?: string;
   disabled?: boolean;
 };
+
+export function groupPickerOptions(options: readonly PickerOption[]) {
+  type Section = { label: string; indexes: number[] };
+  const sections: Section[] = [];
+  const ungrouped: number[] = [];
+  let section: Section | undefined;
+
+  options.forEach(({ group }, index) => {
+    if (group === undefined) {
+      ungrouped.push(index);
+      section = undefined;
+      return;
+    }
+    if (section?.label !== group) {
+      section = { label: group, indexes: [] };
+      sections.push(section);
+    }
+    section.indexes.push(index);
+  });
+  return { sections, ungrouped };
+}
 
 export function UiSelect({
   label,
@@ -52,6 +74,32 @@ export function UiSelect({
   const menuOpen = useRef(false);
   const descriptionId = useId();
   const [portalContainer, setPortalContainer] = useState<Element | null>(null);
+  const { sections, ungrouped } = groupPickerOptions(options);
+  const renderOption = (index: number) => {
+    const option = options[index]!;
+    return (
+      <Select.Item
+        className="ui-select-option"
+        key={option.value}
+        value={option.value}
+        disabled={option.disabled}
+        aria-describedby={option.detail ? descriptionId + '-option-' + index : undefined}
+      >
+        <span className="ui-select-option-text">
+          {option.prefix && (
+            <span className="ui-select-option-prefix" aria-hidden="true">
+              {option.prefix}
+            </span>
+          )}
+          <Select.ItemText>{option.label}</Select.ItemText>
+          {option.detail && <small id={descriptionId + '-option-' + index}>{option.detail}</small>}
+        </span>
+        <Select.ItemIndicator className="ui-select-indicator">
+          <Icon name="check" />
+        </Select.ItemIndicator>
+      </Select.Item>
+    );
+  };
   const select = (
     <Select.Root
       value={value}
@@ -104,30 +152,19 @@ export function UiSelect({
             <Icon name="chevron" />
           </Select.ScrollUpButton>
           <Select.Viewport className="ui-select-options">
-            {options.map((option, index) => (
-              <Select.Item
-                className="ui-select-option"
-                key={option.value}
-                value={option.value}
-                disabled={option.disabled}
-                aria-describedby={option.detail ? descriptionId + '-option-' + index : undefined}
-              >
-                <span className="ui-select-option-text">
-                  {option.prefix && (
-                    <span className="ui-select-option-prefix" aria-hidden="true">
-                      {option.prefix}
-                    </span>
-                  )}
-                  <Select.ItemText>{option.label}</Select.ItemText>
-                  {option.detail && (
-                    <small id={descriptionId + '-option-' + index}>{option.detail}</small>
-                  )}
-                </span>
-                <Select.ItemIndicator className="ui-select-indicator">
-                  <Icon name="check" />
-                </Select.ItemIndicator>
-              </Select.Item>
+            {sections.map(({ label, indexes }, index) => (
+              <Fragment key={indexes[0]}>
+                {index > 0 && <Select.Separator className="ui-select-separator" />}
+                <Select.Group>
+                  <Select.Label className="ui-select-group-label">{label}</Select.Label>
+                  {indexes.map(renderOption)}
+                </Select.Group>
+              </Fragment>
             ))}
+            {sections.length > 0 && ungrouped.length > 0 && (
+              <Select.Separator className="ui-select-separator" />
+            )}
+            {ungrouped.map(renderOption)}
           </Select.Viewport>
           <Select.ScrollDownButton className="ui-select-scroll" aria-hidden="true">
             <Icon name="chevron" />

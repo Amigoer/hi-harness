@@ -15,7 +15,7 @@ const chrome =
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
     : 'google-chrome');
 
-test('Add model applies localized provider presets to discovery and save for Codex and Pi', async (t) => {
+test('Add model groups localized provider presets and uses them for discovery and save in Codex and Pi', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'hh-model-provider-presets-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await build({

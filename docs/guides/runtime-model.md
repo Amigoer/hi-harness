@@ -12,11 +12,13 @@ A runtime executes the agent and its tools. A model supplies its responses. Both
 
 ## Add a custom model
 
-1. Open **Custom models**, choose **Add model**, and select a provider. The built-in presets are OpenAI, xAI, DeepSeek, SiliconFlow, Google Gemini, Moonshot AI (Kimi), OpenRouter, and Alibaba Cloud Model Studio (Qwen). Codex lists OpenAI, xAI, and OpenRouter. Pi lists all eight. To connect another OpenAI-compatible endpoint, choose **Custom compatible service** and enter its base URL and protocol if prompted.
-2. For Moonshot AI, choose the global or China endpoint. For Alibaba Cloud Model Studio, select Beijing, Singapore, or Virginia and use an API key created in that region. Leave **Workspace ID** blank to use the shared endpoint, or enter it to use your workspace endpoint.
+1. Open **Custom models**, choose **Add model**, and select a provider. The built-in presets are grouped under **Global providers**, **China providers**, **Coding & Token plans**, and **Routers & gateways**. Codex lists 17 presets that support the Responses API, and Pi lists all 29. To connect another OpenAI-compatible endpoint, choose **Custom compatible service** and enter its base URL and protocol if prompted.
+2. For providers with multiple sites, choose the one that issued your key. For Alibaba Cloud Model Studio, select Beijing, Singapore, or Virginia. Leave **Workspace ID** blank to use the shared endpoint, or enter it to use your workspace endpoint. For MiniMax Coding or Token Plan, choose **MiniMax** and enter your plan key.
 3. Enter your **API key**, choose **Verify key and get models**, select a model, and choose **Save model**.
 
-OpenRouter's model catalog is public. An invalid OpenRouter key can still load the list and will return an error when you send a message. You can use Claude through OpenRouter or through **Custom compatible service** with a compatible endpoint that offers Claude.
+OpenRouter, Alibaba Cloud Coding Plan, NVIDIA NIM, Hugging Face, and Ollama Cloud have public model catalogs. An invalid key can still load the list and will return an error when you send a message. You can use Claude through OpenRouter or through **Custom compatible service** with a compatible endpoint that offers Claude.
+
+Providers such as Zhipu GLM use a separate endpoint for Codex that falls outside this dialog’s preset setup. In Pi, select the Zhipu GLM preset directly.
 
 The saved example below shows the model ID and protocol for a custom compatible service.
 

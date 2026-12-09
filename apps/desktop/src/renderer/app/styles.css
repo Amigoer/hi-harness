@@ -2460,6 +2460,16 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
   min-height: 0;
   padding: 6px;
 }
+.ui-select-group-label {
+  padding: 6px 10px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.ui-select-separator {
+  margin: 4px 10px;
+  border-top: var(--hh-divider-width) solid var(--line);
+}
 .ui-select-option {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 15px;
