@@ -71,7 +71,9 @@ export function ChatMessages({
     if (!railElement) return;
     function onWheel(event: WheelEvent) {
       const target = event.target instanceof Node ? event.target : null;
+      const targetElement = event.target instanceof Element ? event.target : null;
       const targetInNavigation = Boolean(target && navigation.current?.contains(target));
+      const targetOnControl = Boolean(targetElement?.closest('button, .chat-turn-preview'));
       forwardRailWheel(
         {
           deltaY: event.deltaY,
@@ -79,6 +81,7 @@ export function ChatMessages({
           deltaMode: event.deltaMode,
           ctrlKey: event.ctrlKey,
           targetInNavigation,
+          targetOnControl,
           preventDefault: () => event.preventDefault(),
         },
         navigation.current,

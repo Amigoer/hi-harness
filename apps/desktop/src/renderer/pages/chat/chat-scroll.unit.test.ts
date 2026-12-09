@@ -38,6 +38,37 @@ test('forwards wheel from turn navigation padding to chat scroller when navigati
   assert.equal(scroller.scrollTop, 165);
 });
 
+test('does not forward wheel when pointer is over a turn marker button or preview control, even when navigation has nothing to scroll', () => {
+  const scroller = { scrollTop: 120, scrollHeight: 1600, clientHeight: 600 };
+  const navigation = { scrollTop: 0, scrollHeight: 80, clientHeight: 80 };
+  let prevented = false;
+  let stopped = 0;
+
+  const forwarded = forwardRailWheel(
+    {
+      deltaY: 45,
+      deltaX: 0,
+      deltaMode: 0,
+      ctrlKey: false,
+      targetInNavigation: true,
+      targetOnControl: true,
+      preventDefault: () => {
+        prevented = true;
+      },
+    },
+    navigation,
+    scroller,
+    () => {
+      stopped += 1;
+    },
+  );
+
+  assert.equal(forwarded, false);
+  assert.equal(prevented, false);
+  assert.equal(stopped, 0);
+  assert.equal(scroller.scrollTop, 120);
+});
+
 test('keeps native navigation scroll when navigation still has room in that direction', () => {
   const scroller = { scrollTop: 200, scrollHeight: 1600, clientHeight: 600 };
   const navigation = { scrollTop: 40, scrollHeight: 900, clientHeight: 400 };

@@ -10,6 +10,7 @@ export interface RailWheelInput {
   deltaMode: number;
   ctrlKey: boolean;
   targetInNavigation: boolean;
+  targetOnControl?: boolean;
   preventDefault(): void;
 }
 
@@ -56,6 +57,9 @@ export function forwardRailWheel(
   }
   const dy = normalizeWheelDeltaY(event.deltaY, event.deltaMode, scroller.clientHeight);
   if (!Number.isFinite(dy) || dy === 0) return false;
+  if (event.targetOnControl) {
+    return false;
+  }
   if (event.targetInNavigation && navigation && canScrollVertically(navigation, dy)) {
     return false;
   }
