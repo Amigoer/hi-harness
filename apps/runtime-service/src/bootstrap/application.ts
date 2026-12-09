@@ -2539,16 +2539,25 @@ async function startWithProvider(
               : await installs.updateCodex(value);
           if (changed) await nativeRuntime?.runtimes.invalidateManagedEntry('codex');
         },
-        async status() {
+        async status(requestedKind) {
+          const kinds = requestedKind
+            ? harnessKinds.filter((kind) => kind === requestedKind)
+            : harnessKinds;
           const rows = await Promise.all(
-            harnessKinds.map(async (kind) => [kind, Boolean(await installs.discover(kind, true))]),
+            kinds.map(async (kind) => {
+              const found = await installs.discover(kind, true);
+              if (requestedKind && !found) {
+                await nativeRuntime?.runtimes.invalidateManagedEntry(kind);
+              }
+              return [kind, Boolean(found)] as const;
+            }),
           );
           return Object.fromEntries(rows);
         },
         async install(kind) {
           const before = kind === 'codex' ? await installs.discover(kind) : undefined;
           const { version, command } = await installs.install(kind);
-          if (kind === 'codex' && before?.command !== command)
+          if (kind === 'antigravity' || (kind === 'codex' && before?.command !== command))
             await nativeRuntime?.runtimes.invalidateManagedEntry(kind);
           return { version };
         },

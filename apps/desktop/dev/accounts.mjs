@@ -2,11 +2,25 @@ import { petAssetsMaxBytes, petZipMaxBytes } from '@hh/contracts';
 import { isVisibleDirectoryName } from '@hh/fs';
 import { windowsAttachment } from './windows-attachments.mjs';
 import { createHash } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { Readable } from 'node:stream';
 
 const cookieName = 'hh_desktop_session';
 const loginCookieName = 'hh_desktop_login';
 const revision = (identity) => createHash('sha256').update(JSON.stringify(identity)).digest('hex');
 const error = (code, status = 400) => Object.assign(new Error(code), { status });
+
+// Node fetch caps header wait at 5 minutes; CLI download, extraction, and probing can take longer.
+async function postCliInstall(url, options) {
+  const request = url.protocol === 'https:' ? httpsRequest : httpRequest;
+  const incoming = await new Promise((resolve, reject) => {
+    const outgoing = request(url, options, resolve);
+    outgoing.on('error', reject);
+    outgoing.end(options.body);
+  });
+  return new Response(Readable.toWeb(incoming), { status: incoming.statusCode });
+}
 
 /** Shared route and account checks for browser development and the Windows private pipe. */
 // Synced skill directories may use any visible directory name, not only lowercase kebab-case.
@@ -98,7 +112,10 @@ export function desktopAccounts(
     }
   }
   async function upstream(identity, path, method = 'GET', body, signal) {
-    const response = await fetch(new URL(path, connection.url), {
+    const longInstall =
+      method === 'POST' && path === '/v1/harness-installations/antigravity/install';
+    const send = longInstall ? postCliInstall : fetch;
+    const response = await send(new URL(path, connection.url), {
       method,
       headers: {
         'content-type': 'application/json',
@@ -410,12 +427,16 @@ export function desktopAccounts(
                 '/v1/harness-installations/codex',
                 '/v1/harness-installations/codex?view=selected',
               ].includes(target)) ||
+            (request.method === 'GET' &&
+              /^\/v1\/harness-installations\/(?:pi|codex|openclaw|opencode|antigravity)\/status$/.test(
+                target,
+              )) ||
             (request.method === 'POST' &&
-              /^\/v1\/harness-installations\/(?:pi|codex|openclaw|opencode)\/(?:install|connect)$/.test(
+              /^\/v1\/harness-installations\/(?:(?:pi|codex|openclaw|opencode|antigravity)\/install|(?:openclaw|opencode)\/connect)$/.test(
                 target,
               )) ||
             (request.method === 'GET' &&
-              /^\/v1\/runtime-profiles(?:\?(?:kind=(?:pi|codex|openclaw|opencode|claude-code)(?:&view=(?:selection|main(?:&profileId=[a-zA-Z0-9_-]{1,100})?))?|view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?)|\/[a-zA-Z0-9_-]+\/(?:models|sidechat-permission))?$/.test(
+              /^\/v1\/runtime-profiles(?:\?(?:kind=(?:pi|codex|openclaw|opencode|claude-code|antigravity)(?:&view=(?:selection|main(?:&profileId=[a-zA-Z0-9_-]{1,100})?))?|view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?)|\/[a-zA-Z0-9_-]+\/(?:models|sidechat-permission))?$/.test(
                 target,
               )) ||
             (request.method === 'POST' &&
