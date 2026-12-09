@@ -1180,6 +1180,8 @@ export const zhCN = {
   'settings.embedding.download.failed': '本地模型下载或验证失败，可以重试。',
   'settings.embedding.download.cancelled': '已取消本地模型下载。',
   'settings.embedding.loadError': '未能读取向量模型设置。',
+  'settings.embedding.loadingSettings': '正在读取向量模型设置…',
+  'settings.embedding.managementUnavailable': '当前 Runtime 未提供向量模型设置。',
   'settings.embedding.saveError': '未能验证或保存。请检查端点、鉴权和向量维度后重试。',
   'settings.embedding.accountError': '账号模型验证失败，请检查登录状态或稍后重试。',
   'settings.embedding.accountQuota': '账号模型额度不足，请检查额度或使用本地模型。',
@@ -1224,7 +1226,9 @@ export const zhCN = {
   'settings.memorySettings.hostConfiguration': '宿主配置',
   'settings.memorySettings.accountOrCustomModelSelected': '主聊选择的账号或自定义模型',
   'settings.memorySettings.mainChatRuntimeModel': '主聊 Runtime 模型',
-  'settings.memorySettings.couldNotLoadGraphStatus': '读取图谱状态失败，请重新打开记忆设置。',
+  'settings.memorySettings.couldNotLoadGraphStatus': '读取图谱状态失败。',
+  'settings.memorySettings.graphSettingsUnavailable': '当前 Runtime 未提供图谱抽取设置。',
+  'settings.memorySettings.retryLoad': '重新读取设置',
   'settings.memorySettings.theGraphChangeIsUnconfirmed': '未能确认图谱开关是否保存，正在重新核对。',
   'settings.memorySettings.graphExtraction': '图谱抽取',
   'settings.memorySettings.enableGraph': '图谱开关',
@@ -4218,6 +4222,9 @@ export const en = {
   'settings.embedding.download.failed': 'Local model download or validation failed. You can retry.',
   'settings.embedding.download.cancelled': 'Local model download canceled.',
   'settings.embedding.loadError': 'Could not read embedding settings.',
+  'settings.embedding.loadingSettings': 'Loading embedding settings…',
+  'settings.embedding.managementUnavailable':
+    'The connected Runtime does not provide embedding model settings.',
   'settings.embedding.saveError':
     'Validation or save failed. Check the endpoint, credentials, and vector dimensions.',
   'settings.embedding.accountError':
@@ -4268,8 +4275,10 @@ export const en = {
   'settings.memorySettings.accountOrCustomModelSelected':
     'Account or custom model selected in Main Chat',
   'settings.memorySettings.mainChatRuntimeModel': 'Main Chat runtime model',
-  'settings.memorySettings.couldNotLoadGraphStatus':
-    'Could not load graph status. Reopen Memory settings.',
+  'settings.memorySettings.couldNotLoadGraphStatus': 'Could not load graph status.',
+  'settings.memorySettings.graphSettingsUnavailable':
+    'The connected Runtime does not provide graph extraction settings.',
+  'settings.memorySettings.retryLoad': 'Retry loading settings',
   'settings.memorySettings.theGraphChangeIsUnconfirmed':
     'Couldn’t confirm the graph change. Checking its status…',
   'settings.memorySettings.graphExtraction': 'Graph extraction',
