@@ -5,6 +5,19 @@ import { dirname, join, basename, resolve, relative } from 'node:path';
 const requireBanner =
   "import { createRequire as hhCreateRequire } from 'node:module'; const require = hhCreateRequire(import.meta.url);";
 
+export async function writeDependencyNotices(modules, destination) {
+  const files = await readdir(modules, { recursive: true, withFileTypes: true });
+  const paths = files
+    .filter(
+      (file) => file.isFile() && /^(?:licen[sc]e|copying|notice)(?:[.-].*)?$/i.test(file.name),
+    )
+    .map((file) => join(file.parentPath, file.name))
+    .sort();
+  const notices = new Set();
+  for (const path of paths) notices.add((await readFile(path, 'utf8')).trim());
+  await writeFile(destination, [...notices].join('\n\n') + '\n');
+}
+
 export async function compactRuntime(resources, stage) {
   const app = join(resources, 'app');
   const dist = await realpath(join(app, 'dist'));
@@ -201,17 +214,7 @@ export async function compactRuntime(resources, stage) {
   });
   await cp(output, dist, { recursive: true });
   await writeFile(catalogPath, JSON.stringify(catalog));
-  if (process.platform === 'win32') {
-    const notices = new Set();
-    const files = await readdir(modules, { recursive: true, withFileTypes: true });
-    const paths = files
-      .filter(
-        (file) => file.isFile() && /^(?:licen[sc]e|copying|notice)(?:[.-].*)?$/i.test(file.name),
-      )
-      .map((file) => join(file.parentPath, file.name))
-      .sort();
-    for (const path of paths) notices.add((await readFile(path, 'utf8')).trim());
-    await writeFile(join(app, 'THIRD-PARTY-NOTICES.txt'), [...notices].join('\n\n') + '\n');
-  }
+  if (process.platform === 'win32')
+    await writeDependencyNotices(modules, join(app, 'THIRD-PARTY-NOTICES.txt'));
   await rm(modules, { recursive: true });
 }

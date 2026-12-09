@@ -14,7 +14,7 @@ import {
 } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { buildBridge } from './windows-desktop.mjs';
+import { buildBridge, compactWindowsPetTools } from './windows-desktop.mjs';
 import { auditBundleCredentials } from './audit-bundle-credentials.mjs';
 import { installLocalHost } from './local-host.mjs';
 import { auditDistribution } from './audit-distribution.mjs';
@@ -198,7 +198,10 @@ async function rejectLinks(dir) {
 }
 await rejectLinks(payload);
 await auditBundleCredentials(payload);
-if (compact) await compactRuntime(resources, stage);
+if (compact) {
+  await compactRuntime(resources, stage);
+  await compactWindowsPetTools(resources);
+}
 // AppX evaluates each payload file. Remove declarations and known dependency development
 // files after auditing the complete package, while retaining runtime files and licenses.
 let omittedDeclarations = 0;
@@ -233,7 +236,10 @@ run(
   app,
 );
 run(node, ['-e', "require('node:sqlite')"], app);
-if (compact) await auditBundleCredentials(app);
+if (compact) {
+  run(node, ['-e', "require('sharp')"], join(resources, 'pet-tools'));
+  await auditBundleCredentials(resources);
+}
 if (stageOnly) {
   console.info('Validated package layout: ' + payload);
 } else {
