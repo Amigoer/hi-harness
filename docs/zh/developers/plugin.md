@@ -10,7 +10,7 @@
 | 注册   | 插件定义及工厂 `create(context)`。                                        | 实际授权、初始启用状态和可写集合。声明能力后仍需宿主授予权限。 |
 | 运行时 | 已注册的处理函数或工具。有后台工作的插件还需提供带 `stop()` 的生命周期。  | 有作用域的上下文、取消信号和实例的存活时间。                   |
 
-## 安装可信 npm 扩展，无需重启
+## 安装可信 npm 插件，无需重启
 
 按[从源码运行](source-dev.md)设置 `HH_URL` 和 `HH_API_TOKEN`，可用 `HH_AGENT_ID` 选择助手。调用人需要同时具备插件管理权限和 Runtime 安装权限，预设账号通过 `manageHarnesses: true` 授予后者。桌面应用管理本机 Runtime 时，可以使用设备凭据授权，插件仍归当前登录账号的助手。
 
@@ -52,7 +52,7 @@ export default {
 };
 ```
 
-安装后可让助手读取时钟。已有会话通过 `plugins_discover` 发现工具，再通过 `plugins_execute` 传入 `pluginId: "example-clock"`、`name: "utc_now"` 和 `arguments: {}` 调用。支持的授权包括 `tools:register`、`http:register`、`prompt:transform` 及插件私有数据的 `storage:read` 和 `storage:write`。其他类型的插件仍由发行包装配。
+安装后可让助手读取时钟。已有会话通过 `plugins_discover` 发现工具，再通过 `plugins_execute` 传入 `pluginId: "example-clock"`、`name: "utc_now"` 和 `arguments: {}` 调用。扩展的基础授权包括 `tools:register`、`http:register`、`prompt:transform` 及插件私有数据的 `storage:read` 和 `storage:write`。也可安装渠道插件。其余插件类型仍由发行包装配。
 
 首次省略版本时取最新版本。安装成功后立即对当前助手启用，重启后沿用落盘版本。重复安装会复用已有版本，停用后再次安装会启用它。指定不同版本或与已有插件 ID 冲突时拒绝安装。可在插件设置中停用。首次激活失败时，宿主不会发布注册项，并会清理本次安装目录。
 
@@ -61,12 +61,57 @@ export default {
 在终端或主聊中直接输入以下命令。Runtime 产物目录使用 `./hh`，Windows 使用 `hh.cmd`，已编译的源码仓使用 `pnpm hh`。
 
 - `hh update --check` 只检查版本，不下载或启用新代码。
-- `hh update` 检查当前助手已安装的全部 npm 扩展，发现新版就热更新。
+- `hh update` 检查当前助手已安装的全部 npm 插件，发现新版就热更新。
 - `hh update @example/clock` 只更新指定的已安装包。加上 `--check` 可先查看可用更新。
 
 只有执行命令时才查询 npm 的 `latest` 标签。更新会跳过内置插件，按语义化版本比较，只升级到更高版本。最初指定精确版本安装的插件也会参与更新，可能跨主版本。建议先用 `--check` 核对新版。插件配置和启停状态会保留，检查或激活失败时继续使用原版本，其他插件继续更新。重启后沿用更新成功的版本。
 
 命令行按包输出 JSON 数组。`current` 表示无需更新，`available` 表示检查到新版，`updated` 表示已更新。出现 `failed` 时退出码为 1。
+
+### 按包授权
+
+为兼容已有插件，安装时默认接受上面的五项基础权限。敏感权限在 `package.json` 的 `hhPlugin.permissions` 声明，Runtime 在导入入口模块前检查。导出的 manifest 同时声明对应能力。存储拦截在 manifest 中写 `storage:intercept`，授权时要逐个指定集合。插件注册表不允许拦截。
+
+```json
+{
+  "hhPlugin": {
+    "kind": "extension",
+    "entry": "index.js",
+    "permissions": ["hooks:listen", "storage:intercept:events"],
+    "schemaVersion": 2,
+    "exclusive": true
+  }
+}
+```
+
+以上面的声明为例，核对权限后执行 `hh install @example/audit --allow=hooks:listen,storage:intercept:events`。更新要求新增权限时会返回 `approval_required` 和 `requiredPermissions`，其他包继续更新。确认后对指定包执行授权命令，例如 `hh update @example/audit --allow=hooks:listen`。禁止批量授权。`--check` 仅查版本，不能同时授权。旧包的基础权限可能要导入 JavaScript 后才能获知，新增权限会在激活前检查。请只安装可信代码。
+
+`events:read` 可按 ID 读取事件，`channels:invoke` 可调用已连接的渠道工具，`channels:deliver` 可发送消息，`channels:manage` 可发起渠道管理请求，`secrets:manage` 可操作插件自己的凭据。实际操作仍取决于账号授权和宿主服务。
+
+### 监听变化和释放资源
+
+在初始化期间注册 Hook。`api.hooks.on('message', handler)` 监听新增消息，`'conversation'` 监听会话变更记录，`'event'` 监听新入库的事件。回调仅面向当前助手，事务提交后异步执行，不提供持久重放。回调失败不会回滚原事务。需要在事务内拦截读写或删除时，对已授权的集合使用 `api.storage.intercept`，拦截器应保持无副作用。
+
+```js
+async function create(api) {
+  api.hooks.on('message', async (message) => {
+    await recordMessage(message, api.signal);
+  });
+  api.resources.interval(() => refresh(api.signal), 60000);
+  api.resources.listen(bus, 'change', onChange);
+  api.resources.defer(() => socket.close());
+}
+```
+
+示例中的处理函数、事件对象和连接由插件提供。宿主发出取消信号，等待在途调用结束，执行 `stop()`，最后按注册顺序的逆序清理资源。获取资源后应立即登记清理函数。独占长连接或端口需设置 `hhPlugin.exclusive`。升级时先停旧实例，再启动新版，失败时尝试恢复旧实例。切换期间可能短暂中断，返回 `restore_failed` 时需人工检查。
+
+私有数据结构变化时递增 `hhPlugin.schemaVersion`，在 `create` 同级实现 `migrate(value, from, to)`，逐条返回新 JSON 值，并覆盖跨版本升级。私有记录和插件版本在同一事务中提交，停用中的插件也会迁移。迁移失败时回滚，禁止降低数据版本。迁移不能修改宿主数据库表，也应避免产生外部副作用。
+
+### 热安装渠道
+
+声明 `"hhPlugin": { "kind": "channel", "entry": "index.js" }`。导出 `PackageChannel`，包含渠道 manifest、presentation 和返回 `ChannelAdapter` 的 `create(context)`。需要登录时实现 `authorization.begin/status/revoke`，需要订阅时实现 `discover`、`configure` 和 `settings`。通过渠道上下文保存检查点并处理取消信号。工具采用动态发现，每个助手的每个渠道包提供一个连接。
+
+执行 `hh install @example/news --allow=channel:register`，打开**设置 → 连接器 → 添加连接**并选择该来源。安装后仍要完成连接和必要的授权。停用插件会隐藏渠道并释放连接，重新启用或更新时恢复原本已连接的来源。主动断开的连接保持断开。完整渠道与升级示例见 `tests/plugins/npm-lifecycle.integration.test.mjs`。
 
 ### 添加桌面设置页
 

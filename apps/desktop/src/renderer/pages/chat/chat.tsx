@@ -15,7 +15,7 @@ import { ScrollLoader } from '../../ui/scroll-loader.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { BackgroundBudgetNotice } from '../models/background-budget.js';
 import { PluginSurface, composePluginUi } from '../plugins/plugin-ui.js';
-import { pluginInstallCommand, pluginUpdateCommand } from '@hh/contracts/plugin';
+import { pluginInstallOptions, pluginUpdateCommand } from '@hh/contracts/plugin';
 import type { PluginUiView, ChatExtensionLabel, GoalSummary } from '@hh/contracts';
 import type { ComponentProps } from 'react';
 import { desktopLanguage, t } from '../../i18n/locale.js';
@@ -1935,7 +1935,7 @@ export function ChatView({
     !attachments.length &&
     !sessionRefs.references.length &&
     !quote &&
-    Boolean(updateDraft || pluginInstallCommand(draft));
+    Boolean(updateDraft || pluginInstallOptions(draft));
   function submitShortcut(text: string, guide: string) {
     if (actionDisabled) return;
     if (canUseModel) {

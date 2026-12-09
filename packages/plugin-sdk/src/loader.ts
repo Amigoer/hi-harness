@@ -7,6 +7,8 @@ import {
   ApplicationError,
   pluginDisplayLocalizationSchema,
   pluginPackageSpec,
+  PluginPermissionError,
+  pluginPermissionsSchema,
   pluginLocaleTagSchema,
   type PluginManifest,
   type PluginCatalogEntry,
@@ -32,6 +34,7 @@ const assetPath = z
   .regex(/^[a-zA-Z0-9_/-]+(?:\.[a-zA-Z0-9_-]+)*$/)
   .refine((path) => path.split('/').every((part) => part !== '' && part !== '.' && part !== '..'));
 const capability = z.enum([
+  'hooks:listen',
   'tools:register',
   'events:read',
   'channels:deliver',
@@ -594,12 +597,19 @@ const packageUi = ui.refine(
   'An npm UI may only append desktop settings pages',
 );
 const serverManifest = manifest.omit({ ui: true }).extend({
-  kind: z.literal('extension'),
+  kind: z.enum(['extension', 'channel']),
   contractVersion: z.literal(1),
   implementation: z.enum(['implemented', 'experimental']),
   capabilities: z
     .array(
       z.enum([
+        'hooks:listen',
+        'storage:intercept',
+        'events:read',
+        'channels:invoke',
+        'channels:deliver',
+        'channels:manage',
+        'secrets:manage',
         'tools:register',
         'http:register',
         'prompt:transform',
@@ -614,7 +624,10 @@ const packageMetadata = z.object({
   name: z.string(),
   version: z.string(),
   hhPlugin: z.strictObject({
-    kind: z.literal('extension'),
+    kind: z.enum(['extension', 'channel']),
+    permissions: pluginPermissionsSchema.optional(),
+    schemaVersion: z.number().int().nonnegative().optional(),
+    exclusive: z.boolean().optional(),
     ui: packageUi.optional(),
     entry: z
       .string()
@@ -631,13 +644,71 @@ const sourceSchema = z.strictObject({
   name: z.string(),
   version: z.string(),
   manifest: packageManifest,
+  permissions: pluginPermissionsSchema.optional(),
+  schemaVersion: z.number().int().nonnegative().optional(),
+  exclusive: z.boolean().optional(),
 });
+const channelPresentation = z.object({
+  name: z.string().min(1),
+  description: z.string(),
+  summary: z.string(),
+  logo: z.string(),
+  categories: z.array(z.string()).optional(),
+  abilities: z.array(z.string()),
+  permissions: z.array(z.string()),
+  sources: z.array(
+    z.object({
+      id: z.string().min(1),
+      name: z.string(),
+      icon: z.enum(['mail', 'message', 'calendar', 'document', 'notification', 'computer']),
+      eventApp: z.string().optional(),
+    }),
+  ),
+  userCreated: z.literal(false).optional(),
+  nativeOnly: z.literal(false).optional(),
+});
+const basicPermissions = new Set([
+  'tools:register',
+  'http:register',
+  'prompt:transform',
+  'storage:read',
+  'storage:write',
+]);
+function checkPermissions(source: ExtensionSource) {
+  const { permissions = [], manifest } = source;
+  const collections = permissions
+    .filter((p) => p.startsWith('storage:intercept:'))
+    .map((p) => p.slice('storage:intercept:'.length));
+  const elevated = (manifest.capabilities ?? []).filter((c) => !basicPermissions.has(c));
+  if (manifest.kind === 'channel') {
+    if (
+      permissions.length !== 1 ||
+      permissions[0] !== 'channel:register' ||
+      manifest.capabilities?.length ||
+      source.schemaVersion
+    )
+      throw new Error('Invalid channel permissions');
+  } else if (
+    elevated.some((c) =>
+      c === 'storage:intercept' ? !collections.length : !permissions.includes(c),
+    ) ||
+    permissions.some(
+      (p) =>
+        !(manifest.capabilities ?? []).some((c) =>
+          c === 'storage:intercept' ? p.startsWith('storage:intercept:') : p === c,
+        ),
+    )
+  )
+    throw new Error('Package permissions do not match its manifest');
+  return collections;
+}
 export type ExtensionSource = z.infer<typeof sourceSchema>;
 
 async function packageDefinition(
   root: string,
   source: Pick<ExtensionSource, 'name' | 'directory'>,
   version?: string,
+  allowed: readonly string[] = [],
 ) {
   const directory = resolve(root, source.directory, 'node_modules', source.name);
   const bytes = await readPackageAsset(directory, 'package.json');
@@ -648,7 +719,16 @@ async function packageDefinition(
     !pluginPackageSpec(metadata.name + '@' + metadata.version)
   )
     throw new Error('Unexpected npm package identity');
-  const { entry, export: key, ui } = metadata.hhPlugin;
+  const { entry, export: key, ui, kind, schemaVersion, exclusive } = metadata.hhPlugin;
+  const permissions =
+    metadata.hhPlugin.permissions ?? (kind === 'channel' ? ['channel:register'] : []);
+  const missing = permissions.filter((p) => !allowed.includes(p));
+  if (missing.length) throw new PluginPermissionError(missing);
+  const policy = {
+    ...(permissions.length && { permissions }),
+    ...(schemaVersion !== undefined && { schemaVersion }),
+    ...(exclusive !== undefined && { exclusive }),
+  };
   // Validate the complete UI before publishing a page or running the extension.
   if (ui) {
     for (const file of ui.files) await readUiAsset(directory, ui.files, file.path, 'ui/');
@@ -658,10 +738,30 @@ async function packageDefinition(
   const namespace = await import(pathToFileURL(resolve(directory, entry)).href);
   const definition = namespace[key] as PluginDefinition;
   if (typeof definition?.create !== 'function') throw new Error('Missing extension factory');
+  const parsed = serverManifest.parse(definition.manifest);
+  if (parsed.kind !== kind) throw new Error('Plugin kind does not match package metadata');
+  if (kind === 'channel') {
+    const channel = definition as unknown as import('./api.js').PackageChannel;
+    channelPresentation.parse(channel.presentation);
+    if (channel.toolExposure === 'direct')
+      throw new Error('Dynamic channels must use tool discovery');
+    if (
+      channel.authorization &&
+      (channel.authorization.accountWide ||
+        ['begin', 'status', 'revoke'].some(
+          (key) => typeof Reflect.get(channel.authorization!, key) !== 'function',
+        ))
+    )
+      throw new Error('Invalid channel authorization');
+  }
   return {
     definition,
-    version: metadata.version,
-    manifest: { ...serverManifest.parse(definition.manifest), ...(ui && { ui }) },
+    source: {
+      ...source,
+      ...policy,
+      version: metadata.version,
+      manifest: { ...parsed, ...(ui && { ui }) },
+    },
   };
 }
 
@@ -670,10 +770,23 @@ export async function prepareExtension(
   directory: string,
   name: string,
   version?: string,
+  allowed: readonly string[] = [],
+  previous?: ExtensionSource,
 ) {
-  const loaded = await packageDefinition(root, { directory, name }, version);
-  const source = { directory, name, version: loaded.version, manifest: loaded.manifest };
-  return { source, registration: packageRegistration(root, source, loaded.definition) };
+  const loaded = await packageDefinition(root, { directory, name }, version, allowed);
+  const { source } = loaded;
+  const registration = packageRegistration(root, source, loaded.definition);
+  // Legacy packages declare their basic grants in the JS manifest only.
+  if (previous) {
+    const missing = (source.manifest.capabilities ?? []).filter(
+      (c) =>
+        basicPermissions.has(c) &&
+        !previous.manifest.capabilities?.some((old) => old === c) &&
+        !allowed.includes(c),
+    );
+    if (missing.length) throw new PluginPermissionError(missing);
+  }
+  return { source, registration };
 }
 
 export function packageRegistration(
@@ -685,7 +798,33 @@ export function packageRegistration(
   if (pluginPackageSpec(source.name + '@' + source.version)?.name !== source.name)
     throw new Error('Invalid stored package');
   const files = source.manifest.ui?.files;
+  const storageCollections = checkPermissions(source);
+  async function load() {
+    if (!loaded) {
+      const current = await packageDefinition(
+        root,
+        { name: source.name, directory: source.directory },
+        source.version,
+        source.permissions,
+      );
+      if (!isDeepStrictEqual(current.source, source))
+        throw new Error('Installed plugin metadata changed');
+      loaded = current.definition;
+    }
+    return loaded;
+  }
   return {
+    storageCollections,
+    ...(source.manifest.kind === 'channel' && {
+      async loadChannel() {
+        return (await load()) as unknown as import('./api.js').PackageChannel;
+      },
+    }),
+    async migrate(value, from, to) {
+      const definition = await load();
+      if (typeof definition.migrate !== 'function') throw new Error('Missing plugin migration');
+      return definition.migrate(value, from, to);
+    },
     ...(files && {
       readAsset: (path: string) =>
         readUiAsset(
@@ -699,13 +838,7 @@ export function packageRegistration(
     definition: {
       manifest: source.manifest as PluginManifest,
       async create(context) {
-        if (!loaded) {
-          const current = await packageDefinition(root, source, source.version);
-          if (!isDeepStrictEqual(current.manifest, source.manifest))
-            throw new Error('Installed extension manifest changed');
-          loaded = current.definition;
-        }
-        return loaded.create(context);
+        return (await load()).create(context);
       },
     },
   };

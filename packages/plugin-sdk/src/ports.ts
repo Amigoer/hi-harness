@@ -18,6 +18,11 @@ export interface PluginHostDependencies {
     install(spec: string, target: string): Promise<void>;
     latestVersion?(name: string): Promise<string>;
   };
+  mountChannel?(
+    context: RequestContext,
+    plugin: import('./api.js').PackageChannel,
+    restore: boolean,
+  ): Promise<import('./api.js').PluginLifecycle>;
   displayLanguage?(): Promise<IdeaLocale>;
   ideaBindings?(
     pluginId: string,

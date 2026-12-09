@@ -147,4 +147,4 @@ Schedule.pauseReason 可标记 background_budget_exhausted；这是自动交付�
 
 `pluginPackageSpec` 校验 npm 包名及可选精确版本，`pluginInstallCommand` 识别整条主聊安装指令。`PluginInstallation` 返回实际包名、版本、插件 ID 和已启用状态。
 
-`pluginUpdateCommand` 与 CLI 共用 `pluginUpdateOptions`，只接受可选包名和 `--check`。`PluginUpdateResult` 按包返回操作前版本、查询到的最新版本及处理状态。
+`pluginUpdateCommand` 与 CLI 共用 `pluginUpdateOptions`，支持可选包名和 `--check`。`pluginInstallOptions` 和指定包的更新命令支持 `--allow=权限1,权限2`。`pluginPermissionsSchema` 拒绝通配符、重复权限和插件注册表访问。`PluginUpdateResult` 按包返回操作前版本、查询到的最新版本及处理状态。

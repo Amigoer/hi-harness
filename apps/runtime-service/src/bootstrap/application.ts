@@ -643,6 +643,10 @@ async function startWithProvider(
       install: dependencies.installPluginPackage ?? installPluginPackage,
       ...(lookupVersion && { latestVersion: lookupVersion }),
     },
+    mountChannel(context, plugin, restore) {
+      if (!ingestion) throw new ApplicationError('unavailable', 'Channel host is not ready');
+      return ingestion.channels.mountPackage(context, plugin, restore);
+    },
     displayLanguage: () => readAppDisplayLanguage(deviceEnvironmentFile),
     secrets: (context, pluginId) =>
       createScopedSecretStore(pluginSecrets, context, 'plugin', pluginId),
@@ -1515,19 +1519,16 @@ async function startWithProvider(
           });
         }
       }
-      if (discoveredDeployments.length)
-        ingestion = assembleIngestion(
-          hookedStorage,
-          {
-            dataDirectory: config.storage.dataRoot,
-            deployments: discoveredDeployments,
-            channels: discoveredDeployments.flatMap((d) =>
-              d.registration ? [d.registration] : [],
-            ),
-          },
-          processing.events,
-          registry,
-        );
+      ingestion = assembleIngestion(
+        hookedStorage,
+        {
+          dataDirectory: config.storage.dataRoot,
+          deployments: discoveredDeployments,
+          channels: discoveredDeployments.flatMap((d) => (d.registration ? [d.registration] : [])),
+        },
+        processing.events,
+        registry,
+      );
     }
     sourceTools = createSourceToolService(processing.events, ingestion?.channels);
     const taskConfirmations = createTaskConfirmationService(storage, conversations, {
@@ -2458,6 +2459,7 @@ async function startWithProvider(
     if (dependencies.ingestion) {
       await authorizeLocal(dependencies.ingestion.context);
       await upgradeEventStorage(hookedStorage, dependencies.ingestion.context);
+      await plugins.initialize(dependencies.ingestion.context);
       await ingestion!.resume(dependencies.ingestion.context);
       memoryProcessing.resume(dependencies.ingestion.context);
     }

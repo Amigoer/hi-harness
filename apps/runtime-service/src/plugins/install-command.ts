@@ -1,6 +1,7 @@
 import {
+  PluginPermissionError,
   ApplicationError,
-  pluginInstallCommand,
+  pluginInstallOptions,
   pluginUpdateCommand,
   type PluginUpdateResult,
   type RequestContext,
@@ -14,9 +15,21 @@ function updateReceipt(results: PluginUpdateResult[], zh: boolean) {
       ? '当前助手没有已安装的 npm 插件。'
       : 'This assistant has no installed npm extensions.';
   return results
-    .map(({ name, currentVersion, latestVersion, status, error }) => {
+    .map(({ name, currentVersion, latestVersion, status, error, requiredPermissions }) => {
       const label = name + '@' + currentVersion;
       if (status === 'failed') {
+        if (error === 'approval_required')
+          return (
+            (zh ? '新增权限，请核对后执行 ' : 'Review new permissions before running ') +
+            'hh update ' +
+            name +
+            ' --allow=' +
+            requiredPermissions!.join(',')
+          );
+        if (error === 'restore_failed')
+          return zh
+            ? label + ' 更新失败，旧版恢复也失败，请检查连接。'
+            : 'Could not restore ' + label + ' after the update failed.';
         if (error === 'check_failed')
           return zh ? label + ' 检查更新失败。' : 'Could not check ' + label + ' for updates.';
         return zh
@@ -39,7 +52,8 @@ export async function runPluginCommandFromChat(
   plugins: PluginHost,
   language: 'en' | 'zh-CN',
 ) {
-  const spec = action === 'install' ? pluginInstallCommand(input.text) : undefined;
+  const install = action === 'install' ? pluginInstallOptions(input.text) : undefined;
+  const spec = install?.spec;
   const update = action === 'update' ? pluginUpdateCommand(input.text) : undefined;
   if (
     (!spec && !update) ||
@@ -55,11 +69,20 @@ export async function runPluginCommandFromChat(
     if (update) {
       text = updateReceipt(await plugins.update(context, update), zh);
     } else {
-      const installed = await plugins.install(context, spec!);
+      const installed = await plugins.install(context, spec!, install?.allow);
       const label = installed.name + '@' + installed.version + ' (' + installed.pluginId + ')';
+      const channel = plugins
+        .catalog(context)
+        .some(({ manifest }) => manifest.id === installed.pluginId && manifest.kind === 'channel');
       text = zh
-        ? '已安装并启用 ' + label + '，现在就可以使用。'
-        : 'Installed and enabled ' + label + '. It is ready to use.';
+        ? '已安装并启用 ' +
+          label +
+          (channel ? '。请前往「设置 → 连接器」查看或添加连接。' : '，现在就可以使用。')
+        : 'Installed and enabled ' +
+          label +
+          (channel
+            ? '. Open Settings → Connections to review or add a connection.'
+            : '. It is ready to use.');
     }
   } catch (error) {
     const code = error instanceof ApplicationError ? error.code : 'unavailable';
@@ -70,6 +93,14 @@ export async function runPluginCommandFromChat(
       : zh
         ? '插件 ' + spec + ' 安装失败（' + code + '）。'
         : 'Could not install ' + spec + ' (' + code + ').';
+    if (spec && error instanceof PluginPermissionError) {
+      text =
+        (zh ? '请核对权限后执行 ' : 'Review permissions before running ') +
+        'hh install ' +
+        spec +
+        ' --allow=' +
+        error.permissions.join(',');
+    }
   }
   await conversations.appendExternalMessage(context, {
     conversationId: input.conversationId,

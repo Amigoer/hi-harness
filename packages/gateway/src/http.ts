@@ -1,4 +1,5 @@
 import {
+  pluginPermissionsSchema,
   ReplyStyleChangeSchema,
   OutputSettingsUpdateSchema,
   OutputPresenceSchema,
@@ -899,9 +900,13 @@ export class PluginController {
       );
     const input = await body(request, 4096);
     const { spec, conversationId, clientMessageId, text } = input;
+    const allow =
+      input.allow === undefined ? undefined : pluginPermissionsSchema.safeParse(input.allow).data;
+    if (input.allow !== undefined && !allow)
+      throw new ApplicationError('invalid_request', 'Invalid plugin grants');
     if (
       action === 'update' &&
-      Object.keys(input).every((key) => key === 'name' || key === 'checkOnly')
+      Object.keys(input).every((key) => key === 'name' || key === 'checkOnly' || key === 'allow')
     ) {
       const { name, checkOnly } = input;
       if (
@@ -913,12 +918,17 @@ export class PluginController {
           'Expected a package name and optional checkOnly flag',
         );
       return host.update(request.context, {
+        ...(allow && { allow }),
         ...(name !== undefined && { name }),
         ...(checkOnly !== undefined && { checkOnly }),
       });
     }
-    if (action === 'install' && Object.keys(input).length === 1 && typeof spec === 'string')
-      return host.install(request.context, spec);
+    if (
+      action === 'install' &&
+      Object.keys(input).every((k) => k === 'allow' || k === 'spec') &&
+      typeof spec === 'string'
+    )
+      return host.install(request.context, spec, allow);
     if (
       Object.keys(input).length === 3 &&
       typeof text === 'string' &&

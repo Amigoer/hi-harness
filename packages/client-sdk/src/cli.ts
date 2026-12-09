@@ -2,8 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import {
-  pluginPackageSpec,
-  pluginInstallCommand,
+  pluginInstallOptions,
   pluginUpdateCommand,
   pluginUpdateOptions,
   type RecallMode,
@@ -13,8 +12,8 @@ import { createGatewayClient, GatewayClientError } from './client.js';
 import { createMemoryClient } from './memory.js';
 
 const usage = `Usage
-  hh install <package>[@version]    Install and enable a trusted npm extension in this Agent
-  hh update [package] [--check]     Update installed npm extensions or only check for newer versions
+  hh install <package>[@version] [--allow=permission,...]    Install and enable a trusted npm plugin
+  hh update [package] [--check] [--allow=permission,...]     Grant new permissions only for a named update
   hh memory generate --profile ID --text TEXT [--request-id ID] [--wait-seconds SECONDS]
   hh memory recall --query TEXT [--mode hybrid|keyword|vector|graph] [--top-k COUNT]
   hh chat send --text TEXT [--profile ID | --conversation ID] [--request-id ID] [--wait-seconds SECONDS]
@@ -139,7 +138,7 @@ async function send(args: string[]) {
         ? (await chat.mainConversation()).conversationId
         : (await chat.main(required(values.profile, '--profile'))).conversationId;
   const update = pluginUpdateCommand(text);
-  if (update || pluginInstallCommand(text)) {
+  if (update || pluginInstallOptions(text)) {
     const result = update
       ? await chat.updatePluginsFromChat(conversationId, text, requestId)
       : await chat.installPluginFromChat(conversationId, text, requestId);
@@ -203,16 +202,22 @@ async function main([group, command, ...args]: string[]) {
   }
   if (group === 'update') {
     const options = pluginUpdateOptions(command === undefined ? [] : [command, ...args]);
-    if (!options) throw new Error('Usage: hh update [package] [--check]');
+    if (!options) throw new Error('Usage: hh update [package] [--check] [--allow=permission,...]');
     const results = await clients().chat.updatePlugins(options);
     console.log(JSON.stringify(results));
     if (results.some((item) => item.status === 'failed')) process.exitCode = 1;
     return;
   }
   if (group === 'install') {
-    if (!command || args.length || !pluginPackageSpec(command))
-      throw new Error('Usage: hh install <package>[@version]');
-    console.log(JSON.stringify(await clients().chat.installPlugin(command)));
+    const input =
+      command &&
+      !/\s/.test(command) &&
+      args.length <= 1 &&
+      args.every((a) => a.startsWith('--allow=') && !/\s/.test(a))
+        ? pluginInstallOptions(['hh', 'install', command, ...args].join(' '))
+        : undefined;
+    if (!input) throw new Error('Usage: hh install <package>[@version] [--allow=permission,...]');
+    console.log(JSON.stringify(await clients().chat.installPlugin(input.spec, input.allow)));
     return;
   }
   if (group === 'memory' && command === 'recall') {

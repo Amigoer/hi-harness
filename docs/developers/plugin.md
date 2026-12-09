@@ -10,7 +10,7 @@ Start with the bundled debug tools extension. Its status endpoint lets you check
 | Registration | The definition and its factory, `create(context)`.                                                  | Grants, initial enablement and any writable storage collections. Declaring a capability does not grant it. |
 | Runtime      | Registered handlers or tools. A plugin with background work supplies a lifecycle with `stop()`.     | The scoped context, cancellation and the lifetime of the instance.                                         |
 
-## Install a trusted npm extension without restarting
+## Install a trusted npm plugin without restarting
 
 Set `HH_URL` and `HH_API_TOKEN` as described in [Run from source](source-dev.md). Use `HH_AGENT_ID` to select an assistant. The caller needs both plugin management and Runtime installation privileges (`manageHarnesses: true` for a provisioned account). On an owned desktop the device can authorize installation for the signed-in assistant.
 
@@ -52,7 +52,7 @@ export default {
 };
 ```
 
-After installation, ask the assistant to use the clock. Even existing sessions can use `plugins_discover` and `plugins_execute` with `pluginId: "example-clock"`, `name: "utc_now"` and `arguments: {}`. The supported grants are `tools:register`, `http:register`, `prompt:transform`, `storage:read` and `storage:write` for private plugin data. Other plugin kinds still use distribution packaging.
+After installation, ask the assistant to use the clock. Even existing sessions can use `plugins_discover` and `plugins_execute` with `pluginId: "example-clock"`, `name: "utc_now"` and `arguments: {}`. The basic extension grants are `tools:register`, `http:register`, `prompt:transform`, `storage:read` and `storage:write` for private plugin data. You can also install channel plugins. Other plugin kinds still use distribution packaging.
 
 The first unpinned install resolves the latest version. Success enables the plugin for the selected assistant and persists the resolved version across restarts. Installing it again reuses that version and re-enables it if needed. A different version or conflicting ID is rejected. Disable it in plugin settings. If activation fails, the new registration stays unpublished and the Runtime removes the staged files.
 
@@ -61,12 +61,57 @@ The first unpinned install resolves the latest version. Success enables the plug
 Run these commands in a terminal or submit them directly in Main Chat. Use `./hh` in the Runtime product directory, `hh.cmd` on Windows or `pnpm hh` in a built checkout.
 
 - `hh update --check` lists available versions without downloading or activating new code.
-- `hh update` checks and updates all npm extensions installed for the selected assistant.
+- `hh update` checks and updates all npm plugins installed for the selected assistant.
 - `hh update @example/clock` limits the update to one installed package. Add `--check` to preview it.
 
 The command queries npm’s `latest` tag only when requested. It skips bundled plugins and only installs higher versions according to SemVer. This includes major releases and extensions originally installed at an exact version. Review updates with `--check` before running new code. Configuration and enabled or disabled state are preserved. A failed check or activation leaves the previous version in place and other updates continue. Successful updates persist across restarts.
 
 The CLI prints a JSON array with a status for each package. `current` means no newer version was found, `available` means a newer version was found during a check, and `updated` means the new version was installed. A `failed` result sets the exit code to 1.
+
+### Grant permissions to one package
+
+The install command accepts the five basic extension grants above for compatibility. Declare sensitive access in `package.json` under `hhPlugin.permissions`. The Runtime checks these declarations before importing the entry point. Declare the matching capabilities in the exported manifest. Use `storage:intercept` in the manifest and name **each** collection in the permission list. The plugin registry is protected.
+
+```json
+{
+  "hhPlugin": {
+    "kind": "extension",
+    "entry": "index.js",
+    "permissions": ["hooks:listen", "storage:intercept:events"],
+    "schemaVersion": 2,
+    "exclusive": true
+  }
+}
+```
+
+For this example, review both grants and run `hh install @example/audit --allow=hooks:listen,storage:intercept:events`. An update requesting additional access returns `approval_required` and `requiredPermissions`. Reissue a named command such as `hh update @example/audit --allow=hooks:listen` after reviewing the change. Other packages keep updating. Bulk grants and grants with `--check` are rejected. The check flag queries versions only. For older packages the Runtime learns basic grants when it imports the JavaScript manifest and checks additions before activation. Install only trusted code.
+
+Use `events:read` to read an event by ID, `channels:invoke` to call a connected tool, `channels:deliver` to send a delivery, `channels:manage` for channel management requests and `secrets:manage` for plugin-scoped credentials. Access also depends on the connected account and the host services.
+
+### Observe changes and release resources
+
+Register hooks during setup. `api.hooks.on('message', handler)` observes new messages, `'conversation'` receives conversation change records and `'event'` receives newly ingested events. Notifications are scoped to the assistant, run asynchronously after commit and have no durable replay. A failed handler cannot roll back the original write. Use `api.storage.intercept` for transactional reads, writes or deletes on approved collections. Keep these transforms pure.
+
+```js
+async function create(api) {
+  api.hooks.on('message', async (message) => {
+    await recordMessage(message, api.signal);
+  });
+  api.resources.interval(() => refresh(api.signal), 60000);
+  api.resources.listen(bus, 'change', onChange);
+  api.resources.defer(() => socket.close());
+}
+```
+
+Supply your own handlers, event target and socket. The host aborts the activation, drains tracked calls, calls `stop()` and runs deferred cleanup in reverse order. Register cleanup as soon as a resource is acquired. Set `hhPlugin.exclusive` for a single-consumer socket or port. Exclusive updates stop the old instance first and attempt to restart it if replacement fails. Allow for a brief interruption. A `restore_failed` result requires manual inspection.
+
+Increase `hhPlugin.schemaVersion` for private data changes. Export `migrate(value, from, to)` next to `create` to return the new JSON value for each existing record. Support upgrades that skip releases. The host commits all record changes and the saved plugin version in one transaction, including for disabled plugins. Migration failures roll back and schema downgrades are rejected. Migrations cannot change host database tables. Avoid external effects in migration code.
+
+### Add a channel without restarting
+
+Declare `"hhPlugin": { "kind": "channel", "entry": "index.js" }`. Export a `PackageChannel` with a channel manifest, presentation and `create(context)` returning a `ChannelAdapter`. Include `authorization.begin/status/revoke` if sign-in is needed. Implement `discover`, `configure` and `settings` for subscriptions. Save checkpoints through the channel context and honor its abort signal. Use discovery for tools. Each installed channel supplies one connection per assistant.
+
+Run `hh install @example/news --allow=channel:register`, open **Settings → Connections → Add connection** and select the source. Authorization and connection are separate from installation. Disabling hides the channel and releases the adapter. Enabling or updating restores a previously connected source. Explicit disconnection persists. See `tests/plugins/npm-lifecycle.integration.test.mjs` for a working channel and upgrade fixtures.
 
 ### Add a desktop settings page
 
