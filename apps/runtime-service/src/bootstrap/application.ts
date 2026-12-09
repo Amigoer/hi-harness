@@ -1381,6 +1381,23 @@ async function startWithProvider(
       | undefined;
   }
   const resumeStates = new Map<string, ResumeState>();
+  const deferredIngestionResumes = new Set<Promise<void>>();
+  function startDeferredIngestionResume(context: RequestContext) {
+    if (!ingestion || backgroundStop.signal.aborted) return;
+    const work = ingestion
+      .resume(context)
+      .catch((error) => {
+        if (!backgroundStop.signal.aborted) {
+          log.warn('deferred_ingestion_resume_failed', {
+            errorType: error instanceof Error ? error.name : 'Unknown',
+          });
+        }
+      })
+      .finally(() => {
+        deferredIngestionResumes.delete(work);
+      });
+    deferredIngestionResumes.add(work);
+  }
   async function executeAgentResume(
     context: RequestContext,
     state: ResumeState,
@@ -1423,7 +1440,11 @@ async function startWithProvider(
           }
         }
       } else {
-        await ingestion?.resume(context);
+        if (dependencies.deferBackgroundResume) {
+          startDeferredIngestionResume(context);
+        } else {
+          await ingestion?.resume(context);
+        }
         if (backgroundStop.signal.aborted) return;
         if (initializeDefaultSchedules) {
           let canCreateDefaultSchedules = false;
@@ -3420,7 +3441,16 @@ async function startWithProvider(
             ['browser_companion', () => browserConnection?.close() ?? Promise.resolve()],
             ['gateway', () => gateway!.close()],
             ['diagnostic_reports', () => diagnosticReports?.close()],
-            ['ingestion', () => ingestion?.close()],
+            [
+              'ingestion',
+              async () => {
+                try {
+                  await ingestion?.close();
+                } finally {
+                  await bounded(Promise.allSettled([...deferredIngestionResumes]), 2_000);
+                }
+              },
+            ],
             ['channel_deployments', closeDiscoveredDeployments],
             ['goal_default_schedules', () => goalDefaultSchedules?.close()],
             ['processing', () => processing?.close()],
@@ -3483,7 +3513,13 @@ async function startWithProvider(
       () => browserConnection?.close() ?? Promise.resolve(),
       () => gateway?.close(),
       () => diagnosticReports?.close(),
-      () => ingestion?.close(),
+      async () => {
+        try {
+          await ingestion?.close();
+        } finally {
+          await bounded(Promise.allSettled([...deferredIngestionResumes]), 2_000);
+        }
+      },
       closeDiscoveredDeployments,
       () => goalDefaultSchedules?.close(),
       () => processing?.close(),
