@@ -32,7 +32,18 @@ import {
   type SourceAdvancement,
 } from './records.js';
 
-export function createEventService(deps: EventDependencies): EventService {
+export function createEventService(rawDeps: EventDependencies): EventService {
+  const deps: EventDependencies = {
+    ...rawDeps,
+    storage: {
+      ...(rawDeps.storage.readHistory
+        ? { readHistory: rawDeps.storage.readHistory.bind(rawDeps.storage) }
+        : {}),
+      accountTransaction: rawDeps.storage.accountTransaction.bind(rawDeps.storage),
+      transaction: (context, operation, options) =>
+        rawDeps.storage.transaction(context, operation, { stream: 'events', ...options }),
+    },
+  };
   if (Boolean(deps.decision || deps.dispatchEvents) !== Boolean(deps.snapshot))
     throw new Error('event_decision_snapshot_required');
   if (

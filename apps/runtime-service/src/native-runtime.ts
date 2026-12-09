@@ -45,7 +45,6 @@ function transport(value: NativeRuntimeConnection) {
       },
       ...(event ? { method: 'POST', body: JSON.stringify(event) } : {}),
       redirect: 'error',
-      // Gmail can read multiple MIME parts; leave time for the tool's bounded operation to return its outcome.
       signal: AbortSignal.timeout(90000),
     }).catch((error: unknown) => {
       if (invoking) throw new UnknownToolOutcome('unknown_outcome');

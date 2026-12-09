@@ -1,4 +1,5 @@
 export type * from './common.js';
+export type * from './desktop-analytics.js';
 export type * from './domain.js';
 export type * from './runtime.js';
 export type * from './channel.js';
@@ -54,4 +55,5 @@ export { isHhHistory } from './harness-history.js';
 export * from './goal-followup.js';
 export * from './ideas.js';
 export * from './event-dispatch.js';
+export * from './storage.js';
 export * from './reply-style.js';

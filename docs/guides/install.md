@@ -22,4 +22,4 @@ In settings, [choose a runtime and model](runtime-model.md). Send a simple quest
 
 ## Update an installation
 
-Verify the replacement DMG against the checksum supplied for that release. For example, run `shasum -a 256` followed by the path to the DMG. Quit the running app, replace it in Applications, then reopen it. The default public build uses manual updates and retains the user data directory.
+Verify the replacement DMG against the checksum supplied for that release. For example, run `shasum -a 256` followed by the path to the DMG. Quit the running app, replace it in Applications, then reopen it. The default build uses manual updates and retains the user data directory.

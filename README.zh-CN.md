@@ -8,12 +8,12 @@
 
 <p align="center">
   <a href="#快速开始"><img src="docs/assets/readme/links/start-zh.png" alt="快速开始" width="69" height="28"></a>&nbsp;
-  <a href="https://hi-harness.xiaohongshu.com/?page=docs%2Fzh%2Findex.html"><img src="docs/assets/readme/links/docs-zh.png" alt="中文文档" width="46" height="28"></a>&nbsp;
-  <a href="https://hi-harness.xiaohongshu.com/?page=zh%2Findex.html"><img src="docs/assets/readme/links/site-zh.png" alt="官网" width="46" height="28"></a>
+  <a href="https://hi-harness.github.io/docs/zh/"><img src="docs/assets/readme/links/docs-zh.png" alt="中文文档" width="46" height="28"></a>&nbsp;
+  <a href="https://hi-harness.github.io/zh/"><img src="docs/assets/readme/links/site-zh.png" alt="官网" width="46" height="28"></a>
 </p>
 
 <p align="center">
-  <a href="https://x.com/hi_harness"><img src="docs/assets/readme/links/x.png" alt="在 X 上关注 hi harness" width="52" height="28"></a>&nbsp;
+  <a href="https://x.com/hi_harness_x"><img src="docs/assets/readme/links/x.png" alt="在 X 上关注 hi harness" width="52" height="28"></a>&nbsp;
   <a href="https://www.youtube.com/channel/UCrzC-pmmJ6nQc5JlHmxUvPw"><img src="docs/assets/readme/links/youtube.png" alt="hi harness 的 YouTube 频道" width="106" height="28"></a>&nbsp;
   <a href="https://www.reddit.com/user/hi_harness/"><img src="docs/assets/readme/links/reddit.png" alt="hi harness 的 Reddit 主页" width="94" height="28"></a>&nbsp;
   <a href="mailto:hi.harness.official@gmail.com"><img src="docs/assets/readme/links/email.png" alt="给 hi harness 发邮件" width="85" height="28"></a>
@@ -21,7 +21,7 @@
 
 <p align="center"><img src="docs/assets/readme/hero-zh.webp" width="900" alt="让你熟悉的 Harness 成为主动工作的个人助手。"></p>
 
-<p align="center"><a href="https://hi-harness.xiaohongshu.com/?page=zh%2Fdemo%2Findex.html">体验互动演示 →</a></p>
+<p align="center"><a href="https://hi-harness.github.io/zh/demo/">体验互动演示 →</a></p>
 
 ## 为什么做 hi harness？
 
@@ -37,13 +37,13 @@ hi harness 为现有 Harness 提供了这些能力。你无需更换熟悉的工
 
 https://github.com/user-attachments/assets/8b33a90d-f2cd-44fe-af43-394365571d1f
 
-[体验官网互动演示 →](https://hi-harness.xiaohongshu.com/?page=zh%2Fdemo%2Findex.html)
+[体验官网互动演示 →](https://hi-harness.github.io/zh/demo/)
 
 ## 核心能力
 
 ### 主动处理
 
-hi harness 通过 Channel Plugin 接入 Gmail、飞书、钉钉及桌面系统通知，并通过 Composio 扩展至更丰富的应用生态。
+hi harness 通过渠道插件接入飞书、钉钉和桌面系统通知，通过 Composio 连接 Gmail 等应用。
 
 外部事件不会直接触发 Harness 执行。独立的 Decision Model 结合用户上下文、目标和当前进展，判断事件的相关性与处理时机：立即处理、等待更多信息，或仅作记录。决策层支持多种模型服务，也可以与负责执行的 Harness 分开配置。
 
@@ -151,15 +151,15 @@ Windows：
 
 ## 文档
 
-| 文档                                                                        | 简介                                      |
-| --------------------------------------------------------------------------- | ----------------------------------------- |
-| [使用指南](https://hi-harness.xiaohongshu.com/?page=docs%2Fzh%2Findex.html) | 目标管理、定时任务、记忆与通知            |
-| [应用连接](docs/zh/guides/sources.md)                                       | 应用授权、消息渠道与事件订阅              |
-| [Harness Adapter](docs/zh/developers/adapter.md)                            | Harness 接入、会话管理与执行契约          |
-| [插件开发](docs/zh/developers/plugin.md)                                    | 工具、消息渠道与插件开发                  |
-| [架构导读](docs/zh/developers/request.md)                                   | 核心领域模型与请求链路                    |
-| [SDK 与协议](docs/zh/reference/sdk.md)                                      | 客户端接口与集成协议                      |
-| [构建与部署](docs/zh/developers/source-dev.md)                              | 桌面客户端与 Runtime Service 的构建及部署 |
+| 文档                                              | 简介                                      |
+| ------------------------------------------------- | ----------------------------------------- |
+| [使用指南](https://hi-harness.github.io/docs/zh/) | 目标管理、定时任务、记忆与通知            |
+| [应用连接](docs/zh/guides/sources.md)             | 应用授权、消息渠道与事件订阅              |
+| [Harness Adapter](docs/zh/developers/adapter.md)  | Harness 接入、会话管理与执行契约          |
+| [插件开发](docs/zh/developers/plugin.md)          | 工具、消息渠道与插件开发                  |
+| [架构导读](docs/zh/developers/request.md)         | 核心领域模型与请求链路                    |
+| [SDK 与协议](docs/zh/reference/sdk.md)            | 客户端接口与集成协议                      |
+| [构建与部署](docs/zh/developers/source-dev.md)    | 桌面客户端与 Runtime Service 的构建及部署 |
 
 ## 社区与贡献
 
@@ -175,19 +175,22 @@ Windows：
 欢迎通过以下渠道与我们交流。
 
 <p>
-  <a href="https://x.com/hi_harness"><img src="docs/assets/readme/links/x.png" alt="在 X 上关注 hi harness" width="52" height="28"></a>&nbsp;
+  <a href="https://x.com/hi_harness_x"><img src="docs/assets/readme/links/x.png" alt="在 X 上关注 hi harness" width="52" height="28"></a>&nbsp;
   <a href="https://www.youtube.com/channel/UCrzC-pmmJ6nQc5JlHmxUvPw"><img src="docs/assets/readme/links/youtube.png" alt="hi harness 的 YouTube 频道" width="106" height="28"></a>&nbsp;
   <a href="https://www.reddit.com/user/hi_harness/"><img src="docs/assets/readme/links/reddit.png" alt="hi harness 的 Reddit 主页" width="94" height="28"></a>&nbsp;
   <a href="mailto:hi.harness.official@gmail.com"><img src="docs/assets/readme/links/email.png" alt="给 hi harness 发邮件" width="85" height="28"></a>
 </p>
+
+<details>
+  <summary>加入 hi harness 微信交流群</summary>
+  <img src="docs/assets/readme/links/wechat-group.png" alt="微信交流群二维码" width="220">
+</details>
 
 ## 致谢
 
 感谢以下 Harness 项目开源：[Codex](https://github.com/openai/codex)、[Pi](https://github.com/earendil-works/pi)、[OpenClaw](https://github.com/openclaw/openclaw) 和 [OpenCode](https://github.com/anomalyco/opencode)。
 
 感谢 [Composio](https://composio.dev) 提供事件接入能力。
-
-<!-- 仓库公开且头像与 Star 接口返回真实数据后，可移除本段注释。
 
 ## 贡献者
 
@@ -199,13 +202,12 @@ Windows：
 
 [在 GitHub 查看关注项目的人](https://github.com/hi-harness/hi-harness/stargazers)。趋势图记录项目的 Star 变化。
 
-<a href="https://www.star-history.com/hi-harness/hi-harness"><picture>
-
-  <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=hi-harness/hi-harness&amp;type=date&amp;legend=top-left&amp;theme=dark">
-  <img src="https://api.star-history.com/chart?repos=hi-harness/hi-harness&amp;type=date&amp;legend=top-left" alt="hi harness Star History">
-</picture></a>
-
--->
+<a href="https://www.star-history.com/hi-harness/hi-harness">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=hi-harness/hi-harness&amp;type=date&amp;legend=top-left&amp;theme=dark">
+    <img src="https://api.star-history.com/chart?repos=hi-harness/hi-harness&amp;type=date&amp;legend=top-left" alt="hi harness Star History">
+  </picture>
+</a>
 
 ## 许可证
 

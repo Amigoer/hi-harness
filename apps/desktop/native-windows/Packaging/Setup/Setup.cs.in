@@ -284,7 +284,7 @@ internal class Setup {
             if (!Trusted()) {
                 report(2,T("等待确认发布者证书…","Waiting for publisher certificate approval…"),null);
                 if (!interactive) throw new InvalidOperationException("Interactive test publisher approval required.");
-                string prompt=T("安装需要在这台电脑的「受信任人」中添加 HH Desktop Local Test 的公共代码签名证书，适用于本机所有用户。此证书可用于签署其他 HH 测试包。是否继续？","Installation requires adding the HH Desktop Local Test signing certificate to Trusted People for all users of this PC. This certificate can sign other HH test packages. Continue?");
+                string prompt=T("安装需要在这台电脑的「受信任人」中添加 hi harness 的测试代码签名证书，适用于本机所有用户。此证书可用于签署其他 hi harness 测试包。是否继续？","Installation requires adding the hi harness test signing certificate to Trusted People for all users of this PC. This certificate can sign other hi harness test packages. Continue?");
                 if (MessageBox.Show(prompt + "\n\nSHA-1  " + TestThumbprint,Title,MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) throw new OperationCanceledException();
                 TrustPublisher(cert);
             }

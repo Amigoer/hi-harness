@@ -41,7 +41,10 @@ internal static class Program
             return RuntimeWorker.Run(node, gate, entry, data, resources, nonce).GetAwaiter().GetResult();
         if (args is ["--dev-server", var profile, var petDirectory, .. var tools] && Regex.IsMatch(profile, @"\A[0-9a-f]{64}\z")
             && Path.IsPathFullyQualified(petDirectory) && (tools.Length == 0 || (tools.Length == 2 && tools.All(Path.IsPathFullyQualified))))
+        {
+            PrivateStorage.EnsureProcessTempEnvironment();
             return new Application().Run(new DesktopWindow(profile, devPetAssets: petDirectory, devTools: tools));
+        }
         string? descriptor = null;
         string? descriptorHash = null;
         JsonElement? connection = null;
@@ -89,6 +92,17 @@ internal static class Program
         var installedData = PrivateStorage.PrepareWorkspace(profileId, installed: true);
         var log = new RuntimeLog(installedData);
         log.Event("desktop.starting");
+        try { PrivateStorage.EnsureProcessTempEnvironment(); }
+        catch (IOException error)
+        {
+            log.Event($"desktop.temp_dir_unavailable {error.Message}");
+            System.Windows.MessageBox.Show(
+                "The system user temporary directory (%LOCALAPPDATA%\\Temp) is unavailable or not writable. Check folder permissions and try again.",
+                "hi harness",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            return 1;
+        }
         try { return RunInstalled(installedData, log, address, pipe, activation, identity.User.Value, appIdentity, profileId, descriptor, descriptorHash, connection); }
         catch (Exception error)
         {
@@ -259,7 +273,7 @@ internal sealed class DesktopWindow : Window
                 Codex = new WindowsCodex(petData, Path.Combine(petData, "resources"), node, hostEntry, RequireDevIdentity);
         }
         profileFolder = Path.Combine(PrivateStorage.Root(runtime != null), "WebView2", profile);
-        Title = "HH";
+        Title = "hi harness";
         ShowActivated = false;
         ShowInTaskbar = false;
         SourceInitialized += (_, _) => CloakStartupWindow(true);
@@ -281,7 +295,7 @@ internal sealed class DesktopWindow : Window
         using (var decoded = new System.Drawing.Icon(stream, Forms.SystemInformation.SmallIconSize))
             trayIcon = (System.Drawing.Icon)decoded.Clone();
         tray.Icon = trayIcon;
-        tray.Text = "HH";
+        tray.Text = "hi harness";
         tray.ContextMenuStrip = menu;
         tray.DoubleClick += (_, _) => RestoreWindow();
         if (runtime != null) {
@@ -542,6 +556,7 @@ internal sealed class DesktopWindow : Window
                         Object.defineProperty(window, '__hhWindowsCodex', { value: true });
                     if ({{(runtime != null ? "true" : "false")}}) {
                         Object.defineProperty(window, '__hhInstalledWindows', { value: true });
+                        Object.defineProperty(window, '__hhWindowsNotifications', { value: {{(notifications != null ? "true" : "false")}} });
                         Object.defineProperty(window, '__hhChatPetImport', { value: true });
                         if ({{(hiddenDraft != null ? "true" : "false")}}) window.__hhHasMainDraft = true;
                     }
@@ -613,12 +628,12 @@ internal sealed class DesktopWindow : Window
         CloseStartupPet();
         var key = missingWebView ? "startup.webviewMissing" : "startup.runtimeUnavailable";
         var message = (key, english) switch {
-            ("startup.webviewMissing", true) => "Install Microsoft Edge WebView2 Runtime, then open HH again.",
-            ("startup.webviewMissing", false) => "请安装 Microsoft Edge WebView2 Runtime，然后重新打开 HH。",
-            (_, true) => "The local service is unavailable. Close HH and open it again.",
-            _ => "本地服务不可用，请关闭 HH 后重新打开。"
+            ("startup.webviewMissing", true) => "Install Microsoft Edge WebView2 Runtime, then open hi harness again.",
+            ("startup.webviewMissing", false) => "请安装 Microsoft Edge WebView2 Runtime，然后重新打开 hi harness。",
+            (_, true) => "The local service is unavailable. Close hi harness and open it again.",
+            _ => "本地服务不可用，请关闭 hi harness 后重新打开。"
         };
-        MessageBox.Show(this, message, "HH", MessageBoxButton.OK, MessageBoxImage.Error);
+        MessageBox.Show(this, message, "hi harness", MessageBoxButton.OK, MessageBoxImage.Error);
     }
 
     internal void RefreshLanguage() => SetMenuLanguage(runtime?.Language == "en");
@@ -626,8 +641,8 @@ internal sealed class DesktopWindow : Window
     private void SetMenuLanguage(bool english)
     {
         this.english = english;
-        open.Text = english ? "Open HH" : "打开 HH";
-        quit.Text = english ? "Quit HH" : "退出 HH";
+        open.Text = english ? "Open hi harness" : "打开 hi harness";
+        quit.Text = english ? "Quit hi harness" : "退出 hi harness";
         togglePet.Name = PetVisible ? "tray.hidePet" : "tray.showPet";
         togglePet.Text = PetText(togglePet.Name!);
         pet?.RefreshAppearance();

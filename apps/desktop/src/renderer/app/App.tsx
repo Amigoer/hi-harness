@@ -33,6 +33,7 @@ import {
 } from '../pages/settings/settings.js';
 import { DiagnosticsDialog } from '../pages/diagnostics/diagnostics.js';
 import { StorageSpacePanel, useStorageSpace } from '../pages/settings/storage/storage-space.js';
+import { chatPages, useScreenView } from '../host/analytics.js';
 import { recordMonitoringView } from '../host/monitoring.js';
 import { LanguageSettings } from '../pages/settings/language-settings.js';
 import { AppearanceSettings } from '../pages/settings/appearance-settings.js';
@@ -943,6 +944,15 @@ function PersonalAgentApp({
   const selectedGoal = navigationGoals.find((g) => g.goalId === selectedId);
   const endingGoal = navigationGoals.find((g) => g.goalId === endingGoalId);
   const chatGoal = navigationGoals.find((g) => g.goalId === chatGoalId);
+  const screen = settingsPage ?? (page === 'chat' ? chatPages[chatTarget.kind] : page);
+  useScreenView(
+    screen.includes(':') ? 'settings_plugin' : screen,
+    !settingsPage && page === 'chat' && chatTarget.kind !== 'main'
+      ? screen +
+          ':' +
+          (chatTarget.kind === 'goal' ? chatTarget.goalId : chatTarget.snapshot.conversationId)
+      : screen,
+  );
   useEffect(() => {
     recordMonitoringView(
       settingsPage ?? page,

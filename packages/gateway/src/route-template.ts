@@ -130,6 +130,7 @@ const routes: Record<string, readonly string[]> = {
       'disconnect',
       'sync',
       'ingest',
+      'ingest-url',
       'authorize',
       'revoke',
     ].map((action) => '/v1/connections/:connectionId/' + action),

@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import {
   createEventService,
   createEventDecisionService,
@@ -96,7 +96,7 @@ test('independent user-memory record is persisted and queued atomically without 
     onDecided: async (tx, record) => {
       assert.equal(record.memoryDecision.tag, 'record');
       assert.ok(record.evaluation.decisions.every((d) => d.tag === 'trash'));
-      await tx.put('test-memory-admission', {
+      await tx.put('memory-event-admissions', {
         id: record.eventId,
         expectedRevision: null,
         value: record,
@@ -122,7 +122,7 @@ test('independent user-memory record is persisted and queued atomically without 
     { request_id: 'user-memory-only', tag: 'record' },
   ]);
   assert.ok(
-    await db.storage.transaction(context, (tx) => tx.get('test-memory-admission', event.eventId)),
+    await db.storage.transaction(context, (tx) => tx.get('memory-event-admissions', event.eventId)),
   );
 });
 

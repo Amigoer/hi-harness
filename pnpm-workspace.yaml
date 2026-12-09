@@ -13,6 +13,7 @@ packages:
   - plugins/extensions/*
   - plugins/pets/*
   - plugins/agent-definitions/*
+  - plugins/storage/*
   - '!apps/native/**'
 
 # 新依赖的安装脚本需单独评审后加入允许清单。

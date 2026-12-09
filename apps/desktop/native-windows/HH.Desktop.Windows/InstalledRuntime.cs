@@ -73,10 +73,22 @@ internal sealed partial class InstalledRuntime : IDisposable
     {
         var english = language == "en";
         return key switch {
-            "notifications.sources" => english ? "Notification sources" : "通知来源",
+            "notifications.sources" => english ? "Choose notification apps" : "选择通知应用",
             "notifications.chooseSources" => english
-                ? "Select apps to collect future notifications. Apps appear here when they have a notification in Notification Center."
-                : "选择要采集新通知的应用。应用在通知中心有可见通知后，会出现在这里。",
+                ? "Share new notifications with your assistant. You can choose apps before their first notification."
+                : "助手将收到所选应用的新通知。还没发过通知的应用也可以选。",
+            "notifications.search" => english ? "Search apps" : "搜索应用",
+            "notifications.clear" => english ? "Clear search" : "清空搜索",
+            "notifications.close" => english ? "Close" : "关闭",
+            "notifications.count" => english ? "{0} selected" : "已选 {0} 个应用",
+            "notifications.all" => english ? "All apps" : "全部应用",
+            "notifications.selected" => english ? "Selected" : "已选",
+            "notifications.noneSelected" => english ? "No apps selected yet." : "还没有选择应用。",
+            "notifications.noMatches" => english ? "No matching apps." : "没有匹配的应用。",
+            "notifications.noApps" => english ? "No apps found. Reopen this list after installing an app." : "未找到应用。安装应用后，请重新打开列表。",
+            "notifications.unavailable" => english ? "Some apps could not be listed. Reopen to try again." : "部分应用加载失败，请重新打开列表重试。",
+            "notifications.cancel" => english ? "Cancel" : "取消",
+            "notifications.allow" => english ? "Save and request access" : "保存并申请权限",
             "notifications.saveSources" => english ? "Save" : "保存",
             "tray.outputNotifications" => english ? "Notify when pet is hidden" : "隐藏桌宠时发送系统提醒",
             "pet.title" => english ? "Desktop pet" : "桌宠",
@@ -160,6 +172,7 @@ internal sealed partial class InstalledRuntime : IDisposable
         };
         start.Environment.Remove("NODE_OPTIONS");
         start.Environment.Remove("NODE_PATH");
+        PrivateStorage.ApplySystemTempEnvironment(start);
         start.Environment["PATH"] = Path.Combine(Resources, "bin") + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
         start.Environment["HH_WINDOWS_SECRET_HELPER"] = Environment.ProcessPath;
         start.Environment["HH_WINDOWS_PIPE_KEY"] = Key;

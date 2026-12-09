@@ -1,6 +1,6 @@
 # Runtime support
 
-Compare the drivers selected in the public build.
+Compare the drivers selected in the hi harness build.
 
 ## Desktop choices
 
@@ -10,7 +10,7 @@ Codex can reuse a working local setup. The Pi driver connects to a compatible Pi
 
 Driver selection makes a runtime available for configuration. Its live capabilities determine whether a particular session supports an action. Inspect them before relying on that action in an integration.
 
-## Public build selection
+## Bundled drivers
 
 | Driver   | What you provide                                                               | Reference module                   |
 | -------- | ------------------------------------------------------------------------------ | ---------------------------------- |

@@ -11,11 +11,14 @@ import {
   type DesktopDecisionContribution,
 } from '@hh/contracts';
 import { z } from 'zod';
+import type { StorageFormatRegistration } from '@hh/storage';
 import type {
   AgentDefineProviderPlugin,
   DecisionProviderPlugin,
   PluginDefinition,
   PluginRegistration,
+  StoragePluginDefinition,
+  StoragePluginRegistration,
 } from './api.js';
 import type { ChannelPluginFactory } from './channel-deployment.js';
 import type { PluginRegistry } from './registry.js';
@@ -99,7 +102,7 @@ const ui = z
   });
 const manifest = z.strictObject({
   id,
-  kind: z.enum(['extension', 'channel', 'decision', 'agent-definition', 'runtime']),
+  kind: z.enum(['extension', 'channel', 'decision', 'agent-definition', 'runtime', 'storage']),
   version: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/),
   contractVersion: z.number().int().positive(),
   implementation: z.enum(['implemented', 'experimental', 'scaffold']),
@@ -180,12 +183,54 @@ const schema = z.strictObject({
 });
 export interface InstalledPlugins {
   register(registry: PluginRegistry): void;
+  storages(isEnabled?: (pluginId: string) => boolean): Promise<StoragePluginRegistration[]>;
   extensions(): PluginRegistration[];
   agents(): AgentDefineProviderPlugin[];
   channels(): ChannelPluginFactory[];
   desktopDecisions(): readonly DesktopDecisionContribution[];
   decision(id: string): Promise<DecisionProviderPlugin>;
   pets(registry: PluginRegistry): PetCatalogPort;
+}
+
+const storageFormatNamePattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+
+function validateStorageFormatRegistration(value: unknown): StorageFormatRegistration {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Invalid storage format registration');
+  }
+  const candidate = value as Record<string, unknown>;
+  if (
+    typeof candidate['format'] !== 'string' ||
+    candidate['format'].length > 64 ||
+    !storageFormatNamePattern.test(candidate['format'])
+  ) {
+    throw new Error('Invalid storage format name');
+  }
+  if (
+    typeof candidate['formatVersion'] !== 'number' ||
+    !Number.isSafeInteger(candidate['formatVersion']) ||
+    candidate['formatVersion'] < 1
+  ) {
+    throw new Error('Invalid storage formatVersion');
+  }
+  if (
+    candidate['displayName'] !== undefined &&
+    (typeof candidate['displayName'] !== 'string' || candidate['displayName'].length === 0)
+  ) {
+    throw new Error('Invalid storage format displayName');
+  }
+  if (candidate['creatable'] !== undefined && typeof candidate['creatable'] !== 'boolean') {
+    throw new Error('Invalid storage format creatable flag');
+  }
+  const factory = candidate['factory'];
+  if (
+    !factory ||
+    typeof factory !== 'object' ||
+    typeof (factory as Record<string, unknown>)['open'] !== 'function'
+  ) {
+    throw new Error('Storage format registration requires a factory with open()');
+  }
+  return value as StorageFormatRegistration;
 }
 const mime: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
@@ -308,6 +353,17 @@ export async function loadInstalledPlugins(
                 typeof factory.desktop.prepare !== 'function')
             )
               throw new Error('Invalid desktop channel setup');
+          } else if (entry.manifest.kind === 'storage') {
+            const storagePlugin = value as StoragePluginDefinition;
+            verify(entry.manifest, storagePlugin.manifest);
+            const hasCreate = typeof storagePlugin.create === 'function';
+            const hasFormat = storagePlugin.storageFormat !== undefined;
+            if (!hasCreate && !hasFormat) {
+              throw new Error('Invalid storage plugin export');
+            }
+            if (hasFormat) {
+              validateStorageFormatRegistration(storagePlugin.storageFormat);
+            }
           } else {
             verify(entry.manifest, (value as PluginDefinition).manifest);
             if (typeof (value as PluginDefinition).create !== 'function')
@@ -339,6 +395,79 @@ export async function loadInstalledPlugins(
         });
     },
     pets: (registry) => pets.port(registry),
+    async storages(isEnabled = () => true): Promise<StoragePluginRegistration[]> {
+      const storageEntries = entries.filter(
+        (entry) => entry.manifest.kind === 'storage' && isEnabled(entry.manifest.id),
+      );
+      const seenFormats = new Set<string>();
+      const loadedRegistrations: StoragePluginRegistration[] = [];
+
+      // Fail closed: any incompatible, unreadable, or malformed storage plugin rejects startup.
+      for (const entry of storageEntries) {
+        if (entry.manifest.contractVersion !== 1) {
+          statuses.set(entry.manifest.id, {
+            state: 'error',
+            error: 'Unsupported plugin contract version',
+          });
+          throw new ApplicationError(
+            'unavailable',
+            'Unsupported storage plugin contract version: ' + entry.manifest.id,
+          );
+        }
+        const plugin = (await load(entry)) as StoragePluginDefinition;
+        let formats: readonly StorageFormatRegistration[];
+        try {
+          if (typeof plugin.create === 'function') {
+            const created = await plugin.create();
+            const list = Array.isArray(created) ? created : [created];
+            if (list.length === 0) {
+              throw new Error('Storage plugin returned no format registrations');
+            }
+            formats = list.map((item) => validateStorageFormatRegistration(item));
+          } else {
+            formats = [validateStorageFormatRegistration(plugin.storageFormat)];
+          }
+        } catch (error) {
+          statuses.set(entry.manifest.id, {
+            state: 'error',
+            error: 'Storage plugin unavailable or incompatible; check installation and restart',
+          });
+          if (error instanceof ApplicationError) throw error;
+          throw new ApplicationError(
+            'unavailable',
+            'Invalid storage plugin registration: ' + entry.manifest.id,
+          );
+        }
+        const storageManifest = { ...entry.manifest, kind: 'storage' as const };
+        const migratorHooks = {
+          ...(typeof plugin.migrateFromV1 === 'function'
+            ? { migrateFromV1: plugin.migrateFromV1 }
+            : {}),
+          ...(typeof plugin.migrateFromV2 === 'function'
+            ? { migrateFromV2: plugin.migrateFromV2 }
+            : {}),
+          ...(typeof plugin.cleanupAbandonedStaging === 'function'
+            ? { cleanupAbandonedStaging: plugin.cleanupAbandonedStaging }
+            : {}),
+        };
+        for (const storageFormat of formats) {
+          const key = `${storageFormat.format}@${storageFormat.formatVersion}`;
+          if (seenFormats.has(key)) {
+            statuses.set(entry.manifest.id, {
+              state: 'error',
+              error: `Duplicate storage format registration: ${key}`,
+            });
+            throw new ApplicationError(
+              'conflict',
+              `Duplicate storage format registration "${key}" from plugin "${entry.manifest.id}"`,
+            );
+          }
+          seenFormats.add(key);
+          loadedRegistrations.push({ manifest: storageManifest, storageFormat, ...migratorHooks });
+        }
+      }
+      return loadedRegistrations;
+    },
     extensions: () =>
       family('extension').map((entry) => ({
         definition: {

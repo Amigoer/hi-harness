@@ -58,8 +58,37 @@ export function eventState(event: EventRecord, decisionReady: boolean) {
   return t('settings.activity.recorded');
 }
 
+// Native dictionaries may return the same event's keys in a different order on each refresh.
+export function webhookJson(body: EventRecord['received']['event']['body'], indent?: number) {
+  return JSON.stringify(
+    body,
+    (_key, value) =>
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? Object.fromEntries(
+            Object.keys(value)
+              .sort()
+              .map((key) => [key, value[key]]),
+          )
+        : value,
+    indent,
+  );
+}
+
 export function eventContent(record: EventRecord) {
   const body = record.received.event.body;
+  if (record.received.event.client.detail.plugin_id === 'webhook') {
+    const fields = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+    const heading = typeof fields.title === 'string' ? fields.title.trim() : '';
+    const text = typeof fields.text === 'string' && fields.text.trim() ? fields.text : '';
+    const preview = heading || text || webhookJson(body);
+    return {
+      title: preview.length > 120 ? preview.slice(0, 119) + '…' : preview,
+      text,
+      sender: '',
+      webhook: true,
+      heading,
+    };
+  }
   if (typeof body === 'string') {
     const [title, ...lines] = body.split('\n');
     return {

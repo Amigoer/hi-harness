@@ -6,7 +6,6 @@ type WindowsAction =
   | 'chooseProjectDirectory'
   | 'openAccountAuthorization'
   | 'openFeishuAuthorization'
-  | 'openGmailAuthorization'
   | 'setDesktopLanguage'
   | 'configureNotificationSources'
   | 'windowsNotificationStatus'
@@ -25,6 +24,7 @@ type WindowsAction =
   | 'egoLiteOpen'
   | 'storageSpace'
   | 'cleanStorageSpace'
+  | 'storageInstances'
   | 'exportDiagnostics'
   | 'openDiagnosticLogs'
   | 'petAction'
@@ -37,6 +37,7 @@ declare global {
     webkit?: { messageHandlers?: { hh?: NativeBridge } };
     __hhWindowsHost?: true;
     __hhInstalledWindows?: true;
+    __hhWindowsNotifications?: boolean;
     __hhWindowsCodex?: true;
     __hhHasMainDraft?: boolean;
     __hhWindowsChatDraft?: () => { revision: string; text: string } | null;
@@ -106,12 +107,7 @@ export function companionContextBridge() {
 /** InstalledTransport already opened hosted flows from the authenticated service response. */
 export async function openWindowsChannelAuthorization(pluginId: string, flow: AuthorizationFlow) {
   if (installedWindows() && flow.hosted) return;
-  const action =
-    pluginId === 'feishu'
-      ? 'openFeishuAuthorization'
-      : pluginId === 'gmail'
-        ? 'openGmailAuthorization'
-        : 'openAccountAuthorization';
+  const action = pluginId === 'feishu' ? 'openFeishuAuthorization' : 'openAccountAuthorization';
   await windowsRequest(action, flow.authorizationUrl);
 }
 

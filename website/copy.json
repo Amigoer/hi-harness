@@ -236,12 +236,52 @@
     "zh": "从你最近想持续关注的一件事开始。"
   },
   "download": {
-    "en": "Download on GitHub",
-    "zh": "前往 GitHub 下载"
+    "en": "Download for Mac",
+    "zh": "下载 Mac 版"
   },
   "platform": {
-    "en": "macOS / Apple silicon",
-    "zh": "macOS / Apple 芯片"
+    "en": "macOS 14+, Apple silicon",
+    "zh": "macOS 14 及以上，Apple 芯片"
+  },
+  "otherPlatforms": {
+    "en": "Other platforms",
+    "zh": "其他平台"
+  },
+  "platformList": {
+    "en": "All platforms",
+    "zh": "全部平台"
+  },
+  "downloadAction": {
+    "en": "Download",
+    "zh": "下载"
+  },
+  "buildAction": {
+    "en": "Build from source",
+    "zh": "从源码构建"
+  },
+  "upcoming": {
+    "en": "Coming soon",
+    "zh": "敬请期待"
+  },
+  "buildWindows": {
+    "en": "Build for Windows",
+    "zh": "构建 Windows 版"
+  },
+  "viewDownloads": {
+    "en": "View downloads",
+    "zh": "查看下载选项"
+  },
+  "iosStatus": {
+    "en": "iOS app coming soon",
+    "zh": "iOS 版敬请期待"
+  },
+  "androidStatus": {
+    "en": "Android app coming soon",
+    "zh": "Android 版敬请期待"
+  },
+  "macAvailability": {
+    "en": "Available for Mac with Apple silicon",
+    "zh": "适用于搭载 Apple 芯片的 Mac"
   },
   "footerMotto": {
     "en": "Make room for creative work.",

@@ -5,14 +5,15 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { distributionRoot } from '../../scripts/dev/distribution.mjs';
 import react from '@vitejs/plugin-react';
+import { desktopAnalytics } from '../../scripts/build/desktop-analytics.mjs';
 import { desktopVersion } from '../../scripts/build/desktop-version.mjs';
 import { desktopSyncProxy } from './dev/sync-proxy.mjs';
 import { desktopAccounts } from './dev/accounts.mjs';
 import { styleWorkbench } from './dev/style-workbench.mjs';
 
-const { hhDesktopPresentation: desktopPresentation, hhDesktopMessages } = JSON.parse(
-  readFileSync(resolve(distributionRoot, 'package.json'), 'utf8'),
-) as { hhDesktopPresentation?: string; hhDesktopMessages?: string };
+const manifest = JSON.parse(readFileSync(resolve(distributionRoot, 'package.json'), 'utf8'));
+const { hhDesktopPresentation: desktopPresentation, hhDesktopMessages } = manifest;
+const analytics = desktopAnalytics(manifest);
 
 // 工作台整页预览复用浏览器开发传输；凭据仍只由本机服务端持有。
 const workbenchData = process.env['HH_UI_SOURCE_ROOT'] && process.env['HH_DATA_DIR'];
@@ -77,6 +78,7 @@ export default defineConfig({
   // Login needs the public distribution default before an authenticated bridge exists.
   // Compile its validated metadata into JS: bundled WebViews disallow fetch via CSP.
   define: {
+    __HH_DESKTOP_ANALYTICS_ENDPOINT__: JSON.stringify(analytics?.endpoint ?? ''),
     __HH_BUILD_INFO__: JSON.stringify(buildInfo),
     __HH_DEFAULT_PET__: readFileSync(
       new URL('./public/hh-default-pet/pet.json', import.meta.url),
@@ -95,6 +97,12 @@ export default defineConfig({
           importer?.endsWith('/dev/onboarding-acceptance.js')
         )
           return resolve(distributionRoot, 'dist/plugin-catalog.json');
+        if (
+          source === './default-analytics.js' &&
+          importer?.endsWith('/renderer/host/analytics.ts') &&
+          analytics
+        )
+          return resolve(distributionRoot, analytics.entry);
         if (
           source === './default-edition-messages.js' &&
           importer?.endsWith('/renderer/i18n/locale.ts') &&

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { ChannelError } from '../../packages/contracts/dist/index.js';
 import { createChannelHost } from '../../packages/channel-host/dist/index.js';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 
 const plugin = (id, onSync) => ({
   presentation: {
@@ -67,20 +67,23 @@ test(
     let channel;
     const host = createChannelHost({
       storage: {
-        transaction: (request, operation) =>
-          storage.transaction(request, (tx) =>
-            operation({
-              ...tx,
-              async put(collection, input) {
-                const result = await tx.put(collection, input);
-                if (collection === 'channel_checkpoints' && delayOldWrite) {
-                  delayOldWrite = false;
-                  oldPut.resolve();
-                  await new Promise((resolve) => setTimeout(resolve, 30));
-                }
-                return result;
-              },
-            }),
+        transaction: (request, operation, options) =>
+          storage.transaction(
+            request,
+            (tx) =>
+              operation({
+                ...tx,
+                async put(collection, input) {
+                  const result = await tx.put(collection, input);
+                  if (collection === 'channel_checkpoints' && delayOldWrite) {
+                    delayOldWrite = false;
+                    oldPut.resolve();
+                    await new Promise((resolve) => setTimeout(resolve, 30));
+                  }
+                  return result;
+                },
+              }),
+            options,
           ),
       },
       ingest: async () => assert.fail('unexpected event'),

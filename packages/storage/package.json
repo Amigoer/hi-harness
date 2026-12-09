@@ -8,9 +8,13 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./sqlite": {
-      "types": "./dist/sqlite/index.d.ts",
-      "import": "./dist/sqlite/index.js"
+    "./core": {
+      "types": "./dist/core/index.d.ts",
+      "import": "./dist/core/index.js"
+    },
+    "./planners": {
+      "types": "./dist/planners/index.d.ts",
+      "import": "./dist/planners/index.js"
     }
   },
   "files": [

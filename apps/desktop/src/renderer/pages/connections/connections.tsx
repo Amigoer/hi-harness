@@ -15,12 +15,16 @@ import { ConnectionFlowDialog, usesConnectionFlowDialog } from './connection-flo
 import { connectionAccountLabel, desktopLanguage, t } from '../../i18n/locale.js';
 import { SettingsListCount } from '../settings/settings.js';
 import { SettingsListRow } from '../settings/settings-list-row.js';
+import { SettingsFormCopy } from '../settings/settings-form-row.js';
+import { WebhookForm, WebhookDetail, IngressAddress } from './webhook.js';
+import { onboardingApplications } from '../onboarding/onboarding-state.js';
 import { installedWindows, windowsHost, windowsRequest } from '../../host/desktop-bridge.js';
 import { useEffect, useRef, useState } from 'react';
 import type {
   AccountSessionView,
   ChannelApplication,
   ChannelConnectionView,
+  ChannelIdentity,
   ChannelIcon,
   PluginUiView,
 } from '@hh/contracts';
@@ -115,6 +119,7 @@ type OnboardingConnections = {
   applications?: ChannelApplication[];
   pending: Promise<void>;
 };
+
 let onboardingConnections: OnboardingConnections | undefined;
 export function prefetchOnboardingConnections() {
   const identity = desktopIdentity();
@@ -126,8 +131,9 @@ export function prefetchOnboardingConnections() {
   snapshot.pending = Promise.all([client.connections(), client.channelApplications()]).then(
     ([items, page]) => {
       snapshot.items = items;
-      snapshot.applications = page.applications.filter((app) =>
-        ['dingtalk', 'feishu'].includes(app.pluginId),
+      snapshot.applications = onboardingApplications(
+        page.applications,
+        notificationSourcePicker()?.pluginId,
       );
     },
   );
@@ -233,7 +239,7 @@ function BrowserPairingRow() {
               ? [t('browser.pending'), t('browser.hint')]
               : [];
   const title = t('browser.sideChat');
-  const scope = t('browser.scope');
+  const scope = t(state.connected ? 'browser.scope' : 'browser.scopeWithExtensionRequirement');
   const actionLabel = t(
     busy
       ? action === 'repair'
@@ -322,6 +328,10 @@ export function ConnectionsPanel({
   const marketTrigger = useRef<HTMLButtonElement>(null);
   const marketOrigin = useRef<HTMLButtonElement>(null);
   const [marketApp, setMarketApp] = useState<ChannelApplication>();
+  const [webhookForm, setWebhookForm] = useState<{
+    app: ChannelApplication;
+    editing?: ChannelConnectionView;
+  }>();
   const [error, setError] = useState('');
   const [catalogError, setCatalogError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -415,12 +425,14 @@ export function ConnectionsPanel({
         const initial = revision === 0 ? prefetchOnboardingConnections() : undefined;
         if (initial) await initial.pending;
         const applications =
-          initial?.applications ?? (await client.channelApplications()).applications;
+          initial?.applications ??
+          onboardingApplications(
+            (await client.channelApplications()).applications,
+            notificationSourcePicker()?.pluginId,
+          );
         if (!active) return;
         setSuggestionsFailed(false);
-        setSuggestedApps(
-          applications.filter((app) => ['dingtalk', 'feishu'].includes(app.pluginId)),
-        );
+        setSuggestedApps(applications);
       } catch {
         if (!active) return;
         failures++;
@@ -440,6 +452,14 @@ export function ConnectionsPanel({
   const manager = (id: string) =>
     composePluginUi('connections.manage.' + id, 'slot', [], plugins, desktopLanguage()).items[0];
   const selected = visibleItems?.find((item) => item.connectionId === selectedId);
+  const channelApp =
+    selected?.presentation.userCreated && selected.applicationId
+      ? {
+          pluginId: selected.pluginId,
+          applicationId: selected.applicationId,
+          presentation: selected.presentation,
+        }
+      : undefined;
   const management = selected && manager(selected.pluginId);
   const selectedError = authorization.errorId === selectedId ? authorization.error : '';
   const detailTabs = composePluginUi(
@@ -453,16 +473,48 @@ export function ConnectionsPanel({
   const windowsDevice = (item: ChannelConnectionView) => item.pluginId === picker?.pluginId;
   const localDevice = (item: ChannelConnectionView) =>
     nativeDesktop && item.presentation.deviceCapability === 'system-notifications';
+  const notificationDevice = (item: ChannelConnectionView) =>
+    localDevice(item) || windowsDevice(item);
   const account = selected && connectionAccountLabel(selected, localDevice(selected));
   const needsPermission = (item: ChannelConnectionView) =>
     localDevice(item) && deviceState === 'permission';
   const signedIn = (item: ChannelConnectionView) => item.state === 'connected';
   const connected = (item: ChannelConnectionView) =>
     signedIn(item) &&
-    (!(localDevice(item) || windowsDevice(item)) ||
-      (device?.state === 'ready' && device.selectedApplications > 0));
+    (!notificationDevice(item) || (device?.state === 'ready' && device.selectedApplications > 0));
   const canDisconnect =
     selected && (windowsDevice(selected) ? signedIn(selected) : connected(selected));
+  const windowsSelection = t('settings.windowsNotifications.selected', {
+    count: device?.selectedApplications ?? 0,
+  });
+  const [choosingSources, setChoosingSources] = useState(false);
+  async function chooseWindowsSources() {
+    if (!picker) return;
+    setChoosingSources(true);
+    setBusy(true);
+    setError('');
+    try {
+      await picker.open();
+    } catch {
+      setError(t('settings.windowsNotifications.configureError'));
+    } finally {
+      setChoosingSources(false);
+      setBusy(false);
+      setRevision((value) => value + 1);
+    }
+  }
+  // Only a successful user-initiated connection should open the native dialog.
+  const setupWindowsSources =
+    selected &&
+    windowsDevice(selected) &&
+    signedIn(selected) &&
+    authorization.result?.id === selected.connectionId &&
+    authorization.result.state === 'success';
+  useEffect(() => {
+    if (!setupWindowsSources) return;
+    authorization.dismissResult();
+    void chooseWindowsSources();
+  }, [setupWindowsSources]);
   const label = (item: ChannelConnectionView) => {
     if (authorization.busyId === item.connectionId) return t('settings.connections.connecting');
     if (authorization.continueId === item.connectionId && !signedIn(item))
@@ -524,6 +576,7 @@ export function ConnectionsPanel({
         item.connectionId,
         confirmDisconnect === 'disconnect' && item.sharedAuthorizationAgentIds !== undefined,
       );
+      authorization.dismissResult();
       setConfirmDisconnect(false);
       setRevision((value) => value + 1);
     } catch (error) {
@@ -578,7 +631,8 @@ export function ConnectionsPanel({
   );
   const accountRows = visibleItems?.filter(
     (item) =>
-      (onboarding && (['dingtalk', 'feishu'].includes(item.pluginId) || localDevice(item))) ||
+      (onboarding &&
+        (['dingtalk', 'feishu'].includes(item.pluginId) || notificationDevice(item))) ||
       item.state !== 'disconnected' ||
       (authorization.error && authorization.errorId === item.connectionId) ||
       item.account ||
@@ -587,12 +641,13 @@ export function ConnectionsPanel({
   );
   const accountRow = (item: ChannelConnectionView) => {
     const account = connectionAccountLabel(item, localDevice(item));
+    const chooseSources = onboarding && windowsDevice(item) && signedIn(item) && !connected(item);
     return (
       <SettingsListRow
         key={item.connectionId}
         name={
           <>
-            {item.presentation.name}
+            {item.identity?.name ?? item.presentation.name}
             {presentation &&
               item.pluginId === presentation.channelId &&
               connectorCli.needsAttention && (
@@ -608,16 +663,36 @@ export function ConnectionsPanel({
           onboarding && item.presentation.deviceCapability === 'system-notifications' ? (
             <Icon name="computer" />
           ) : (
-            item.presentation.logo
+            (item.identity?.logo ?? item.presentation.logo)
           )
         }
         description={
-          onboarding ? [account, label(item)].filter(Boolean).join(' · ') : (account ?? '')
+          item.identity
+            ? item.presentation.name
+            : onboarding && windowsDevice(item) && connected(item)
+              ? windowsSelection
+              : onboarding
+                ? [account, label(item)].filter(Boolean).join(' · ')
+                : (account ?? '')
         }
         ready={connected(item)}
         status={label(item)}
         arrowOnHover={onboarding}
-        action={(!signedIn(item) || needsPermission(item)) && connectButton(item, true)}
+        action={
+          chooseSources ? (
+            <Button
+              className="channel-connect"
+              variant="ghost"
+              size="sm"
+              isDisabled={busy}
+              onPress={() => void chooseWindowsSources()}
+            >
+              {t('settings.windowsNotifications.choose')}
+            </Button>
+          ) : (
+            (!signedIn(item) || needsPermission(item)) && connectButton(item, true)
+          )
+        }
         onOpen={() => {
           setSelectedId(item.connectionId);
           setConfirmDisconnect(false);
@@ -631,7 +706,33 @@ export function ConnectionsPanel({
         item.pluginId === app.pluginId &&
         (item.applicationId ?? item.pluginId) === app.applicationId,
     ) ?? [];
+  async function saveWebhook(identity: ChannelIdentity) {
+    if (!webhookForm) return;
+    const { app, editing } = webhookForm;
+    if (editing) {
+      await client.configureChannel(editing.connectionId, { action: 'identity', identity });
+      setItems((current) =>
+        current?.map((row) =>
+          row.connectionId === editing.connectionId ? { ...row, identity } : row,
+        ),
+      );
+    } else {
+      const connection = await client.addChannel(app, identity);
+      setItems((current) => [
+        ...(current ?? []).filter((row) => row.connectionId !== connection.connectionId),
+        { ...connection, presentation: app.presentation },
+      ]);
+      if (marketOpen) closeMarket();
+      setSelectedId(connection.connectionId);
+    }
+    setWebhookForm(undefined);
+    setRevision((n) => n + 1);
+  }
   async function addAccount(application: ChannelApplication) {
+    if (application.presentation.userCreated) {
+      setWebhookForm({ app: application });
+      return;
+    }
     const connection = await client.addChannel(application);
     const item = visibleItems?.find((row) => row.connectionId === connection.connectionId) ?? {
       ...connection,
@@ -708,7 +809,7 @@ export function ConnectionsPanel({
         </ConnectionState>
       );
     }
-    if (authorization.result?.id === item.connectionId) {
+    if (authorization.result?.id === item.connectionId && !item.canCopyIngressUrl) {
       if (authorization.result.state === 'cancelled')
         return (
           <ConnectionState
@@ -892,6 +993,7 @@ export function ConnectionsPanel({
       className="page channel-page grouped-settings"
       data-empty-accounts={emptyHome || undefined}
     >
+      {!selected && error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {!emptyHome && (
         <header className={onboarding ? 'setup-connections-heading' : undefined}>
           {onboarding && <h2>{t('settings.nav.connections')}</h2>}
@@ -920,6 +1022,10 @@ export function ConnectionsPanel({
                 : undefined
             }
             onChoose={(app) => {
+              if (app.presentation.userCreated) {
+                setWebhookForm({ app });
+                return true;
+              }
               const existing = matches(app).find(
                 (item) =>
                   item.state !== 'disconnected' ||
@@ -963,14 +1069,14 @@ export function ConnectionsPanel({
           title={t('settings.connections.loadingConnectionStatus')}
         />
       ) : (
-        emptyAccounts && (
+        emptyHome && (
           <ConnectionState
             compact
             icon="link"
             title={t('market.noAccounts')}
             description={t('connection.homeEmptyHelp')}
           >
-            {emptyHome && addConnection}
+            {addConnection}
           </ConnectionState>
         )
       )}
@@ -978,7 +1084,7 @@ export function ConnectionsPanel({
         className={onboarding ? 'channel-account-list' : 'settings-group connection-list'}
         data-keyboard-navigation={isFocusVisible || undefined}
       >
-        {accountRows?.filter(localDevice).map(accountRow)}
+        {accountRows?.filter(notificationDevice).map(accountRow)}
         {!onboarding && <BrowserPairingRow />}
         {onboarding && suggestionsFailed && !catalogError && (
           <Button className="pill" variant="secondary" onPress={() => setRevision((n) => n + 1)}>
@@ -1004,8 +1110,14 @@ export function ConnectionsPanel({
                 <SettingsListRow
                   key={app.pluginId}
                   name={view.name}
-                  logo={view.logo}
-                  description={view.description + ' · ' + t('settings.connections.disconnected')}
+                  logo={app.pluginId === picker?.pluginId ? <Icon name="computer" /> : view.logo}
+                  description={
+                    (app.pluginId === picker?.pluginId
+                      ? t('settings.windowsNotifications.description')
+                      : view.description) +
+                    ' · ' +
+                    t('settings.connections.disconnected')
+                  }
                   ready={false}
                   arrowOnHover={onboarding}
                   action={
@@ -1014,6 +1126,7 @@ export function ConnectionsPanel({
                       variant="ghost"
                       size="sm"
                       isDisabled={busy || !!authorization.busyId}
+                      aria-label={`${t('setup.connect')} ${view.name}`}
                       onPress={() => void start()}
                     >
                       {t(onboarding ? 'setup.connect' : 'settings.connections.connect')}
@@ -1025,7 +1138,7 @@ export function ConnectionsPanel({
                 />
               );
             })}
-        {accountRows?.filter((item) => !localDevice(item)).map(accountRow)}
+        {accountRows?.filter((item) => !notificationDevice(item)).map(accountRow)}
         {onboarding && (
           <SettingsListRow
             name="Composio"
@@ -1040,7 +1153,19 @@ export function ConnectionsPanel({
       </div>
       <OverlayPresence>
         {selected &&
-          (connectedApp && directory ? (
+          (connectedApp && channelApp ? (
+            <WebhookDetail
+              key={selected.connectionId}
+              item={selected}
+              onClose={close}
+              onEdit={() => setWebhookForm({ app: channelApp, editing: selected })}
+              onDisconnect={async () => {
+                await client.disconnectChannel(selected.connectionId, true);
+                close();
+                setRevision((n) => n + 1);
+              }}
+            />
+          ) : connectedApp && directory ? (
             <CapabilityDirectory
               connection={selected}
               kind={directory}
@@ -1098,7 +1223,7 @@ export function ConnectionsPanel({
                         )}
                         {connectedApp && account && (
                           <div className="cap-identity-account">
-                            <Icon name="person" />
+                            <Icon name={selected.canCopyIngressUrl ? 'link' : 'person'} />
                             {account}
                           </div>
                         )}
@@ -1150,31 +1275,39 @@ export function ConnectionsPanel({
                       {!macNotifications && !connectedApp && selected.presentation.summary && (
                         <p className="channel-detail-summary">{selected.presentation.summary}</p>
                       )}
+                      {connectedApp && selected.canCopyIngressUrl && (
+                        <IngressAddress
+                          key={selected.connectionId}
+                          connectionId={selected.connectionId}
+                        />
+                      )}
                       {!management &&
                         connected(selected) &&
                         marketApp &&
                         selected.supportsAdditionalAccounts && (
                           <section className="market-account">
                             <div className="market-section-heading">
-                              <h3>{t('market.account')}</h3>
-                              {marketApp && selected.supportsAdditionalAccounts && (
-                                <button
-                                  className="market-another-account"
-                                  disabled={busy || Boolean(authorization.busyId)}
-                                  onClick={async () => {
-                                    setBusy(true);
-                                    try {
-                                      await addAccount(marketApp);
-                                    } catch (cause) {
-                                      setError(failure(cause));
-                                    } finally {
-                                      setBusy(false);
-                                    }
-                                  }}
-                                >
-                                  {t('market.anotherAccount')}
-                                </button>
-                              )}
+                              {!selected.canCopyIngressUrl && <h3>{t('market.account')}</h3>}
+                              <button
+                                className="market-another-account"
+                                disabled={busy || Boolean(authorization.busyId)}
+                                onClick={async () => {
+                                  setBusy(true);
+                                  try {
+                                    await addAccount(marketApp);
+                                  } catch (cause) {
+                                    setError(failure(cause));
+                                  } finally {
+                                    setBusy(false);
+                                  }
+                                }}
+                              >
+                                {t(
+                                  selected.canCopyIngressUrl
+                                    ? 'connection.addAnother'
+                                    : 'market.anotherAccount',
+                                )}
+                              </button>
                             </div>
                           </section>
                         )}
@@ -1194,32 +1327,34 @@ export function ConnectionsPanel({
                         />
                       )}
                       {picker && selected.pluginId === picker.pluginId && signedIn(selected) && (
-                        <section>
+                        <>
                           <button
                             type="button"
-                            onClick={() => {
-                              void picker
-                                .open()
-                                .then(() => setRevision((value) => value + 1))
-                                .catch(() =>
-                                  setError(t('settings.connections.couldNotLoadConnectionStatus')),
-                                );
-                            }}
+                            className="windows-notification-sources"
+                            aria-haspopup="dialog"
+                            disabled={busy}
+                            aria-busy={choosingSources}
+                            onClick={() => void chooseWindowsSources()}
                           >
-                            {t('settings.windowsNotifications.sources')}
+                            <SettingsFormCopy
+                              label={t('settings.windowsNotifications.sources')}
+                              description={<span role="status">{windowsSelection}</span>}
+                            />
+                            <span>
+                              {t(
+                                device?.selectedApplications
+                                  ? 'settings.windowsNotifications.manage'
+                                  : 'settings.windowsNotifications.choose',
+                              )}
+                              <Icon name="chevron" />
+                            </span>
                           </button>
-                          {device?.state === 'permission' ? (
+                          {device?.state === 'permission' && (
                             <FeedbackToast blocking>
                               {t('settings.windowsNotifications.permission')}
                             </FeedbackToast>
-                          ) : (
-                            <p role="status">
-                              {t('settings.windowsNotifications.selected', {
-                                count: device?.selectedApplications ?? 0,
-                              })}
-                            </p>
                           )}
-                        </section>
+                        </>
                       )}
                       {macNotifications && (
                         <>
@@ -1484,6 +1619,14 @@ export function ConnectionsPanel({
             </Drawer>
           ))}
       </OverlayPresence>
+      {webhookForm && (
+        <WebhookForm
+          app={webhookForm.app.presentation}
+          editing={webhookForm.editing}
+          onClose={() => setWebhookForm(undefined)}
+          onSave={saveWebhook}
+        />
+      )}
     </section>
   );
 }

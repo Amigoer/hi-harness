@@ -39,7 +39,6 @@
 }
 
 :is(
-  .nav-button.active,
   .settings-sidebar button[aria-current]:not([aria-current='false']),
   .goal-session-rows > button.selected,
   .sidechat-open[aria-current='page'],
@@ -70,6 +69,15 @@
   --hh-selection-weight: 500;
   color: var(--hh-selection-ink);
   font-weight: var(--hh-selection-weight);
+}
+
+.rail .nav-button.active {
+  --hh-selection-weight: 500;
+  --hh-selection-ink: var(--hh-primary-background);
+}
+
+html:is(.dark, [data-theme='dark']) .rail .nav-button.active {
+  --hh-selection-ink: color-mix(in srgb, var(--hh-primary-background) 55%, var(--ink-selected));
 }
 
 /* 这些是控件的主标签；原 strong 不能让未选中行保持默认粗体。 */

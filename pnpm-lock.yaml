@@ -55,12 +55,12 @@ importers:
       '@hh/channel-feishu':
         specifier: workspace:*
         version: link:../../plugins/channels/feishu
-      '@hh/channel-gmail':
-        specifier: workspace:*
-        version: link:../../plugins/channels/gmail
       '@hh/channel-macos-notifications':
         specifier: workspace:*
         version: link:../../plugins/channels/macos-notifications
+      '@hh/channel-webhook':
+        specifier: workspace:*
+        version: link:../../plugins/channels/webhook
       '@hh/channel-windows-notifications':
         specifier: workspace:*
         version: link:../../plugins/channels/windows-notifications
@@ -94,6 +94,9 @@ importers:
       '@hh/runtime-service':
         specifier: workspace:*
         version: link:../../apps/runtime-service
+      '@hh/storage-sqlite':
+        specifier: workspace:*
+        version: link:../../plugins/storage/sqlite
     devDependencies:
       '@hh/desktop':
         specifier: workspace:*
@@ -101,6 +104,9 @@ importers:
       '@hh/local-runtime-host':
         specifier: workspace:*
         version: link:../local-host
+      '@hh/observability-mixpanel':
+        specifier: workspace:*
+        version: link:../../plugins/observability/mixpanel
       '@hh/pet-blue-cat':
         specifier: workspace:*
         version: link:../../plugins/pets/blue-cat
@@ -311,6 +317,24 @@ importers:
         version: 3.0.0(@opentelemetry/api@1.10.0)
     devDependencies:
       "@types/node":
+        specifier: 22.20.5
+        version: 22.20.5
+  packages/sqlite-store-shared:
+    dependencies:
+      '@hh/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@hh/observability':
+        specifier: workspace:*
+        version: link:../observability
+      '@hh/storage':
+        specifier: workspace:*
+        version: link:../storage
+      rregex:
+        specifier: 1.12.0
+        version: 1.12.0
+    devDependencies:
+      '@types/node':
         specifier: 22.20.5
         version: 22.20.5
   packages/storage:
@@ -1017,27 +1041,6 @@ importers:
       "@types/node":
         specifier: 22.20.5
         version: 22.20.5
-  plugins/channels/gmail:
-    dependencies:
-      "@hh/contracts":
-        specifier: workspace:*
-        version: link:../../../packages/contracts
-      "@hh/credentials":
-        specifier: workspace:*
-        version: link:../../../packages/credentials
-      "@hh/fs":
-        specifier: workspace:*
-        version: link:../../../packages/fs
-      "@hh/plugin-sdk":
-        specifier: workspace:*
-        version: link:../../../packages/plugin-sdk
-      zod:
-        specifier: 4.1.12
-        version: 4.1.12
-    devDependencies:
-      "@types/node":
-        specifier: 22.20.5
-        version: 22.20.5
   plugins/models/openai-asr:
     dependencies:
       '@hh/contracts':
@@ -1136,10 +1139,39 @@ importers:
       "@hh/plugin-sdk":
         specifier: workspace:*
         version: link:../../../packages/plugin-sdk
+  plugins/observability/mixpanel:
+    dependencies:
+      "@hh/contracts":
+        specifier: workspace:*
+        version: link:../../../packages/contracts
+      mixpanel-browser:
+        specifier: 2.87.0
+        version: 2.87.0
   plugins/pets/blue-cat: {}
   plugins/pets/classic: {}
   plugins/pets/fox-homie: {}
   plugins/pets/hi: {}
+  plugins/storage/sqlite:
+    dependencies:
+      '@hh/contracts':
+        specifier: workspace:*
+        version: link:../../../packages/contracts
+      '@hh/fs':
+        specifier: workspace:*
+        version: link:../../../packages/fs
+      '@hh/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../../packages/plugin-sdk
+      '@hh/sqlite-store-shared':
+        specifier: workspace:*
+        version: link:../../../packages/sqlite-store-shared
+      '@hh/storage':
+        specifier: workspace:*
+        version: link:../../../packages/storage
+    devDependencies:
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
   plugins/decisions/openai:
     dependencies:
       "@hh/contracts":
@@ -1292,6 +1324,18 @@ importers:
       "@types/node":
         specifier: 22.20.5
         version: 22.20.5
+  plugins/channels/webhook:
+    dependencies:
+      '@hh/contracts':
+        specifier: workspace:*
+        version: link:../../../packages/contracts
+      '@hh/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../../packages/plugin-sdk
+    devDependencies:
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
   plugins/channels/windows-notifications:
     dependencies:
       "@hh/contracts":
@@ -1363,6 +1407,50 @@ importers:
         version: 0.28.2
 
 packages:
+  "@mixpanel/rrdom@2.0.0-alpha.18.6":
+    resolution:
+      integrity: sha512-JY1Kr8c5pPmFBdPMLIEm1e0/hw2xvsS515Qqf+5Lpm0AW+2e/ZvA6P6M+z4fXeuachfZZv06UhTvixiUJv355Q==
+  "@mixpanel/rrweb-plugin-console-record@2.0.0-alpha.18.6":
+    resolution:
+      integrity: sha512-qfRNGfWLHZHnMQ4IFQMObxf7ctX8YrRf205hppwb9yXwjZHyBsKkK+Gm3aot2pUMu1BEFeXSvFS38Nf3vKg4Qw==
+    peerDependencies:
+      "@mixpanel/rrweb": ^2.0.0-alpha.18
+      "@mixpanel/rrweb-utils": ^2.0.0-alpha.18
+  "@mixpanel/rrweb-snapshot@2.0.0-alpha.18.6":
+    resolution:
+      integrity: sha512-8c8TArw8l0mmYPvKc3asq3hIzQ7uVrNVQ4xsVt+ESxHohW8r47ua/YLDpd2jV30FZj4Y3KvGTQl5sXLDI+02Zw==
+  "@mixpanel/rrweb-types@2.0.0-alpha.18.6":
+    resolution:
+      integrity: sha512-KvaTcbZR4mJ3w1b1fEq4AeSg9rUqvQ1gKko9r56ANUw4fqWam23xoXrLJ8Og+hPYTwIDQ99TkZBVXFTGJqYwpQ==
+  "@mixpanel/rrweb-utils@2.0.0-alpha.18.6":
+    resolution:
+      integrity: sha512-1eEcOunlnv27oqHRhaK9F2fo5kB97M98+3VoZz6CCq816J37wveGQIiXDvb5qUOgMqjwJ9GCNRMUhrxSyM0C5w==
+  "@mixpanel/rrweb@2.0.0-alpha.18.6":
+    resolution:
+      integrity: sha512-9DOB723vDEy8zP88nrEmA2dFmVa+z0tc2AGTVrxHl1pJcnyhT3Z7SASWQxgcT4KGsqTIorJJ/D1sNI7j597Z9g==
+  "@types/css-font-loading-module@0.0.7":
+    resolution:
+      integrity: sha512-nl09VhutdjINdWyXxHWN/w9zlNCfr60JUqJbd24YXUuCwgeL0TpFSdElCwb6cxfB6ybE19Gjj4g0jsgkXxKv1Q==
+  "@types/json-logic-js@2.0.5":
+    resolution:
+      integrity: sha512-hu/FTi0zwCjQEFfbPur275cNoZj6NsuOBhhYNzqoSdfmMhuxFr58OZ957lyIOWc9+kO+2tFlBthRjcxuytD4HA==
+  "@xstate/fsm@1.6.5":
+    resolution:
+      integrity: sha512-b5o1I6aLNeYlU/3CPlj/Z91ybk1gUsKT+5NAJI+2W4UjvS5KLG28K9v5UvNoFVjHV8PajVZ00RH3vnjyQO7ZAw==
+  base64-arraybuffer@1.0.2:
+    resolution:
+      integrity: sha512-I3yl4r9QB5ZRY3XuJVEPfc2XhZO6YweFPI+UovAzn+8/hb3oJ6lnysaFcjVpkCPfVWFUDvoZ8kmVDP7WyRtYtQ==
+    engines:
+      node: ">= 0.6.0"
+  json-logic-js@2.0.5:
+    resolution:
+      integrity: sha512-rTT2+lqcuUmj4DgWfmzupZqQDA64AdmYqizzMPWj3DxGdfFNsxPpcNVSaTj4l8W2tG/+hg7/mQhxjU3aPacO6g==
+  mitt@3.0.1:
+    resolution:
+      integrity: sha512-vKivATfr97l2/QBCYAkXYDbrIWPM2IIKEl7YPhjCvKlG3kE2gm+uBo6nEXK3M5/Ffh/FLpKExzOQ3JJoJGFKBw==
+  mixpanel-browser@2.87.0:
+    resolution:
+      integrity: sha512-F8xuu2wRQjIWkB4SQFrrnKJwIWkYDv/zIPxD+4IZdPRqdqJ8UiXi8kpggLMpp+VrA+NhCjiorSXst1HYf08t1w==
   "@cfworker/json-schema@4.1.7":
     resolution:
       integrity: sha512-X/SpuO5UlfOsqkKSBKSlBUjp7oO22MspkhhqeaoU8aKOF6m8SR5Lue0kX/jujURN4xEvHa0ntWA2V3/DmXqN6w==
@@ -4694,6 +4782,41 @@ packages:
     resolution: {integrity: sha512-qz3o9CHXmJJPGBdqzab7qAYuW8kQGKNEuoHFYrBwV6hWIMcpAmxDLXojcHfFr9US1Pe6zUswEIJIbLI610fuqA==}
 
 snapshots:
+  "@mixpanel/rrdom@2.0.0-alpha.18.6":
+    dependencies:
+      "@mixpanel/rrweb-snapshot": 2.0.0-alpha.18.6
+  "@mixpanel/rrweb-plugin-console-record@2.0.0-alpha.18.6(@mixpanel/rrweb-utils@2.0.0-alpha.18.6)(@mixpanel/rrweb@2.0.0-alpha.18.6)":
+    dependencies:
+      "@mixpanel/rrweb": 2.0.0-alpha.18.6
+      "@mixpanel/rrweb-utils": 2.0.0-alpha.18.6
+  "@mixpanel/rrweb-snapshot@2.0.0-alpha.18.6":
+    dependencies:
+      postcss: 8.5.32
+  "@mixpanel/rrweb-types@2.0.0-alpha.18.6": {}
+  "@mixpanel/rrweb-utils@2.0.0-alpha.18.6": {}
+  "@mixpanel/rrweb@2.0.0-alpha.18.6":
+    dependencies:
+      "@mixpanel/rrdom": 2.0.0-alpha.18.6
+      "@mixpanel/rrweb-snapshot": 2.0.0-alpha.18.6
+      "@mixpanel/rrweb-types": 2.0.0-alpha.18.6
+      "@mixpanel/rrweb-utils": 2.0.0-alpha.18.6
+      "@types/css-font-loading-module": 0.0.7
+      "@xstate/fsm": 1.6.5
+      base64-arraybuffer: 1.0.2
+      mitt: 3.0.1
+  "@types/css-font-loading-module@0.0.7": {}
+  "@types/json-logic-js@2.0.5": {}
+  "@xstate/fsm@1.6.5": {}
+  base64-arraybuffer@1.0.2: {}
+  json-logic-js@2.0.5: {}
+  mitt@3.0.1: {}
+  mixpanel-browser@2.87.0:
+    dependencies:
+      "@mixpanel/rrweb": 2.0.0-alpha.18.6
+      "@mixpanel/rrweb-plugin-console-record": 2.0.0-alpha.18.6(@mixpanel/rrweb-utils@2.0.0-alpha.18.6)(@mixpanel/rrweb@2.0.0-alpha.18.6)
+      "@mixpanel/rrweb-utils": 2.0.0-alpha.18.6
+      "@types/json-logic-js": 2.0.5
+      json-logic-js: 2.0.5
   "@cfworker/json-schema@4.1.7": {}
   "@composio/client@2.1.36": {}
   "@composio/core@0.31.0(@aws-sdk/credential-provider-node@3.972.97)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.22.0)(zod@4.1.12)":
