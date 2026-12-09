@@ -10,6 +10,7 @@ import {
   readFile,
   rename,
   stat,
+  statfs,
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
@@ -157,6 +158,168 @@ export async function localFileSize(filename: string): Promise<number | null> {
   }
 }
 
+/** Size in bytes of an existing regular file (returns `0` if missing). */
+export async function getLocalFileSizeBytes(filePath: string): Promise<number> {
+  requireAbsolute(filePath);
+  try {
+    const info = await stat(filePath);
+    return info.isFile() ? info.size : 0;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return 0;
+    throw error;
+  }
+}
+
+export interface LocalSqliteInstanceFiles {
+  readonly directoryPath: string;
+  readonly sqliteFiles: readonly string[];
+  readonly totalBytes: number;
+}
+
+/**
+ * Enumerates SQLite database files and total disk bytes for a local storage instance path.
+ * - When `targetPath` is a regular file (e.g. single-file SQLite v1), counts that file plus its
+ *   direct `-wal` / `-shm` sidecars and returns `path.dirname(targetPath)` as `directoryPath`.
+ * - When `targetPath` is a directory (e.g. SQLite v2 instance directory), recursively sums all
+ *   regular files (skipping symlinks) and collects all `.sqlite` files under that directory.
+ * Returns `null` when the path does not exist or is a symlink.
+ */
+export async function listLocalSqliteFiles(
+  targetPath: string,
+): Promise<LocalSqliteInstanceFiles | null> {
+  requireAbsolute(targetPath);
+  let info;
+  try {
+    info = await lstat(targetPath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+    throw error;
+  }
+  if (info.isSymbolicLink()) return null;
+
+  if (info.isFile()) {
+    let totalBytes = info.size;
+    for (const suffix of ['-wal', '-shm']) {
+      const sidecarStat = await lstat(`${targetPath}${suffix}`).catch(() => undefined);
+      if (sidecarStat && !sidecarStat.isSymbolicLink() && sidecarStat.isFile()) {
+        totalBytes += sidecarStat.size;
+      }
+    }
+    return {
+      directoryPath: path.dirname(targetPath),
+      sqliteFiles: [targetPath],
+      totalBytes,
+    };
+  }
+
+  if (!info.isDirectory()) return null;
+
+  const sqliteFiles: string[] = [];
+  let totalBytes = 0;
+
+  async function walk(dir: string): Promise<void> {
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const entryPath = path.join(dir, entry.name);
+      if (entry.isFile()) {
+        const entryStat = await lstat(entryPath).catch(() => undefined);
+        if (entryStat && !entryStat.isSymbolicLink() && entryStat.isFile()) {
+          totalBytes += entryStat.size;
+          if (entry.name.endsWith('.sqlite')) {
+            sqliteFiles.push(entryPath);
+          }
+        }
+      } else if (entry.isDirectory()) {
+        await walk(entryPath);
+      }
+    }
+  }
+
+  await walk(targetPath);
+  sqliteFiles.sort();
+  return {
+    directoryPath: targetPath,
+    sqliteFiles,
+    totalBytes,
+  };
+}
+
+/**
+ * Computes total regular-file byte size of a single file or recursively across a directory tree.
+ * Symbolic links are skipped and missing paths return `0`.
+ */
+export async function getLocalPathSizeBytes(targetPath: string): Promise<number> {
+  requireAbsolute(targetPath);
+  let info;
+  try {
+    info = await lstat(targetPath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return 0;
+    throw error;
+  }
+  if (info.isSymbolicLink()) return 0;
+  if (info.isFile()) return info.size;
+  if (!info.isDirectory()) return 0;
+
+  let total = 0;
+  const entries = await readdir(targetPath, { withFileTypes: true });
+  for (const entry of entries) {
+    if (entry.isSymbolicLink()) continue;
+    const entryPath = path.join(targetPath, entry.name);
+    if (entry.isFile()) {
+      const entryStat = await lstat(entryPath).catch(() => undefined);
+      if (entryStat && !entryStat.isSymbolicLink() && entryStat.isFile()) {
+        total += entryStat.size;
+      }
+    } else if (entry.isDirectory()) {
+      total += await getLocalPathSizeBytes(entryPath);
+    }
+  }
+  return total;
+}
+
+/**
+ * Returns free disk space in bytes available to unprivileged callers (`bavail * bsize`) on the
+ * filesystem containing `dirPath`, walking up to the nearest existing ancestor when `dirPath`
+ * does not exist yet. Returns `null` only when `statfs` is unsupported on the platform.
+ */
+export async function getAvailableDiskSpaceBytes(dirPath: string): Promise<number | null> {
+  requireAbsolute(dirPath);
+  if (typeof statfs !== 'function') return null;
+
+  let current = path.resolve(dirPath);
+  while (true) {
+    try {
+      await stat(current);
+      break;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        throw error;
+      }
+      const parent = path.dirname(current);
+      if (parent === current) break;
+      current = parent;
+    }
+  }
+
+  try {
+    const stats = await statfs(current);
+    const bytes = Number(stats.bavail) * Number(stats.bsize);
+    return Number.isFinite(bytes) && bytes >= 0 ? bytes : null;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOSYS' || code === 'ENOTSUP' || code === 'EOPNOTSUPP') {
+      return null;
+    }
+    throw error;
+  }
+}
+
 /** Whether a trusted absolute path resolves to a regular executable file. */
 export async function isLocalExecutableFile(filename: string): Promise<boolean> {
   requireAbsolute(filename);
@@ -193,6 +356,85 @@ export async function isLocalRegularFile(filename: string): Promise<boolean> {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return false;
     throw error;
+  }
+}
+
+export interface LocalSqliteFileInspection {
+  readonly exists: boolean;
+  readonly isRegularFile: boolean;
+  readonly sizeBytes: number;
+  readonly hasSqliteHeader: boolean;
+}
+
+const SQLITE_FORMAT_HEADER = Buffer.from('SQLite format 3\0', 'ascii');
+
+/**
+ * Inspects a local SQLite database file strictly read-only without ever creating files or directories.
+ * Rejects symlinks and non-regular files by reporting `isRegularFile: false`.
+ */
+export async function inspectLocalSqliteFile(filePath: string): Promise<LocalSqliteFileInspection> {
+  requireAbsolute(filePath);
+
+  let entryStat;
+  try {
+    entryStat = await lstat(filePath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return { exists: false, isRegularFile: false, sizeBytes: 0, hasSqliteHeader: false };
+    }
+    throw error;
+  }
+
+  if (entryStat.isSymbolicLink() || !entryStat.isFile()) {
+    return { exists: true, isRegularFile: false, sizeBytes: 0, hasSqliteHeader: false };
+  }
+
+  const openFlags =
+    process.platform === 'win32'
+      ? constants.O_RDONLY
+      : constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW;
+
+  let handle;
+  try {
+    handle = await open(filePath, openFlags);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return { exists: false, isRegularFile: false, sizeBytes: 0, hasSqliteHeader: false };
+    }
+    if (code === 'ELOOP') {
+      return { exists: true, isRegularFile: false, sizeBytes: 0, hasSqliteHeader: false };
+    }
+    throw error;
+  }
+
+  try {
+    const fstat = await handle.stat();
+    if (!fstat.isFile()) {
+      return { exists: true, isRegularFile: false, sizeBytes: 0, hasSqliteHeader: false };
+    }
+    const sizeBytes = fstat.size;
+    if (sizeBytes < SQLITE_FORMAT_HEADER.length) {
+      return { exists: true, isRegularFile: true, sizeBytes, hasSqliteHeader: false };
+    }
+    const header = Buffer.allocUnsafe(SQLITE_FORMAT_HEADER.length);
+    let offset = 0;
+    while (offset < header.length) {
+      const { bytesRead } = await handle.read(header, offset, header.length - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    const hasSqliteHeader =
+      offset === SQLITE_FORMAT_HEADER.length && header.equals(SQLITE_FORMAT_HEADER);
+    return {
+      exists: true,
+      isRegularFile: true,
+      sizeBytes,
+      hasSqliteHeader,
+    };
+  } finally {
+    await handle.close();
   }
 }
 
@@ -475,4 +717,97 @@ export async function projectDirectory(directory: string, newName?: string): Pro
   const target = path.join(parent, newName);
   await mkdir(target, { mode: 0o700 });
   return target;
+}
+
+/**
+ * Resolves a path to its canonical location by resolving the deepest existing ancestor
+ * with `realpath` and re-appending remaining non-existent path segments.
+ */
+export async function resolveCanonicalPath(targetPath: string): Promise<string> {
+  const absolute = path.resolve(targetPath);
+  const trailing: string[] = [];
+  let current = absolute;
+  while (true) {
+    try {
+      const resolved = await realpath(current);
+      return trailing.length === 0 ? resolved : path.join(resolved, ...trailing.reverse());
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        throw error;
+      }
+      const parent = path.dirname(current);
+      if (parent === current) {
+        return trailing.length === 0 ? current : path.join(current, ...trailing.reverse());
+      }
+      trailing.push(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+function strictlyRelativeInside(baseDir: string, candidatePath: string): string | undefined {
+  const normalizedBase = process.platform === 'win32' ? baseDir.toLowerCase() : baseDir;
+  const normalizedCandidate =
+    process.platform === 'win32' ? candidatePath.toLowerCase() : candidatePath;
+  const rel = path.relative(normalizedBase, normalizedCandidate);
+  if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    return undefined;
+  }
+  return path.relative(baseDir, candidatePath);
+}
+
+/**
+ * Resolves `candidatePath` relative to `rootDir`, verifies it lies strictly inside `rootDir`
+ * (never equal to `rootDir`, no `..` traversal), and rejects any symlink component (including
+ * internal symlinks pointing elsewhere inside `rootDir` and dangling symlinks).
+ */
+export async function resolveContainedLocalPath(
+  rootDir: string,
+  candidatePath: string,
+): Promise<string> {
+  if (!path.isAbsolute(rootDir)) {
+    throw new Error('Containment root directory must be absolute');
+  }
+  if (
+    typeof candidatePath !== 'string' ||
+    candidatePath.length === 0 ||
+    candidatePath.includes('\0')
+  ) {
+    throw new Error('storage_path_outside_instances_root');
+  }
+  const resolvedRoot = path.resolve(rootDir);
+  const canonicalRoot = await resolveCanonicalPath(resolvedRoot);
+  const resolvedCandidate = path.isAbsolute(candidatePath)
+    ? path.resolve(candidatePath)
+    : path.resolve(canonicalRoot, candidatePath);
+
+  const rawRelative =
+    strictlyRelativeInside(canonicalRoot, resolvedCandidate) ??
+    strictlyRelativeInside(resolvedRoot, resolvedCandidate);
+  const canonicalCandidate = await resolveCanonicalPath(resolvedCandidate);
+  if (!strictlyRelativeInside(canonicalRoot, canonicalCandidate)) {
+    throw new Error('storage_path_outside_instances_root');
+  }
+  if (!rawRelative) {
+    throw new Error('storage_path_symlink_not_allowed');
+  }
+
+  // Reject any symlink component along the raw (pre-realpath) relative path inside canonicalRoot,
+  // catching internal symlinks pointing inside rootDir as well as dangling symlinks.
+  const segments = rawRelative.split(path.sep).filter((segment) => segment.length > 0);
+  let cursor = canonicalRoot;
+  for (const segment of segments) {
+    cursor = path.join(cursor, segment);
+    const statResult = await lstat(cursor).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return undefined;
+      throw error;
+    });
+    if (!statResult) break;
+    if (statResult.isSymbolicLink()) {
+      throw new Error('storage_path_symlink_not_allowed');
+    }
+  }
+
+  return canonicalCandidate;
 }

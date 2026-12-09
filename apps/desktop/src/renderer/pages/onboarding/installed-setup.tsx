@@ -1,3 +1,4 @@
+import { useScreenView } from '../../host/analytics.js';
 import { warnOnboardingStyle } from '../settings/assistant-style.js';
 import type { ReplyVoice } from '@hh/contracts';
 import { Button } from '@heroui/react/button';
@@ -197,12 +198,14 @@ export function InstalledSetupView() {
     (loginOptions && !loginOptions.accountStatus.session
       ? loginOptions.providers.items
       : undefined);
-  useLaunchContent(Boolean(state || error || loginProviders || account));
+  const contentReady = Boolean(state || error || loginProviders || account);
+  useLaunchContent(contentReady);
+  useScreenView(contentReady ? 'setup_' + step : undefined);
   function accept(value: SetupState) {
     setState(value);
     if (value.accountStatus.session) {
       setAccount(value.accountStatus.session);
-      transitionSetup(() => setStep('configure'));
+      transitionSetup(() => setStep('configure'), false, true);
     }
     setSettings((previous) =>
       previous ? { ...previous, codexPath: value.settings.codexPath } : value.settings,
@@ -219,7 +222,7 @@ export function InstalledSetupView() {
           setLoginOptions(value);
           if (!value.accountStatus.session) return;
           setAccount(value.accountStatus.session);
-          transitionSetup(() => setStep('configure'));
+          transitionSetup(() => setStep('configure'), false, true);
           if (!autoEnterStarted.current) {
             autoEnterStarted.current = true;
             await prepareAfterLogin(value.accountStatus.session);

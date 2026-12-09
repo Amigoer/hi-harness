@@ -6,6 +6,7 @@ enum DesktopLocationError: Error { case invalidDevelopmentURL, invalidBundledAss
 // Navigation and privileged bridge messages must use the same trust decision.
 struct DesktopLocation {
     let developmentURL: URL?
+    private static let launchID = UUID().uuidString
 
     init(arguments: [String]) throws {
         guard let index = arguments.firstIndex(of: "--dev-url") else {
@@ -86,8 +87,10 @@ struct DesktopLocation {
         var data = try Data(contentsOf: file)
         if file.pathExtension == "html", let html = String(data: data, encoding: .utf8) {
             let iconSource = (Bundle.main.object(forInfoDictionaryKey: "HHModelIconSource") as? String).map { " " + $0 } ?? ""
-            let policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; media-src data:; script-src hh:; style-src hh: 'unsafe-inline'; img-src hh: data: blob:\(iconSource); frame-src 'self'; font-src hh:; connect-src hh://app/hh-pets/ hh://app/hh-default-pet/ hh://app/hh-pet-archive/ blob:; base-uri 'none'; form-action 'none'\">"
-            data = Data(html.replacingOccurrences(of: "<head>", with: "<head>" + policy).utf8)
+            let analyticsSource = (Bundle.main.object(forInfoDictionaryKey: "HHDesktopAnalyticsEndpoint") as? String).map { " " + $0 } ?? ""
+            let launch = "<meta name=\"hh-launch-id\" content=\"\(Self.launchID)\">"
+            let policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; media-src data:; script-src hh:; style-src hh: 'unsafe-inline'; img-src hh: data: blob:\(iconSource); frame-src 'self'; font-src hh:; connect-src hh://app/hh-pets/ hh://app/hh-default-pet/ hh://app/hh-pet-archive/ blob:\(analyticsSource); base-uri 'none'; form-action 'none'\">"
+            data = Data(html.replacingOccurrences(of: "<head>", with: "<head>" + policy + launch).utf8)
         }
         let mime = ["html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml", "gif": "image/gif", "png": "image/png"][file.pathExtension] ?? "application/octet-stream"
         var headers = ["Content-Type": mime + "; charset=utf-8", "Content-Length": String(data.count), "Access-Control-Allow-Origin": "*"]

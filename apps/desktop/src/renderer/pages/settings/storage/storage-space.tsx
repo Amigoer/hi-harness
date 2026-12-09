@@ -5,6 +5,7 @@ import { LoadingLabel } from '../../../ui/loading.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { desktopIdentity } from '../../../host/account-client.js';
 import { SettingsFormDialog } from '../settings-form-dialog.js';
+import { StorageInstancesSection } from './storage-instances.js';
 import './storage-space.css';
 
 const categories = [
@@ -113,7 +114,15 @@ export function useStorageSpace(active: boolean) {
     if (active && !snapshot) void update();
   }, [active, snapshot, update]);
 
+  useEffect(() => {
+    if (!active) {
+      setNotice(undefined);
+      setError(undefined);
+    }
+  }, [active]);
+
   return {
+    active,
     refresh: () => void update(),
     clean: (kind: CleanupKind) => {
       if (snapshot && previewValid) void update({ kind, id: snapshot.id });
@@ -218,6 +227,7 @@ export function StorageSpacePanel({ storage }: { storage: ReturnType<typeof useS
             </section>
           </>
         )}
+        <StorageInstancesSection active={storage.active} />
         {notice && (
           <FeedbackToast event={notice} onDismiss={() => storage.dismissNotice(notice)}>
             {t('settings.storageSpace.removedFiles', { removed: notice.removed })}

@@ -15,6 +15,7 @@ import type {
 } from '@hh/contracts';
 import type { IngestionClient } from '@hh/client-sdk';
 import { client, ingestionClient } from '../../host/chat-client.js';
+import { trackQuery } from '../../host/analytics.js';
 import { recordMonitoringView } from '../../host/monitoring.js';
 import {
   nativeDesktop,
@@ -27,10 +28,11 @@ import {
   decisionLabels,
   eventContent,
   eventState,
+  webhookJson,
   needsReceiptReview,
 } from '../chat/activity.js';
 import { Drawer, Icon, IconButton } from '../../ui/components.js';
-import { DecisionRequestDrawer } from '../chat/cards/decision-request.js';
+import { DecisionRequestDrawer, RequestOriginal } from '../chat/cards/decision-request.js';
 import { copyRequest } from '../chat/event-reference.js';
 import { MessageMarkdown } from '../chat/messages/message-markdown.js';
 import { UiSelect } from '../../ui/ui-select.js';
@@ -176,6 +178,8 @@ export function IngestionPanel({
           clientMessageId: crypto.randomUUID(),
           eventReference,
         };
+        // A retry reuses this submission after an unconfirmed delivery.
+        trackQuery({ page: 'activity', type: 'goal_attention' });
       }
       const submission = attentionSubmission.current;
       await client.send(
@@ -301,8 +305,19 @@ export function IngestionPanel({
       setBusy(false);
     }
   }
+  const connections = new Map(catalog.map((item) => [item.connectionId, item]));
   const sourceName = (record: EventRecord) => {
     const { app, detail } = record.received.event.client;
+    const connection =
+      typeof detail.connection_id === 'string' ? connections.get(detail.connection_id) : undefined;
+    if (connection?.presentation.userCreated) {
+      return (
+        <span className="webhook-source">
+          <img src={connection.identity?.logo ?? connection.presentation.logo} alt="" />
+          {connection.identity?.name ?? connection.presentation.name}
+        </span>
+      );
+    }
     const names = Object.fromEntries(
       catalog.flatMap((item) =>
         localizeChannelPresentation(item.presentation, desktopLanguage()).sources.flatMap(
@@ -400,7 +415,7 @@ export function IngestionPanel({
                   </time>
                 </div>
                 <strong className="event-heading">{item.title}</strong>
-                {item.text && item.text !== item.title && (
+                {item.text && item.text !== item.title && (!item.webhook || item.heading) && (
                   <span className="event-preview">{item.text.slice(0, 400)}</span>
                 )}
               </div>
@@ -598,12 +613,19 @@ export function IngestionPanel({
             title={t('settings.ingestion.activityDetails')}
             onClose={() => setSelected(undefined)}
           >
-            {typeof selected.received.event.body !== 'string' && <h2>{content.title}</h2>}
+            {content.webhook
+              ? content.heading && <h2>{content.heading}</h2>
+              : typeof selected.received.event.body !== 'string' && <h2>{content.title}</h2>}
             <p>
               {sourceName(selected)}　{formatTime(selected.received.event.timestamp)}
             </p>
             {content.sender && <p>{content.sender}</p>}
-            {typeof selected.received.event.body === 'string' ? (
+            {content.webhook ? (
+              <>
+                {content.text && <p className="event-content">{content.text}</p>}
+                <WebhookJson key={selected.eventId} record={selected} expanded={!content.text} />
+              </>
+            ) : typeof selected.received.event.body === 'string' ? (
               <MessageMarkdown text={selected.received.event.body} />
             ) : content.messages ? (
               <>
@@ -712,5 +734,45 @@ export function IngestionPanel({
         )}
       </OverlayPresence>
     </section>
+  );
+}
+
+function WebhookJson({ record, expanded }: { record: EventRecord; expanded: boolean }) {
+  const [open, setOpen] = useState(expanded);
+  const [copied, setCopied] = useState<boolean>();
+  const json = open ? webhookJson(record.received.event.body, 2) : '';
+  return (
+    <div className="webhook-json">
+      <div className="webhook-line">
+        <button aria-expanded={open} onClick={() => setOpen(!open)}>
+          <Icon name="chevron" />
+          {t('webhook.raw')}
+        </button>
+        {open && (
+          <IconButton
+            className="webhook-end"
+            icon={copied ? 'check' : 'copy'}
+            label={t('webhook.copyJson')}
+            onClick={() =>
+              void copyRequest(json).then(
+                () => setCopied(true),
+                () => setCopied(false),
+              )
+            }
+          />
+        )}
+      </div>
+      {open &&
+        (json.length > 16_384 ? (
+          <pre className="request-original" tabIndex={0}>
+            {json}
+          </pre>
+        ) : (
+          <RequestOriginal body={json} />
+        ))}
+      {copied === false && (
+        <FeedbackToast tone="danger">{t('desktop.decisionRequest.copyFailed')}</FeedbackToast>
+      )}
+    </div>
   );
 }

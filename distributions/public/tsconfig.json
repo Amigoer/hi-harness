@@ -27,9 +27,6 @@
       "path": "../../plugins/channels/macos-notifications"
     },
     {
-      "path": "../../plugins/channels/gmail"
-    },
-    {
       "path": "../../plugins/channels/feishu"
     },
     {
@@ -45,6 +42,9 @@
       "path": "../../plugins/models/openai-images"
     },
     {
+      "path": "../../plugins/observability/mixpanel"
+    },
+    {
       "path": "../../plugins/decisions/openai"
     },
     {
@@ -54,6 +54,9 @@
       "path": "../../plugins/channels/composio"
     },
     {
+      "path": "../../plugins/channels/webhook"
+    },
+    {
       "path": "../local-host"
     },
     {
@@ -61,6 +64,9 @@
     },
     {
       "path": "../../plugins/models/openai-tts"
+    },
+    {
+      "path": "../../plugins/storage/sqlite"
     },
     {
       "path": "../../packages/contracts"

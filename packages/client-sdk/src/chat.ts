@@ -24,7 +24,8 @@ import type {
   ChannelConnectionView,
   ChannelConnection,
   ChannelSettings,
-  ChannelChange,
+  ChannelIdentity,
+  ChannelSettingsChange,
   ChannelCapability,
   ChannelDiscovery,
   ChannelApplication,
@@ -458,11 +459,18 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
               new URLSearchParams(Object.entries(query).filter(([, value]) => !!value)).toString()
             : ''),
       ),
-    addChannel: (application: ChannelApplication) =>
+    addChannel: (application: ChannelApplication, identity?: ChannelIdentity) =>
       request<ChannelConnection>('/v1/connections', 'POST', {
         pluginId: application.pluginId,
         applicationId: application.applicationId,
+        ...(identity ? { identity } : {}),
       }),
+    channelIngressUrl: (id: string) =>
+      request<{ url: string }>(
+        '/v1/connections/' + encodeURIComponent(id) + '/ingest-url',
+        'POST',
+        {},
+      ),
     channelSettings: (id: string) =>
       request<ChannelSettings>('/v1/connections/' + encodeURIComponent(id) + '/settings'),
     channelCapabilities: (id: string, query: ChannelDiscovery) =>
@@ -471,7 +479,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         'POST',
         query,
       ),
-    configureChannel: (id: string, change: ChannelChange) =>
+    configureChannel: (id: string, change: ChannelSettingsChange) =>
       request('/v1/connections/' + encodeURIComponent(id) + '/settings', 'POST', change),
     connections: () => request<ChannelConnectionView[]>('/v1/connections/catalog'),
     connectChannel: (id: string, choice?: string) =>

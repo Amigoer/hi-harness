@@ -102,6 +102,7 @@ export interface RecallMemoryInput {
   filter?: {
     types?: readonly string[];
     sourceKinds?: readonly string[];
+    excludeSourceKinds?: readonly string[];
     tags?: readonly string[];
   };
   /**

@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import { OnboardingStyleNotice } from './pages/settings/assistant-style.js';
 import './vendor/heroui-3.2.8.min.css';
+import { startAnalytics } from './host/analytics.js';
 import { reportRendererError } from './host/monitoring.js';
 import { initializeDesktopColorMode, isWorkbenchPagePreview } from './app/desktop-color-mode.js';
 import { applyWorkbenchMode, readWorkbenchMode } from '../workbench/style-workbench-mode.js';
@@ -77,6 +78,7 @@ if (import.meta.env.DEV && location.hash === '#ui-workbench') {
     );
   });
 } else {
+  if (import.meta.env.PROD && window.top === window) startAnalytics();
   desktopRoot.render(
     <StrictMode>
       <PetProvider>

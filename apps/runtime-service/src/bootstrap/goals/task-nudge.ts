@@ -450,6 +450,7 @@ export function createTaskNudge(deps: {
         conversationId,
         clientMessageId: `task-nudge:${id}`,
         text,
+        displayText: '',
         wake: 'now',
         sourceRef: `task-nudge:${owner}`,
         trigger: { kind: 'platform', sourceId: 'task-nudge', summary: 'Scheduled task check' },

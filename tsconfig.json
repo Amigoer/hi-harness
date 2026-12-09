@@ -92,6 +92,9 @@
       "path": "./packages/skills"
     },
     {
+      "path": "./packages/sqlite-store-shared"
+    },
+    {
       "path": "./packages/storage"
     },
     {
@@ -101,10 +104,10 @@
       "path": "./plugins/agent-definitions/local"
     },
     {
-      "path": "./plugins/channels/gmail"
+      "path": "./plugins/channels/composio"
     },
     {
-      "path": "./plugins/channels/composio"
+      "path": "./plugins/channels/webhook"
     },
     {
       "path": "./plugins/channels/feishu"
@@ -127,6 +130,9 @@
     },
     {
       "path": "./plugins/models/openai-images"
+    },
+    {
+      "path": "./plugins/observability/mixpanel"
     },
     {
       "path": "./plugins/decisions/openai"
@@ -172,6 +178,9 @@
     },
     {
       "path": "./plugins/models/openai-tts/tsconfig.browser.json"
+    },
+    {
+      "path": "./plugins/storage/sqlite"
     }
   ]
 }

@@ -120,6 +120,7 @@ export interface GatewayServices {
   >;
   memoryWiki?: GatewayMemoryWiki;
   skills?: GatewaySkills;
+  hostStorage?: import('./host-storage.js').HostStorageControl;
 }
 
 /** Skill management for the current Agent's workspace. */

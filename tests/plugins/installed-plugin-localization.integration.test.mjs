@@ -70,7 +70,11 @@ async function runtime(t, f, runtimeConfigPath) {
     f.catalog,
     JSON.stringify({
       version: 1,
-      plugins: [defaults.plugins.find((item) => item.manifest.id === 'local'), f.entry],
+      plugins: [
+        defaults.plugins.find((item) => item.manifest.id === 'local'),
+        defaults.plugins.find((item) => item.manifest.id === 'storage-sqlite'),
+        f.entry,
+      ],
     }),
   );
   const config = readConfig(

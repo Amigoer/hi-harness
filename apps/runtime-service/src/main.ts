@@ -16,11 +16,105 @@ import {
   configurationRestartExitCode,
   embeddingRestartExitCode,
   databaseBusyExitCode,
+  isStorageStartupOperationId,
+  storageDesktopRestartExitCode,
+  storageRestartExitCode,
   type RuntimeLaunchInput,
   type RuntimeReady,
+  type RuntimeStartupMigrationProgress,
 } from './launch/control.js';
 
 const log = createLogger('runtime-service');
+
+function sendHostMessage(message: Record<string, unknown>): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (!process.send || !process.connected) {
+      reject(new Error('runtime_supervisor_ipc_required'));
+      return;
+    }
+    process.send(message, (error) => (error ? reject(error) : resolve()));
+  });
+}
+
+function createStartupMigrationReporter() {
+  let started: Promise<void> | undefined;
+  let deadline = Infinity;
+  let deadlineAt = Infinity;
+  const applyAcknowledgement = (message: unknown): boolean => {
+    if (
+      !message ||
+      typeof message !== 'object' ||
+      !('type' in message) ||
+      message.type !== 'hh.startupMigrationAcknowledged'
+    ) {
+      return false;
+    }
+    const ack = message as { deadlineAt?: unknown; remainingMs?: unknown };
+    if (
+      typeof ack.deadlineAt !== 'number' ||
+      !Number.isSafeInteger(ack.deadlineAt) ||
+      typeof ack.remainingMs !== 'number' ||
+      !Number.isFinite(ack.remainingMs) ||
+      ack.remainingMs <= 0
+    ) {
+      throw new Error('storage_creation_interrupted');
+    }
+    deadlineAt = ack.deadlineAt;
+    deadline = performance.now() + Math.min(ack.remainingMs, ack.deadlineAt - Date.now());
+    return true;
+  };
+  const onProgressAck = (message: unknown) => {
+    try {
+      applyAcknowledgement(message);
+    } catch {
+      deadlineAt = 0;
+      deadline = 0;
+    }
+  };
+  return {
+    async reportStartupMigration(progress: RuntimeStartupMigrationProgress) {
+      // Do not block waiting for supervisor IPC acknowledgement when no IPC channel exists.
+      if (typeof process.send !== 'function' || !process.connected) {
+        return;
+      }
+      if (started) {
+        await started;
+        await sendHostMessage({ type: 'hh.startupMigrationProgress', progress });
+        return;
+      }
+      const controller = new AbortController();
+      const onDisconnect = () => controller.abort();
+      const acknowledged = (async () => {
+        for (;;) {
+          const [message] = await once(process, 'message', { signal: controller.signal });
+          if (applyAcknowledgement(message)) {
+            return;
+          }
+        }
+      })();
+      process.once('disconnect', onDisconnect);
+      started = Promise.all([
+        acknowledged,
+        sendHostMessage({ type: 'hh.startupMigrationStarted', progress }),
+      ])
+        .then(() => {
+          process.on('message', onProgressAck);
+        })
+        .finally(() => {
+          process.off('disconnect', onDisconnect);
+          controller.abort();
+        });
+      await started;
+    },
+    assertStartupMigrationCurrent() {
+      if (Date.now() >= deadlineAt || performance.now() >= deadline)
+        throw new Error('storage_creation_interrupted');
+    },
+    dispose() {
+      process.off('message', onProgressAck);
+    },
+  };
+}
 async function main(
   dependencies: RuntimeServiceDependencies,
   accountEmbedding?: Parameters<typeof runtimeMemoryConfiguration>[2],
@@ -44,6 +138,13 @@ async function main(
     stopping = true;
     if (!service) return;
     return (closing ??= (async () => {
+      if (supervised && process.connected) {
+        try {
+          process.send?.({ type: 'hh.shuttingDown', exitCode: code });
+        } catch {
+          // Best-effort notification before draining; the supervisor also monitors process exit.
+        }
+      }
       monitoring?.close();
       try {
         await service!.stop();
@@ -122,10 +223,18 @@ async function main(
   const env = launch?.env ?? process.env;
   const { file, directory } = launch ?? (await readConfigurationFile(env));
   const resources = launch?.resources ?? resolve(dirname(process.argv[1]!), '../..');
-  async function restartWhenIdle(code: number) {
+  async function restartWhenIdle(code: number, storageStartupOperationId?: string) {
     if (!service || restartPending) return;
     restartPending = true;
     try {
+      if (storageStartupOperationId) {
+        await sendHostMessage({ type: 'hh.storageRestartReady', storageStartupOperationId });
+        if (!stopping) {
+          service.beginStorageRestart?.();
+          await shutdown(code);
+        }
+        return;
+      }
       while (!stopping) {
         if (await (service.tryPauseForRestart?.() ?? true)) {
           if (!stopping) await shutdown(code);
@@ -153,6 +262,10 @@ async function main(
       env,
       { memoryEnvironment },
     );
+    const storageControlToken =
+      !config.gateway.publicUrl && config.gateway.host === '127.0.0.1'
+        ? launch?.storageControlToken
+        : undefined;
     // The installed host hands its per-device credential to this privately launched worker.
     // Standalone deployments require explicit grants on provisioned account tokens.
     const device = config.accounts.length === 1 ? config.accounts[0] : undefined;
@@ -188,27 +301,47 @@ async function main(
       installations,
     );
     monitoring = supervised ? startRuntimeMonitoring() : undefined;
-    service = await startRuntimeService(config, {
-      ...(file.startup?.backgroundSubagentRecovery && { backgroundSubagentRecovery: true }),
-      ...(file.startup?.ignoreUnknownIngestionChannels && { ignoreUnknownIngestionChannels: true }),
-      harnessInstallations: installations,
-      connectManagedHarness: harnesses.connect,
-      ...dependencies,
-      ...(monitoring ? { monitoring } : {}),
-      ...(launch?.diagnostics
-        ? { diagnostics: { ...dependencies.diagnostics, ...launch.diagnostics } }
-        : {}),
-      ...(embedding
-        ? {
-            embeddingTransport: embedding.transport,
-            embeddingSettings: embedding.settings,
-            registerEmbeddingActivation: embedding.setActivationHandler,
-          }
-        : {}),
-      ...(config.runtimeConfigPath && !dependencies.startLocalRuntimes
-        ? { startLocalRuntimes: harnesses.restore }
-        : {}),
-    });
+    const migrationReporter =
+      supervised && typeof process.send === 'function' && !dependencies.reportStartupMigration
+        ? createStartupMigrationReporter()
+        : undefined;
+    try {
+      service = await startRuntimeService(config, {
+        ...(file.startup?.backgroundSubagentRecovery && { backgroundSubagentRecovery: true }),
+        ...(file.startup?.ignoreUnknownIngestionChannels && {
+          ignoreUnknownIngestionChannels: true,
+        }),
+        harnessInstallations: installations,
+        connectManagedHarness: harnesses.connect,
+        ...dependencies,
+        ...(storageControlToken ? { storageControlToken } : {}),
+        ...(launch?.storageStartupOperationId
+          ? { storageStartupOperationId: launch.storageStartupOperationId }
+          : {}),
+        ...(migrationReporter
+          ? {
+              reportStartupMigration: migrationReporter.reportStartupMigration,
+              assertStartupMigrationCurrent: migrationReporter.assertStartupMigrationCurrent,
+            }
+          : {}),
+        ...(monitoring ? { monitoring } : {}),
+        ...(launch?.diagnostics
+          ? { diagnostics: { ...dependencies.diagnostics, ...launch.diagnostics } }
+          : {}),
+        ...(embedding
+          ? {
+              embeddingTransport: embedding.transport,
+              embeddingSettings: embedding.settings,
+              registerEmbeddingActivation: embedding.setActivationHandler,
+            }
+          : {}),
+        ...(config.runtimeConfigPath && !dependencies.startLocalRuntimes
+          ? { startLocalRuntimes: harnesses.restore }
+          : {}),
+      });
+    } finally {
+      migrationReporter?.dispose();
+    }
     if (stopping) {
       await shutdown();
       return;
@@ -218,6 +351,7 @@ async function main(
         url: service.url,
         dataRoot: config.storage.dataRoot,
         canRestart: Boolean(service.tryPauseForRestart),
+        ...(storageControlToken ? { storageControlAvailable: true } : {}),
       };
       process.on('message', (message: unknown) => {
         if (stopping || !message || typeof message !== 'object' || !('type' in message)) return;
@@ -225,6 +359,22 @@ async function main(
           void embedding
             ?.startInitialDownload()
             .catch(() => log.warn('runtime.embedding_download_failed'));
+          return;
+        }
+        if (message.type === 'hh.applyStoragePrimary' && storageControlToken) {
+          const operationId =
+            'storageStartupOperationId' in message &&
+            isStorageStartupOperationId(message.storageStartupOperationId)
+              ? message.storageStartupOperationId
+              : undefined;
+          const relaunchDesktop =
+            operationId === undefined &&
+            'relaunchDesktop' in message &&
+            message.relaunchDesktop === true;
+          void restartWhenIdle(
+            relaunchDesktop ? storageDesktopRestartExitCode : storageRestartExitCode,
+            operationId,
+          ).catch(() => log.warn('runtime.storage_restart_failed'));
           return;
         }
         if (message.type === 'hh.restart' || message.type === 'hh.applyEmbedding') {

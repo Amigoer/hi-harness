@@ -5,12 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import test from 'node:test';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
+import { EVENT_COLLECTIONS } from '../../packages/storage/dist/index.js';
 import { createDiagnosticService } from '../../packages/diagnostics/dist/index.js';
-import {
-  attachModelUsageSqlite,
-  attachPromptCaptureSqlite,
-} from '../../packages/model-usage/dist/sqlite.js';
 import { ApplicationError } from '../../packages/contracts/dist/index.js';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -80,7 +77,7 @@ function decode(result) {
   };
 }
 async function recordLocalObservation(storage) {
-  await attachModelUsageSqlite(storage).upsert(context, {
+  await storage.stats.usage.upsert(context, {
     id: 'local-model-observation',
     source: 'user',
     scenario: 'main_chat',
@@ -99,7 +96,11 @@ async function setup(t) {
     await rm(dir, { recursive: true, force: true });
   });
   const put = (collection, id, value, ctx = context) =>
-    storage.transaction(ctx, (tx) => tx.put(collection, { id, expectedRevision: null, value }));
+    storage.transaction(
+      ctx,
+      (tx) => tx.put(collection, { id, expectedRevision: null, value }),
+      EVENT_COLLECTIONS.has(collection) ? { stream: 'events' } : undefined,
+    );
   return { dir, storage, put };
 }
 
@@ -308,7 +309,7 @@ test('feedback uploads the diagnostic archive with local Prompt capture enabled'
   ];
 
   await recordLocalObservation(storage);
-  const prompts = attachPromptCaptureSqlite(storage);
+  const prompts = storage.stats.prompts;
   const captureId = 'synthetic-local-capture';
   const prompt = { instruction: 'prompt ordinary feedback must never collect' };
   await prompts.settings(context, true);
@@ -345,4 +346,66 @@ test('feedback uploads the diagnostic archive with local Prompt capture enabled'
     assert.doesNotMatch(content, /local-model-observation/);
   }
   assert.deepEqual((await prompts.prompt(context, captureId)).content, prompt);
+});
+
+test('large exports batch ledger lookups across storage pages and preserve ZIP record order', async (t) => {
+  const { storage, put } = await setup(t);
+  await put('conversation-views', 'main', { conversationId: 'main', title: 'Main' });
+  const runIds = Array.from({ length: 260 }, (_, i) => 'run-' + String(i + 1).padStart(3, '0'));
+  const missing = new Set(['run-064', 'run-065', 'run-250', 'run-260']);
+  await storage.transaction(context, async (tx) => {
+    for (const id of runIds.slice().reverse()) {
+      await tx.put('conversation-run-details', {
+        id,
+        expectedRevision: null,
+        value: detail(id, at, at),
+      });
+      if (!missing.has(id))
+        await tx.put('conversation-executions', {
+          id,
+          expectedRevision: null,
+          value: { runId: id, state: 'failed' },
+        });
+    }
+  });
+  await put('conversation-run-details', 'outside-range', detail('outside-range', earlier, earlier));
+  await put('conversation-executions', 'outside-range', { runId: 'outside-range' });
+  await put(
+    'conversation-executions',
+    'run-065',
+    { runId: 'run-065', state: 'different-account' },
+    { ...context, scope: { ...context.scope, accountId: 'bob' }, principalId: 'bob' },
+  );
+
+  const ledgerReads = [];
+  const service = createDiagnosticService({
+    storage: {
+      transaction(ctx, read) {
+        return storage.transaction(ctx, (tx) =>
+          read({
+            ...tx,
+            async getMany(collection, ids) {
+              if (collection === 'conversation-executions') ledgerReads.push([...ids]);
+              return tx.getMany(collection, ids);
+            },
+          }),
+        );
+      },
+    },
+  });
+  const { executions, manifest } = decode(await service.export(context, range));
+  assert.deepEqual(
+    ledgerReads.map((ids) => ids.length),
+    [64, 64, 64, 64, 4],
+  );
+  assert.deepEqual(ledgerReads.flat(), runIds);
+
+  const expected = runIds.flatMap((id) => [
+    { collection: 'conversation-run-details', id, value: detail(id, at, at) },
+    ...(missing.has(id)
+      ? []
+      : [{ collection: 'conversation-executions', id, value: { runId: id, state: 'failed' } }]),
+  ]);
+  assert.deepEqual(executions, expected);
+  assert.deepEqual(manifest.counts, { decisionRecords: 0, executionRecords: expected.length });
 });

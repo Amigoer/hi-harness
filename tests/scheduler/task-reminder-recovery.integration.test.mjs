@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createSchedulerService } from '../../packages/scheduler/dist/index.js';
 import { createTaskNudge } from '../../apps/runtime-service/dist/bootstrap/goals/task-nudge.js';
 
@@ -170,4 +170,6 @@ test('An unknown acknowledgement reserves members and immutable final text acros
   for (const [id, request] of firstRequests) assert.deepEqual(f.accepted.get(id), request);
   assert.ok(f.attempts.length > 1, 'fixture really lost acknowledgements and replayed');
   for (const request of f.attempts) assert.doesNotMatch(request.text, /变化-/);
+  for (const request of f.attempts)
+    assert.equal(request.displayText, '', 'reminder prompts must not render as chat bubbles');
 });

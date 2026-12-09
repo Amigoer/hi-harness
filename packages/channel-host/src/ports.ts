@@ -13,6 +13,7 @@ export type { ChannelRegistration } from '@hh/plugin-sdk';
 export interface ChannelHostDependencies {
   registry?: import('@hh/plugin-sdk').PluginRegistry;
   storage: StorageService;
+  loadIngressKey?(context: RequestContext, connectionId: string): Promise<string>;
   deployments?: readonly import('@hh/plugin-sdk').ChannelDeployment[];
   channels: readonly ChannelRegistration[];
   ingest(context: RequestContext, event: Event): Promise<EventReceipt>;

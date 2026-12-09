@@ -2,8 +2,13 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { distributionRoot } from '../dev/distribution.mjs';
+import { desktopAnalytics } from './desktop-analytics.mjs';
 
 const manifest = JSON.parse(await readFile(join(distributionRoot, 'package.json'), 'utf8'));
+const analytics = desktopAnalytics(manifest);
+export const analyticsInfoPlist = analytics?.endpoint
+  ? `<key>HHDesktopAnalyticsEndpoint</key><string>${analytics.endpoint}</string>`
+  : '';
 export const nativeBuild = manifest.hhMacOSBuild
   ? await import(pathToFileURL(join(distributionRoot, manifest.hhMacOSBuild)).href)
   : undefined;
@@ -36,7 +41,7 @@ export function macOSAppIdentity(distributionPackage, sit) {
       appName: sit ? 'hi harness-sit' : 'hi harness',
       bundleIdentifier: sit ? 'dev.hh.desktop.public.sit' : 'dev.hh.desktop.public',
       dataDirectoryName: sit ? 'hiharness-sit' : 'hiharness',
-      artifactPrefix: 'hi harness',
+      artifactPrefix: 'hi-harness',
     };
   }
   return {

@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Collections.Generic;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -25,6 +26,11 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
     });
     private ClientWebSocket? current;
     private string? currentId;
+    private static readonly string LaunchId = Guid.NewGuid().ToString();
+    private static readonly string AnalyticsEndpoint = typeof(InstalledTransport).Assembly
+        .GetCustomAttributes<AssemblyMetadataAttribute>()
+        .SingleOrDefault(item => item.Key == "HHDesktopAnalyticsEndpoint")?.Value ?? "";
+    private static readonly string AnalyticsSource = AnalyticsEndpoint.Length == 0 ? "" : " " + AnalyticsEndpoint;
     private const string ModelIconSource = WindowsEdition.ModelIconSource;
 
     private readonly Dictionary<string, string> assets = new(StringComparer.Ordinal);
@@ -55,9 +61,10 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
         var headers = "Content-Type: " + type + "\r\nX-Content-Type-Options: nosniff";
         if (path == "/index.html")
         {
-            headers += $"\r\nContent-Security-Policy: default-src 'none'; media-src data:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: {ModelIconSource}; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+            headers += $"\r\nContent-Security-Policy: default-src 'none'; media-src data:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: {ModelIconSource}; font-src 'self' data:; connect-src 'self'{AnalyticsSource}; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
             // Set the saved host language before ES modules initialize renderer strings.
             var html = File.ReadAllText(file).Replace("<html lang=\"zh-CN\">", "<html lang=\"" + runtime.Language + "\">", StringComparison.Ordinal);
+            html = html.Replace("<head>", $"<head><meta name=\"hh-launch-id\" content=\"{LaunchId}\">", StringComparison.Ordinal);
             return core.Environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(html)), 200, "OK", headers);
         }
         return core.Environment.CreateWebResourceResponse(File.OpenRead(file), 200, "OK", headers);
@@ -68,6 +75,13 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
         if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var url)) return;
         var env = core.Environment;
         if (url.Scheme is "data" or "about" or "blob") return;
+        if (AnalyticsSource.Length > 0 && e.Request.Method == "POST" &&
+            e.ResourceContext == CoreWebView2WebResourceContext.XmlHttpRequest &&
+            e.RequestedSourceKind == CoreWebView2WebResourceRequestSourceKinds.Document &&
+            DesktopActions.IsApplicationPage(core.Source, InstalledRuntime.Origin) &&
+            url.Scheme == "https" && url.UserInfo.Length == 0 && url.IsDefaultPort &&
+            url.GetLeftPart(UriPartial.Path) == AnalyticsEndpoint)
+            return;
         if (e.ResourceContext == CoreWebView2WebResourceContext.Image && e.Request.Method == "GET" &&
             e.RequestedSourceKind == CoreWebView2WebResourceRequestSourceKinds.Document &&
             DesktopActions.IsApplicationPage(core.Source, InstalledRuntime.Origin) &&

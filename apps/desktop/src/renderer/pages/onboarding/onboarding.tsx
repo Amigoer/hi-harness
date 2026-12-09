@@ -43,6 +43,7 @@ import {
   runtimeIcons,
   type CodexCliProgress,
 } from '../harnesses/harness-settings.js';
+import { useScreenView } from '../../host/analytics.js';
 import { SetupPage, SetupPrimaryLabel, SetupProgress } from './setup-frame.js';
 import { EnvironmentProgress } from './installed-setup.js';
 import { Icon, type IconName } from '../../ui/components.js';
@@ -168,6 +169,7 @@ export function OnboardingGate({
   }, [key]);
   const [stage, setStage] = useState(() => readOnboarding(localStorage, key));
   useLaunchContent(stage === 'welcome');
+  useScreenView(stage && Object.hasOwn(setupSteps, stage) ? 'onboarding_' + stage : undefined);
   const [lastSelection, setLastSelection] = useState<string>();
   useEffect(() => {
     const sync = (event: StorageEvent) => {
@@ -215,7 +217,7 @@ export function OnboardingGate({
     if (next === 'guide') localStorage.removeItem(profileKey);
     localStorage.setItem(key, next);
     if (next === 'guide') transitionSetup(() => setStage(next), true);
-    else setStage(next);
+    else transitionSetup(() => setStage(next), false, true);
   }
   function renderStage() {
     if (stage === 'welcome')

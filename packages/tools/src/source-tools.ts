@@ -130,7 +130,7 @@ export function createSourceToolService(
               .filter((c) => c.state === 'connected')
               .map((c) => ({
                 connectionId: c.connectionId,
-                name: c.presentation.name,
+                name: c.identity?.name ?? c.presentation.name,
                 account: c.account ?? null,
               }));
             return result({ items });

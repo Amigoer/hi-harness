@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { DiagnosticsDialog } from '../src/renderer/pages/diagnostics/diagnostics.js';
 import { useChannelAuthorization } from '../src/renderer/pages/connections/channel-authorization.js';
 import { IngestionPanel } from '../src/renderer/pages/connections/ingestion.js';
@@ -241,6 +241,7 @@ if (screen === 'storage' || screen === 'diagnostics') {
         async postMessage({ method }) {
           if (method === 'cleanStorageSpace' || (method === 'storageSpace' && failStorage))
             throw Error('fixture');
+          if (method === 'storageInstances') throw Error('storage_not_managed');
           if (method === 'exportDiagnostics') return { filename: 'HH-diagnostics-example.zip' };
           if (method === 'storageSpace')
             return { id: 'snapshot', usage: { logs: 1024 }, cleanable: { logs: 1024 } };
@@ -250,11 +251,19 @@ if (screen === 'storage' || screen === 'diagnostics') {
   };
 }
 function StorageFixture() {
-  const storage = useStorageSpace(true);
+  const [active, setActive] = useState(true);
+  const storage = useStorageSpace(active);
   useEffect(() => {
     storageHandle = storage;
   }, [storage]);
-  return <StorageSpacePanel storage={storage} />;
+  return (
+    <>
+      <button data-storage-navigation onClick={() => setActive((current) => !current)}>
+        Toggle storage
+      </button>
+      {active && <StorageSpacePanel storage={storage} />}
+    </>
+  );
 }
 const scheduleFixture = [
   ['every-day', 86400],
@@ -698,6 +707,12 @@ async function verify() {
       storageHandle.error && text().includes('Couldn’t read storage usage.'),
       'Old dismissal cleared a new storage event',
     );
+    const navigate = root.querySelector('[data-storage-navigation]');
+    navigate.click();
+    await waitFor(() => !storageHandle.active && !storageHandle.error);
+    navigate.click();
+    await waitFor(() => storageHandle.active);
+    assert(!text().includes('Couldn’t read storage usage.'), 'Leaving Storage kept an old toast');
     return;
   }
   await waitFor(() =>

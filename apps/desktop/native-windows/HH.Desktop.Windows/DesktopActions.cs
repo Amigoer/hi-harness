@@ -277,12 +277,7 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
                 break;
             case "openAccountAuthorization":
             case "openFeishuAuthorization":
-            case "openGmailAuthorization":
-                var login = action switch {
-                    "openAccountAuthorization" => AccountLogin(value),
-                    "openFeishuAuthorization" => FeishuLogin(value),
-                    _ => GmailLogin(value)
-                };
+                var login = action == "openFeishuAuthorization" ? FeishuLogin(value) : AccountLogin(value);
                 if (login == null) error = "invalid_request";
                 else {
                     try { Process.Start(new ProcessStartInfo(login.AbsoluteUri) { UseShellExecute = true })?.Dispose(); }
@@ -315,10 +310,4 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
         ((url.Host == "open.feishu.cn" && url.AbsolutePath == "/page/cli") ||
          (url.Host == "accounts.feishu.cn" && url.AbsolutePath == "/oauth/v1/device/verify"))
         ? url : null;
-
-    private static Uri? GmailLogin(string? address) =>
-        Uri.TryCreate(address, UriKind.Absolute, out var url) &&
-        url.Scheme == "https" && url.IsDefaultPort && url.UserInfo.Length == 0 &&
-        url.Host == "accounts.google.com" && url.AbsolutePath == "/o/oauth2/v2/auth" &&
-        url.Fragment.Length == 0 && url.Query.Length > 1 ? url : null;
 }

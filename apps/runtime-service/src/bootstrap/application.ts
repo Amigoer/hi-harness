@@ -14,16 +14,13 @@ import {
   withMemoryRead,
   type LocalMemoryReader,
 } from './memory/memory-read.js';
+import { createMemoryModifyTools } from './memory/memory-modify.js';
 import {
   createModelUsageService,
   createBackgroundBudgetService,
   observeForConversation,
 } from '@hh/model-usage';
-import { attachModelUsageSqlite, attachPromptCaptureSqlite } from '@hh/model-usage/sqlite';
-import {
-  transformConversationPrompt,
-  type ConversationMemoryRecall,
-} from './conversations/conversation-prompts.js';
+import { transformConversationPrompt } from './conversations/conversation-prompts.js';
 import {
   assessRecallWithDecision,
   codexRecallProvider,
@@ -127,8 +124,8 @@ import {
   dataScopeKey,
   hostTimezone,
   type BackgroundAdmission,
-  type RecentRecallOptions,
   type DataScope,
+  type PromptMemoryRecall,
   type RequestContext,
   type AccountRequestContext,
   type AccountView,
@@ -143,8 +140,14 @@ import {
   type ConversationService,
 } from '@hh/conversations';
 import { createDebugExecution, debugContext } from '@hh/conversations/debug';
-import { openSqliteStorage } from '@hh/storage/sqlite';
-import { attachMemorySqlite } from '@hh/memory/sqlite';
+import type {
+  PlannedMemoryStores,
+  PlannedStatsStores,
+  SqliteStorageHandle,
+  StandaloneStorageHandle,
+  StorageManager,
+} from '@hh/storage';
+import type { StorageInstancesController } from '@hh/contracts';
 import { createPluginHost, createAgentDefineProvider, createPluginRegistry } from '@hh/plugin-sdk';
 import { createPromptService } from '@hh/prompts';
 import {
@@ -163,8 +166,108 @@ import { modelProviderResolver } from './models.js';
 import { writeRuntimeState } from './runtime-state.js';
 import { createExternalAccountLogin } from './account-login.js';
 import { installedPlugins } from '../installed-plugins.js';
+import { closeRuntimeStorage, openRuntimeStorage } from './storage.js';
 
 import { createMemoryGenerationSettings } from './memory/memory-generation-settings.js';
+
+interface ApplicationStorageBinding {
+  readonly handle: SqliteStorageHandle;
+  readonly memory: PlannedMemoryStores;
+  readonly stats: PlannedStatsStores;
+  readonly controller?: StorageInstancesController;
+}
+
+function isStandaloneStorageHandle(
+  value: StorageManager | StandaloneStorageHandle,
+): value is StandaloneStorageHandle {
+  return 'manager' in value && 'databasePath' in value;
+}
+
+function bindStorageManager(
+  manager: StorageManager,
+  meta: {
+    readonly databasePath: string;
+    readonly schemaVersion: number;
+    readonly startup: 'initialized' | 'migrated' | 'ready';
+    readonly close: () => Promise<void>;
+    readonly controller?: StorageInstancesController;
+  },
+): ApplicationStorageBinding {
+  const handle = manager.toStorageHandle({
+    databasePath: meta.databasePath,
+    schemaVersion: meta.schemaVersion,
+    startup: meta.startup,
+    close: meta.close,
+  });
+  return {
+    handle,
+    memory: manager.memory,
+    stats: manager.stats,
+    ...(meta.controller ? { controller: meta.controller } : {}),
+  };
+}
+
+async function openApplicationStorage(
+  config: RuntimeServiceConfig,
+  dependencies: RuntimeServiceDependencies,
+): Promise<ApplicationStorageBinding> {
+  if (dependencies.storage) {
+    if (isStandaloneStorageHandle(dependencies.storage)) {
+      return {
+        handle: dependencies.storage,
+        memory: dependencies.storage.memory,
+        stats: dependencies.storage.stats,
+      };
+    }
+    const injected = dependencies.storage;
+    return bindStorageManager(injected, {
+      databasePath: config.databasePath,
+      schemaVersion: 2,
+      startup: 'ready',
+      close: async () => {
+        await injected.close({ localTimeoutMs: 5_000, remoteTimeoutMs: 2_000 });
+      },
+    });
+  }
+
+  const installed = dependencies.installedPlugins!;
+  const isPluginEnabled = (pluginId: string) => config.plugins[pluginId]?.enabled !== false;
+  const storagePlugins =
+    typeof installed.storages === 'function' ? await installed.storages(isPluginEnabled) : [];
+
+  if (storagePlugins.length === 0) {
+    throw new ApplicationError('unavailable', 'storage_plugin_unavailable');
+  }
+
+  const legacyV1Policy = config.storage.legacyV1Policy ?? 'migrate';
+  const runtimeStorage = await openRuntimeStorage({
+    dataRoot: config.storage.dataRoot,
+    databasePath: config.databasePath,
+    exclusive: true,
+    legacyV1Policy,
+    ...(legacyV1Policy === 'migrate' ? { fallbackToV1OnMigrationFailure: true } : {}),
+    ...(config.storage.legacyScope ? { legacyScope: config.storage.legacyScope } : {}),
+    ...(config.storage.legacyWorkspaceId
+      ? { legacyWorkspaceId: config.storage.legacyWorkspaceId }
+      : {}),
+    installedPlugins: installed,
+    storagePlugins,
+    isPluginEnabled,
+    ...(dependencies.reportStartupMigration
+      ? { reportStartupMigration: dependencies.reportStartupMigration }
+      : {}),
+    ...(dependencies.assertStartupMigrationCurrent
+      ? { assertStartupMigrationCurrent: dependencies.assertStartupMigrationCurrent }
+      : {}),
+  });
+  return bindStorageManager(runtimeStorage.storage, {
+    databasePath: runtimeStorage.databasePath,
+    schemaVersion: runtimeStorage.schemaVersion,
+    startup: runtimeStorage.startup,
+    controller: runtimeStorage.controller,
+    close: () => closeRuntimeStorage(runtimeStorage),
+  });
+}
 
 /** 装配入口：仅加入已实现依赖，禁止把 scaffold 插件注册为可调度能力。 */
 function startupPhase(dependencies: RuntimeServiceDependencies, phase: string) {
@@ -265,6 +368,7 @@ export async function startRuntimeService(
       ...(service.storage ? { storage: service.storage } : {}),
       ...(service.localRuntimes ? { localRuntimes: service.localRuntimes } : {}),
       ...(service.tryPauseForRestart ? { tryPauseForRestart: service.tryPauseForRestart } : {}),
+      ...(service.beginStorageRestart ? { beginStorageRestart: service.beginStorageRestart } : {}),
       stop() {
         stopping ??= (async () => {
           try {
@@ -355,11 +459,9 @@ async function startWithProvider(
   for (const id of Object.keys(config.pluginDefaults ?? {}))
     if (!registrations.some((registration) => registration.definition.manifest.id === id))
       throw new Error('Plugin defaults require an installed extension');
-  const storage = await openSqliteStorage({
-    ...config.storage,
-    databasePath: config.databasePath,
-    exclusive: true,
-  });
+  const openedStorage = await openApplicationStorage(config, dependencies);
+  const storage = openedStorage.handle;
+  const storageController = openedStorage.controller;
   const configuredGuest =
     !dependencies.authenticate &&
     !config.gateway.publicUrl &&
@@ -584,15 +686,17 @@ async function startWithProvider(
     );
   }
   const hookedStorage = plugins.wrapStorage(storage);
+  const modelUsageStore = openedStorage.stats.usage;
+  const promptCaptureStore = openedStorage.stats.prompts;
   const modelUsage = createModelUsageService({
-    store: attachModelUsageSqlite(storage),
-    prompts: attachPromptCaptureSqlite(storage),
+    store: modelUsageStore,
+    prompts: promptCaptureStore,
     onError: () =>
       log.error('model_observation.write_failed', { reason: 'observation_not_persisted' }),
   });
   const backgroundBudget = createBackgroundBudgetService({
     storage,
-    usage: attachModelUsageSqlite(storage),
+    usage: modelUsageStore,
   });
   const canStartBackground = async (context: RequestContext): Promise<BackgroundAdmission> => {
     try {
@@ -663,7 +767,14 @@ async function startWithProvider(
   let resumeTaskConfirmations: ((context: RequestContext) => Promise<void>) | undefined;
   let memoryProcessing: ReturnType<typeof createMemoryProcessing> | undefined;
   let localMemoryReader: LocalMemoryReader | undefined;
+  let memoryWriter:
+    | ((context: RequestContext) => Promise<import('@hh/memory/generation').MemoryService>)
+    | undefined;
   let sourceTools: ToolService | undefined;
+  const memoryModifyTools = createMemoryModifyTools({
+    service: () => memoryWriter,
+    getConversation: (context, id) => conversations.get(context, id),
+  });
   const memoryEvidence = createIssuedMemoryEvidence(() => localMemoryReader);
   const memoryTools = withMemoryRead(
     plugins.tools,
@@ -738,21 +849,11 @@ async function startWithProvider(
         }
       : undefined);
   type ConversationCompileInput = Parameters<ConversationContextPort['compile']>[1];
-  let recallEmbedding = config.memory?.embedding;
-  const supportsLocalRecallFallback = () =>
-    dependencies.embeddingSettings &&
-    recallEmbedding?.provider === 'local-onnx' &&
-    recallEmbedding.model === 'towing/gte-small-zh' &&
-    recallEmbedding.dimensions === 512 &&
-    recallEmbedding.dtype === 'q8';
-  // Cosine similarity for this bundled model is distinct from the cloud judge's confidence.
-  const localFallbackMinSimilarity = 0.82;
   let recallLocalMemory:
     | ((
         context: RequestContext,
         input: ConversationCompileInput,
-        fallbackMinSimilarity?: number,
-      ) => Promise<ConversationMemoryRecall | undefined>)
+      ) => Promise<PromptMemoryRecall | undefined>)
     | undefined;
   let scopedPreferenceRules:
     | ((context: RequestContext, text: string) => Promise<readonly { content: string }[]>)
@@ -770,15 +871,6 @@ async function startWithProvider(
                 input.background || input.conversation.purpose === 'history' || !recall
                   ? undefined
                   : observePreparation('context.recall_memory', () => recall(context, input));
-              const localFallback =
-                !input.background && isMain && supportsLocalRecallFallback() && recall
-                  ? () =>
-                      observePreparation(
-                        'context.recall_memory_fallback',
-                        async () =>
-                          (await recall(context, input, localFallbackMinSimilarity))?.items[0],
-                      )
-                  : undefined;
               const compileAndTransform = async () => {
                 const [agentDefinition, identity, scopedPreferences, replyStyleText] =
                   await Promise.all([
@@ -844,7 +936,6 @@ async function startWithProvider(
                           assessor: isMain
                             ? (mainMemoryAssessor ?? memoryAssessor)
                             : memoryAssessor,
-                          localFallback,
                         },
                     backgroundBudget.executionPolicy,
                   ),
@@ -857,7 +948,6 @@ async function startWithProvider(
         }),
       )
     : undefined;
-  if (compiler && config.memory?.enabled) compiler.prepareRecentMainMessages = true;
   let gateway: GatewayHandle | undefined;
   const attentionReads = createAttentionReadReceipts(storage);
   const browserConnection = browser?.open(config.storage.dataRoot, {
@@ -1036,6 +1126,7 @@ async function startWithProvider(
             : {}),
           tools: () => [
             memoryTools,
+            memoryModifyTools,
             ...(processing ? [processing.tools] : []),
             ...(sourceTools ? [sourceTools] : []),
             skillTools,
@@ -1432,6 +1523,7 @@ async function startWithProvider(
         ingestion = assembleIngestion(
           hookedStorage,
           {
+            dataDirectory: config.storage.dataRoot,
             deployments: discoveredDeployments,
             channels: discoveredDeployments.flatMap((d) =>
               d.registration ? [d.registration] : [],
@@ -1769,7 +1861,11 @@ async function startWithProvider(
           () => rawMemoryModel.generate(context, request, callOptions),
         ),
     };
-    const memoryStorage = await attachMemorySqlite(storage);
+    const memoryStorage = {
+      memory: openedStorage.memory.documents,
+      recentMemory: openedStorage.memory.recent,
+      recentJsonl: openedStorage.memory.recentJsonl,
+    };
     const recentMemory = config.memory?.enabled
       ? createRecentMemoryService(memoryStorage.recentMemory, memoryStorage.recentJsonl)
       : undefined;
@@ -2092,7 +2188,6 @@ async function startWithProvider(
           throw error;
         }
         embedding = next;
-        recallEmbedding = configuration;
       });
     }
     const projection = store ? createMemoryGenerationProjection(hookedStorage, store) : undefined;
@@ -2145,8 +2240,10 @@ async function startWithProvider(
     const memoryWikiReader = createMemoryGenerationService(hookedStorage, memoryModel, {
       ...(projection ? { recallProjection: projection } : {}),
     });
-    if (publishedMemoryStore && projection)
+    if (publishedMemoryStore && projection) {
+      memoryWriter = memoryWikiService;
       localMemoryReader = { store: publishedMemoryStore, projection, generated: memoryWikiReader };
+    }
     scopedPreferenceRules = memoryWikiReader.scopedPreferences;
     const ideaPlugins = config.memory?.enabled
       ? withMemoryIdeaSuggestions(plugins, {
@@ -2263,70 +2360,23 @@ async function startWithProvider(
         return describeGenerationConfig(context, saved);
       },
     };
-    async function prepareRecentRecall(
-      context: RequestContext,
-      input: ConversationCompileInput,
-    ): Promise<RecentRecallOptions | undefined> {
-      if (!recentMemory || !input.recentMainMessages?.length) return undefined;
-      const conversation = {
-        sourceKind: 'agent-main' as const,
-        connectionId: 'local-runtime',
-        conversationId: input.conversation.conversationId,
-      };
-      const inContext = new Set(input.messages.map(({ messageId }) => messageId));
-      const messages = input.recentMainMessages
-        .filter(({ messageId, text }) => !inContext.has(messageId) && text.length <= 4_000)
-        .map((message) => ({
-          op: 'upsert' as const,
-          messageId: message.messageId,
-          sourceRevision: 1,
-          sentAt: message.createdAt,
-          authorRole: message.role,
-          text: message.text,
-        }));
-      if (!messages.length) return undefined;
-      const triggerTime = Date.parse(input.trigger.createdAt);
-      try {
-        await recentMemory.ingest(context, { conversation, messages });
-        return {
-          conversations: [conversation],
-          from: new Date(triggerTime - 30 * 60_000).toISOString(),
-          limit: 6,
-        };
-      } catch (error) {
-        log.error('memory_recall.recent_index_failed', {
-          code: error instanceof ApplicationError ? error.code : 'unavailable',
-        });
-        return undefined;
-      }
-    }
-    recallLocalMemory = async (context, input, fallbackMinSimilarity) => {
+    recallLocalMemory = async (context, input) => {
       const query = Array.from(input.trigger.text.trim()).slice(0, 4096).join('');
       if (!query || !publishedMemoryStore) return undefined;
-      if (!embedding && fallbackMinSimilarity !== undefined) return undefined;
-      const mode = !embedding
-        ? 'keyword'
-        : fallbackMinSimilarity === undefined
-          ? 'hybrid'
-          : 'vector';
+      const mode = embedding ? 'hybrid' : 'keyword';
       try {
         // A short follow-up ("发布", "把 id 给我") only makes sense next to what came just before it.
         const previous = input.messages.filter((message) => message.seq < input.trigger.seq).at(-1);
         const recent = previous ? Array.from(previous.text.trim()).slice(-300).join('') : '';
-        const recentOptions =
-          fallbackMinSimilarity === undefined
-            ? await prepareRecentRecall(context, input)
-            : undefined;
         const result = await publishedMemoryStore.recall(context, {
           query,
-          ...(recentOptions ? { recent: recentOptions } : {}),
-          ...(recent && fallbackMinSimilarity === undefined ? { context: recent } : {}),
+          // Keep verbatim evidence out of automatic recall, including the RRF fallback.
+          filter: { excludeSourceKinds: ['original'] },
+          ...(recent ? { context: recent } : {}),
           mode,
           // Foreground recall ranks already extracted facts without waiting on the graph model.
           ...(mode === 'hybrid' ? { includeGraph: 'stored' as const } : {}),
-          ...(fallbackMinSimilarity === undefined
-            ? { topK: 5 }
-            : { topK: 1, minVectorScore: fallbackMinSimilarity }),
+          topK: 5,
           rerank: false,
           maxContentChars: 4_000,
           now: memorySourceTimeInZone(input.trigger.createdAt, hostTimezone()),
@@ -2341,19 +2391,8 @@ async function startWithProvider(
                 (channel) => channel.state !== 'not_requested' && channel.reason,
               )?.reason
             : result.channels[mode].reason;
-        const inContext = new Set(input.messages.map(({ messageId }) => messageId));
-        const visibleRecent = input.recentMainMessages
-          ? new Map(input.recentMainMessages.map((message) => [message.messageId, message]))
-          : undefined;
-        const recentHits = result.recent?.items.filter(({ messageId, text, authorRole }) => {
-          const original = visibleRecent?.get(messageId);
-          return (
-            original?.text === text && original.role === authorRole && !inContext.has(messageId)
-          );
-        });
         return {
           source: 'pa',
-          ...(recentHits?.length ? { recent: recentHits } : {}),
           partial: result.partial,
           ...(reason ? { reason } : {}),
           items: items.map((item) => {
@@ -2380,8 +2419,8 @@ async function startWithProvider(
       }
     };
     memoryProcessing = createMemoryProcessing({
-      flushProfileProjections: async (context) =>
-        (await memoryWikiService(context)).flushProfileProjections(context),
+      flushProfileProjections: async (context, allowed) =>
+        (await memoryWikiService(context)).flushProfileProjections(context, allowed),
       canStartBackground,
       storage: hookedStorage,
       conversations,
@@ -2545,6 +2584,14 @@ async function startWithProvider(
         },
       };
     gateway = await startGateway(config.gateway, {
+      ...(dependencies.storageControlToken && storageController
+        ? {
+            hostStorage: {
+              token: dependencies.storageControlToken,
+              controller: storageController,
+            },
+          }
+        : {}),
       conversations,
       attentionReads,
       ...(nativeRuntime ? { outputs: nativeRuntime.outputs } : {}),
@@ -2823,6 +2870,9 @@ async function startWithProvider(
       url: gateway.url,
       ...(localRuntimes ? { localRuntimes } : {}),
       ...(nativeRuntime ? { tryPauseForRestart: nativeRuntime.tryPauseForRestart } : {}),
+      beginStorageRestart() {
+        defaultSkillSyncStop.abort();
+      },
       storage: {
         databasePath: storage.databasePath,
         schemaVersion: storage.schemaVersion,
