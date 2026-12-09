@@ -9,7 +9,7 @@ import {
 } from '@hh/runtime';
 import { startCodexNativeTiming, createLogger } from '@hh/observability';
 import type { CodexStartupEvent } from '@hh/harness-adapter/harness/codex';
-import { macOSCodexPath } from './install/environment.js';
+import { localHarnessEnvironment } from './launch/environment.js';
 import { createNativeInference } from './native-inference.js';
 import type {
   RuntimeHarnessOptions,
@@ -74,10 +74,15 @@ function configureRuntimeProfile(
     throw new Error(configured.kind + '_agent_binding_required');
   async function entry(
     kind: 'pi' | 'codex',
-    native: { command?: string; commandArgs?: readonly string[] },
+    native: { command?: string; commandArgs?: readonly string[]; env?: NodeJS.ProcessEnv },
   ) {
-    if (!options.harnessInstallations || (native.command && native.command !== kind)) return {};
-    const selected = await options.harnessInstallations.discover(kind);
+    const installations =
+      native.command && native.command !== kind ? undefined : options.harnessInstallations;
+    const [env, selected] = await Promise.all([
+      localHarnessEnvironment(native.env),
+      installations?.discover(kind),
+    ]);
+    if (!installations) return { env };
     if (!selected) throw new Error('harness_cli_missing');
     const commandArgs = [...selected.args, ...(native.commandArgs ?? [])];
     if (
@@ -87,19 +92,18 @@ function configureRuntimeProfile(
     )
       commandArgs.push('--no-daemon');
     return {
+      env,
       command: selected.command,
       commandArgs,
     };
   }
-  const managedEntry =
-    configured.kind === 'codex' &&
-    !!options.harnessInstallations &&
-    (!configured.options.command || configured.options.command === 'codex');
-  let desktopPath: Promise<string> | undefined;
   const protocols = configured.kind === 'registered' ? [] : harnessModelProtocols(configured.kind);
   return {
     ...base,
-    managedEntry,
+    managedEntry:
+      configured.kind === 'codex' &&
+      !!options.harnessInstallations &&
+      (!configured.options.command || configured.options.command === 'codex'),
     modelProtocols: protocols,
     desktopDefaultConnection: requireConnection === true,
     boundToolOrigin: configured.kind === 'codex' || configured.kind === 'pi',
@@ -250,23 +254,12 @@ function configureRuntimeProfile(
           );
         else if (config.kind === 'codex') {
           const native = nativeSession ? nativeCodexOptions(config) : config.options;
-          // A command with its own cwd may bypass Codex's interactive shell snapshot.
-          const env: NodeJS.ProcessEnv = native.env ?? process.env;
-          if (process.platform === 'darwin' && requireConnection && managedEntry && env.PATH) {
-            const inherited = env.PATH;
-            desktopPath ??= macOSCodexPath(homedir(), inherited).catch(() => {
-              desktopPath = undefined;
-              startupLog.warn('runtime.codex.shell_path_unavailable');
-              return inherited;
-            });
-          }
-          const [resolved, path] = await Promise.all([entry('codex', native), desktopPath]);
+          const resolved = await entry('codex', native);
           entryPath = resolved.command;
           recordStartup?.({ phase: 'spawn_requested' });
           harness = createHarness('codex', {
             ...native,
             ...resolved,
-            ...(path ? { env: { ...env, PATH: path } } : {}),
             ...(ephemeral ? { ephemeral: true } : {}),
             ...(onConnectionLost ? { onConnectionLost } : {}),
             ...(onConnectionRestored ? { onConnectionRestored } : {}),
