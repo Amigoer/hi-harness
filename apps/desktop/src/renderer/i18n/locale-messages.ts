@@ -2088,7 +2088,7 @@ export const zhCN = {
   'desktop.items.standalone': '独立任务',
   'desktop.task.linkedGoal': '关联目标',
   'desktop.items.select': '选择任务：',
-  'desktop.task.assistant': 'hi harness 负责',
+  'desktop.task.assistant': '小嗨负责',
   'desktop.task.mine': '我负责',
   'desktop.items.askForHelp': '请{name}协助',
   'desktop.items.quickFilters': '快速筛选任务',
