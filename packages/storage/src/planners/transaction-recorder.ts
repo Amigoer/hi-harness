@@ -1116,7 +1116,7 @@ export class TransactionRecorder implements StorageService {
                   : {}),
               },
             );
-            const bufferedPutById = new Map<string, StoredRecord<R>>();
+            const bufferedInPlacePutById = new Map<string, StoredRecord<R>>();
             const bufferedPutsOrdered: StoredRecord<R>[] = [];
             for (const entry of relevantBuffered) {
               if (entry.kind !== 'put') continue;
@@ -1125,7 +1125,9 @@ export class TransactionRecorder implements StorageService {
                 revision: entry.revision,
                 value: JSON.parse(entry.valueJson) as R,
               };
-              bufferedPutById.set(entry.id, rec);
+              if (!entry.hadDelete) {
+                bufferedInPlacePutById.set(entry.id, rec);
+              }
               bufferedPutsOrdered.push(rec);
             }
 
@@ -1133,7 +1135,7 @@ export class TransactionRecorder implements StorageService {
             const combinedWork: StoredRecord<R>[] = [];
             for (const row of allPrimaryWork) {
               if (overriddenIds.has(row.id)) {
-                const replacement = bufferedPutById.get(row.id);
+                const replacement = bufferedInPlacePutById.get(row.id);
                 if (replacement) {
                   combinedWork.push(replacement);
                   placed.add(row.id);
@@ -1260,7 +1262,9 @@ export class TransactionRecorder implements StorageService {
                 value: parsed,
               };
               bufferedMatches.push(match);
-              bufferedMatchById.set(entry.id, match);
+              if (!entry.hadDelete) {
+                bufferedMatchById.set(entry.id, match);
+              }
             }
           }
 

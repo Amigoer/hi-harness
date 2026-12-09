@@ -353,7 +353,8 @@ export function createStorageInstancesController(
             actions.push('updateSchedule');
             if (
               instance.retainPermanently !== true &&
-              (instance.cleanupAt === undefined || currentMs >= instance.cleanupAt)
+              (instance.cleanupAt === undefined || currentMs >= instance.cleanupAt) &&
+              !retirement.isBackendDrainPending(instance.id)
             ) {
               actions.push('cleanup');
             }

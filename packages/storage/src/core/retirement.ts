@@ -72,6 +72,8 @@ export interface StorageRetirementManager {
     options?: CleanupRetiredInstanceOptions,
   ): Promise<CleanupRetiredInstanceResult>;
   dismissCleaned(targetId: string, options?: DismissCleanedOptions): Promise<void>;
+  /** Returns true while a detached backend for `targetId` still has a pending quarantined write or close. */
+  isBackendDrainPending(targetId: string): boolean;
 }
 
 export function defaultResolveInstancePath(instance: StorageInstanceRecord): string | undefined {
@@ -157,6 +159,14 @@ export function createStorageRetirementManager(
   const resolvePath = options.resolveInstancePath ?? defaultResolveInstancePath;
   const nowMs = options.nowMs ?? (() => Date.now());
 
+  const pendingDetachedCloses = new Map<string, Promise<void>>();
+
+  function isBackendDrainPending(targetId: string): boolean {
+    return (
+      pendingDetachedCloses.has(targetId) || peerQueue?.getPeerQuarantine(targetId) !== undefined
+    );
+  }
+
   function assertNotClosed(): void {
     if (topology.isClosed) {
       throw new StorageClosedError('storage_closed');
@@ -171,12 +181,16 @@ export function createStorageRetirementManager(
     if (backend) {
       topology.unregisterBackend(targetId);
       const quarantine = peerQueue?.getPeerQuarantine(targetId);
-      if (quarantine) {
-        void quarantine.finally(() => {
-          void backend.close().catch(() => undefined);
+      const closePromise = (quarantine ? quarantine.catch(() => undefined) : Promise.resolve())
+        .then(() => backend.close().catch(() => undefined))
+        .finally(() => {
+          if (pendingDetachedCloses.get(targetId) === closePromise) {
+            pendingDetachedCloses.delete(targetId);
+          }
         });
-      } else {
-        await backend.close().catch(() => undefined);
+      pendingDetachedCloses.set(targetId, closePromise);
+      if (!quarantine) {
+        await closePromise;
       }
     }
   }
@@ -684,7 +698,8 @@ export function createStorageRetirementManager(
           instance.retainPermanently !== true &&
           instance.cleanupAt !== undefined &&
           timestampMs >= instance.cleanupAt &&
-          !instance.cleanupBlockedReason,
+          !instance.cleanupBlockedReason &&
+          !isBackendDrainPending(instance.id),
       );
       for (const candidate of dueCleanup) {
         if (topology.isClosed) break;
@@ -782,6 +797,15 @@ export function createStorageRetirementManager(
                 },
                 result: { kind: 'metadata_cleaned' as const, instance: cleanedInstance },
               };
+            }
+
+            // Defer destructive disk cleanup until any quarantined peer write and deferred backend.close() finish.
+            // Never wait under topology.runLifecycle so unrelated control-plane operations stay responsive.
+            if (isBackendDrainPending(targetId)) {
+              throw new ApplicationError(
+                'conflict',
+                `Storage instance "${targetId}" cannot be cleaned while its detached backend is still draining or closing`,
+              );
             }
 
             // Owned local instance without a persisted cleanupProof cannot authorize disk deletion.
@@ -950,5 +974,7 @@ export function createStorageRetirementManager(
         });
       });
     },
+
+    isBackendDrainPending,
   };
 }
