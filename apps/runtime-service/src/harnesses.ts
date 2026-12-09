@@ -9,6 +9,7 @@ import {
 } from '@hh/runtime';
 import { startCodexNativeTiming, createLogger } from '@hh/observability';
 import type { CodexStartupEvent } from '@hh/harness-adapter/harness/codex';
+import { localHarnessEnvironment } from './launch/environment.js';
 import { createNativeInference } from './native-inference.js';
 import type {
   RuntimeHarnessOptions,
@@ -73,10 +74,15 @@ function configureRuntimeProfile(
     throw new Error(configured.kind + '_agent_binding_required');
   async function entry(
     kind: 'pi' | 'codex',
-    native: { command?: string; commandArgs?: readonly string[] },
+    native: { command?: string; commandArgs?: readonly string[]; env?: NodeJS.ProcessEnv },
   ) {
-    if (!options.harnessInstallations || (native.command && native.command !== kind)) return {};
-    const selected = await options.harnessInstallations.discover(kind);
+    const installations =
+      native.command && native.command !== kind ? undefined : options.harnessInstallations;
+    const [env, selected] = await Promise.all([
+      localHarnessEnvironment(native.env),
+      installations?.discover(kind),
+    ]);
+    if (!installations) return { env };
     if (!selected) throw new Error('harness_cli_missing');
     const commandArgs = [...selected.args, ...(native.commandArgs ?? [])];
     if (
@@ -86,6 +92,7 @@ function configureRuntimeProfile(
     )
       commandArgs.push('--no-daemon');
     return {
+      env,
       command: selected.command,
       commandArgs,
     };
