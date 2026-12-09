@@ -9,11 +9,18 @@ function excerpt(text: string) {
 export function sidechatTitleGenerator(
   options: Pick<
     RuntimeConversationOptions,
-    'runtimes' | 'defaultModel' | 'completeConfiguredTitleModel' | 'modelUsage'
+    'runtimes' | 'completeConfiguredTitleModel' | 'modelUsage'
   >,
 ): NonNullable<ConversationDependencies['generateSidechatTitle']> {
   return async (context, exchange, signal) => {
-    const model = exchange.model ?? (await options.defaultModel?.(context, exchange.profileId));
+    let model = exchange.model;
+    if (!model) {
+      // The turn used its native default. Keep the exchange with that profile.
+      const available = (
+        await options.runtimes.nativeInferenceModels(context, exchange.profileId)
+      ).filter((item) => item.source === 'native' && item.available !== false);
+      model = available.find((item) => item.isDefault) ?? available[0];
+    }
     if (!model || signal.aborted) return;
     const { text: prompt } = await createPromptService().render({
       id: 'conversation.sidechat-title',

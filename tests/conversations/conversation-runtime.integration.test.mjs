@@ -428,7 +428,7 @@ for (const [shutdown, persisted] of [
   );
 }
 
-async function titleFixture(t, { runtimes = fakeRuntimes(), ...options }) {
+async function titleFixture(t, { runtimes = fakeRuntimes(), sessionModel, ...options }) {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   const bundle = createRuntimeConversationService({
     storage,
@@ -443,6 +443,15 @@ async function titleFixture(t, { runtimes = fakeRuntimes(), ...options }) {
   });
   const side = await bundle.chat.createHistoryDraft(owner, 'codex', randomUUID());
   const id = side.conversationId;
+  if (sessionModel)
+    await bundle.conversations.selectProfile(
+      owner,
+      id,
+      'codex',
+      undefined,
+      undefined,
+      sessionModel,
+    );
   async function send(text) {
     const { turn } = await bundle.conversations.send(owner, {
       conversationId: id,
@@ -485,10 +494,10 @@ for (const [question, title] of [
       calls.push({ profileId, request });
       return title;
     };
-    const side = await titleFixture(t, {
-      runtimes,
-      defaultModel: async () => ({ id: 'fixture-model' }),
-    });
+    runtimes.nativeInferenceModels = async () => [
+      { id: 'fixture-model', source: 'native', isDefault: true },
+    ];
+    const side = await titleFixture(t, { runtimes });
     const turnId = await side.send(question);
     await side.waitForTurn(turnId, 'awaiting_approval');
     assert.equal(await side.title(), Array.from(question).slice(0, 40).join(''));
@@ -512,7 +521,7 @@ test('a late title cannot overwrite an explicit rename, even back to the fallbac
   const response = Promise.withResolvers();
   const requests = [];
   const side = await titleFixture(t, {
-    defaultModel: async () => ({ id: 'custom-model', configurationId: 'saved-model' }),
+    sessionModel: { id: 'custom-model', configurationId: 'saved-model' },
     completeConfiguredTitleModel: async (_ctx, request) => {
       requests.push(request);
       return response.promise;
@@ -545,10 +554,16 @@ for (const mode of [
       if (mode === 'failed inference') throw Error('provider unavailable');
       return 'first line\nextra explanation';
     };
+    runtimes.nativeInferenceModels = async () =>
+      mode === 'missing model' ? [] : [{ id: 'fixture-model', source: 'native' }];
     const side = await titleFixture(t, {
       runtimes,
       canStartBackground: async () => mode !== 'exhausted background budget',
-      defaultModel: async () => (mode === 'missing model' ? undefined : { id: 'fixture-model' }),
+      defaultModel: async () => ({ id: 'other-provider', configurationId: 'unrelated' }),
+      completeConfiguredTitleModel: async () => {
+        calls++;
+        return 'Unexpected provider';
+      },
     });
     const opening = 'Could you explain why this backup directory uses so much space?';
     await side.finishTurn(opening);
@@ -567,7 +582,7 @@ test('renaming a side chat before the opening turn settles suppresses inference'
   };
   const side = await titleFixture(t, {
     runtimes,
-    defaultModel: async () => ({ id: 'test-model' }),
+    sessionModel: { id: 'test-model' },
   });
   const turnId = await side.send('Opening question');
   await side.waitForTurn(turnId, 'awaiting_approval');
