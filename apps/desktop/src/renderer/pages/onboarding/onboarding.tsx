@@ -497,7 +497,14 @@ function AgentSelection({
           if (current()) setInstalled(detected);
         } catch {
           if (!current()) return;
-          setUnverified((previous) => [...previous, 'pi', 'codex', 'openclaw', 'opencode']);
+          setUnverified((previous) => [
+            ...previous,
+            'pi',
+            'codex',
+            'openclaw',
+            'opencode',
+            'antigravity',
+          ]);
         } finally {
           if (current()) setDetectionPending(false);
         }

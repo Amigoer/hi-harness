@@ -855,6 +855,8 @@ export const zhCN = {
     'Codex 已安装，等待开发 Runtime 加载新版。如果没有自动切换，请重启开发 Runtime。',
   'settings.codex.lastKnownVersion': '上次检测到的版本：',
   'settings.harnessSettings.usesYourConfiguredClaudeCode': '使用已配置的 Claude Code。',
+  'settings.harnessSettings.usesYourConfiguredAntigravity':
+    '使用本机已安装的 Antigravity CLI（agy）及其账号模型。',
   'settings.harnessSettings.startsADedicatedGatewayWith':
     '使用已安装的 OpenClaw CLI 启动独立的 Gateway。',
   'settings.harnessSettings.startsADedicatedServiceWith':
@@ -3862,6 +3864,8 @@ export const en = {
     'Codex is installed. If the development Runtime does not reload automatically, restart it to use the new version.',
   'settings.codex.lastKnownVersion': 'Last detected version:',
   'settings.harnessSettings.usesYourConfiguredClaudeCode': 'Uses your configured Claude Code.',
+  'settings.harnessSettings.usesYourConfiguredAntigravity':
+    'Uses your installed Antigravity CLI (agy) and account models.',
   'settings.harnessSettings.startsADedicatedGatewayWith': 'Uses your installed OpenClaw CLI.',
   'settings.harnessSettings.startsADedicatedServiceWith': 'Uses your installed OpenCode CLI.',
   'settings.harnessSettings.checkingForCodexUpdates': 'Checking for Codex updates…',

@@ -1,7 +1,14 @@
 import type { ContextPack, ToolDefinition } from './domain.js';
 import type { JsonValue } from './common.js';
 
-export const runtimeKinds = ['codex', 'pi', 'openclaw', 'opencode', 'claude-code'] as const;
+export const runtimeKinds = [
+  'codex',
+  'pi',
+  'openclaw',
+  'opencode',
+  'claude-code',
+  'antigravity',
+] as const;
 /** Built-in kinds are listed for product settings. Registered drivers own their identifiers. */
 export type RuntimeKind = string;
 export function isRuntimeKind(value: string): boolean {

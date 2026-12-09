@@ -58,6 +58,7 @@ export const harnessLabels = {
   'claude-code': 'Claude Code',
   openclaw: 'OpenClaw',
   opencode: 'OpenCode',
+  antigravity: 'Antigravity',
 };
 
 export const runtimeIcons = {
@@ -66,6 +67,7 @@ export const runtimeIcons = {
   'claude-code': './source-claude.svg',
   openclaw: './source-openclaw.svg',
   opencode: './source-opencode.png',
+  antigravity: './source-antigravity.svg',
 };
 
 const descriptions = {
@@ -73,6 +75,7 @@ const descriptions = {
   'claude-code': 'settings.harnessSettings.usesYourConfiguredClaudeCode',
   openclaw: 'settings.harnessSettings.startsADedicatedGatewayWith',
   opencode: 'settings.harnessSettings.startsADedicatedServiceWith',
+  antigravity: 'settings.harnessSettings.usesYourConfiguredAntigravity',
 } as const;
 type LocalHarness = 'openclaw' | 'opencode' | 'pi' | 'codex';
 export type CodexCliStatus = {

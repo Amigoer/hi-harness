@@ -86,6 +86,7 @@ test('zero-profile Runtime separates installation privileges from account-scoped
     codex: true,
     opencode: false,
     openclaw: false,
+    antigravity: false,
     canManage: false,
   });
   assert.equal((await request(member.token, '/codex')).status, 403);

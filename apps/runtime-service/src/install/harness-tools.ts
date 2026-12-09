@@ -39,11 +39,17 @@ import type { RuntimeLaunchInput } from '../launch/control.js';
 const exec = promisify(execFile);
 const windows = process.platform === 'win32';
 const platform = (windows ? 'windows' : process.platform) + '-' + process.arch;
-export const harnessKinds = ['pi', 'codex', 'opencode', 'openclaw'] as const;
+export const harnessKinds = ['pi', 'codex', 'opencode', 'openclaw', 'antigravity'] as const;
 export type InstallKind = (typeof harnessKinds)[number];
+type ManagedInstallKind = 'pi' | 'opencode' | 'openclaw';
 type Entry = { command: string; args: string[] };
 const direct = (command: string): Entry => ({ command, args: [] });
-const versions = { pi: '1.5.2', opencode: '1.19.5', openclaw: '2026.10.9' };
+const executableName = (kind: InstallKind) => (kind === 'antigravity' ? 'agy' : kind);
+const versions: Record<ManagedInstallKind, string> = {
+  pi: '1.5.2',
+  opencode: '1.19.5',
+  openclaw: '2026.10.9',
+};
 const piHashes: Record<string, string> = {
   'darwin-arm64': '56b5e194d485ced555667b8ba3276157a8272e9ecde9e001e428af80985bdd9b',
   'darwin-x64': 'f997a088613514ac97d913aeea7642094d84fe6d46854ff7e64e2c12e536dc50',
@@ -53,7 +59,7 @@ const piHashes: Record<string, string> = {
   'windows-x64': 'e6adb8cb8c84eca14391ad24b363de9d2be98a89ca3ba3fdee1fa4de32b7f2e8',
 };
 
-function managedEntry(kind: Exclude<InstallKind, 'codex'>, root: string): Entry {
+function managedEntry(kind: ManagedInstallKind, root: string): Entry {
   if (kind === 'pi') return direct(join(root, 'pi', windows ? 'pi.exe' : 'pi'));
   if (kind === 'opencode')
     return direct(join(root, 'node_modules', 'opencode-ai', 'bin', 'opencode.exe'));
@@ -98,7 +104,7 @@ async function fetchArchive(
     throw new Error('harness_install_integrity');
 }
 
-async function installPackage(kind: Exclude<InstallKind, 'codex'>, stage: string, scratch: string) {
+async function installPackage(kind: ManagedInstallKind, stage: string, scratch: string) {
   if (kind === 'pi') {
     const hash = piHashes[platform];
     if (!hash) throw new Error('harness_install_unsupported');
@@ -190,9 +196,9 @@ export async function probeHarnessVersion(entry: Entry) {
 
 export async function probeHarness(kind: InstallKind, entry: Entry) {
   try {
-    if (kind === 'pi') {
+    if (kind === 'pi' || kind === 'antigravity') {
       return await withPrivateTempDirectory(async (cwd) => {
-        const harness = createHarness('pi', {
+        const harness = createHarness(kind, {
           cwd,
           command: entry.command,
           commandArgs: entry.args,
@@ -282,8 +288,7 @@ export function createHarnessInstallations(
     return changed;
   }
   const tools = join(directory, 'harnesses', 'tools');
-  const root = (kind: Exclude<InstallKind, 'codex'>) =>
-    join(tools, kind + '-' + versions[kind] + '-managed');
+  const root = (kind: ManagedInstallKind) => join(tools, kind + '-' + versions[kind] + '-managed');
   async function* candidates(kind: InstallKind): AsyncGenerator<Entry> {
     if (kind === 'codex') {
       const saved = await selection();
@@ -292,7 +297,7 @@ export function createHarnessInstallations(
         yield direct(entry.command);
       if (saved.lastVerified && isAbsolute(saved.lastVerified)) yield direct(saved.lastVerified);
       if (saved.fallback && isAbsolute(saved.fallback)) yield direct(saved.fallback);
-    } else {
+    } else if (kind !== 'antigravity') {
       yield managedEntry(kind, root(kind));
       const otherVersions = (await listDirectories(tools))
         .filter((name) => {
@@ -310,6 +315,7 @@ export function createHarnessInstallations(
         };
     }
     const home = homedir();
+    const binaryName = executableName(kind);
     const dirs = [
       ...(process.env.PATH ?? '').split(delimiter),
       join(home, '.local/bin'),
@@ -319,7 +325,7 @@ export function createHarnessInstallations(
       '/usr/local/bin',
     ];
     for (const dir of new Set(dirs.filter(isAbsolute))) {
-      yield direct(join(dir, windows ? kind + '.exe' : kind));
+      yield direct(join(dir, windows ? binaryName + '.exe' : binaryName));
       if (windows && kind === 'openclaw')
         yield {
           command: process.execPath,
@@ -336,13 +342,13 @@ export function createHarnessInstallations(
       if (command) yield direct(command);
     }
     if (process.platform === 'darwin') {
-      const shell = await exec('/bin/zsh', ['-lic', 'command -v ' + kind], {
+      const shell = await exec('/bin/zsh', ['-lic', 'command -v ' + binaryName], {
         env: installEnvironment(home),
         timeout: 5000,
         maxBuffer: 16384,
       }).catch(() => undefined);
       const path = shell?.stdout.trim().split('\n').at(-1);
-      if (path && isAbsolute(path) && basename(path) === kind) yield direct(path);
+      if (path && isAbsolute(path) && basename(path) === binaryName) yield direct(path);
       if (kind === 'codex')
         for (const apps of ['/Applications', join(home, 'Applications')])
           for (const app of ['Codex.app', 'ChatGPT.app'])
@@ -415,6 +421,8 @@ export function createHarnessInstallations(
         if (!supported) throw new Error('harness_install_unsupported');
         await selectCodexRelease(directory, null);
       }
+    } else if (kind === 'antigravity') {
+      throw new Error('harness_install_unsupported');
     } else {
       await installPrivateDirectory(root(kind), async (stage, scratch) => {
         await installPackage(kind, stage, scratch);

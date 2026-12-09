@@ -77,7 +77,11 @@ export async function routeRuntime(
       }
       if (
         parts[3] === 'install' &&
-        (kind === 'pi' || kind === 'codex' || kind === 'openclaw' || kind === 'opencode')
+        (kind === 'pi' ||
+          kind === 'codex' ||
+          kind === 'openclaw' ||
+          kind === 'opencode' ||
+          kind === 'antigravity')
       ) {
         send(await service.install(kind));
         return true;

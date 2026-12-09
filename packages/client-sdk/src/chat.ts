@@ -364,10 +364,10 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     updateCodex: (version: string) =>
       request<void>('/v1/harness-installations/codex/update', 'POST', { value: version }),
     harnessInstallations: () =>
-      request<Record<'pi' | 'codex' | 'openclaw' | 'opencode' | 'canManage', boolean>>(
-        '/v1/harness-installations',
-      ),
-    installHarness: (kind: 'pi' | 'codex' | 'openclaw' | 'opencode') =>
+      request<
+        Record<'pi' | 'codex' | 'openclaw' | 'opencode' | 'antigravity' | 'canManage', boolean>
+      >('/v1/harness-installations'),
+    installHarness: (kind: 'pi' | 'codex' | 'openclaw' | 'opencode' | 'antigravity') =>
       request<{ version: string }>('/v1/harness-installations/' + kind + '/install', 'POST', {}),
     connectHarness: (kind: 'openclaw' | 'opencode') =>
       request<{ profileId: string }>('/v1/harness-installations/' + kind + '/connect', 'POST', {}),
