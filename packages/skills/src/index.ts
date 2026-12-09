@@ -732,7 +732,10 @@ function checkRelative(file: string): void {
     throw new SkillError('invalid_path');
 }
 
-/** Allow Unicode and space-containing relative paths when reading existing skill files. */
+/**
+ * Allow Unicode and space-containing relative paths when reading existing skill files.
+ * Rejects `:` across all platforms to block Windows drive-relative paths and NTFS ADS.
+ */
 function checkReadableRelative(file: string): string[] {
   if (!file || /[\\:\p{Cc}]/u.test(file) || path.isAbsolute(file))
     throw new SkillError('invalid_path');

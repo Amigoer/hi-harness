@@ -75,7 +75,7 @@ struct DesktopLocation {
 
     // Synced skill directories may use any visible directory name, not only lowercase kebab-case.
     static func allowsSkillRoute(verb: String, path: String) -> Bool {
-        guard path.count <= 1024 else { return false }
+        guard path.utf8.count <= 1024 else { return false }
         if path == "/v1/chat/skills" { return verb == "GET" || verb == "POST" }
         guard path.hasPrefix("/v1/chat/skills/") else { return false }
         let remainder = String(path.dropFirst("/v1/chat/skills/".count))
@@ -84,8 +84,11 @@ struct DesktopLocation {
         let query = parts.count == 2 ? String(parts[1]) : nil
         let sourceId = #"^[a-z0-9][a-z0-9-]{0,63}$"#
         if verb == "GET" {
-            if let query, query.range(of: #"^source=[a-z0-9][a-z0-9-]{0,63}$"#, options: .regularExpression) == nil {
-                return false
+            if let query {
+                guard query.hasPrefix("source="),
+                      String(query.dropFirst("source=".count)).range(of: sourceId, options: .regularExpression) != nil else {
+                    return false
+                }
             }
             return validEncodedSkillName(subpath)
         }
