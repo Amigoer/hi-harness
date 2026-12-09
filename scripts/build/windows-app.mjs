@@ -18,6 +18,7 @@ import { buildBridge } from './windows-desktop.mjs';
 import { auditBundleCredentials } from './audit-bundle-credentials.mjs';
 import { installLocalHost } from './local-host.mjs';
 import { auditDistribution } from './audit-distribution.mjs';
+import { trimPackagedDependencies } from './trim-packaged-dependencies.mjs';
 import { desktopConfigRoot, distribution, distributionRoot } from '../dev/distribution.mjs';
 import { root } from '../dev/workspaces.mjs';
 
@@ -131,17 +132,6 @@ run(
   ],
   stage,
 );
-// Check the real Windows native modules with the embedded Node before packaging.
-run(
-  node,
-  [
-    '--input-type=commonjs',
-    '-e',
-    "require('./node_modules/@hh/harness-adapter/dist/selected-harnesses.cjs')",
-  ],
-  app,
-);
-run(node, ['-e', "require('node:sqlite')"], app);
 const sharp = createRequire(join(resources, 'pet-tools/package.json'))('sharp');
 const assets = join(payload, 'Assets');
 await mkdir(assets);
@@ -206,9 +196,10 @@ async function rejectLinks(dir) {
 }
 await rejectLinks(payload);
 await auditBundleCredentials(payload);
-// AppX evaluates each payload file. Keep runtime code and source maps, but omit type
-// declarations from the installed dependencies after auditing the complete package.
+// AppX evaluates each payload file. Remove declarations and known dependency development
+// files after auditing the complete package, while retaining runtime files and licenses.
 let omittedDeclarations = 0;
+let omittedDevelopmentFiles = 0;
 for (const entry of await readdir(resources, { withFileTypes: true })) {
   const modules = join(resources, entry.name, 'node_modules');
   if (!entry.isDirectory() || !existsSync(modules)) continue;
@@ -218,10 +209,25 @@ for (const entry of await readdir(resources, { withFileTypes: true })) {
       omittedDeclarations++;
     }
   }
+  omittedDevelopmentFiles += await trimPackagedDependencies(modules, { hoisted: true });
 }
 console.info(
   `Omitted ${omittedDeclarations} TypeScript declaration files from the Windows package.`,
 );
+console.info(
+  `Omitted ${omittedDevelopmentFiles} additional dependency development files from the Windows package.`,
+);
+// Check the real Windows native modules with the embedded Node after pruning.
+run(
+  node,
+  [
+    '--input-type=commonjs',
+    '-e',
+    "require('./node_modules/@hh/harness-adapter/dist/selected-harnesses.cjs')",
+  ],
+  app,
+);
+run(node, ['-e', "require('node:sqlite')"], app);
 if (stageOnly) {
   console.info('Validated package layout: ' + payload);
 } else {
