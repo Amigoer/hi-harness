@@ -46,6 +46,7 @@ export function ChatMessages({
   const layout = useRef<HTMLDivElement>(null);
   const rail = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const track = useRef<HTMLDivElement>(null);
   const navigation = useRef<HTMLElement>(null);
   const followBottom = useRef(true);
   const jumpFrame = useRef(0);
@@ -104,7 +105,7 @@ export function ChatMessages({
       // compact rail cannot change its own breakpoint and oscillate on resize.
       const hasSpace =
         !!railContainer &&
-        layout.current!.getBoundingClientRect().left >=
+        track.current!.getBoundingClientRect().left >=
           railContainer.getBoundingClientRect().left + 56;
       setNavigationInset(!hasSpace);
       if (rail.current) {
@@ -145,8 +146,8 @@ export function ChatMessages({
     const observer = new ResizeObserver(scheduleUpdate);
     observer.observe(element);
     observer.observe(layout.current!);
+    if (track.current) observer.observe(track.current, { box: 'border-box' });
     if (rail.current?.offsetParent) observer.observe(rail.current.offsetParent);
-    for (const child of element.children) observer.observe(child, { box: 'border-box' });
     element.addEventListener('scroll', onScroll, { passive: true });
     update();
     return () => {
@@ -425,7 +426,9 @@ export function ChatMessages({
               stopJump();
           }}
         >
-          {children}
+          <div ref={track} className="chat-messages-track">
+            {children}
+          </div>
         </div>
         {showBottom &&
           composerActions &&
