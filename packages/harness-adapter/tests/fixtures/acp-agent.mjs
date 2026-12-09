@@ -13,6 +13,7 @@ const models = [
 ];
 const servers = new Map();
 let mcpId = 0;
+let rollbackRejections = Number(process.env.ACP_FIXTURE_REJECT_ROLLBACKS ?? 0);
 async function rpc(server, method, params = {}) {
   const response = await fetch(server.url, {
     method: 'POST',
@@ -142,11 +143,21 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id, result: {} });
   } else if (method === 'session/set_config_option') {
     if (
+      rollbackRejections > 0 &&
+      params.configId === 'model-selector' &&
+      params.value === 'fixture-default' &&
+      modelBySession.get(params.sessionId) === 'fixture-alternate'
+    ) {
+      rollbackRejections--;
+      send({ id, error: { code: -32602, message: 'Fixture rollback rejected' } });
+    } else if (
       params.configId === 'model-selector' &&
       models.some(({ value }) => value === params.value) &&
       process.env.ACP_FIXTURE_REJECT_MODEL !== params.value
     ) {
       modelBySession.set(params.sessionId, params.value);
+      if (process.env.ACP_FIXTURE_RESET_EFFORT_ON_MODEL === '1')
+        effortBySession.set(params.sessionId, 'high');
       send({ id, result: { configOptions: configuration(params.sessionId) } });
     } else if (
       params.configId === 'reasoning_effort' &&

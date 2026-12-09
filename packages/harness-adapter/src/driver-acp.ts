@@ -54,6 +54,7 @@ interface NativeSession {
   tools?: Awaited<ReturnType<typeof serveAcpTools>>;
   configOptions?: readonly SessionConfigOption[];
   defaultSelection?: ModelSelection;
+  modelSelectionUnconfirmed?: boolean;
   turn?: AcpTurn;
 }
 
@@ -412,57 +413,80 @@ export class AcpDriver implements DriverPort {
     this.sessions.set(id, null);
   }
 
+  private async setConfigOption(
+    native: AcpProcess,
+    id: string,
+    config: SelectConfig,
+    value: string,
+  ) {
+    const result = await native.connection.agent.request(
+      'session/set_config_option',
+      { sessionId: id, configId: config.id, value },
+      this.deadline(),
+    );
+    return result.configOptions;
+  }
+
   private async applyModelSelection(
     native: AcpProcess,
     id: string,
     currentOptions: readonly SessionConfigOption[] | null | undefined,
     model: ModelSelection,
-  ): Promise<readonly SessionConfigOption[] | undefined> {
+    onChange?: () => void,
+  ) {
     if (model.provider) throw new Error('ACP session model selection unavailable');
     let options = currentOptions ?? undefined;
     const config = modelConfig(options);
     if (!config) throw new Error('ACP session model selection unavailable');
-    const previousModel = config.currentValue;
-    let modelChanged = false;
-    if (previousModel !== model.id) {
-      const result = await native.connection.agent.request(
-        'session/set_config_option',
-        { sessionId: id, configId: config.id, value: model.id },
-        this.deadline(),
-      );
-      if (modelConfig(result.configOptions)?.currentValue !== model.id)
+    if (config.currentValue !== model.id) {
+      onChange?.();
+      options = await this.setConfigOption(native, id, config, model.id);
+      if (modelConfig(options)?.currentValue !== model.id)
         throw new Error('ACP session model selection unconfirmed');
-      options = result.configOptions;
-      modelChanged = true;
     }
     if (model.reasoningEffort) {
-      try {
-        const thought = thoughtLevelConfig(options);
-        if (!thought) throw new Error('ACP session reasoning effort unavailable');
-        if (thought.currentValue !== model.reasoningEffort) {
-          const result = await native.connection.agent.request(
-            'session/set_config_option',
-            { sessionId: id, configId: thought.id, value: model.reasoningEffort },
-            this.deadline(),
-          );
-          if (thoughtLevelConfig(result.configOptions)?.currentValue !== model.reasoningEffort)
-            throw new Error('ACP session reasoning effort unconfirmed');
-          options = result.configOptions;
-        }
-      } catch (error) {
-        if (modelChanged && !native.connection.signal.aborted) {
-          await native.connection.agent
-            .request(
-              'session/set_config_option',
-              { sessionId: id, configId: config.id, value: previousModel },
-              this.deadline(),
-            )
-            .catch(() => {});
-        }
-        throw error;
+      const thought = thoughtLevelConfig(options);
+      if (!thought) throw new Error('ACP session reasoning effort unavailable');
+      if (thought.currentValue !== model.reasoningEffort) {
+        onChange?.();
+        options = await this.setConfigOption(native, id, thought, model.reasoningEffort);
+        if (thoughtLevelConfig(options)?.currentValue !== model.reasoningEffort)
+          throw new Error('ACP session reasoning effort unconfirmed');
+        if (modelConfig(options)?.currentValue !== model.id)
+          throw new Error('ACP session model selection unconfirmed');
       }
     }
     return options;
+  }
+
+  private async restoreModelSelection(id: string, session: NativeSession) {
+    const previousModel = modelConfig(session.configOptions);
+    const previousEffort = thoughtLevelConfig(session.configOptions);
+    if (!previousModel) throw new Error('Previous ACP session model selection unavailable');
+    // Always ask the peer to confirm the old model because an earlier request may have applied.
+    let options = await this.setConfigOption(
+      session.process,
+      id,
+      previousModel,
+      previousModel.currentValue,
+    );
+    if (modelConfig(options)?.currentValue !== previousModel.currentValue)
+      throw new Error('ACP session model rollback unconfirmed');
+    const thought = thoughtLevelConfig(options);
+    if (previousEffort && thought && thought.currentValue !== previousEffort.currentValue)
+      options = await this.setConfigOption(
+        session.process,
+        id,
+        thought,
+        previousEffort.currentValue,
+      );
+    if (
+      modelConfig(options)?.currentValue !== previousModel.currentValue ||
+      (previousEffort && thoughtLevelConfig(options)?.currentValue !== previousEffort.currentValue)
+    )
+      throw new Error('ACP session configuration rollback unconfirmed');
+    session.configOptions = options;
+    delete session.modelSelectionUnconfirmed;
   }
 
   private async bindSession(
@@ -473,10 +497,15 @@ export class AcpDriver implements DriverPort {
     tools?: NativeSession['tools'],
   ) {
     const defaultSelection = defaultSelectionFromOptions(options);
-    let confirmed = options ?? undefined;
+    const session: NativeSession = {
+      process: native,
+      instructions: snapshot.systemPrompt,
+      ...(tools ? { tools } : {}),
+      ...(options ? { configOptions: options } : {}),
+      ...(defaultSelection ? { defaultSelection } : {}),
+    };
     try {
-      if (snapshot.model)
-        confirmed = await this.applyModelSelection(native, id, confirmed, snapshot.model);
+      if (snapshot.model) await this.updateModelSelection(id, session, snapshot.model);
     } catch (error) {
       try {
         await this.closeNativeSession(native, id);
@@ -498,13 +527,7 @@ export class AcpDriver implements DriverPort {
       }
       signal.addEventListener('abort', tools.close, { once: true });
     }
-    this.sessions.set(id, {
-      process: native,
-      instructions: snapshot.systemPrompt,
-      ...(tools ? { tools } : {}),
-      ...(confirmed ? { configOptions: confirmed } : {}),
-      ...(defaultSelection ? { defaultSelection } : {}),
-    });
+    this.sessions.set(id, session);
   }
 
   async create(snapshot: Snapshot): Promise<string> {
@@ -564,8 +587,9 @@ export class AcpDriver implements DriverPort {
 
   async prepareRun(id: string) {
     this.requireSettledPrompt(id);
-    if (this.session(id).process.connection.signal.aborted)
-      throw new Error('ACP session disconnected');
+    const session = this.session(id);
+    if (session.process.connection.signal.aborted) throw new Error('ACP session disconnected');
+    if (session.modelSelectionUnconfirmed) await this.restoreModelSelection(id, session);
   }
 
   async setSystemPrompt(id: string, instructions: string) {
@@ -577,15 +601,38 @@ export class AcpDriver implements DriverPort {
     const session = this.session(id);
     if (session.turn || session.process.connection.signal.aborted)
       throw new Error('ACP session unavailable');
+    if (session.modelSelectionUnconfirmed) await this.restoreModelSelection(id, session);
     const target = model ?? session.defaultSelection;
-    if (!target) return;
-    const confirmed = await this.applyModelSelection(
-      session.process,
-      id,
-      session.configOptions,
-      target,
-    );
-    if (confirmed) session.configOptions = confirmed;
+    if (target) await this.updateModelSelection(id, session, target);
+  }
+
+  private async updateModelSelection(id: string, session: NativeSession, target: ModelSelection) {
+    let attempted = false;
+    try {
+      const confirmed = await this.applyModelSelection(
+        session.process,
+        id,
+        session.configOptions,
+        target,
+        () => {
+          attempted = true;
+        },
+      );
+      if (confirmed) session.configOptions = confirmed;
+    } catch (error) {
+      if (attempted) {
+        session.modelSelectionUnconfirmed = true;
+        try {
+          await this.restoreModelSelection(id, session);
+        } catch (rollbackError) {
+          throw new AggregateError(
+            [error, rollbackError],
+            'ACP session configuration rollback failed',
+          );
+        }
+      }
+      throw error;
+    }
   }
 
   async interrupt(id: string, runId: string) {
@@ -608,6 +655,7 @@ export class AcpDriver implements DriverPort {
     const { connection } = session.process;
     this.requireSettledPrompt(id);
     if (session.turn || connection.signal.aborted) throw new Error('ACP session unavailable');
+    if (session.modelSelectionUnconfirmed) throw new Error('ACP session configuration unconfirmed');
     signal?.throwIfAborted();
     const turn = new AcpTurn(connection, id, this.timeoutMs, execution);
     if (

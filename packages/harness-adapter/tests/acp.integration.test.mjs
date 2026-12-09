@@ -288,6 +288,60 @@ test('ACP switches model and reasoning effort in-session and rolls back rejected
   });
 });
 
+test('ACP holds prompts until a failed model switch rolls back both native settings', async (t) => {
+  const harness = fixture(t, 'test-acp', {
+    env: {
+      ...process.env,
+      ACP_FIXTURE_REJECT_ROLLBACKS: '2',
+      ACP_FIXTURE_RESET_EFFORT_ON_MODEL: '1',
+    },
+  });
+  const session = await harness.createConversation({
+    model: { id: 'fixture-default', reasoningEffort: 'low' },
+  });
+
+  await assert.rejects(
+    harness.setSessionModel(session.id, {
+      id: 'fixture-alternate',
+      reasoningEffort: 'unsupported',
+    }),
+    /ACP session configuration rollback failed/,
+  );
+  await assert.rejects(harness.run(session.id, 'inspect-selection'), /Fixture rollback rejected/);
+
+  const recovered = await harness.run(session.id, 'inspect-selection');
+  assert.equal(recovered.status, 'completed');
+  assert.deepEqual(JSON.parse(recovered.text), {
+    sessionId: session.nativeId,
+    model: 'fixture-default',
+    reasoningEffort: 'low',
+  });
+});
+
+test('ACP restores native settings when a model override fails during resume', async (t) => {
+  const harness = fixture(t, 'test-acp', {
+    env: { ...process.env, ACP_FIXTURE_RESET_EFFORT_ON_MODEL: '1' },
+  });
+  const session = await harness.createConversation({
+    model: { id: 'fixture-default', reasoningEffort: 'low' },
+  });
+  await harness.closeSession(session.id);
+
+  await assert.rejects(
+    harness.continueConversation(session.nativeId, {
+      model: { id: 'fixture-alternate', reasoningEffort: 'unsupported' },
+    }),
+    /Invalid fixture model option/,
+  );
+  const resumed = await harness.continueConversation(session.nativeId);
+  const inspected = await harness.run(resumed.id, 'inspect-selection');
+  assert.deepEqual(JSON.parse(inspected.text), {
+    sessionId: session.nativeId,
+    model: 'fixture-default',
+    reasoningEffort: 'low',
+  });
+});
+
 test('ACP discovers paginated session summaries via session/list and resumes a page-2 session', async (t) => {
   const harness = fixture(t);
   const caps = await harness.describeCapabilities();

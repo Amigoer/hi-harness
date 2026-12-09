@@ -864,7 +864,6 @@ export const zhCN = {
     '使用已安装的 OpenClaw CLI 启动独立的 Gateway。',
   'settings.harnessSettings.startsADedicatedServiceWith':
     '使用已安装的 OpenCode CLI 启动独立的服务。',
-  'settings.harnessSettings.cliInstalled': '{runtime} CLI 已安装。',
   'settings.harnessSettings.cliInstalling':
     '正在服务主机上下载并安装 {runtime}，安装后会自动检测。',
   'settings.harnessSettings.cliSwitching': '正在检查 {runtime} 并切换当前会话。',
@@ -3923,7 +3922,6 @@ export const en = {
     'Before the first conversation, run agy acp --login as the Runtime Service host user to sign in, then click Check again.',
   'settings.harnessSettings.startsADedicatedGatewayWith': 'Uses your installed OpenClaw CLI.',
   'settings.harnessSettings.startsADedicatedServiceWith': 'Uses your installed OpenCode CLI.',
-  'settings.harnessSettings.cliInstalled': '{runtime} CLI is installed.',
   'settings.harnessSettings.cliInstalling':
     'Downloading and installing {runtime} on the service host. Verification follows automatically.',
   'settings.harnessSettings.cliSwitching': 'Checking {runtime} and switching this conversation.',
