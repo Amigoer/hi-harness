@@ -257,7 +257,6 @@ button:disabled {
     background 160ms ease,
     transform 160ms ease;
 }
-.account-switch:hover,
 .account-switch[aria-expanded='true'] {
   background: var(--hover);
 }
@@ -2816,6 +2815,8 @@ button.processing-bubble > svg:last-child {
 .runs-tabs {
   display: flex;
   gap: 0;
+  width: 100%;
+  min-width: 0;
   margin: 0;
   padding: 2px;
   border-radius: 999px;
@@ -2829,24 +2830,30 @@ button.processing-bubble > svg:last-child {
 }
 .runs-tabs [role='tab'] {
   position: relative;
-  flex: 1;
+  flex: 1 1 auto;
+  width: auto;
   min-width: 0;
-  height: var(--hh-button-height-sm);
+  min-height: var(--hh-button-height-sm);
   border-radius: inherit;
-  display: grid;
-  place-items: center;
-  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px calc(var(--spacing) * 1.5);
   color: var(--muted);
 }
 .runs-tabs [role='tab']:is([aria-selected='true'], :hover, :focus-visible) {
   color: var(--ink);
   background: none;
 }
-.runs-tabs .hh-icon {
-  width: 18px;
-  height: 18px;
+.runs-tab-label {
   position: relative;
   z-index: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: max(12px, var(--hh-font-size-sm));
+  line-height: 1.4;
 }
 .runs-list {
   --run-history-row-padding: var(--hh-space-2);
