@@ -116,7 +116,7 @@ export function createBrowserCompanion(
         ...(action.language ? { language: action.language } : {}),
       };
       await ops.actions.prepareSend(ctx, forwarded, text);
-      await ops.deliverMessage(ctx, {
+      await ops.appendToolMessage(ctx, {
         conversationId: mainId,
         clientMessageId: id,
         text,
@@ -424,14 +424,13 @@ export function createBrowserCompanion(
     shutdown.abort();
     for (const socket of sockets.keys()) socket.destroy();
   }
-  async function restorePeers(saved?: Uint8Array | string, authorizationRead?: () => void) {
+  async function restorePeers(saved?: Uint8Array | string) {
     const contents = saved ?? (await readPairingFile(file));
     if (shutdown.signal.aborted) return;
     if (contents !== undefined) peers = parsePairingFile(contents);
     const authorized = peers.filter((p) => p.grants.length);
     let migrated = false;
     for (const peer of authorized) suspended.add(peer.scope);
-    authorizationRead?.();
     for (const peer of authorized) {
       try {
         for (const grant of peer.grants) {
@@ -472,12 +471,11 @@ export function createBrowserCompanion(
   }
   return {
     live: { definition: live.definition, paired: live.paired, tools: live.tools },
-    taskChanged: live.taskChanged,
     track,
     cancelRestore,
-    restore(saved?: Uint8Array | string, authorizationRead?: () => void) {
+    restore(saved?: Uint8Array | string) {
       if (shutdown.signal.aborted) return Promise.resolve();
-      return (restoring ??= restorePeers(saved, authorizationRead).finally(() => {
+      return (restoring ??= restorePeers(saved).finally(() => {
         restoring = undefined;
       }));
     },

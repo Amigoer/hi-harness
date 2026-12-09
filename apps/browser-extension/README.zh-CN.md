@@ -4,6 +4,10 @@
 
 ## 安装
 
+下载 [Chrome 扩展 ZIP（0.9.3）](artifacts/hi-harness-chrome-0.9.3.zip?raw=1)。如果 Mac 试用版附带了扩展，也可以在「设置 → 连接器 → 浏览器侧聊」点「保存扩展 ZIP」。解压后在浏览器打开 `chrome://extensions`，开启开发者模式并加载含 `manifest.json` 的文件夹。Mac 上点「连接」或「授权」会打开同一个弹框，显示当前配对状态。点弹框里的 `chrome://extensions` 可打开扩展管理页，无法跳转时会复制地址。
+
+单独运行 `pnpm --filter @hh/browser-extension build "$PWD/hi-harness-chrome.zip"` 即可生成扩展 ZIP。
+
 1. 在仓库根目录运行 `pnpm install --frozen-lockfile` 和 `pnpm build`。只改插件时可运行 `pnpm build:browser`。
 2. 打开 Chrome 的 `chrome://extensions`，开启开发者模式，选择「加载已解压的扩展程序」，指向 `apps/browser-extension/dist`。
 3. 首次连接，在桌面端打开「设置 → 连接器 → 浏览器侧聊」，点击「连接」。两分钟内在扩展里选择该实例并点击「连接」。已配对过且仍保留授权的实例启动后可自动发现。关闭 Chrome 后，桌面端仍会显示「已配对」。如果本机连接未能恢复，可以点击「撤销授权」清除当前 Agent 的浏览器授权，再重新配对。若显示「配对记录已损坏」，点「重置配对」会在本机浏览器数据目录保留一份私有备份，随后可点「连接」重新配对。

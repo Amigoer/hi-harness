@@ -11,15 +11,19 @@
     "./local": {
       "types": "./dist/local.d.ts",
       "import": "./dist/local.js"
-    },
-    "./task-receipts": {
-      "types": "./dist/actions.d.ts",
-      "import": "./dist/actions.js"
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "native"
   ],
+  "hhPlugin": {
+    "macOS": {
+      "source": "native/BrowserSideChat.swift",
+      "factory": "browserSideChatActions",
+      "pluginId": "browser-side-chat"
+    }
+  },
   "scripts": {
     "build": "tsc --build",
     "typecheck": "tsc --build --pretty false"
@@ -27,7 +31,6 @@
   "dependencies": {
     "@hh/client-sdk": "workspace:*",
     "@hh/contracts": "workspace:*",
-    "@hh/events": "workspace:*",
     "@hh/fs": "workspace:*",
     "@hh/plugin-sdk": "workspace:*",
     "@hh/prompts": "workspace:*",

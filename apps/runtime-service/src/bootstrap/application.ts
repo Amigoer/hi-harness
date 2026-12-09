@@ -962,14 +962,17 @@ async function startWithProvider(
     },
     selectionTurns: (ctx, id) => conversations.activeTurns(ctx, id),
     mainConversation: (ctx) => conversations.main(ctx),
-    deliverMessage: (ctx, message) => conversations.deliver(ctx, { ...message, wake: 'now' }),
+    async appendToolMessage(ctx, message) {
+      if (!nativeRuntime) throw new ApplicationError('unavailable', 'Chat runtime unavailable');
+      await nativeRuntime.conversations.append(ctx, message, 'receipt');
+    },
     markViewed: attentionReads.mark,
     previewRuntimeImage: (root, filename, snapshot) =>
       nativeRuntime?.previewRuntimeFile(root, filename, snapshot),
     url: () => gateway!.nativeUrl,
     authenticate,
     workspace: async (context) => (await agents.getDefinition(context)).workspace,
-    events: () => processing?.events,
+    channels: () => ingestion?.channels,
     conversation: (ctx, id) => conversations.get(ctx, id),
     hasPendingWork: (ctx) =>
       storage.transaction(
@@ -1029,10 +1032,8 @@ async function startWithProvider(
         throw error;
       }
     },
-    async onTaskChanged(context, taskId, edit) {
+    async onTaskChanged(context, taskId) {
       try {
-        if (edit && nativeRuntime)
-          browserConnection?.taskEdited(context, edit, nativeRuntime.outputs);
         await taskNudge?.changed(context, taskId);
       } catch (error) {
         log.error('trigger.registration_failed', {
@@ -1134,7 +1135,6 @@ async function startWithProvider(
             configTool,
           ],
           ...(browser && { sidechatBrowserTool: browser.toolName }),
-          ...(browserConnection && { taskReceiptKey: browserConnection.taskReceiptKey }),
           registry,
           authorizeDispatch: dependencies.authorizeDispatch ?? authorizeLocal,
         },

@@ -27,3 +27,34 @@
   outline: 1px solid var(--focus);
   outline-offset: -1px;
 }
+
+.browser-pairing-dialog .detail-panel {
+  display: grid;
+  justify-items: start;
+  gap: var(--hh-space-3);
+}
+
+.browser-install-guide {
+  display: grid;
+  gap: var(--hh-space-2);
+  margin: 0;
+  padding-inline-start: 1.4em;
+  list-style: decimal;
+}
+
+.browser-pairing-status {
+  display: grid;
+  justify-items: start;
+  gap: var(--hh-space-2);
+}
+
+.browser-install-guide a {
+  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: 0.14em;
+}
+
+.browser-pairing-dialog .channel-detail-footer {
+  justify-self: stretch;
+  padding: var(--hh-space-3) 0 0;
+}

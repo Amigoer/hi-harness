@@ -1,8 +1,10 @@
+import { execFileSync } from 'node:child_process';
 import { build } from 'esbuild';
 import { hhColors, hhMetrics } from '@hh/design-tokens';
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 const root = fileURLToPath(new URL('.', import.meta.url)),
   out = join(root, 'dist');
 await mkdir(out, { recursive: true });
@@ -24,7 +26,7 @@ ${await readFile(join(root, 'surfaces.css'), 'utf8')}`;
 await writeFile(join(out, 'surfaces.css'), theme);
 for (const obsolete of ['options.js', 'options.html'])
   await rm(join(out, obsolete), { force: true });
-for (const file of [
+const staticFiles = [
   'manifest.json',
   '_locales',
   'panel.html',
@@ -32,8 +34,8 @@ for (const file of [
   'commands.css',
   'editor.css',
   'ui.css',
-])
-  await cp(join(root, file), join(out, file), { recursive: true });
+];
+for (const file of staticFiles) await cp(join(root, file), join(out, file), { recursive: true });
 await mkdir(join(out, 'icons'), { recursive: true });
 await cp(join(root, '../desktop/public/hh-app-icon.png'), join(out, 'icons/hi.png'));
 const translations = {};
@@ -46,17 +48,18 @@ for (const [locale, key] of [
   );
   translations[key] = Object.fromEntries(Object.entries(messages).map(([k, v]) => [k, v.message]));
 }
+const entryPoints = [
+  'src/worker.js',
+  'src/panel.js',
+  'src/editor.js',
+  'src/content.js',
+  'src/selection-capture.js',
+  'src/viewport.js',
+  'src/extract.js',
+];
 await build({
   absWorkingDir: root,
-  entryPoints: [
-    'src/worker.js',
-    'src/panel.js',
-    'src/editor.js',
-    'src/content.js',
-    'src/selection-capture.js',
-    'src/viewport.js',
-    'src/extract.js',
-  ],
+  entryPoints,
   outdir: out,
   bundle: true,
   loader: { '.css': 'text' },
@@ -66,3 +69,23 @@ await build({
   legalComments: 'eof',
   define: { __HI_MESSAGES__: JSON.stringify(translations), __HI_SURFACES__: JSON.stringify(theme) },
 });
+
+const archive = process.argv[2];
+if (archive) {
+  const stage = await mkdtemp(join(tmpdir(), 'hh-chrome-'));
+  const folder = 'hi-harness-chrome';
+  try {
+    await mkdir(join(stage, folder));
+    for (const file of [
+      ...staticFiles,
+      'icons',
+      'surfaces.css',
+      ...entryPoints.map((file) => basename(file)),
+    ])
+      await cp(join(out, file), join(stage, folder, file), { recursive: true });
+    await rm(resolve(archive), { force: true });
+    execFileSync('/usr/bin/zip', ['-q', '-r', resolve(archive), folder], { cwd: stage });
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+  }
+}

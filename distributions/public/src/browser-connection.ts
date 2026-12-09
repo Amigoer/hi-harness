@@ -5,7 +5,7 @@ import type {
 } from '@hh/runtime-service';
 import { fileModifiedAt } from '@hh/fs';
 import { join } from 'node:path';
-import { ApplicationError, type RequestContext, type Task } from '@hh/contracts';
+import { ApplicationError } from '@hh/contracts';
 
 type BrowserConnection = ReturnType<LocalBrowserContribution['open']>;
 // Match the extension's native request budget, including loading the local backend.
@@ -35,15 +35,8 @@ export function openBrowserConnection(
 ): BrowserConnection {
   let backend: BrowserConnection | undefined;
   let loading: Promise<BrowserConnection | undefined> | undefined;
-  let receipts:
-    | Promise<typeof import('@hh/plugin-hi-harness-chrome/task-receipts') | undefined>
-    | undefined;
   const pairingFile = join(root, 'browser', 'hi-harness-chrome.json');
-  let saved: Promise<boolean> | undefined;
   const shutdown = new AbortController();
-  function hasSavedPairing() {
-    return (saved ??= fileModifiedAt(pairingFile).then((time) => time !== null));
-  }
   function open() {
     if (shutdown.signal.aborted) return Promise.resolve(undefined);
     return (loading ??= load()
@@ -75,25 +68,6 @@ export function openBrowserConnection(
       throw error;
     }
   }
-  async function readTaskReceiptKey(ctx: RequestContext, task: Task) {
-    if (shutdown.signal.aborted) return;
-    if (backend) return backend.taskReceiptKey(ctx, task);
-    // A task may finish before the local browser module opens. Its durable source is
-    // sufficient to deduplicate output; no browser or pairing restoration is needed.
-    try {
-      if (!(await hasSavedPairing()) || shutdown.signal.aborted) return;
-      // A broken installation should report the missing package once, even if many tasks finish.
-      receipts ??= import('@hh/plugin-hi-harness-chrome/task-receipts').catch((error) => {
-        ports.maintenanceError?.(error);
-        return undefined;
-      });
-      const reader = await receipts;
-      if (reader && !shutdown.signal.aborted)
-        return await reader.browserTaskReceiptKey(ports.storage, ctx, task);
-    } catch (error) {
-      ports.maintenanceError?.(error);
-    }
-  }
   return {
     paired(ctx) {
       if (shutdown.signal.aborted) return false;
@@ -115,43 +89,7 @@ export function openBrowserConnection(
     issue: (...args) => request((connection) => connection.issue(...args)),
     revoke: (...args) => request((connection) => connection.revoke(...args)),
     async restore() {
-      if (await hasSavedPairing()) await (await open())?.restore();
-    },
-    async taskReceiptKey(ctx, task) {
-      // Optional deduplication must not hold up an ordinary task result.
-      try {
-        return await waitForBrowser(
-          AbortSignal.any([shutdown.signal, AbortSignal.timeout(250)]),
-          () => readTaskReceiptKey(ctx, task),
-        );
-      } catch (error) {
-        if (!shutdown.signal.aborted) ports.maintenanceError?.(error);
-      }
-    },
-    taskEdited(ctx, edit, outputs) {
-      if (shutdown.signal.aborted) return;
-      if (backend) {
-        try {
-          backend.taskEdited(ctx, edit, outputs);
-        } catch (error) {
-          ports.maintenanceError?.(error);
-        }
-        return;
-      }
-      if (
-        edit.origin.freshBackground ||
-        edit.task.worker !== 'agent' ||
-        !['done', 'awaiting_confirmation'].includes(edit.task.state)
-      )
-        return;
-      void readTaskReceiptKey(ctx, edit.task)
-        .then(async (key) => {
-          if (key && !shutdown.signal.aborted) {
-            const connection = await open();
-            if (!shutdown.signal.aborted) connection?.taskEdited(ctx, edit, outputs);
-          }
-        })
-        .catch((error) => ports.maintenanceError?.(error));
+      if ((await fileModifiedAt(pairingFile)) !== null) await (await open())?.restore();
     },
     async close() {
       shutdown.abort();

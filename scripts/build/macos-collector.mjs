@@ -89,7 +89,7 @@ await writeFile(
 <key>CFBundleExecutable</key><string>HHCollector</string><key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string><key>LSUIElement</key><true/>
 <key>CFBundleIconFile</key><string>HH</string>
-${nativeBuild?.infoPlist(true) ?? ''}
+${nativeBuild?.infoPlist?.(true) ?? ''}
 ${devServer ? '' : analyticsInfoPlist}
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 <key>NSHighResolutionCapable</key><true/><key>LSMinimumSystemVersion</key><string>14.0</string>

@@ -49,6 +49,7 @@ type ConnectionStart = {
   retry?: ConnectionRetry;
   startSignal?: AbortSignal;
   initialIdentity?: ChannelIdentity;
+  expectedPluginId?: string;
 };
 
 export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
@@ -1171,15 +1172,18 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
     connect: (
       context: RequestContext,
       id: string,
-      { retry, startSignal, initialIdentity }: ConnectionStart = {},
+      { retry, startSignal, initialIdentity, expectedPluginId }: ConnectionStart = {},
     ) =>
       serial(context, id, async () => {
         const identity = key(context, id);
         if (closed || startSignal?.aborted || (retry && connectionRetries.get(identity) !== retry))
           throw new ChannelError('not_connected');
-        cancelConnectionRetry(identity);
         const plugin = registrations.get(id)?.plugin;
         if (!plugin || !permitted(context, id)) throw new ChannelError('invalid_input');
+        // An installed source must never start a configured connection owned by another plugin.
+        if (expectedPluginId !== undefined && plugin.manifest.id !== expectedPluginId)
+          throw new ChannelError('not_found');
+        cancelConnectionRetry(identity);
         const previous = active.get(identity);
         if (previous?.connection.state === 'connected') {
           await previous.adapter.refreshAccounts?.();

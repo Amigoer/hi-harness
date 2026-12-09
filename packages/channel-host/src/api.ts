@@ -74,7 +74,11 @@ export interface ChannelHost {
     path: string,
     input: Pick<PluginHttpRequest, 'query' | 'body'>,
   ): Promise<PluginHttpResponse>;
-  connect(context: RequestContext, connectionId: string): Promise<ChannelConnection>;
+  connect(
+    context: RequestContext,
+    connectionId: string,
+    options?: { expectedPluginId?: string },
+  ): Promise<ChannelConnection>;
   disconnect(context: RequestContext, connectionId: string): Promise<void>;
   deliver(context: RequestContext, input: ChannelDelivery): Promise<ChannelDeliveryReceipt>;
   list(context: RequestContext): Promise<readonly ChannelConnection[]>;

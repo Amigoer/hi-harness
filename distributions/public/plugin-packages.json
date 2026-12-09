@@ -28,6 +28,11 @@
       "manifest": "manifest"
     },
     {
+      "module": "@hh/plugin-hi-harness-chrome",
+      "export": "browserActivityChannel",
+      "manifest": "browserActivityManifest"
+    },
+    {
       "module": "@hh/channel-composio",
       "export": "channelPlugin",
       "manifest": "manifest"
@@ -87,6 +92,7 @@
     {
       "module": "@hh/plugin-hi-harness-chrome",
       "export": "hiHarnessChromePlugin",
+      "manifest": "hiHarnessChromeManifest",
       "grants": ["tools:register"]
     },
     {

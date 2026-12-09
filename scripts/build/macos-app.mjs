@@ -24,7 +24,12 @@ import { compactRuntime } from './compact-runtime.mjs';
 import { trimPackagedDependencies } from './trim-packaged-dependencies.mjs';
 import { installUniversalNode } from './macos-universal-node.mjs';
 import { signMacOSCode } from './macos-sign.mjs';
-import { analyticsInfoPlist, macOSAppIdentity, nativeBuild } from './macos-distribution.mjs';
+import {
+  analyticsInfoPlist,
+  macOSAppIdentity,
+  nativeBuild,
+  nativeChannels,
+} from './macos-distribution.mjs';
 
 // A production dependency deployment, never a copy of the checkout or a user's data directory.
 const args = process.argv.slice(2);
@@ -145,6 +150,7 @@ const resources = join(contents, 'Resources');
 run(process.execPath, ['scripts/build/desktop.mjs', app, '-', '--with-local-host'], {
   env: { ...process.env, HH_PACKAGED_DESKTOP_VERSION: displayVersion },
 });
+await nativeBuild?.bundleResources?.(resources, nativeChannels);
 const assembledRuntime = join(stage, 'runtime');
 run(process.execPath, ['scripts/build/runtime.mjs', assembledRuntime, releaseFile]);
 for (const name of await readdir(assembledRuntime))
@@ -172,7 +178,7 @@ ${distribution.package === '@hh/distribution-public' ? '' : `<key>CFBundleAltern
 <key>CFBundleExecutable</key><string>HHCollector</string><key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>${build}</string><key>CFBundleShortVersionString</key><string>${shortVersion}</string>
 <key>CFBundleGetInfoString</key><string>${displayVersion}</string>
-${nativeBuild?.infoPlist(Boolean(testVersion)) ?? ''}
+${nativeBuild?.infoPlist?.(Boolean(testVersion)) ?? ''}
 ${analyticsInfoPlist}
 <key>HHSupportsInAppUpdates</key>${identity === '-' || manualUpdates ? '<false/>' : '<true/>'}
 <key>CFBundleIconFile</key><string>HH</string><key>LSMinimumSystemVersion</key><string>14.0</string>

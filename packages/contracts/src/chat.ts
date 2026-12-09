@@ -71,6 +71,11 @@ export interface ChatHistoryWindow {
   /** Read one history source when the native and durable timelines cannot be aligned. */
   source?: 'conversation' | 'native';
 }
+/** The durable message accepted by chat, without reading a conversation snapshot. */
+export interface ChatSendReceipt {
+  messageId: string;
+  steering?: SteeringDelivery;
+}
 export interface ChatSnapshot {
   /** Data attached by installed conversation integrations, keyed by integration ID. */
   extensions?: Record<string, import('./common.js').JsonValue>;

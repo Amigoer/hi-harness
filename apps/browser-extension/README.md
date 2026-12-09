@@ -6,6 +6,10 @@ Select a passage to ask your local agent about it, save it, or create a task for
 
 ## Install and pair
 
+Download the [Chrome extension ZIP (0.9.3)](artifacts/hi-harness-chrome-0.9.3.zip?raw=1). If your Mac trial build includes the ZIP, you can also save it from **Settings → Connections → Browser Side Chat**. Unzip it, then select the folder containing `manifest.json` with **Load unpacked** at `chrome://extensions`. On Mac, **Connect** and **Allow** open the same dialog with the current pairing status. Click `chrome://extensions` there to open the extension manager, or copy the address if the browser cannot open it.
+
+Build the ZIP separately with `pnpm --filter @hh/browser-extension build "$PWD/hi-harness-chrome.zip"`.
+
 1. Install dependencies in the hi harness repository with `pnpm install --frozen-lockfile`. Run `pnpm build` to build the matching desktop, Runtime and extension. Use `pnpm build:browser` for subsequent extension-only builds.
 2. In Chrome at `chrome://extensions`, enable Developer mode and choose **Load unpacked**. Select `apps/browser-extension/dist`.
 3. On first use, open **Settings → Connections → Browser Side Chat → Connect** in the desktop app. Within two minutes, select that instance in the extension and click **Connect**. An instance with existing browser access is discoverable on launch. The desktop app shows **Paired** while the saved connection is usable, including when Chrome is closed. If the local connection cannot be restored, choose **Revoke access** to clear the authorization and pair again. If Settings reports **Damaged pairing records**, choose **Reset pairing**. This saves a private backup in the local browser data directory. Choose **Connect** to pair again.

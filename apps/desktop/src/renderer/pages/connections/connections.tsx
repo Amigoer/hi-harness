@@ -18,7 +18,12 @@ import { SettingsListRow } from '../settings/settings-list-row.js';
 import { SettingsFormCopy } from '../settings/settings-form-row.js';
 import { WebhookForm, WebhookDetail, IngressAddress } from './webhook.js';
 import { onboardingApplications } from '../onboarding/onboarding-state.js';
-import { installedWindows, windowsHost, windowsRequest } from '../../host/desktop-bridge.js';
+import {
+  desktopBridge,
+  installedWindows,
+  windowsHost,
+  windowsRequest,
+} from '../../host/desktop-bridge.js';
 import { useEffect, useRef, useState } from 'react';
 import type {
   AccountSessionView,
@@ -145,11 +150,13 @@ export function prefetchOnboardingConnections() {
   return snapshot;
 }
 
+const browserConnectionId = 'browser-side-chat';
+const chromeExtensionsUrl = 'chrome://extensions';
 type BrowserPairing = Awaited<ReturnType<typeof client.browserPairingState>>;
 function browserPairingAction(state: BrowserPairing) {
   if (state.corrupt) return 'repair';
   if (state.authorized && !state.connected) return 'revoke';
-  if (state.waiting) return 'connect';
+  if (state.waiting) return 'approve';
   if (state.connected) return 'revoke';
   return state.ready ? 'wait' : 'connect';
 }
@@ -164,6 +171,77 @@ function BrowserPairingRow() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<'read' | 'action'>();
   const [details, setDetails] = useState(false);
+  const [extensionAvailable, setExtensionAvailable] = useState(false);
+  const [savingExtension, setSavingExtension] = useState(false);
+  const [extensionSaveFailed, setExtensionSaveFailed] = useState(false);
+  const [extensionsLinkFeedback, setExtensionsLinkFeedback] = useState<'copied' | 'failed'>();
+  useEffect(() => {
+    const native = desktopBridge();
+    if (!details || !native) {
+      setExtensionAvailable(false);
+      return;
+    }
+    let active = true;
+    void native
+      .postMessage({
+        method: 'channelAction',
+        connectionId: browserConnectionId,
+        identity: desktopIdentity(),
+        action: 'hasExtensionArchive',
+      })
+      .then(
+        (available) => {
+          if (active) setExtensionAvailable(available === true);
+        },
+        () => {
+          if (active) setExtensionAvailable(false);
+        },
+      );
+    return () => {
+      active = false;
+    };
+  }, [details]);
+
+  async function saveExtension() {
+    const native = desktopBridge();
+    if (!native || savingExtension) return;
+    setSavingExtension(true);
+    setExtensionSaveFailed(false);
+    try {
+      await native.postMessage({
+        method: 'channelAction',
+        connectionId: browserConnectionId,
+        identity: desktopIdentity(),
+        action: 'saveExtensionArchive',
+      });
+    } catch {
+      setExtensionSaveFailed(true);
+    } finally {
+      setSavingExtension(false);
+    }
+  }
+
+  async function openExtensions() {
+    const native = desktopBridge();
+    setExtensionsLinkFeedback(undefined);
+    try {
+      if (native) {
+        const result = await native.postMessage({
+          method: 'channelAction',
+          connectionId: browserConnectionId,
+          identity: desktopIdentity(),
+          action: 'openExtensions',
+        });
+        if (result === 'opened') return;
+        if (result !== 'copied') throw new Error('Invalid extensions action result');
+      } else {
+        await navigator.clipboard.writeText(chromeExtensionsUrl);
+      }
+      setExtensionsLinkFeedback('copied');
+    } catch {
+      setExtensionsLinkFeedback('failed');
+    }
+  }
   useEffect(() => {
     if (busy) return;
     let active = true;
@@ -201,10 +279,11 @@ function BrowserPairingRow() {
   const restoreFailed = state.authorized && !state.connected;
   async function activate() {
     if (busy || action === 'wait') return;
+    if (action === 'connect' || action === 'approve') setDetails(true);
     setBusy(true);
     setError(undefined);
     try {
-      // A stale Connect button must not authorize a different action. A known broken
+      // A stale Connect button must not approve a newly arrived request. A known broken
       // connection can always be revoked without first restoring or refreshing it.
       if (!restoreFailed) {
         const latest = await client.browserPairingState();
@@ -253,8 +332,12 @@ function BrowserPairingRow() {
           ? 'browser.pending'
           : action === 'revoke'
             ? 'browser.revoke'
-            : 'settings.connections.connect',
+            : action === 'approve'
+              ? 'browser.approve'
+              : 'settings.connections.connect',
   );
+  const [beforeExtensionsLink, afterExtensionsLink] =
+    t('browser.installLoad').split('{extensionsUrl}');
   const button = (
     <Button
       className="channel-connect"
@@ -277,10 +360,70 @@ function BrowserPairingRow() {
         onOpen={() => setDetails(true)}
       />
       {details && (
-        <Drawer title={title} onClose={() => setDetails(false)}>
+        <Drawer title={title} className="browser-pairing-dialog" onClose={() => setDetails(false)}>
           <p>{t('browser.scopeDetail')}</p>
-          <p>{instructions ?? status ?? t('browser.instructions')}</p>
-          <div className="channel-detail-footer">{button}</div>
+          <div className="browser-pairing-status" role="status">
+            <Chip
+              size="sm"
+              variant="soft"
+              color={
+                error || state.corrupt || restoreFailed
+                  ? 'danger'
+                  : state.connected
+                    ? 'success'
+                    : 'default'
+              }
+            >
+              <Chip.Label>{busy ? actionLabel : (status ?? t('browser.unpaired'))}</Chip.Label>
+            </Chip>
+            {instructions && <p>{instructions}</p>}
+          </div>
+          {extensionAvailable && (
+            <Button
+              className="pill"
+              variant="ghost"
+              size="sm"
+              isDisabled={savingExtension}
+              onPress={() => void saveExtension()}
+            >
+              {t('browser.installDownload')}
+            </Button>
+          )}
+          {extensionSaveFailed && (
+            <FeedbackToast tone="danger" onDismiss={() => setExtensionSaveFailed(false)}>
+              {t('browser.installDownloadFailed')}
+            </FeedbackToast>
+          )}
+          {extensionsLinkFeedback && (
+            <FeedbackToast
+              tone={extensionsLinkFeedback === 'copied' ? 'default' : 'danger'}
+              onDismiss={() => setExtensionsLinkFeedback(undefined)}
+            >
+              {t(
+                extensionsLinkFeedback === 'copied'
+                  ? 'browser.extensionsAddressCopied'
+                  : 'browser.extensionsOpenFailed',
+              )}
+            </FeedbackToast>
+          )}
+          <ol className="browser-install-guide">
+            <li>{t(extensionAvailable ? 'browser.installUnzip' : 'browser.installGetZip')}</li>
+            <li>
+              {beforeExtensionsLink}
+              <a
+                href={chromeExtensionsUrl}
+                onClick={(event) => {
+                  event.preventDefault();
+                  void openExtensions();
+                }}
+              >
+                {chromeExtensionsUrl}
+              </a>
+              {afterExtensionsLink}
+            </li>
+            <li>{t('browser.installPair')}</li>
+          </ol>
+          {action !== 'wait' && <div className="channel-detail-footer">{button}</div>}
         </Drawer>
       )}
     </>

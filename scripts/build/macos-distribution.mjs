@@ -20,8 +20,11 @@ const composition = JSON.parse(
   await readFile(join(distributionRoot, 'plugin-packages.json'), 'utf8'),
 );
 export const nativeChannels = [];
-for (const entry of composition.packages.filter((item) => item.manifest)) {
-  const directory = join(distributionRoot, 'node_modules', entry.module);
+const channelModules = new Set(
+  composition.packages.filter((entry) => entry.manifest).map((entry) => entry.module),
+);
+for (const moduleName of channelModules) {
+  const directory = join(distributionRoot, 'node_modules', moduleName);
   const pkg = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'));
   const native = pkg.hhPlugin?.macOS;
   if (!native) continue;

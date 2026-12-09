@@ -91,10 +91,20 @@ export const zhCN = {
   'browser.connectionIssue': '连接异常',
   'browser.restoreFailedLabel': '恢复失败',
   'browser.awaitingApproval': '待授权',
-  'browser.instructions':
-    '点击「连接」，再在两分钟内到 Chrome 扩展选择此实例。配对后可同步会话，按需读取网页或在原文旁预览文字。',
-  'browser.waiting': 'Chrome 请求连接此 Agent。点「连接」以允许。',
+  'browser.installDownload': '保存扩展 ZIP',
+  'browser.installDownloadFailed': '无法保存扩展 ZIP，请重试。',
+  'browser.extensionsAddressCopied': '地址已复制，请粘贴到 Chrome 或 Ego Lite 的地址栏。',
+  'browser.extensionsOpenFailed': '无法打开扩展管理页。请在浏览器地址栏输入 chrome://extensions。',
+  'browser.installUnzip': '解压扩展 ZIP，把文件夹放在固定位置并保留。',
+  'browser.installLoad':
+    '打开 {extensionsUrl}，开启「开发者模式」，点「加载已解压的扩展程序」，选择含 manifest.json 的文件夹。',
+  'browser.installPair':
+    '首次使用时，在这里点「连接」，再在两分钟内打开浏览器工具栏里的扩展，选择这台 Mac 并连接。',
+  'browser.installGetZip': '向安装包提供方获取扩展 ZIP。解压后保留该文件夹。',
+  'browser.waiting': 'Chrome 请求连接此 Agent。点「授权」继续。',
   'browser.hint': '请在两分钟内打开 Chrome 扩展，选择此实例并连接。',
+  'browser.approve': '授权',
+  'browser.unpaired': '未配对',
   'browser.pending': '等待 Chrome',
   'browser.paired': '已配对',
   'browser.revoke': '撤销授权',
@@ -3036,10 +3046,23 @@ export const en = {
   'browser.connectionIssue': 'Connection issue',
   'browser.restoreFailedLabel': 'Restore failed',
   'browser.awaitingApproval': 'Awaiting approval',
-  'browser.instructions':
-    'Click Connect, then choose this instance in the Chrome extension within two minutes. Pairing lets the extension sync chats, read pages on request, and preview text beside the original.',
-  'browser.waiting': 'Chrome wants to use this agent. Choose Connect to allow it.',
+  'browser.installDownload': 'Save extension ZIP',
+  'browser.installDownloadFailed': 'Could not save the extension ZIP. Try again.',
+  'browser.extensionsAddressCopied':
+    'Address copied. Paste it into the Chrome or Ego Lite address bar.',
+  'browser.extensionsOpenFailed':
+    'Could not open the extensions page. Enter chrome://extensions in your browser’s address bar.',
+  'browser.installUnzip': 'Unzip the extension and keep the extracted folder in a fixed location.',
+  'browser.installLoad':
+    'Open {extensionsUrl}, turn on Developer mode, click Load unpacked, and select the folder containing manifest.json.',
+  'browser.installPair':
+    'To pair for the first time, click Connect here. Within two minutes, open the extension from the browser toolbar, select this Mac, and click Connect.',
+  'browser.installGetZip':
+    'Get the extension ZIP from your installer provider and keep the extracted folder.',
+  'browser.waiting': 'Chrome wants to use this agent. Choose Allow to continue.',
   'browser.hint': 'Open the Chrome extension and connect to this instance within two minutes.',
+  'browser.approve': 'Allow',
+  'browser.unpaired': 'Not paired',
   'browser.pending': 'Waiting for Chrome',
   'browser.paired': 'Paired',
   'browser.revoke': 'Revoke access',

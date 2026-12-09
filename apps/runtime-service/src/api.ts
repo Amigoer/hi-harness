@@ -56,10 +56,11 @@ export interface BrowserHostServices {
     ctx: RequestContext,
     conversationId: string,
   ): Promise<{ cursor: string; turns: import('@hh/contracts').TurnView[] }>;
-  deliverMessage(
+  /** Trusted server-side tool action. User sends enter through the normal chat API. */
+  appendToolMessage(
     ctx: RequestContext,
     message: { conversationId: string; clientMessageId: string; text: string; displayText: string },
-  ): Promise<{ message: Pick<import('@hh/contracts').MessageView, 'messageId' | 'steering'> }>;
+  ): Promise<void>;
   mainConversation(ctx: RequestContext): Promise<{ conversationId: string }>;
   url(): string;
   authenticate(bearer: string, agentId: string): Promise<RequestContext>;
@@ -69,7 +70,7 @@ export interface BrowserHostServices {
     filename: string,
     snapshot: import('@hh/contracts').ChatSnapshot,
   ): Promise<import('@hh/contracts').ArtifactPreview> | undefined;
-  events(): import('@hh/events').EventService | undefined;
+  channels(): Pick<import('@hh/channel-host').ChannelHost, 'connect' | 'receive'> | undefined;
   markViewed(ctx: RequestContext, conversationId: string, ids: string[]): Promise<void>;
   hasPendingWork(ctx: RequestContext): Promise<boolean>;
   conversation(ctx: RequestContext, id: string): Promise<import('@hh/contracts').ConversationView>;
@@ -84,19 +85,6 @@ export interface LocalBrowserContribution {
     invoke(ctx: RequestContext, call: import('@hh/contracts').ToolInvocation): Promise<JsonValue>;
     restore(): Promise<void>;
     close(): Promise<void>;
-    taskEdited(
-      ctx: RequestContext,
-      edit: {
-        before: import('@hh/contracts').Task;
-        task: import('@hh/contracts').Task;
-        origin: ToolOrigin;
-      },
-      outputs: Pick<import('@hh/contracts').OutputService, 'request' | 'observePresence'>,
-    ): void;
-    taskReceiptKey(
-      ctx: RequestContext,
-      task: import('@hh/contracts').Task,
-    ): Promise<string | undefined>;
   };
 }
 export interface RuntimeServiceDependencies {

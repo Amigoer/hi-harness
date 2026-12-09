@@ -1,5 +1,6 @@
 import type {
   ChatProfile,
+  ChatSendReceipt,
   ChatSnapshot,
   ConversationRun,
   ConversationView,
@@ -96,6 +97,11 @@ export interface ChatService {
     window?: import('@hh/contracts').ChatHistoryWindow,
   ): Promise<ChatSnapshot | null>;
   append(context: RequestContext, input: AppendMessageInput): Promise<ChatSnapshot>;
+  append(
+    context: RequestContext,
+    input: AppendMessageInput,
+    response: 'receipt',
+  ): Promise<ChatSendReceipt>;
   submitCard(
     context: RequestContext,
     input: import('@hh/contracts').CardResponse & { conversationId: string },

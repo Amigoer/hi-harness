@@ -1106,9 +1106,6 @@ importers:
       "@hh/credentials":
         specifier: workspace:*
         version: link:../../../packages/credentials
-      "@hh/events":
-        specifier: workspace:*
-        version: link:../../../packages/events
       "@hh/fs":
         specifier: workspace:*
         version: link:../../../packages/fs

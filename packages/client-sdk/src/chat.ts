@@ -7,6 +7,7 @@ import type {
   RuntimeKind,
   ComputerUseAppGrant,
   AgentView,
+  ChatSendReceipt,
   ChatSnapshot,
   ConversationRun,
   ConversationView,
@@ -57,6 +58,10 @@ export type TaskPatchInput = Omit<TaskPatch, 'checkAt' | 'dueAt'> & {
 export interface ChatTransport {
   request(path: string, method?: 'GET' | 'POST', body?: unknown): Promise<unknown>;
   connect?(options: SyncOptions): SyncConnection;
+}
+export interface ChatSendReceiptOptions {
+  response: 'receipt';
+  displayText?: string;
 }
 /** updatedAt 缺省表示文件尚未写入，text 为默认模板。 */
 export interface MemoryDocument {
@@ -177,6 +182,48 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     }
     return request<ChatSnapshot>(path(id) + (query.size ? '?' + query : ''));
   };
+  function send(
+    id: string,
+    text: string,
+    clientMessageId: string,
+    options: ChatSendReceiptOptions,
+    references?: import('@hh/contracts').MessageReference[],
+    quote?: import('@hh/contracts').MessageQuoteInput,
+    eventReference?: import('@hh/contracts').MessageEventReference,
+  ): Promise<ChatSendReceipt>;
+  function send(
+    id: string,
+    text: string,
+    clientMessageId: string,
+    displayText?: string,
+    references?: import('@hh/contracts').MessageReference[],
+    quote?: import('@hh/contracts').MessageQuoteInput,
+    eventReference?: import('@hh/contracts').MessageEventReference,
+  ): Promise<ChatSnapshot>;
+  function send(
+    id: string,
+    text: string,
+    clientMessageId: string,
+    display?: string | ChatSendReceiptOptions,
+    references?: import('@hh/contracts').MessageReference[],
+    quote?: import('@hh/contracts').MessageQuoteInput,
+    eventReference?: import('@hh/contracts').MessageEventReference,
+  ) {
+    const receipt = typeof display === 'object';
+    const displayText = receipt ? display.displayText : display;
+    return request<ChatSnapshot | ChatSendReceipt>(
+      path(id) + '/messages' + (receipt ? '?response=receipt' : ''),
+      'POST',
+      {
+        text,
+        clientMessageId,
+        ...(displayText === undefined ? {} : { displayText }),
+        ...(eventReference === undefined ? {} : { eventReference }),
+        ...(references === undefined ? {} : { references }),
+        ...(quote ? { quote } : {}),
+      },
+    );
+  }
   return {
     goalDraft: (id: string) => request<{ text: string }>(goalPath(id) + '/edit-draft'),
     goalAttentionDraft: (
@@ -529,23 +576,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     get,
     run: (id: string, runId: string) =>
       request<ConversationRun>(path(id) + '/runs/' + encodeURIComponent(runId)),
-    send: (
-      id: string,
-      text: string,
-      clientMessageId: string,
-      displayText?: string,
-      references?: import('@hh/contracts').MessageReference[],
-      quote?: import('@hh/contracts').MessageQuoteInput,
-      eventReference?: import('@hh/contracts').MessageEventReference,
-    ) =>
-      request<ChatSnapshot>(path(id) + '/messages', 'POST', {
-        text,
-        clientMessageId,
-        ...(displayText === undefined ? {} : { displayText }),
-        ...(eventReference === undefined ? {} : { eventReference }),
-        ...(references === undefined ? {} : { references }),
-        ...(quote ? { quote } : {}),
-      }),
+    send,
     submitCard: (id: string, response: import('@hh/contracts').CardResponse) =>
       request<ChatSnapshot>(path(id) + '/card-response', 'POST', response),
     respondUserInput: (
