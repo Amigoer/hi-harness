@@ -13,6 +13,7 @@ import {
 import { createPortal } from 'react-dom';
 import { Icon } from '../../ui/components.js';
 import { UiTooltip } from '../../ui/ui-tooltip.js';
+import { forwardRailWheel } from './chat-scroll.js';
 import type { ChatNavigationTurn } from './chat-timeline.js';
 import './chat-messages.css';
 
@@ -63,6 +64,33 @@ export function ChatMessages({
   const previewReady = useRef(false);
   const previewTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const previewTurn = turns.find((turn) => turn.id === preview?.id);
+  const hasTurns = turns.length > 0;
+
+  useEffect(() => {
+    const railElement = rail.current;
+    if (!railElement) return;
+    function onWheel(event: WheelEvent) {
+      const target = event.target instanceof Node ? event.target : null;
+      const targetInNavigation = Boolean(target && navigation.current?.contains(target));
+      forwardRailWheel(
+        {
+          deltaY: event.deltaY,
+          deltaX: event.deltaX,
+          deltaMode: event.deltaMode,
+          ctrlKey: event.ctrlKey,
+          targetInNavigation,
+          preventDefault: () => event.preventDefault(),
+        },
+        navigation.current,
+        scroller.current,
+        stopJump,
+      );
+    }
+    railElement.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      railElement.removeEventListener('wheel', onWheel);
+    };
+  }, [hasTurns]);
 
   useLayoutEffect(() => {
     followBottom.current = true;
