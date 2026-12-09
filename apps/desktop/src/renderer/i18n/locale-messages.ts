@@ -86,6 +86,7 @@ export const zhCN = {
   'setup.modelsStep': '04 模型配置',
   'browser.sideChat': '浏览器侧聊',
   'browser.scope': '围绕当前网页聊天',
+  'browser.scopeWithExtensionRequirement': '围绕当前网页聊天。需安装 hi harness Chrome 扩展。',
   'browser.scopeDetail': '围绕当前网页聊天，不会代你点击或输入。',
   'browser.connectionIssue': '连接异常',
   'browser.restoreFailedLabel': '恢复失败',
@@ -3024,6 +3025,8 @@ export const en = {
   'setup.modelsStep': '04 Models',
   'browser.sideChat': 'Browser Side Chat',
   'browser.scope': 'Chat about this page',
+  'browser.scopeWithExtensionRequirement':
+    'Chat about this page. Requires the hi harness Chrome extension.',
   'browser.scopeDetail': 'Chat about this page. The assistant won’t click or type for you.',
   'browser.connectionIssue': 'Connection issue',
   'browser.restoreFailedLabel': 'Restore failed',
