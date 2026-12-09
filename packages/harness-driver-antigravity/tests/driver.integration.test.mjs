@@ -58,6 +58,7 @@ test('Antigravity driver discovers version, models, runs turns with systemPrompt
   assert.equal(res1.status, 'completed');
   assert.match(res1.text, /model=claude-opus-5-5-high/);
   assert.match(res1.text, /mode=auto/);
+  assert.match(res1.text, /pps=1/);
   assert.match(res1.text, /SYS_EXT/);
   assert.match(res1.text, /SYS_SESSION/);
 
@@ -143,6 +144,94 @@ test('Antigravity driver discovers models and switches via configOptions fallbac
   const res = await harness.run(session.id, 'HELLO');
   assert.equal(res.status, 'completed');
   assert.match(res.text, /model=claude-opus-5-5-high/);
+
+  await harness.closeSession(session.id);
+});
+
+test('Antigravity driver rejects HTTP MCP tools when peer does not advertise http capability', async (t) => {
+  const harness = createScriptedHarness({
+    env: { ...process.env, MOCK_ACP_NO_HTTP_MCP: '1' },
+  });
+  t.after(() => harness.dispose());
+  harness.mount({
+    id: 'test-http-check',
+    version: '1.0.0',
+    tools: [
+      {
+        name: 'ping',
+        description: 'Ping',
+        inputSchema: { type: 'object', properties: {} },
+        execute: async () => ({ ok: true }),
+      },
+    ],
+  });
+
+  await assert.rejects(() => harness.createConversation(), /does not advertise HTTP MCP support/);
+});
+
+test('Antigravity driver strictly maps allow_once, denial, unmatched approval cancellation, and stopReason failures', async (t) => {
+  const harness = createScriptedHarness();
+  t.after(() => harness.dispose());
+
+  const session = await harness.createConversation({ permission: 'ask' });
+
+  const allowHandle = harness.startRun(session.id, 'NEED_PERMISSION_ALWAYS_FIRST');
+  for await (const event of allowHandle.events()) {
+    if (event.type === 'approval.requested') {
+      await harness.respondApproval(allowHandle.id, event.request.id, 'allow');
+    }
+  }
+  const allowRes = await allowHandle.result;
+  assert.equal(allowRes.status, 'completed');
+  assert.equal(allowRes.text, 'OUTCOME=once');
+
+  const denyHandle = harness.startRun(session.id, 'NEED_PERMISSION_ALWAYS_FIRST');
+  for await (const event of denyHandle.events()) {
+    if (event.type === 'approval.requested') {
+      await harness.respondApproval(denyHandle.id, event.request.id, 'deny');
+    }
+  }
+  const denyRes = await denyHandle.result;
+  assert.equal(denyRes.status, 'completed');
+  assert.equal(denyRes.text, 'OUTCOME=deny');
+
+  const unmatchedHandle = harness.startRun(session.id, 'NEED_PERMISSION_UNMATCHED');
+  for await (const event of unmatchedHandle.events()) {
+    if (event.type === 'approval.requested') {
+      await harness.respondApproval(unmatchedHandle.id, event.request.id, 'allow');
+    }
+  }
+  const unmatchedRes = await unmatchedHandle.result;
+  assert.equal(unmatchedRes.status, 'completed');
+  assert.equal(unmatchedRes.text, 'OUTCOME=cancelled');
+
+  const refusal = await harness.run(session.id, 'STOP_REFUSAL');
+  assert.equal(refusal.status, 'failed');
+  assert.equal(refusal.failureReason, 'model_request_rejected');
+
+  const maxTokens = await harness.run(session.id, 'STOP_MAX_TOKENS');
+  assert.equal(maxTokens.status, 'failed');
+  assert.equal(maxTokens.failureReason, 'model_context_exceeded');
+
+  await harness.closeSession(session.id);
+});
+
+test('Antigravity driver applies setSystemPrompt across turns while preserving native session ID', async (t) => {
+  const harness = createScriptedHarness();
+  t.after(() => harness.dispose());
+
+  const session = await harness.createConversation({ systemPrompt: 'SYS_A' });
+  const first = await harness.run(session.id, 'TURN_1');
+  assert.equal(first.status, 'completed');
+  assert.match(first.text, /sys=SYS_A/);
+
+  const updated = await harness.setSessionSystemPrompt(session.id, 'SYS_B');
+  assert.equal(updated.nativeId, session.nativeId);
+
+  const second = await harness.run(session.id, 'TURN_2');
+  assert.equal(second.status, 'completed');
+  assert.match(second.text, /sys=SYS_B/);
+  assert.doesNotMatch(second.text, /SYS_A/);
 
   await harness.closeSession(session.id);
 });

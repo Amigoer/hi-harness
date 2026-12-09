@@ -36,6 +36,7 @@ interface AntigravitySession {
   activeModelId?: string;
   modelConfigId?: string;
   activePermission?: Snapshot['permission'];
+  activeSystemPrompt: string;
   quarantined?: boolean;
   allowedKinds: Set<'command' | 'file-change' | 'tool'>;
   run?: {
@@ -261,10 +262,14 @@ export class AntigravityDriver implements DriverPort {
     cwd: string,
     sessionEnv?: Snapshot['env'],
     signal?: AbortSignal,
+    processPerSession = false,
   ): Promise<{ client: AcpClient; info: AcpInitializeResult }> {
     const command = this.options.command || 'agy';
     const extra = this.options.commandArgs ?? [];
-    const args = extra[0] === 'acp' || extra.includes('acp') ? extra : ['acp', ...extra];
+    const args = extra[0] === 'acp' || extra.includes('acp') ? [...extra] : ['acp', ...extra];
+    if (processPerSession && !args.includes('--process-per-session')) {
+      args.push('--process-per-session');
+    }
     const env = await this.buildEnv(signal, sessionEnv, cwd);
     return AcpClient.start({
       command,
@@ -418,7 +423,13 @@ export class AntigravityDriver implements DriverPort {
 
   async resume(nativeId: string, snapshot: Snapshot): Promise<void> {
     const existing = this.sessions.get(nativeId);
-    if (existing && existing.client.alive && !existing.quarantined) {
+    const needsReopen =
+      existing &&
+      (!existing.client.alive ||
+        existing.quarantined ||
+        existing.activeSystemPrompt !== (snapshot.systemPrompt ?? '') ||
+        (snapshot.tools.length > 0 && !existing.bridge));
+    if (existing && !needsReopen) {
       existing.snapshot = snapshot;
       existing.bridge?.updateTools(snapshot.tools);
       return;
@@ -437,9 +448,12 @@ export class AntigravityDriver implements DriverPort {
     const bridge = snapshot.tools.length ? await McpHttpBridge.start(snapshot.tools) : undefined;
     let client: AcpClient | undefined;
     try {
-      const started = await this.startClient(cwd, snapshot.env);
+      const started = await this.startClient(cwd, snapshot.env, undefined, Boolean(bridge));
       client = started.client;
       this.lastCapabilities = started.info.agentCapabilities;
+      if (bridge && !started.info.agentCapabilities?.mcpCapabilities?.http) {
+        throw new Error('Antigravity ACP peer does not advertise HTTP MCP support');
+      }
       const version = started.info.agentInfo?.version ?? '1.0.0';
       const mcpServers = bridge
         ? [
@@ -512,6 +526,7 @@ export class AntigravityDriver implements DriverPort {
         ...(activeModelId ? { activeModelId } : {}),
         ...(modelConfigId ? { modelConfigId } : {}),
         ...(activePermission ? { activePermission } : {}),
+        activeSystemPrompt: snapshot.systemPrompt ?? '',
         allowedKinds: new Set(),
       };
       this.sessions.set(nativeId, session);
@@ -527,7 +542,25 @@ export class AntigravityDriver implements DriverPort {
     const session = this.sessions.get(nativeId);
     if (!session) throw new Error('Native session not found');
     if (session.quarantined) throw new Error('Antigravity session retired after cancellation');
-    session.snapshot.systemPrompt = systemPrompt;
+    if (session.run) throw new Error('Antigravity session busy');
+    const nextSnapshot: Snapshot = { ...session.snapshot, systemPrompt };
+    if (session.activeSystemPrompt === systemPrompt && session.client.alive) {
+      session.snapshot = nextSnapshot;
+      return;
+    }
+    if (
+      session.capabilities &&
+      !(session.capabilities.sessionCapabilities?.resume || session.capabilities.loadSession)
+    ) {
+      throw new Error('Connected ACP peer does not support updating instructions');
+    }
+    const allowedKinds = new Set(session.allowedKinds);
+    await this.close(nativeId);
+    const reopenedId = await this.track(this.open(nextSnapshot, nativeId));
+    const reopened = this.sessions.get(reopenedId);
+    if (reopened) {
+      for (const kind of allowedKinds) reopened.allowedKinds.add(kind);
+    }
   }
 
   setModel(nativeId: string, model?: ModelSelection): void {
@@ -673,12 +706,10 @@ export class AntigravityDriver implements DriverPort {
       const options = Array.isArray(rec?.options)
         ? (rec.options as { optionId?: string; kind?: string }[])
         : [];
-      const allowOption =
-        options.find((opt) => typeof opt.kind === 'string' && opt.kind.startsWith('allow')) ??
-        options[0];
-      const denyOption = options.find(
-        (opt) => typeof opt.kind === 'string' && opt.kind.startsWith('reject'),
-      );
+      const allowOnceOption = options.find((opt) => opt.kind === 'allow_once');
+      const allowAlwaysOption = options.find((opt) => opt.kind === 'allow_always');
+      const rejectOnceOption = options.find((opt) => opt.kind === 'reject_once');
+      const rejectAlwaysOption = options.find((opt) => opt.kind === 'reject_always');
       const selected = (optionId: string | undefined) =>
         optionId
           ? { outcome: { outcome: 'selected', optionId } }
@@ -686,20 +717,20 @@ export class AntigravityDriver implements DriverPort {
 
       const toolCall = asRecord(rec?.toolCall);
       if (toolCall && isHhMcpToolCall(toolCall)) {
-        return selected(allowOption?.optionId);
+        return selected(allowAlwaysOption?.optionId ?? allowOnceOption?.optionId);
       }
 
       if (session.snapshot.permission === 'full') {
-        return selected(allowOption?.optionId);
+        return selected(allowAlwaysOption?.optionId ?? allowOnceOption?.optionId);
       }
 
       const approvalKind = mapApprovalKind(toolCall?.kind);
       if (session.allowedKinds.has(approvalKind)) {
-        return selected(allowOption?.optionId);
+        return selected(allowAlwaysOption?.optionId ?? allowOnceOption?.optionId);
       }
 
       if (!execution || run.finished || run.cancelled) {
-        return selected(denyOption?.optionId);
+        return selected(rejectOnceOption?.optionId ?? rejectAlwaysOption?.optionId);
       }
 
       const approvalId =
@@ -722,11 +753,14 @@ export class AntigravityDriver implements DriverPort {
             }) as Json,
         });
         if (run.finished || run.cancelled) return { outcome: { outcome: 'cancelled' } };
-        if (decision === 'allow-session') session.allowedKinds.add(approvalKind);
-        if (decision === 'allow' || decision === 'allow-session') {
-          return selected(allowOption?.optionId);
+        if (decision === 'allow-session') {
+          session.allowedKinds.add(approvalKind);
+          return selected(allowAlwaysOption?.optionId ?? allowOnceOption?.optionId);
         }
-        return selected(denyOption?.optionId);
+        if (decision === 'allow') {
+          return selected(allowOnceOption?.optionId);
+        }
+        return selected(rejectOnceOption?.optionId ?? rejectAlwaysOption?.optionId);
       } finally {
         run.approvals.delete(approvalId);
         run.activity();
@@ -768,10 +802,38 @@ export class AntigravityDriver implements DriverPort {
       const finalUsage = mapUsage(promptResult?.usage);
       if (finalUsage) execution?.emit({ type: 'usage.updated', usage: finalUsage });
 
-      if (run.cancelled || promptResult?.stopReason === 'cancelled') {
+      const stopReason = promptResult?.stopReason;
+      if (run.cancelled || stopReason === 'cancelled') {
         return { nativeId: run.id, status: 'cancelled', text };
       }
-      return { nativeId: run.id, status: 'completed', text };
+      if (stopReason === undefined || stopReason === 'end_turn') {
+        return { nativeId: run.id, status: 'completed', text };
+      }
+      if (stopReason === 'refusal') {
+        return {
+          nativeId: run.id,
+          status: 'failed',
+          text,
+          failureReason: 'model_request_rejected',
+          failureDetails: 'Antigravity ACP prompt ended with refusal',
+        };
+      }
+      if (stopReason === 'max_tokens') {
+        return {
+          nativeId: run.id,
+          status: 'failed',
+          text,
+          failureReason: 'model_context_exceeded',
+          failureDetails: 'Antigravity ACP prompt reached max_tokens limit',
+        };
+      }
+      return {
+        nativeId: run.id,
+        status: 'failed',
+        text,
+        failureReason: 'runtime_failed',
+        failureDetails: `Antigravity ACP prompt stopped: ${stopReason}`,
+      };
     } catch (error) {
       if (run.cancelled) {
         return { nativeId: run.id, status: 'cancelled', text };

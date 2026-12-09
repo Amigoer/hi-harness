@@ -2,6 +2,8 @@ import { createInterface } from 'node:readline';
 
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const configOnly = process.env.MOCK_ACP_CONFIG_ONLY === '1';
+const noHttpMcp = process.env.MOCK_ACP_NO_HTTP_MCP === '1';
+const hasProcessPerSession = process.argv.includes('--process-per-session');
 let currentModel = 'gemini-4-neon-high';
 let currentMode = 'default';
 let activePromptId = null;
@@ -30,7 +32,7 @@ rl.on('line', async (line) => {
             agentInfo: { name: 'Mock Antigravity ACP', version: '1.5.27' },
             agentCapabilities: {
               loadSession: true,
-              mcpCapabilities: { http: true },
+              mcpCapabilities: { http: !noHttpMcp },
               sessionCapabilities: { resume: {}, close: {} },
               _meta: { antigravity: { systemPrompt: { append: true } } },
             },
@@ -197,6 +199,76 @@ rl.on('line', async (line) => {
           return;
         }
 
+        if (text === 'STOP_REFUSAL' || text === 'STOP_MAX_TOKENS') {
+          send({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: {
+              stopReason: text === 'STOP_REFUSAL' ? 'refusal' : 'max_tokens',
+              usage: { inputTokens: 4, outputTokens: 1, totalTokens: 5 },
+            },
+          });
+          activePromptId = null;
+          return;
+        }
+
+        if (text === 'NEED_PERMISSION_ALWAYS_FIRST' || text === 'NEED_PERMISSION_UNMATCHED') {
+          const reqId = 'perm-' + permissionId++;
+          const outcome = await new Promise((resolve) => {
+            pendingPermissions.set(reqId, resolve);
+            send({
+              jsonrpc: '2.0',
+              id: reqId,
+              method: 'session/request_permission',
+              params: {
+                sessionId: sid,
+                toolCall: {
+                  sessionUpdate: 'tool_call',
+                  toolCallId: 'native-call-' + reqId,
+                  name: 'run_command',
+                  kind: 'execute',
+                  title: 'Run echo',
+                  rawInput: { command: 'echo ok' },
+                },
+                options:
+                  text === 'NEED_PERMISSION_ALWAYS_FIRST'
+                    ? [
+                        { optionId: 'always', name: 'Allow Always', kind: 'allow_always' },
+                        { optionId: 'once', name: 'Allow Once', kind: 'allow_once' },
+                        { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+                      ]
+                    : [{ optionId: 'always', name: 'Allow Always', kind: 'allow_always' }],
+              },
+            });
+          });
+          send({
+            jsonrpc: '2.0',
+            method: 'session/update',
+            params: {
+              sessionId: sid,
+              update: {
+                sessionUpdate: 'agent_message_chunk',
+                content: {
+                  type: 'text',
+                  text:
+                    'OUTCOME=' +
+                    (outcome?.outcome?.optionId ?? outcome?.outcome?.outcome ?? 'unknown'),
+                },
+              },
+            },
+          });
+          send({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: {
+              stopReason: 'end_turn',
+              usage: { inputTokens: 5, outputTokens: 2, totalTokens: 7 },
+            },
+          });
+          activePromptId = null;
+          return;
+        }
+
         if (text === 'NEED_PERMISSION') {
           const reqId = 'perm-' + permissionId++;
           const outcome = await new Promise((resolve) => {
@@ -255,7 +327,7 @@ rl.on('line', async (line) => {
               sessionUpdate: 'agent_message_chunk',
               content: {
                 type: 'text',
-                text: `model=${currentModel} mode=${currentMode} sys=${session?.systemPrompt ?? ''} msg=${text}`,
+                text: `model=${currentModel} mode=${currentMode} pps=${hasProcessPerSession ? 1 : 0} sys=${session?.systemPrompt ?? ''} msg=${text}`,
               },
             },
           },
