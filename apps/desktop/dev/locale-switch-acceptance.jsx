@@ -64,7 +64,12 @@ const taskRequests = [];
 const confirmationRequests = [];
 let failedOperations = 0;
 const profile = (kind, availability) => ({ kind, profileId: kind, availability });
+let rejectSkillInstall;
 Object.assign(client, {
+  installSkill: () =>
+    new Promise((_, reject) => {
+      rejectSkillInstall = reject;
+    }),
   skills: async () => ({
     items: [
       {
@@ -808,6 +813,37 @@ async function verify() {
       return;
     }
   } else if (screen === 'skills') {
+    if (mode === 'error') {
+      const picker = root.querySelector('.skills-page input[type=file]');
+      function choose(name) {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File(['---\nname: fixture\n---'], name));
+        picker.files = transfer.files;
+        picker.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      const en = /Couldn’t confirm installation/;
+      const zh = /未能确认安装结果/;
+
+      choose('SKILL.md');
+      await waitFor(() => rejectSkillInstall);
+      await changeLanguage('zh-CN');
+      rejectSkillInstall(Error('unavailable'));
+      await waitFor(() => zh.test(text()));
+      const close = await waitFor(closeToast);
+      await changeLanguage('en');
+      await waitFor(() => en.test(text()) && !zh.test(text()));
+      assert(closeToast() === close, 'Locale changed the active Skills error');
+      close.click();
+      await waitFor(() => !en.test(text()));
+      await changeLanguage('zh-CN');
+      assert(!zh.test(text()), 'Locale revived a dismissed Skills error');
+
+      choose('名称.md');
+      await waitFor(() => /文件名只能用.*名称.md/.test(text()));
+      await changeLanguage('en');
+      await waitFor(() => /file and folder names: 名称\.md/i.test(text()));
+      return;
+    }
     match(text(), /用户自定义技能说明/);
     match(text(), /第三方技能说明/);
     searchSkills('第三方技能说明');
