@@ -223,11 +223,7 @@ async function inspect(directory) {
   }
 }
 console.info('Packaged resource deduplication:', await dedupePackagedResources(resources));
-if (
-  distribution.package === '@hh/distribution-public' &&
-  (universal || identity !== '-' || process.env.HH_COMPACT_MACOS_RELEASE === '1')
-)
-  await compactRuntime(resources, stage);
+if (distribution.package === '@hh/distribution-public') await compactRuntime(resources, stage);
 if (universal) await installUniversalNode(stage, join(resources, 'bin/node'));
 await auditBundleCredentials(app);
 await inspect(app);

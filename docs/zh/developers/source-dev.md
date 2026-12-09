@@ -82,6 +82,6 @@ Windows 安装包启动本机 Runtime Service。首次启动时，填写称呼�
 
 ## 制作 macOS 安装包
 
-在 Apple 芯片的 Mac 上准备官方独立版 Node.js 22.x（22.22.3 或更高版本）、Xcode Command Line Tools，以及 PATH 中的 Swift 6.2 或更高版本。运行 `pnpm package:mac:unsigned` 构建本地验证包。DMG 和 SHA-256 校验文件位于 `.runtime/macos-dist/unsigned/`。安装包包含桌面端、运行服务、本地启动器和 Node.js。
+在 Apple 芯片的 Mac 上准备官方独立版 Node.js 22.x（22.22.3 或更高版本）、Xcode Command Line Tools，以及 PATH 中的 Swift 6.2 或更高版本。运行 `pnpm package:mac:unsigned` 构建本地验证包。DMG 和 SHA-256 校验文件位于 `.runtime/macos-dist/unsigned/`。安装包包含桌面端、运行服务、本地启动器和 Node.js。本地验证包和 Developer ID 签名包都在签名前合并 JavaScript 依赖和插件，以缩小 DMG 体积。
 
 正式分发时，配置 Developer ID 签名身份，运行 `pnpm package:mac:signed` 并完成公证。默认手动更新，发行配置位于 `distributions/public/config/desktop-release.json`。
