@@ -65,7 +65,7 @@ foreach (var body in new[] { Exe(name: "HH.Other"), Exe(publisher: "CN=Other"), 
 
 const string repository = "hi-harness/hi-harness";
 const string tag = "v1.0.54";
-const string windowsAsset = "HH-Public-1.0.54.11-x64.msix";
+const string windowsAsset = "hi-harness-1.0.54.11-x64.msix";
 const string githubUrl = $"https://github.com/{repository}/releases/download/{tag}/{windowsAsset}";
 var bytes = new byte[] { 1, 2, 3 };
 var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
@@ -97,6 +97,13 @@ var progress = new List<int>();
 await GitHubReleaseUpdate.Download(githubInstaller, downloadDirectory, progress.Add, download);
 if (progress.LastOrDefault() != 100 || !(await GitHubSnapshot(false)).GetProperty("downloaded").GetBoolean())
     throw new Exception("Verified installer's cache is missing");
+var oldInstaller = Path.Combine(downloadDirectory, new string('a', 64) + "-HH-Public-1.0.53.0-x64.msix");
+var unrelated = Path.Combine(downloadDirectory, "keep.txt");
+File.WriteAllText(oldInstaller, "old");
+File.WriteAllText(unrelated, "user file");
+await GitHubReleaseUpdate.Download(githubInstaller, downloadDirectory, _ => { }, download);
+if (File.Exists(oldInstaller) || !File.Exists(unrelated)) throw new Exception("Installer cleanup ownership");
+File.Delete(unrelated);
 var invalidAsset = githubInstaller with { Digest = new string('0', 64) };
 try {
     await GitHubReleaseUpdate.Download(invalidAsset, downloadDirectory, _ => { }, download);
@@ -104,6 +111,29 @@ try {
 } catch (InvalidDataException) { }
 if (Directory.GetFiles(downloadDirectory).Length != 1)
     throw new Exception("Bad download left a partial file");
+foreach (var name in new[] { windowsAsset, "hi-harness-Setup-1.0.54.11-x64.exe", "HH-Public-Setup-1.0.54.11-x64.exe" }) {
+    var url = $"https://github.com/{repository}/releases/download/{tag}/{name}";
+    feed.Body = GitHubRelease([Asset(name, url, digest)]);
+    await GitHubSnapshot(true);
+    var unsigned = githubInstaller with { Name = name, Url = new Uri(url) };
+    await GitHubReleaseUpdate.Download(unsigned, downloadDirectory, _ => { }, download);
+    try { await gitHubUpdate.OpenUpdate(); throw new Exception("Matching digest bypassed signature verification"); }
+    catch (InvalidDataException) { }
+    if (File.Exists(GitHubReleaseUpdate.LocalPath(unsigned, downloadDirectory)))
+        throw new Exception("Rejected installer was kept");
+}
+// A trusted Microsoft signature with a matching release digest must still fail the QA publisher check.
+bytes = File.ReadAllBytes(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"));
+digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+var wrongPublisher = githubInstaller with {
+    Name = "hi-harness-Setup-1.0.54.11-x64.exe", Size = bytes.Length, Digest = digest
+};
+var wrongPublisherUrl = $"https://github.com/{repository}/releases/download/{tag}/{wrongPublisher.Name}";
+feed.Body = GitHubRelease([Asset(wrongPublisher.Name, wrongPublisherUrl, digest)]);
+await GitHubSnapshot(true);
+File.WriteAllBytes(GitHubReleaseUpdate.LocalPath(wrongPublisher, downloadDirectory), bytes);
+try { await gitHubUpdate.OpenUpdate(); throw new Exception("Matching digest bypassed publisher verification"); }
+catch (InvalidDataException) { }
 feed.Body = GitHubRelease([Asset("HH-Public-Setup-1.0.55.0-x64-TEST.zip", "", digest)], "v1.0.55");
 if ((await GitHubSnapshot(true)).GetProperty("result").GetProperty("state").GetString() != "no_compatible_asset")
     throw new Exception("Test artifact must not be offered as an update");

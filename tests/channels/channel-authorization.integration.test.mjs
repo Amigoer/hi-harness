@@ -21,7 +21,7 @@ test('channel authorization failure remains distinct from Gateway authentication
       channels: {
         connect: async (request, connectionId) => {
           assert.deepEqual(request.scope, context.scope);
-          assert.equal(connectionId, 'gmail-local');
+          assert.equal(connectionId, 'mail-local');
           attempts += 1;
           throw new ChannelError('unauthorized');
         },
@@ -31,7 +31,7 @@ test('channel authorization failure remains distinct from Gateway authentication
   );
   t.after(() => gateway.close());
   const request = (token) =>
-    fetch(`${gateway.url}/v1/connections/gmail-local/connect`, {
+    fetch(`${gateway.url}/v1/connections/mail-local/connect`, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}` },
     });

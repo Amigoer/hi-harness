@@ -100,6 +100,20 @@ export const promptManifest = [
     variables: ['criteria'],
   },
   {
+    id: 'memory.global-index',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/memory/global-index.v1.md',
+    variables: [],
+  },
+  {
+    id: 'memory.organize',
+    version: '1.19.0',
+    status: 'draft',
+    templatePath: 'templates/memory/organize.v1.19.md',
+    variables: [],
+  },
+  {
     id: 'memory.organize',
     version: '1.12.0',
     status: 'draft',
@@ -323,6 +337,13 @@ export const promptManifest = [
     version: '1.0.0',
     status: 'draft',
     templatePath: 'templates/memory/organize.v1.md',
+    variables: [],
+  },
+  {
+    id: 'memory.adjudicate',
+    version: '1.13.0',
+    status: 'draft',
+    templatePath: 'templates/memory/adjudicate.v1.13.md',
     variables: [],
   },
   {

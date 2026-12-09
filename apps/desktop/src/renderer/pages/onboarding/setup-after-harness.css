@@ -489,11 +489,11 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
 }
 
 @media (max-width: 740px) {
-  .onboarding.onboarding-agent-select:has(.setup-progress) {
+  .onboarding.onboarding-agent-select:not(.setup-layout):has(.setup-progress) {
     grid-template-columns: minmax(0, 1fr);
     padding: 56px 24px;
   }
-  .onboarding-agent-select:has(.setup-progress) > .welcome-story {
+  .onboarding-agent-select:not(.setup-layout):has(.setup-progress) > .welcome-story {
     display: none;
   }
 }

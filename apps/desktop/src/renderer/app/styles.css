@@ -257,7 +257,6 @@ button:disabled {
     background 160ms ease,
     transform 160ms ease;
 }
-.account-switch:hover,
 .account-switch[aria-expanded='true'] {
   background: var(--hover);
 }
@@ -491,8 +490,8 @@ svg:not(
   position: relative;
 }
 .nav-button.active {
-  background: var(--default);
-  color: var(--foreground);
+  --hh-hover-base: color-mix(in srgb, var(--hh-primary-background) 12%, var(--navigation));
+  background: var(--hh-hover-base);
 }
 .unread-dot {
   display: inline-block;
@@ -862,6 +861,7 @@ button .hh-loading {
 .chat-view {
   --chat-max-width: 1320px;
   --chat-header-space: 124px;
+  --chat-composer-fade-height: calc(var(--spacing) * 10);
   width: min(var(--chat-max-width), calc(100% - 48px));
   flex: 1;
   min-height: 0;
@@ -2611,11 +2611,11 @@ button.processing-bubble > svg:last-child {
   }
 }
 .composer .stop-execution {
-  background-color: var(--ink);
-  color: var(--app);
-}
-.composer .stop-execution:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--ink) 82%, var(--app));
+  --hh-hover-base: var(--hh-primary-background);
+  --hh-hover-overlay: color-mix(in srgb, var(--hh-primary-foreground) 4%, transparent);
+  --hh-pressed-overlay: color-mix(in srgb, var(--hh-primary-foreground) 8%, transparent);
+  background-color: var(--hh-primary-background);
+  color: var(--hh-primary-foreground);
 }
 .stop-execution svg {
   fill: currentColor;
@@ -2676,12 +2676,12 @@ button.processing-bubble > svg:last-child {
 .chat-view .messages {
   flex: 1;
   --history-start: calc(var(--chat-header-height, var(--chat-header-space)) + 12px);
-  --history-end: calc(var(--chat-footer-height, 0px) + 8px);
+  --history-end: calc(var(--chat-footer-height, 0px) + var(--chat-composer-fade-height) + 8px);
   padding-block: var(--history-start) var(--history-end);
   scroll-padding-block: var(--history-start) var(--history-end);
 }
 .chat-view:has(.composer-inspiration) .messages {
-  --history-end: calc(var(--chat-footer-height, 0px) + 38px);
+  --history-end: calc(var(--chat-footer-height, 0px) + var(--chat-composer-fade-height) + 38px);
 }
 .chat-plugin-slot:not(:empty) {
   margin: 12px 0;
@@ -2812,6 +2812,8 @@ button.processing-bubble > svg:last-child {
 .runs-tabs {
   display: flex;
   gap: 0;
+  width: 100%;
+  min-width: 0;
   margin: 0;
   padding: 2px;
   border-radius: 999px;
@@ -2825,24 +2827,30 @@ button.processing-bubble > svg:last-child {
 }
 .runs-tabs [role='tab'] {
   position: relative;
-  flex: 1;
+  flex: 1 1 auto;
+  width: auto;
   min-width: 0;
-  height: var(--hh-button-height-sm);
+  min-height: var(--hh-button-height-sm);
   border-radius: inherit;
-  display: grid;
-  place-items: center;
-  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px calc(var(--spacing) * 1.5);
   color: var(--muted);
 }
 .runs-tabs [role='tab']:is([aria-selected='true'], :hover, :focus-visible) {
   color: var(--ink);
   background: none;
 }
-.runs-tabs .hh-icon {
-  width: 18px;
-  height: 18px;
+.runs-tab-label {
   position: relative;
   z-index: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: max(12px, var(--hh-font-size-sm));
+  line-height: 1.4;
 }
 .runs-list {
   --run-history-row-padding: var(--hh-space-2);
@@ -8254,6 +8262,9 @@ button.processing-bubble > svg:last-child {
   font-size: 12px;
 }
 @container (max-width: 580px) {
+  .market-card small {
+    -webkit-line-clamp: unset;
+  }
   .market-grid:not(.market-features) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

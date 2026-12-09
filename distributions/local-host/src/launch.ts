@@ -1,10 +1,26 @@
 import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { createRuntimeSecretStore } from '@hh/credentials';
 import { readLocalConfigText, writePrivateTextFile } from '@hh/fs';
 import type { HhConfigFile } from '@hh/runtime-service';
-import type { RuntimeReady, RuntimeLaunchInput } from '@hh/runtime-service/launch-control';
+import type {
+  RuntimeReady,
+  RuntimeLaunchInput,
+  RuntimeStartupState,
+} from '@hh/runtime-service/launch-control';
 import { decisionSecretKey, writeLaunchConfiguration } from './settings.js';
 import { selectedMemoryEnvironment } from './memory-environment.js';
+
+export function publishLocalStartup(
+  directory: string,
+  nonce: string,
+  state: Omit<RuntimeStartupState, 'nonce' | 'hostPid'>,
+) {
+  return writePrivateTextFile(
+    join(directory, 'desktop-startup.json'),
+    JSON.stringify({ nonce, hostPid: process.pid, ...state } satisfies RuntimeStartupState),
+  );
+}
 
 export async function prepareLocalLaunch(
   directory: string,
@@ -64,6 +80,7 @@ export async function prepareLocalLaunch(
     resources,
     env,
     codexLogin,
+    ...(!setup ? { storageControlToken: randomBytes(32).toString('hex') } : {}),
     memoryEnvironment: selectedMemoryEnvironment(selected.memory, process.env),
     diagnostics: {
       logPath: join(directory, 'runtime.log'),
@@ -94,6 +111,9 @@ export async function prepareLocalLaunch(
           hostPid: process.pid,
           canApplyCodex: info.canRestart,
           warnings,
+          ...(info.storageControlAvailable && input.storageControlToken
+            ? { storageControlToken: input.storageControlToken }
+            : {}),
           config: {
             ...connection,
             ...(process.platform === 'win32'

@@ -29,6 +29,7 @@ private final class DesktopTitlebarDragView: NSView {
     var ownsManagementTarget: ((CollectorConfig) -> Bool)?
     var onSettings: (() -> Void)?
     var storageDirectory: URL?
+    var onStorageInstances: (([String: Any], @escaping () -> Bool) async throws -> [String: Any])?
     private var storageBusy = false
     private var storagePreview: (id: String, revision: String, logs: [DesktopStorageFile], packages: [DesktopStorageFile])?
     var onCodexAccountChange: ((String, String?, Bool, @escaping () -> Bool) async throws -> Void)?
@@ -283,15 +284,15 @@ private final class DesktopTitlebarDragView: NSView {
             injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if let oldContent {
             web.alphaValue = 0
-            oldContent.frame = content.convert(window.contentLayoutRect, from: nil)
+            oldContent.frame = content.bounds
             oldContent.autoresizingMask = [.width, .height]
             content.addSubview(oldContent, positioned: .above, relativeTo: web)
-            // Hide only changing setup content while the replacement page prepares.
-            let selectors = ".onboarding-panel > :not(.setup-progress):not(.login-language-settings), .welcome-story h1"
+            let changingContent = ".onboarding-panel > :not(.setup-progress):not(.login-language-settings), .welcome-story h1"
+            let incomingContent = changingContent + ", .welcome-companion[data-visible=true]"
             let handoffScript = WKUserScript(source: """
                 const handoffStyle = document.createElement('style');
                 handoffStyle.id = 'hh-setup-handoff';
-                handoffStyle.textContent = '\(selectors) { opacity: 0 !important; }';
+                handoffStyle.textContent = '\(incomingContent) { opacity: 0 !important; }';
                 document.documentElement.append(handoffStyle);
                 """, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
             web.configuration.userContentController.addUserScript(handoffScript)
@@ -303,21 +304,19 @@ private final class DesktopTitlebarDragView: NSView {
                     let scripts = web.configuration.userContentController.userScripts.filter { $0 !== handoffScript }
                     web.configuration.userContentController.removeAllUserScripts()
                     scripts.forEach { web.configuration.userContentController.addUserScript($0) }
-                    // The shell and pet remain fully visible; only the right content fades.
                     web.alphaValue = 1
                     oldContent?.removeFromSuperview()
                     web.evaluateJavaScript("""
                         document.getElementById('hh-setup-handoff')?.remove();
                         if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-                            document.querySelectorAll('\(selectors)').forEach(node => {
-                                node.animate([{opacity: 0}, {opacity: 1}], {duration: 900, easing: 'ease-in-out'});
+                            document.querySelectorAll('\(incomingContent)').forEach(node => {
+                                node.animate([{opacity: 0}, {opacity: 1}], {duration: 220, easing: 'ease-in-out', fill: 'backwards'});
                             });
                         }
                         """, completionHandler: nil)
                     previous?(window)
                 }
-                // Paint the incoming shell before switching surfaces, so unchanged text
-                // and the pet do not disappear while the hidden view catches up.
+                // Paint the incoming shell before switching surfaces to keep the brand in place.
                 web.layoutSubtreeIfNeeded()
                 let paint = WKSnapshotConfiguration()
                 paint.afterScreenUpdates = true
@@ -325,8 +324,8 @@ private final class DesktopTitlebarDragView: NSView {
                     guard let outgoing = oldContent as? WKWebView else { reveal(); return }
                     outgoing.callAsyncJavaScript("""
                         if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-                            const animations = Array.from(document.querySelectorAll('\(selectors)')).map(node =>
-                                node.animate([{opacity: 1}, {opacity: 0}], {duration: 600, easing: 'ease-in-out', fill: 'forwards'}));
+                            const animations = Array.from(document.querySelectorAll('\(changingContent)')).map(node =>
+                                node.animate([{opacity: 1}, {opacity: 0}], {duration: 160, easing: 'ease-in-out', fill: 'forwards'}));
                             await Promise.all(animations.map(animation => animation.finished.catch(() => {})));
                         }
                         """, arguments: [:], in: nil, in: .page) { _ in reveal() }
@@ -1102,6 +1101,18 @@ private final class DesktopTitlebarDragView: NSView {
             return try updates.status()
         case "storageSpace", "cleanStorageSpace":
             return try await storageSpace(method, input)
+        case "storageInstances":
+            guard let onStorageInstances, ownsManagementTarget?(config) == true else {
+                throw BridgeError(code: "storage_not_managed")
+            }
+            let revision = identity.revision
+            guard try identity.current() != nil, input["identity"] as? String == revision else {
+                throw BridgeError(code: "identity_changed")
+            }
+            guard let command = input["command"] as? [String: Any] else {
+                throw BridgeError(code: "invalid_request")
+            }
+            return try await onStorageInstances(command, { [weak self] in self?.identity.revision == revision })
         case "installedStatus":
             var status: [String: Any] = ["warnings": startupWarnings, "settingsAvailable": onSettings != nil]
             status["codexWarning"] = codexWarning?.localizedDescription
@@ -1305,7 +1316,7 @@ private final class DesktopTitlebarDragView: NSView {
             guard let path = input["path"] as? String, path.count < 600,
                   let verb = input["verb"] as? String, ["GET", "POST"].contains(verb),
                   path == "/v1/browser/pairing" || (verb == "POST" && path == "/v1/browser/revoke") ||
-                  path.range(of: #"^/v1/(outputs/(?:settings|review-models)|debug/traces|memory-store/(?:status|maintenance|embedding/settings|graph/(?:retry|settings)|recent/(?:ingest|recall|list|jsonl/(?:import|recall|delete)|windows/(?:claim|finish)))|memories(?:/(?:recall|list|graph)|/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:/delete|/conflicts)?)?|diagnostics/upload|pets(?:\?petApiVersion=1|/[a-z][a-z0-9-]{0,63}/delete)|plugins(?:/catalog|/ui\?platform=desktop&uiApiVersion=1|/[a-z][a-z0-9-]{0,63}/(?:config|enable|disable|ideas/[a-z][a-z0-9-]{0,63}/(?:start|status)|http(?:/[a-zA-Z0-9_-]+)+))?|agents(?:/[a-zA-Z0-9_-]+/name)?|me(?:/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:/catalog|/[a-zA-Z0-9_-]+/(start|disconnect|revoke|settings|capabilities))?|authorization/[a-zA-Z0-9_-]+|tasks/counts|goals/[a-zA-Z0-9_-]+/tasks/counts|goals-tasks/version|goal-updates(?:\?(?:cursor=[a-zA-Z0-9_-]+(?:&notified=true)?|notified=true))?|decision-settings(?:/(providers|test|ollama-models))?|background-budget|model-usage/(?:operations|prompt-settings|prompts/[a-f0-9-]{36})|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:/(?:discover-gpt|import-gpt|[a-f0-9-]{36}/delete))?|model-providers(?:/[a-z][a-z0-9-]{0,63}/models)?|harness-installations(?:/codex(?:\?view=selected|/(?:select|update))?|/(?:pi|codex|openclaw|opencode)/(?:install|connect))?|runtime-profiles(?:/codex/default-connection|/[a-zA-Z0-9_-]+/(?:models|sidechat-permission)|\?view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?|\?kind=codex&view=selection|\?kind=(?:pi|codex|openclaw|opencode|claude-code)(?:&view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?)?|computer-use/apps(?:/[a-f0-9]{64}/revoke)?|conversations/[a-zA-Z0-9_-]+/artifacts(?:/[a-f0-9-]{36}/preview)?|chat/sidechats|chat/history-sources|chat/history-sessions/create|chat/references(?:/(list|prepare|projects|[a-f0-9]{64}))?|chat/memory/(agent|user)|chat/memory-documents(?:\?[^|)]+)?(?:/[^|)]+)?|chat/skills(?:/[a-z0-9][a-z0-9-]{0,63}(?:/(?:enabled|delete))?)?|events/(?:batches/[a-zA-Z0-9_-]+|[a-f0-9]{64}(?:/request(?:\?batchId=[a-zA-Z0-9_-]{1,200})?)?)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|tasks(?:/[a-zA-Z0-9_-]+(?:/(?:complete|confirm|state))?|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)|goals(?:/[a-zA-Z0-9_-]+(?:/(tasks|progress|conversation|state|rules|edit-draft|attention))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|chat/conversations(?:/[a-zA-Z0-9_-]+(?:/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|user-input|runs/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$"#, options: .regularExpression) != nil else { throw BridgeError(code: "invalid_request") }
+                  path.range(of: #"^/v1/(outputs/(?:settings|review-models)|debug/traces|memory-store/(?:status|maintenance|embedding/settings|graph/(?:retry|settings)|recent/(?:ingest|recall|list|jsonl/(?:import|recall|delete)|windows/(?:claim|finish)))|memories(?:/(?:recall|list|graph)|/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:/delete|/conflicts)?)?|diagnostics/upload|pets(?:\?petApiVersion=1|/[a-z][a-z0-9-]{0,63}/delete)|plugins(?:/catalog|/ui\?platform=desktop&uiApiVersion=1|/[a-z][a-z0-9-]{0,63}/(?:config|enable|disable|ideas/[a-z][a-z0-9-]{0,63}/(?:start|status)|http(?:/[a-zA-Z0-9_-]+)+))?|agents(?:/[a-zA-Z0-9_-]+/name)?|me(?:/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:/catalog|/[a-zA-Z0-9_-]+/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization/[a-zA-Z0-9_-]+|tasks/counts|goals/[a-zA-Z0-9_-]+/tasks/counts|goals-tasks/version|goal-updates(?:\?(?:cursor=[a-zA-Z0-9_-]+(?:&notified=true)?|notified=true))?|decision-settings(?:/(providers|test|ollama-models))?|background-budget|model-usage/(?:operations|prompt-settings|prompts/[a-f0-9-]{36})|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:/(?:discover-gpt|import-gpt|[a-f0-9-]{36}/delete))?|model-providers(?:/[a-z][a-z0-9-]{0,63}/models)?|harness-installations(?:/codex(?:\?view=selected|/(?:select|update))?|/(?:pi|codex|openclaw|opencode)/(?:install|connect))?|runtime-profiles(?:/codex/default-connection|/[a-zA-Z0-9_-]+/(?:models|sidechat-permission)|\?view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?|\?kind=codex&view=selection|\?kind=(?:pi|codex|openclaw|opencode|claude-code)(?:&view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?)?|computer-use/apps(?:/[a-f0-9]{64}/revoke)?|conversations/[a-zA-Z0-9_-]+/artifacts(?:/[a-f0-9-]{36}/preview)?|chat/sidechats|chat/history-sources|chat/history-sessions/create|chat/references(?:/(list|prepare|projects|[a-f0-9]{64}))?|chat/memory/(agent|user)|chat/memory-documents(?:\?[^|)]+)?(?:/[^|)]+)?|chat/skills(?:/[a-z0-9][a-z0-9-]{0,63}(?:/(?:enabled|delete))?)?|events/(?:batches/[a-zA-Z0-9_-]+|[a-f0-9]{64}(?:/request(?:\?batchId=[a-zA-Z0-9_-]{1,200})?)?)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|tasks(?:/[a-zA-Z0-9_-]+(?:/(?:complete|confirm|state))?|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)|goals(?:/[a-zA-Z0-9_-]+(?:/(tasks|progress|conversation|state|rules|edit-draft|attention))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|chat/conversations(?:/[a-zA-Z0-9_-]+(?:/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|user-input|runs/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$"#, options: .regularExpression) != nil else { throw BridgeError(code: "invalid_request") }
             if verb == "GET", path == "/v1/harness-installations",
                try identity.current()?.local == true, let scan = onboardingInstallationsScan {
                 let revision = identity.revision

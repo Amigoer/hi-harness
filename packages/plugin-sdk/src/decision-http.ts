@@ -36,6 +36,15 @@ function isContextLimit(value: unknown): boolean {
   return false;
 }
 
+async function readJsonWithSignal(response: Response, signal: AbortSignal): Promise<unknown> {
+  signal.throwIfAborted();
+  const body = response.body;
+  if (!body) return await response.json();
+  const text = await new Response(body.pipeThrough(new TransformStream(), { signal })).text();
+  signal.throwIfAborted();
+  return JSON.parse(text);
+}
+
 /** Shared transport for the concrete Decision HTTP protocols. Never returns error bodies. */
 export function createDecisionHttpClient(
   config: DecisionHttpConfig,
@@ -77,7 +86,7 @@ export function createDecisionHttpClient(
         if (response.status === 400) {
           let errorBody: unknown;
           try {
-            errorBody = await response.json();
+            errorBody = await readJsonWithSignal(response, signal);
           } catch (error) {
             if (!(error instanceof SyntaxError)) throw error;
           }
@@ -86,7 +95,7 @@ export function createDecisionHttpClient(
         } else await response.body?.cancel();
         throw new DecisionProviderError('http_error', response.status);
       }
-      return await response.json();
+      return await readJsonWithSignal(response, signal);
     } catch (error) {
       if (error instanceof DecisionProviderError) throw error;
       if (signal.aborted) throw new DecisionProviderError('timeout');

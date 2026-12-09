@@ -21,7 +21,6 @@
     "@hh/decision-llm": "workspace:*",
     "@hh/decision-jev": "workspace:*",
     "@hh/channel-macos-notifications": "workspace:*",
-    "@hh/channel-gmail": "workspace:*",
     "@hh/model-openai-images": "workspace:*",
     "@hh/plugin-hi-harness-chrome": "workspace:*",
     "@hh/plugin-devtools": "workspace:*",
@@ -29,9 +28,11 @@
     "@hh/channel-feishu": "workspace:*",
     "@hh/channel-dingtalk": "workspace:*",
     "@hh/channel-composio": "workspace:*",
+    "@hh/channel-webhook": "workspace:*",
     "@hh/channel-windows-notifications": "workspace:*",
     "@hh/model-openai-asr": "workspace:*",
     "@hh/model-openai-tts": "workspace:*",
+    "@hh/storage-sqlite": "workspace:*",
     "@hh/contracts": "workspace:*",
     "@hh/fs": "workspace:*"
   },
@@ -40,7 +41,7 @@
     "endpoint": "https://api-eu.mixpanel.com/track/"
   },
   "hhWindowsBuild": {
-    "artifactPrefix": "HH-Public"
+    "artifactPrefix": "hi-harness"
   },
   "devDependencies": {
     "@hh/desktop": "workspace:*",

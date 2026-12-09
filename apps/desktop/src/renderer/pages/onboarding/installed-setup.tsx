@@ -205,7 +205,7 @@ export function InstalledSetupView() {
     setState(value);
     if (value.accountStatus.session) {
       setAccount(value.accountStatus.session);
-      transitionSetup(() => setStep('configure'));
+      transitionSetup(() => setStep('configure'), false, true);
     }
     setSettings((previous) =>
       previous ? { ...previous, codexPath: value.settings.codexPath } : value.settings,
@@ -222,7 +222,7 @@ export function InstalledSetupView() {
           setLoginOptions(value);
           if (!value.accountStatus.session) return;
           setAccount(value.accountStatus.session);
-          transitionSetup(() => setStep('configure'));
+          transitionSetup(() => setStep('configure'), false, true);
           if (!autoEnterStarted.current) {
             autoEnterStarted.current = true;
             await prepareAfterLogin(value.accountStatus.session);

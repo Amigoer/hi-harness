@@ -59,6 +59,10 @@
     "./task": {
       "types": "./dist/task.d.ts",
       "import": "./dist/task.js"
+    },
+    "./storage": {
+      "types": "./dist/storage.d.ts",
+      "import": "./dist/storage.js"
     }
   },
   "files": [

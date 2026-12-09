@@ -3,12 +3,8 @@ import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openSqliteStorage } from '../../packages/storage/dist/sqlite/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createModelUsageService } from '../../packages/model-usage/dist/index.js';
-import {
-  attachModelUsageSqlite,
-  attachPromptCaptureSqlite,
-} from '../../packages/model-usage/dist/sqlite.js';
 import { startGateway } from '../../packages/gateway/dist/index.js';
 
 const context = {
@@ -23,8 +19,8 @@ async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'hh-usage-integration-'));
   const storage = await openSqliteStorage({ dataRoot: root });
   const usage = createModelUsageService({
-    store: attachModelUsageSqlite(storage),
-    prompts: attachPromptCaptureSqlite(storage),
+    store: storage.stats.usage,
+    prompts: storage.stats.prompts,
     onError: (e) => {
       throw e;
     },

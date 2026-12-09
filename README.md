@@ -8,8 +8,8 @@
 
 <p align="center">
   <a href="#getting-started"><img src="docs/assets/readme/links/start.png" alt="Quick start" width="114" height="28"></a>&nbsp;
-  <a href="https://hi-harness.xiaohongshu.com/?page=docs%2Findex.html"><img src="docs/assets/readme/links/docs.png" alt="Documentation" width="60" height="28"></a>&nbsp;
-  <a href="https://hi-harness.xiaohongshu.com/"><img src="docs/assets/readme/links/site.png" alt="Website" width="84" height="28"></a>
+  <a href="https://hi-harness.github.io/docs/"><img src="docs/assets/readme/links/docs.png" alt="Documentation" width="60" height="28"></a>&nbsp;
+  <a href="https://hi-harness.github.io/"><img src="docs/assets/readme/links/site.png" alt="Website" width="84" height="28"></a>
 </p>
 
 <p align="center">
@@ -21,7 +21,7 @@
 
 <p align="center"><img src="docs/assets/readme/hero-en.webp" width="900" alt="Turn the Harness you already use into a proactive personal assistant."></p>
 
-<p align="center"><a href="https://hi-harness.xiaohongshu.com/?page=demo%2Findex.html">Try the interactive demo →</a></p>
+<p align="center"><a href="https://hi-harness.github.io/demo/">Try the interactive demo →</a></p>
 
 ## Why hi harness?
 
@@ -37,13 +37,13 @@ hi bot is your desktop companion in hi harness. It keeps you up to date, brings 
 
 https://github.com/user-attachments/assets/757df03d-48fa-49c3-8b6f-0ae78d23bb04
 
-[Explore the interactive demo →](https://hi-harness.xiaohongshu.com/?page=demo%2Findex.html)
+[Explore the interactive demo →](https://hi-harness.github.io/demo/)
 
 ## Core capabilities
 
 ### Proactive Action
 
-Channel Plugins bring Gmail, Feishu, DingTalk, and desktop notifications into hi harness. Composio extends that reach to more apps.
+Channel plugins connect hi harness to Feishu, DingTalk, and desktop notifications. Use Composio to connect Gmail and other apps.
 
 A separate Decision Model weighs each incoming event against your context, goals, and progress. It can start work, wait for more information, or keep a record. You can configure the decision model independently of the Harness that does the work.
 
@@ -143,15 +143,15 @@ Windows:
 
 ## Documentation
 
-| Guide                                                                     | Topics                                                 |
-| ------------------------------------------------------------------------- | ------------------------------------------------------ |
-| [User guides](https://hi-harness.xiaohongshu.com/?page=docs%2Findex.html) | Goals, schedules, memory, and notifications            |
-| [App connections](docs/guides/sources.md)                                 | Authorization, sources, and events                     |
-| [Harness Adapter](docs/developers/adapter.md)                             | Harness integration, sessions, and execution contracts |
-| [Plugin development](docs/developers/plugin.md)                           | Tools, channels, and plugin permissions                |
-| [Architecture](docs/developers/request.md)                                | Core data model and request flow                       |
-| [SDK and protocols](docs/reference/sdk.md)                                | Client interfaces and integration contracts            |
-| [Build and deployment](docs/developers/source-dev.md)                     | Desktop client and Runtime Service builds              |
+| Guide                                                 | Topics                                                 |
+| ----------------------------------------------------- | ------------------------------------------------------ |
+| [User guides](https://hi-harness.github.io/docs/)     | Goals, schedules, memory, and notifications            |
+| [App connections](docs/guides/sources.md)             | Authorization, sources, and events                     |
+| [Harness Adapter](docs/developers/adapter.md)         | Harness integration, sessions, and execution contracts |
+| [Plugin development](docs/developers/plugin.md)       | Tools, channels, and plugin permissions                |
+| [Architecture](docs/developers/request.md)            | Core data model and request flow                       |
+| [SDK and protocols](docs/reference/sdk.md)            | Client interfaces and integration contracts            |
+| [Build and deployment](docs/developers/source-dev.md) | Desktop client and Runtime Service builds              |
 
 ## Community & Contributing
 
@@ -173,13 +173,16 @@ You can also reach us here.
   <a href="mailto:hi.harness.official@gmail.com"><img src="docs/assets/readme/links/email.png" alt="Email hi harness" width="85" height="28"></a>
 </p>
 
+<details>
+  <summary>Join our WeChat group (中文)</summary>
+  <img src="docs/assets/readme/links/wechat-group.png" alt="WeChat group QR code" width="220">
+</details>
+
 ## Acknowledgements
 
 Thanks to [Codex](https://github.com/openai/codex), [Pi](https://github.com/earendil-works/pi), [OpenClaw](https://github.com/openclaw/openclaw), and [OpenCode](https://github.com/anomalyco/opencode) for open-sourcing their Harnesses.
 
 Thanks to [Composio](https://composio.dev) for event integration.
-
-<!-- Enable after the public contributor and star endpoints return project data.
 
 ## Contributors
 
@@ -191,13 +194,12 @@ Code, documentation, and integration contributions are credited in the [GitHub c
 
 [See who has starred hi harness on GitHub](https://github.com/hi-harness/hi-harness/stargazers). The chart tracks stars over time.
 
-<a href="https://www.star-history.com/hi-harness/hi-harness"><picture>
-
-  <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=hi-harness/hi-harness&amp;type=date&amp;legend=top-left&amp;theme=dark">
-  <img src="https://api.star-history.com/chart?repos=hi-harness/hi-harness&amp;type=date&amp;legend=top-left" alt="hi harness Star History">
-</picture></a>
-
--->
+<a href="https://www.star-history.com/hi-harness/hi-harness">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=hi-harness/hi-harness&amp;type=date&amp;legend=top-left&amp;theme=dark">
+    <img src="https://api.star-history.com/chart?repos=hi-harness/hi-harness&amp;type=date&amp;legend=top-left" alt="hi harness Star History">
+  </picture>
+</a>
 
 ## License
 

@@ -9,7 +9,7 @@ using System.Xml.Linq;
 
 namespace HH.Desktop.Windows;
 
-internal sealed class WindowsUpdate(HttpClient? feedClient = null)
+internal sealed class WindowsUpdate(HttpClient? feedClient = null, HttpClient? assetClient = null)
 {
     private static readonly HttpClient http = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) {
         Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 65536
@@ -24,6 +24,7 @@ internal sealed class WindowsUpdate(HttpClient? feedClient = null)
     private bool configuredForGitHub;
     private string? directory;
     private Version? packageVersion;
+    private string? publisher;
 
     private string GitHubStatus() => JsonSerializer.Serialize(new {
         supported = true, provider = "github", packageVersion = packageVersion!.ToString(),
@@ -44,6 +45,7 @@ internal sealed class WindowsUpdate(HttpClient? feedClient = null)
         if (config.RootElement.TryGetProperty("githubReleaseRepository", out var repository)) {
             configuredForGitHub = true;
             packageVersion = current;
+            publisher = (string?)identity.Attribute("Publisher") ?? throw new InvalidDataException();
             directory = Path.Combine(data ?? throw new InvalidDataException(), "desktop-update");
             if (check && !busy && !checking) {
                 checking = true;
@@ -98,7 +100,7 @@ internal sealed class WindowsUpdate(HttpClient? feedClient = null)
             await GitHubReleaseUpdate.Download(asset, directory!, value => {
                 percent = value;
                 changed(GitHubStatus());
-            }, verifying: () => {
+            }, client: assetClient, verifying: () => {
                 phase = "verifying";
                 changed(GitHubStatus());
             });
@@ -106,6 +108,7 @@ internal sealed class WindowsUpdate(HttpClient? feedClient = null)
             busy = false;
             phase = null;
             percent = null;
+            changed(GitHubStatus());
         }
         return GitHubStatus();
     }
@@ -118,14 +121,37 @@ internal sealed class WindowsUpdate(HttpClient? feedClient = null)
         phase = "verifying";
         var path = GitHubReleaseUpdate.LocalPath(asset, directory!);
         try {
-            try { await GitHubReleaseUpdate.Verify(path, asset); }
-            catch { File.Delete(path); throw; }
+            using var locked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            try {
+                await GitHubReleaseUpdate.Verify(path, asset);
+                await VerifySignature(path, publisher!);
+            }
+            catch { locked.Dispose(); File.Delete(path); throw; }
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();
         } finally {
             busy = false;
             phase = null;
         }
         return GitHubStatus();
+    }
+
+    internal static async Task VerifySignature(string path, string expectedPublisher)
+    {
+        var verifier = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")) {
+            UseShellExecute = false, CreateNoWindow = true
+        };
+        foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+            "$ErrorActionPreference = 'Stop'; $env:PSModulePath = Join-Path $PSHOME 'Modules'; " +
+            "$s = Get-AuthenticodeSignature -LiteralPath $env:HH_UPDATE_FILE; " +
+            "if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -ne $env:HH_UPDATE_PUBLISHER) { exit 1 }; exit 0" })
+            verifier.ArgumentList.Add(argument);
+        verifier.Environment["HH_UPDATE_FILE"] = path;
+        verifier.Environment["HH_UPDATE_PUBLISHER"] = expectedPublisher;
+        using var check = Process.Start(verifier) ?? throw new InvalidDataException("Installer signature verification failed.");
+        using var deadline = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(45));
+        try { await check.WaitForExitAsync(deadline.Token); }
+        catch (OperationCanceledException) { if (!check.HasExited) check.Kill(); throw; }
+        if (check.ExitCode != 0) throw new InvalidDataException("Installer signature or publisher does not match.");
     }
 
     private sealed record Release(Version Version, Uri Url, string? Notes = null);

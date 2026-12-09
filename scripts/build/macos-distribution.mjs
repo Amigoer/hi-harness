@@ -41,7 +41,7 @@ export function macOSAppIdentity(distributionPackage, sit) {
       appName: sit ? 'hi harness-sit' : 'hi harness',
       bundleIdentifier: sit ? 'dev.hh.desktop.public.sit' : 'dev.hh.desktop.public',
       dataDirectoryName: sit ? 'hiharness-sit' : 'hiharness',
-      artifactPrefix: 'hi harness',
+      artifactPrefix: 'hi-harness',
     };
   }
   return {

@@ -172,6 +172,7 @@ internal sealed partial class InstalledRuntime : IDisposable
         };
         start.Environment.Remove("NODE_OPTIONS");
         start.Environment.Remove("NODE_PATH");
+        PrivateStorage.ApplySystemTempEnvironment(start);
         start.Environment["PATH"] = Path.Combine(Resources, "bin") + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
         start.Environment["HH_WINDOWS_SECRET_HELPER"] = Environment.ProcessPath;
         start.Environment["HH_WINDOWS_PIPE_KEY"] = Key;

@@ -11,10 +11,6 @@
     "./generation": {
       "types": "./dist/generation.d.ts",
       "import": "./dist/generation.js"
-    },
-    "./sqlite": {
-      "types": "./dist/sqlite/index.d.ts",
-      "import": "./dist/sqlite/index.js"
     }
   },
   "files": [

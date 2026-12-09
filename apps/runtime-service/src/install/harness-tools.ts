@@ -14,6 +14,7 @@ import {
   installPrivateDirectory,
   isLocalExecutableFile,
   isLocalRegularFile,
+  isPrivateTempDirectoryError,
   listDirectories,
 } from '@hh/fs';
 import { createHarness, selectedHarnesses } from '@hh/harness-adapter';
@@ -181,7 +182,8 @@ export async function probeHarnessVersion(entry: Entry) {
       });
       return /\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/.exec(stdout)?.[0];
     });
-  } catch {
+  } catch (error) {
+    if (isPrivateTempDirectoryError(error)) throw error;
     return undefined;
   }
 }
@@ -228,7 +230,8 @@ export async function probeHarness(kind: InstallKind, entry: Entry) {
       }
       return version;
     });
-  } catch {
+  } catch (error) {
+    if (isPrivateTempDirectoryError(error)) throw error;
     return;
   }
 }
@@ -424,19 +427,22 @@ export function createHarnessInstallations(
     return result;
   }
   async function codexCandidates() {
-    const entries = new Map<string, Promise<string | null | undefined>>();
+    const seen = new Set<string>();
+    const entries: Entry[] = [];
     for await (const entry of candidates('codex')) {
       if (
-        !entries.has(entry.command) &&
+        !seen.has(entry.command) &&
         !entry.args.length &&
         (await isLocalExecutableFile(entry.command))
-      )
-        entries.set(entry.command, probe('codex', entry));
+      ) {
+        seen.add(entry.command);
+        entries.push(entry);
+      }
     }
     const verified = await Promise.all(
-      Array.from(entries, async ([command, pendingVersion]) => {
-        const version = await pendingVersion;
-        return version ? { command, version } : undefined;
+      entries.map(async (entry) => {
+        const version = await probe('codex', entry);
+        return version ? { command: entry.command, version } : undefined;
       }),
     );
     return verified.filter((item) => item !== undefined);

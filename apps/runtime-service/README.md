@@ -6,7 +6,7 @@ Windows 开发模式通过父子进程的 IPC 连接管理 Runtime。父进程�
 
 ## 已配对的浏览器
 
-公开发行包从插件目录装配 [小嗨浏览器助手](../../plugins/extensions/hi-harness-chrome/README.md)。宿主提供现有的账号、会话和存储接口，浏览器授权恢复在后台执行。浏览器插件完成配对后，通过单一工具 `get_browser_state` 按需读取浏览器页面、在原段落下展示只读预览或恢复原文。Runtime 按已授权的账号、Agent 和浏览器连接路由请求，再结合调用会话的 Runtime 给出操作方式。自动快照按内容复用，最近七天使用过的文件继续保留，清理会避开未完成的会话工作。用户主动保存的摘录使用单独的目录。安装、可用范围和数据流见[浏览器扩展说明](../browser-extension/README.zh-CN.md)。
+hi harness 从插件目录装配 [小嗨浏览器助手](../../plugins/extensions/hi-harness-chrome/README.md)。宿主提供现有的账号、会话和存储接口，浏览器授权恢复在后台执行。浏览器插件完成配对后，通过单一工具 `get_browser_state` 按需读取浏览器页面、在原段落下展示只读预览或恢复原文。Runtime 按已授权的账号、Agent 和浏览器连接路由请求，再结合调用会话的 Runtime 给出操作方式。自动快照按内容复用，最近七天使用过的文件继续保留，清理会避开未完成的会话工作。用户主动保存的摘录使用单独的目录。安装、可用范围和数据流见[浏览器扩展说明](../browser-extension/README.zh-CN.md)。
 
 浏览器主动委托的待办沿用正式 Task。通过操作记录和原选区按需读取结果；具备真实运行来源的完成或待确认变更交给统一输出，并通知前台来源页。普通任务与 Agent 的中间步骤沿用各自的行为。
 
@@ -27,7 +27,7 @@ Runtime 在当前执行机上发现、探测和安装 CLI。Pi 的可用性探�
 
 自动召回的本地记忆附带发生或被提起的本地日期，注入时按触发消息当天换算成「2 天前」「约 3 个月前」等相对时间。模型据此把一周内的事当作近况带出，把更早的事说成当时的情况，可能已变化时先向用户确认；没有日期的记忆不推测时间。
 
-For direct Main turns with Memory enabled, the host can recall original messages omitted from the current history input. It searches the same conversation within the preceding 30 minutes using the local recent index. At most two recent candidates share the existing relevance assessment with durable memory. The final three results can include one original message with source attribution. This adds a bounded local SQLite read and indexing step to prompt preparation.
+Main chat reserves automatic memory candidates and the three injection slots for durable context. It excludes documents tagged with source kind `original` before ranking and does not append omitted recent messages. Normal conversation history and USER.md are unchanged. To check earlier wording, the agent can search the current conversation with `conversations_history`, look up events with `events_search`, or search indexed originals with `memory_search_originals` and open a returned `readPath` with `memory_get`.
 
 `main.ts` 只负责进程入口和信号；`bootstrap/application.ts` 装配 Identity、AgentDefineProvider、共享 Storage、插件宿主、持久队列、Runtime/采集服务与 Nest Gateway。公开配置和依赖注入在 `src/api.ts`。
 
@@ -61,7 +61,7 @@ Pi 旁聊的原生历史根由装配层设置为 `dataRoot/native/pi`，Runtime 
 
 `hh.json.decision` 统一控制本地采集的判断开关、模型接口和凭据引用，显式配置优先于采集文件中的 captureOnly/decisionConfig。关闭时只持久化事件与待判断队列，之后启用真实 Decision 可继续处理已有队列；未声明时保留旧采集配置。默认不复用主聊 Harness 认证或 models 配置。macOS 新来源默认连接，enabledByDefault=false 可关闭首次自动连接，已保存的暂停状态始终优先。采集启动与系统磁盘权限分别检查。采集配置格式错误时报告文件路径、字段和错误类型，不记录配置值；文件读取失败保留原始错误。配置示例与启用步骤统一见 [配置](../../docs/api/configuration.md)。
 
-本机账号令牌映射到 tenant/account，AgentDirectory 校验 Agent 归属。AgentDefineProvider 可从本地或云端取得 PA 配置；公开发行的 local 插件从 agent.config 解析名称、Soul 路径与 PA workspace。Context 准备 PA 目录、读取 Soul，将名称和 PA workspace 编入产品 Prompt；装配层应用插件 Prompt hooks 后冻结本轮配置并交给 Runtime。Codex cwd 和 OpenClaw 原生 workspace 各自由底层配置，独立于 PA workspace。详见 [Agent 配置](../../docs/api/agent-definitions.md)。
+本机账号令牌映射到 tenant/account，AgentDirectory 校验 Agent 归属。AgentDefineProvider 可从本地或云端取得 PA 配置；local 插件从 agent.config 解析名称、Soul 路径与 PA workspace。Context 准备 PA 目录、读取 Soul，将名称和 PA workspace 编入产品 Prompt；装配层应用插件 Prompt hooks 后冻结本轮配置并交给 Runtime。Codex cwd 和 OpenClaw 原生 workspace 各自由底层配置，独立于 PA workspace。详见 [Agent 配置](../../docs/api/agent-definitions.md)。
 
 每次会话编译从当前可信账号读取安全 AccountView，用 conversation.account-identity 渲染显示名称和登录标识，作为 userIdentity 交给 Context；与账号接口共用注册/外部账号及配置 Token 账号的解析。Agent 修改 USER.md 不会改变这份宿主资料，昵称修改在下次编译取得新值。无已知账号资料时省略，不采纳请求体、Agent 名称或文件声称的身份；不把显示昵称推断为真实姓名或团队，也不注入凭据。
 
@@ -105,7 +105,7 @@ Decision 各候选 Goal 保留完整职责、规则和执行状态，todo 仅提
 
 内置 Runtime 链支持 Pi / Codex / OpenClaw / OpenCode，复用 hh.json 的 models.providers 或账号模型设置注册自定义执行模型，详见[配置](../../docs/api/configuration.md)。Pi 配置为 `{profileId:"pi",kind:"pi",cwd:"./workspace"}`，不需要 CLI 或原生桥；Prompt、skill 和 memory 沿用 hi harness 原有上下文与工具。其他原生服务器由宿主维护；OpenCode 必须使用 Agent 独占实例及 hi harness 原生桥插件。
 
-Runtime Model Settings 由 @hh/runtime 提供，本应用装配 Storage、独立 auth/runtime-models.json SecretStore、账号模型发行贡献和 Conversation 引用校验。模型页面可在未配置 Harness 时管理配置；已有 hh.json 部署级模型继续只读供 Harness 使用。账号模型默认贡献为空，企业实现只在专属发行组合注册。
+Runtime Model Settings 由 @hh/runtime 提供，本应用装配 Storage、独立 auth/runtime-models.json SecretStore、账号模型发行贡献和 Conversation 引用校验。模型页面可在未配置 Harness 时管理配置；已有 hh.json 部署级模型继续只读供 Harness 使用。默认无账号模型贡献。
 
 独立 startIngestionService 同样装配模型设置、账号来源、私密模型代理与关闭流程，页面配置路由和完整 Runtime Service 一致。
 
@@ -119,7 +119,7 @@ Runtime Model Settings 由 @hh/runtime 提供，本应用装配 Storage、独立
 
 服务只加载发行清单选中的驱动。
 
-专属发行通过 configurePlugin、referenceSources、skillSync 注入已有工作台数据根目录绑定、账号授权历史引用与技能同步；没有贡献时不提供对应同步入口。
+插件可通过 configurePlugin、referenceSources 和 skillSync 提供数据根目录绑定、账号授权历史引用和技能同步。提供技能同步的插件会启用相应入口。
 
 发行可通过 `defaultAccountModel(context, models, runtime)` 从当前执行器的可用目录选择账号默认模型；通用发行不注入此实现。宿主验证候选属于当前目录，再选目录默认项或首个可用项。已有统一选择保持不变。
 
@@ -174,11 +174,13 @@ Runtime Service 在 startWithProvider 装配进程内 Debug Trace，并在有/�
 
 `memory_get` 的读取由 Runtime Service 按相对引用分流：`local/<memoryId>` 在当前账号/Agent 的 Memory Store 鉴权读取，`remote/memory/<file>.md` 交给已启用的远端插件。不会把本地路径送给远端；未装配远端时明确报不可用。自动注入仍只用三条合并结果，读取工具按需分页获取全文。
 
+`memory_modify` works in direct main and side chats when local Memory is enabled. `create` takes `title`, `content` and an optional memory `type`. `update` takes `memoryId`, `expectedRevision` and a replacement `title` or `content`. `delete` takes `memoryId` and `expectedRevision`. In those chats, `memory_search_local` searches the current assistant’s memory library and returns the ID, revision and `readPath`. Read the full entry with `memory_get` before rewriting it. Updates and deletions reject stale revisions. The tool uses the desktop library’s write service, including its Wiki, profile and recall projections.
+
 `memory_search_local` 供活跃 Goal 的托管轮次按需查询历史候选，包括事件触发和在原 Goal 续跑的定时轮次。宿主从当前轮次绑定的会话解析 Goal，核验它仍处于活跃状态且属于当前主体。查询范围是该 Goal 及当前 PA 的全局记忆。Memory Store 使用 Hybrid 取最多五个片段，正文合计最多 4,000 个 UTF-16 代码单元，跳过 Store 的相关性模型。工具再次检查生成记忆的当前版本与适用范围，并返回原始片段、来源、Store 版本、UTF-16 原文偏移及 `memory_get` 相对路径。生成记忆另附 `evidence`，列出前三条原始来源的时间、引文、事件 ID 或会话定位；用户在 PA 中直接输入的消息附 `userText`，为宿主保存的原话，最多 400 字。`evidence` 只取投影放行的那个版本。生成记录在召回后被移除或更新时，该候选只作定位线索，标为 `publishable: false`。当前来源核实通过时另返回 `sourceKey`，由验证器返回的规范化来源和版本派生。每次查询把 `sourceKey` 和可发布候选的 `memoryId` 记为该轮的一组证据，生成候选同时记下查询时的版本。发布时所有标识须来自当前主体、Goal、轮次中的同一次查询：有 `sourceKey` 时必须带上它，并至少带一个候选；生成记录须仍可读取且版本未变。去重指纹只用标识，不含版本。登记保存在进程内，每轮保留最近 32 次查询、共保留最近 500 轮。候选可用于定位历史证据。发布洞察前，轮次应结合当前获准访问的来源复核。
 
 发行可为该工具安装 `verifyLocalMemorySource`，根据参数 `currentSource` 和宿主绑定的轮次实时复核当前原文，核实通过时返回规范化后的来源，否则返回 `undefined`。事件来源按真实触发标识查找，仅传入应由本 Goal 执行的事件；普通定时或用户轮次不附事件。发行的来源读取仍使用原轮次身份。缺少可信触发事件、来源验证失败或不可用时返回 `current_source_unverified`，不访问 Memory Store。验证结果不缓存；每次查询重新读源，放行前再核对 Goal 状态和归属。未安装验证器的发行可继续只传 `query`。这项检查仅作用于 `memory_search_local`。
 
-聊天自动召回使用关键词与向量融合后的本地 Top5，查询中识别出时间窗口时开放时间通道。聊天候选查询关闭图谱，缺少向量配置时使用关键词 Top5。向量检索失败时保留其余通道结果和 partial 状态。禁止 Store 内单独重排，候选与远端召回结果合并后按全文去重，再执行统一的相关性判断。主聊沿用所配置的精选模型及 5 秒超时，精选按 `memory.relevance-decision@1.1.0` 保留同一人、项目、事项或场景的前情；符合现有兜底条件时使用纯向量 Top1 并校验它属于本轮候选。最终仍按置信度严格 >0.7 取全局 Top3，并保留每 query 3000 token 注入预算。注入说明要求回答确实用上某条时自然带出前情，原文不是用户本人所说时说明出处。公开记忆搜索接口保持原有混合召回能力。
+聊天自动召回使用关键词与向量融合后的本地 Top5，查询中识别出时间窗口时开放时间通道。聊天候选查询关闭图谱，缺少向量配置时使用关键词 Top5。向量检索失败时保留其余通道结果和 partial 状态。禁止 Store 内单独重排，候选与远端召回结果合并后按全文去重，再执行统一的相关性判断。主聊沿用所配置的精选模型及 5 秒超时，精选按 `memory.relevance-decision@1.1.0` 保留同一人、项目、事项或场景的前情；精排缺失、超时或报错且没有可用的已评分结果时，主聊按本轮本地 RRF 原顺序取 Top3，标记为 `rrf_fallback`，无需额外向量查询。精排正常返回低分或明确拒绝时不兜底。两条路径共用 Top3 上限、跨轮去重和每 query 3000 token 注入预算。注入说明要求回答确实用上某条时自然带出前情，原文不是用户本人所说时说明出处。公开记忆搜索接口保持原有混合召回能力。
 
 事件记忆仅接纳任一目标 do/wait 或独立 record；排除 scheduler 控制信号，旧队列同样复核，重复目标判断不重复入队。Decision 使用当前 USER.md 与企业上下文。保持现有批量和生成模型设置。
 

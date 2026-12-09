@@ -73,16 +73,21 @@ async function listPendingEvents(storage: StorageService, context: RequestContex
   const records: StoredRecord<PendingMemoryEvent>[] = [];
   let cursor: string | undefined;
   do {
-    const page = await storage.transaction(context, (tx) =>
-      tx.list<PendingMemoryEvent>('memory-event-queue', {
-        limit: 100,
-        ...(cursor ? { cursor } : {}),
-      }),
+    const page = await storage.transaction(
+      context,
+      (tx) =>
+        tx.list<PendingMemoryEvent>('memory-event-queue', {
+          limit: 100,
+          ...(cursor ? { cursor } : {}),
+        }),
+      { stream: 'events' },
     );
     // Recheck legacy raw queue entries too, so deployment cannot bypass admission.
     for (const item of page.items) {
-      const event = await storage.transaction(context, (tx) =>
-        tx.get<EventRecord>('events', item.id),
+      const event = await storage.transaction(
+        context,
+        (tx) => tx.get<EventRecord>('events', item.id),
+        { stream: 'events' },
       );
       if (!event) throw new Error('memory_event_source_missing');
       if (eventAdmittedToMemory(event.value)) records.push(item);
@@ -91,7 +96,9 @@ async function listPendingEvents(storage: StorageService, context: RequestContex
         event.value.evaluation?.status === 'decided' ||
         event.value.evaluation?.status === 'discarded'
       )
-        await storage.transaction(context, (tx) => tx.delete('memory-event-queue', item.id));
+        await storage.transaction(context, (tx) => tx.delete('memory-event-queue', item.id), {
+          stream: 'events',
+        });
     }
 
     cursor = page.nextCursor;
@@ -153,7 +160,7 @@ function readIntEnv(name: string, fallbackMs: number, minSeconds: number): numbe
 }
 
 export function createMemoryProcessing(deps: {
-  flushProfileProjections?(context: RequestContext): Promise<void>;
+  flushProfileProjections?(context: RequestContext, allowOrganization: boolean): Promise<void>;
   canStartBackground?: import('@hh/contracts').BackgroundAdmissionCheck;
   storage: StorageService;
   conversations: Pick<ConversationService, 'changes' | 'history' | 'syncCursor' | 'list' | 'get'>;
@@ -179,6 +186,7 @@ export function createMemoryProcessing(deps: {
 }) {
   const log = createLogger('memory-processing');
   const { model } = deps;
+  const shutdown = new AbortController();
   const projection =
     deps.recallProjection ??
     (deps.recallStore && createMemoryGenerationProjection(deps.storage, deps.recallStore));
@@ -272,12 +280,8 @@ export function createMemoryProcessing(deps: {
   }
 
   async function sweep(context: RequestContext) {
+    if (shutdown.signal.aborted) return;
     const now = Date.now();
-    try {
-      await deps.flushProfileProjections?.(context);
-    } catch (error) {
-      log.error('memory_processing.profile_projection_pending', { error });
-    }
     try {
       await projection?.flush(context);
     } catch (error) {
@@ -290,13 +294,20 @@ export function createMemoryProcessing(deps: {
       pause = { reason: 'background_budget_unavailable' };
       log.error('memory_processing.budget_unavailable', { error });
     }
+    try {
+      await deps.flushProfileProjections?.(context, !pause && !shutdown.signal.aborted);
+    } catch (error) {
+      log.error('memory_processing.profile_projection_pending', { error });
+    }
     if (pause) {
       // Continue tracking source changes while extraction is paused; do not lose the
       // first baseline or advance any generated-batch watermark.
       await drainChanges(context);
       return;
     }
+    if (shutdown.signal.aborted) return;
     const queuedEvents = await listPendingEvents(deps.storage, context);
+    if (shutdown.signal.aborted) return;
     const eventRecords = selectEventBatch(queuedEvents, now, eventMs);
     log.info('memory_processing.queue_scan', {
       queuePendingCount: queuedEvents.length,
@@ -308,14 +319,18 @@ export function createMemoryProcessing(deps: {
     const first = eventRecords[0];
     if (first) {
       const batch = { id: first.value.batch?.id ?? first.id, retryAt: Date.now() + eventMs };
-      await deps.storage.transaction(context, async (tx) => {
-        for (const record of eventRecords)
-          await tx.put<PendingMemoryEvent>('memory-event-queue', {
-            id: record.id,
-            expectedRevision: record.revision,
-            value: { ...record.value, batch },
-          });
-      });
+      await deps.storage.transaction(
+        context,
+        async (tx) => {
+          for (const record of eventRecords)
+            await tx.put<PendingMemoryEvent>('memory-event-queue', {
+              id: record.id,
+              expectedRevision: record.revision,
+              value: { ...record.value, batch },
+            });
+        },
+        { stream: 'events' },
+      );
       const eventStarted = Date.now();
       log.info('memory_processing.generation_started', {
         source: 'event',
@@ -329,6 +344,16 @@ export function createMemoryProcessing(deps: {
       try {
         await generateForEvents(context, eventRecords, eventStarted);
       } catch (error) {
+        if (shutdown.signal.aborted) {
+          log.info('memory_processing.generate_aborted', {
+            source: 'event',
+            eventCount: eventRecords.length,
+            sourceIds: eventRecords.map((record) => `event:${record.value.eventId}`),
+            queueState: 'retained_for_retry',
+            elapsedMs: Date.now() - eventStarted,
+          });
+          return;
+        }
         log.error('memory_processing.generate_failed', {
           code: 'unavailable',
           source: 'event',
@@ -341,10 +366,12 @@ export function createMemoryProcessing(deps: {
       }
     }
 
+    if (shutdown.signal.aborted) return;
     // Raw events must not wait behind the conversation change stream.  The
     // desktop collector can keep that stream busy while external events
     // are already durable in memory-event-queue.
     const state = await drainChanges(context);
+    if (shutdown.signal.aborted) return;
     const due = Object.entries(state.conversations).filter(([, pending]) => {
       if (pending.batch) return now >= pending.batch.retryAt;
       return (
@@ -355,10 +382,19 @@ export function createMemoryProcessing(deps: {
       );
     });
     for (const [conversationId, pending] of due) {
+      if (shutdown.signal.aborted) return;
       const started = Date.now();
       try {
         await generateForConversation(context, conversationId, pending, started);
       } catch (error) {
+        if (shutdown.signal.aborted) {
+          log.info('memory_processing.generate_aborted', {
+            source: 'session',
+            conversationId,
+            elapsedMs: Date.now() - started,
+          });
+          return;
+        }
         log.error('memory_processing.generate_failed', {
           code: 'unavailable',
           conversationId,
@@ -375,6 +411,7 @@ export function createMemoryProcessing(deps: {
     pending: ConversationPending,
     started: number,
   ) {
+    if (shutdown.signal.aborted) return;
     if (backgroundPauseFor(await deps.canStartBackground?.(context))) return;
     // 拉取该会话上个批次之后的所有消息，构成增量批次。
     const messages: MessageView[] = [];
@@ -421,6 +458,7 @@ export function createMemoryProcessing(deps: {
     const heartbeat = messages.length
       ? setInterval(
           () => {
+            if (shutdown.signal.aborted) return;
             void deps.storage
               .transaction(context, async (tx) => {
                 const record = await tx.get<MemoryProcessingState>('memory-processing', STATE_ID);
@@ -488,19 +526,24 @@ export function createMemoryProcessing(deps: {
             })),
           },
         ];
-        const result = await memory.generate(context, {
-          environment: {
-            now: new Date().toISOString(),
-            timezone: hostTimezone(),
-            user: deps.username
-              ? ((await deps.username(context)) ?? context.principalId)
-              : context.principalId,
-            goals: [],
-            ...(await deps.importanceContext?.(context)),
+        if (shutdown.signal.aborted) return;
+        const result = await memory.generate(
+          context,
+          {
+            environment: {
+              now: new Date().toISOString(),
+              timezone: hostTimezone(),
+              user: deps.username
+                ? ((await deps.username(context)) ?? context.principalId)
+                : context.principalId,
+              goals: [],
+              ...(await deps.importanceContext?.(context)),
+            },
+            events: [],
+            sessions,
           },
-          events: [],
-          sessions,
-        });
+          { signal: shutdown.signal },
+        );
         log.info('memory_processing.batch_done', {
           code: 'ok',
           source: 'session',
@@ -532,6 +575,7 @@ export function createMemoryProcessing(deps: {
     records: StoredRecord<PendingMemoryEvent>[],
     started: number,
   ) {
+    if (shutdown.signal.aborted) return;
     const events = records.map(({ value }) => memorySourceFromEvent(value, hostTimezone()));
     const userFile = deps.userFile ? await deps.userFile(context) : undefined;
     const memory = createMemoryService(deps.storage, model, {
@@ -541,19 +585,24 @@ export function createMemoryProcessing(deps: {
       ...(deps.localEmbedding ? { localEmbedding: true } : {}),
       ...(projection ? { recallProjection: projection } : {}),
     });
-    const result = await memory.generate(context, {
-      environment: {
-        now: new Date().toISOString(),
-        timezone: hostTimezone(),
-        user: deps.username
-          ? ((await deps.username(context)) ?? context.principalId)
-          : context.principalId,
-        goals: [],
-        ...(await deps.importanceContext?.(context)),
+    if (shutdown.signal.aborted) return;
+    const result = await memory.generate(
+      context,
+      {
+        environment: {
+          now: new Date().toISOString(),
+          timezone: hostTimezone(),
+          user: deps.username
+            ? ((await deps.username(context)) ?? context.principalId)
+            : context.principalId,
+          goals: [],
+          ...(await deps.importanceContext?.(context)),
+        },
+        events,
+        sessions: [],
       },
-      events,
-      sessions: [],
-    });
+      { signal: shutdown.signal },
+    );
     log.info('memory_processing.batch_done', {
       code: 'ok',
       source: 'event',
@@ -569,9 +618,13 @@ export function createMemoryProcessing(deps: {
       sourceIds: events.map((event) => event.sourceId),
       queueState: 'generated',
     });
-    await deps.storage.transaction(context, async (tx) => {
-      for (const record of records) await tx.delete('memory-event-queue', record.id);
-    });
+    await deps.storage.transaction(
+      context,
+      async (tx) => {
+        for (const record of records) await tx.delete('memory-event-queue', record.id);
+      },
+      { stream: 'events' },
+    );
     log.info('memory_processing.queue_consumed', {
       eventCount: records.length,
       sourceIds: events.map((event) => event.sourceId),
@@ -619,12 +672,14 @@ export function createMemoryProcessing(deps: {
 
   return {
     resume(context: RequestContext) {
+      if (shutdown.signal.aborted) return;
       const key = JSON.stringify([dataScopeKey(context.scope), context.principalId]);
       if (handles.has(key)) return;
       const scan = () => withModelUsageSource(context, 'background', () => sweep(context));
       handles.set(key, startLoop(scan, sweepMs, 'from-start', 'memory-processing'));
     },
     async close() {
+      shutdown.abort();
       await Promise.all([...handles.values()].map((handle) => handle.stop()));
       handles.clear();
     },

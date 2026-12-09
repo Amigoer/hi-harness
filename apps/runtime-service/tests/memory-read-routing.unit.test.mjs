@@ -112,7 +112,7 @@ test('managed event and schedule Goal runs read bounded Hybrid candidates and ex
   };
   const inactive = { ...candidate, memoryId: 'generated:e2', chunkId: 'mc_e2' };
   const chat = {
-    app: 'xhs.im',
+    app: 'demo.chat',
     connectionId: 'hi',
     id: 'chat-1',
     messages: [{ id: 'm-7' }],
@@ -215,7 +215,12 @@ test('managed event and schedule Goal runs read bounded Hybrid candidates and ex
     },
   );
   const names = (await tools.list(ctx, 'native')).map(({ name }) => name);
-  assert.deepEqual(names, ['memory_search', 'memory_get', 'memory_search_local']);
+  assert.deepEqual(names, [
+    'memory_search',
+    'memory_get',
+    'memory_search_originals',
+    'memory_search_local',
+  ]);
   for (const kind of ['event', 'platform']) {
     const result = await tools.invoke(ctx, searchCall(kind));
     assert.deepEqual(result, {
@@ -374,7 +379,7 @@ test('live source verification sees only this Goal’s action entries and reread
       assert.equal(origin, eventSearch.origin);
       assert.deepEqual(source, liveSource);
       assert.deepEqual(events, [allowed.event]);
-      const response = await readSource('xhs_im_message', source);
+      const response = await readSource('demo_chat_message', source);
       return response.isError ? undefined : source;
     },
     {
@@ -394,7 +399,7 @@ test('live source verification sees only this Goal’s action entries and reread
       invoke: async (context, call) => {
         reads++;
         assert.equal(context, ctx);
-        assert.deepEqual(call, { ...eventSearch, name: 'xhs_im_message', input: liveSource });
+        assert.deepEqual(call, { ...eventSearch, name: 'demo_chat_message', input: liveSource });
         return { callId: call.callId, isError: !readable, output: {} };
       },
     },
@@ -812,4 +817,25 @@ test('a generated candidate supports an insight only while it stays at the recal
   lookupError = Error('Storage unavailable');
   await assert.rejects(publishable(sourceKey, memoryId), /Storage unavailable/);
   assert.equal(await publishable(sourceKey, 'plain'), true);
+});
+
+test('original search needs a managed Main call and rejects caller-specified scope', async () => {
+  const tools = withMemoryRead({}, () => ({}), {
+    getConversation: async () => managedConversation,
+  });
+  const request = {
+    ...searchCall('event'),
+    name: 'memory_search_originals',
+    input: { query: 'release' },
+  };
+  assert.equal((await tools.invoke(ctx, request)).output.error, 'main_required');
+  assert.equal(
+    (await tools.invoke(ctx, { ...request, origin: undefined })).output.error,
+    'managed_run_required',
+  );
+  assert.equal(
+    (await tools.invoke(ctx, { ...request, input: { query: 'release', goalId: 'other' } })).output
+      .error,
+    'invalid_input',
+  );
 });

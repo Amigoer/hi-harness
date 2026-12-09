@@ -28,6 +28,7 @@ import type {
   StoredRecord,
   StorageService,
   StorageTransaction,
+  StorageTransactionOptions,
   StoredScheduleQuery,
 } from '@hh/storage';
 import type {
@@ -950,6 +951,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         async transaction<T>(
           context: RequestContext,
           operation: (tx: StorageTransaction) => Promise<T>,
+          options?: StorageTransactionOptions,
         ) {
           await initialize(context);
           const entries = active(context, 'storage:intercept').filter(
@@ -958,204 +960,241 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
           // Pin the entire hook set until commit/rollback. Disable waits for these leases.
           return invoke(context, () =>
             leased(entries, () =>
-              storage.transaction(context, async (tx) => {
-                const protectedCollection = (name: string) => name === registry;
-                const hasReadHook = (collection: string) =>
-                  !protectedCollection(collection) &&
-                  entries.some((entry) =>
-                    entry.storage.some(
-                      (interceptor) =>
-                        interceptor.afterRead && interceptor.collections.includes(collection),
-                    ),
-                  );
-                async function afterRead<T>(
-                  collection: string,
-                  id: string,
-                  stored: StoredRecord<T> | null,
-                ) {
-                  if (protectedCollection(collection)) return stored;
-                  let record = stored as StoredRecord<JsonValue> | null;
-                  for (const entry of entries)
-                    for (const interceptor of entry.storage) {
-                      if (!interceptor.collections.includes(collection) || !interceptor.afterRead)
-                        continue;
-                      const read = interceptor.afterRead;
-                      const value = await hook(entry, () =>
-                        inStorageHook.run(true, () =>
-                          read(freeze(structuredClone({ context, collection, id, record }))),
-                        ),
-                      );
-                      if (value !== null && !record)
-                        throw new ApplicationError(
-                          'conflict',
-                          'Read hook cannot fabricate a storage revision',
-                        );
-                      record = value === null ? null : { ...record!, value: json(value) };
-                    }
-                  return record as StoredRecord<T> | null;
-                }
-                async function hookedRows<T>(collection: string, rows: readonly StoredRecord<T>[]) {
-                  const visible = await Promise.all(
-                    rows.map((row) => afterRead(collection, row.id, row)),
-                  );
-                  return visible.filter((row): row is StoredRecord<T> => row !== null);
-                }
-                async function hookedPage<T>(collection: string, page: Page<StoredRecord<T>>) {
-                  if (!hasReadHook(collection)) return page;
-                  return { ...page, items: await hookedRows(collection, page.items) };
-                }
-                const wrapped: StorageTransaction = {
-                  // Host queue projections select bounded candidates; event/delivery bodies
-                  // still pass through wrapped.get immediately before use.
-                  eventInboxTargets: (query) => tx.eventInboxTargets(query),
-                  async eventInboxPage(query) {
-                    const page = await tx.eventInboxPage(query);
-                    return { ...page, items: await hookedRows('event_inbox', [...page.items]) };
-                  },
-                  eventDeliveryPage: (query) => tx.eventDeliveryPage(query),
-                  eventOutstanding: (id) => tx.eventOutstanding(id),
-                  outputReservations: (principal, since, except) =>
-                    tx.outputReservations(principal, since, except),
-                  outputIds: (principal, query) => tx.outputIds(principal, query),
-                  lastConversationMessageSeq: (id) => tx.lastConversationMessageSeq(id),
-                  async *diagnosticRows<T>(
-                    collection: DiagnosticCollection,
-                    range: DiagnosticRange,
-                  ) {
-                    const transform = hasReadHook(collection);
-                    for await (const row of tx.diagnosticRows<T>(collection, range)) {
-                      const visible = transform ? await afterRead(collection, row.id, row) : row;
-                      if (visible) yield visible;
-                    }
-                  },
-                  async activeFollowups<T>(principal: string, conversationId: string) {
-                    const rows = await tx.activeFollowups<T>(principal, conversationId);
-                    return hasReadHook('goal-followups')
-                      ? hookedRows('goal-followups', rows)
-                      : rows;
-                  },
-                  async followupStatus(principal, ids, pluginId, ideaId, legacy) {
-                    if (!hasReadHook('goal-followups'))
-                      return tx.followupStatus(principal, ids, pluginId, ideaId, legacy);
-                    const rows = await wrapped.getMany<{
-                      owner: string;
-                      pluginId?: string;
-                      ideaId?: string;
-                      state: string;
-                      goalId?: string;
-                    }>('goal-followups', ids);
-                    return rows
-                      .filter(
-                        ({ value }) =>
-                          value.owner === principal &&
-                          ((value.pluginId === pluginId && value.ideaId === ideaId) ||
-                            (legacy && !value.pluginId && !value.ideaId)),
-                      )
-                      .map(({ id, value }) => ({
-                        id,
-                        state: value.state,
-                        ...(value.goalId && { goalId: value.goalId }),
-                      }));
-                  },
-                  async conversationRows<T>(query: ConversationRowQuery) {
-                    const collection =
-                      query.kind === 'runs'
-                        ? 'conversation-run-index'
-                        : 'conversation-' + query.kind;
-                    const rows = await tx.conversationRows<T>(query);
-                    return hasReadHook(collection) ? hookedRows(collection, rows) : rows;
-                  },
-                  async getConversationRuns(ids) {
-                    const collection = 'conversation-run-details';
-                    if (!hasReadHook(collection)) return tx.getConversationRuns(ids);
-                    const rows = await wrapped.getMany<ConversationRunDetail>(collection, ids);
-                    return rows.map(({ id, revision, value }) => ({
-                      id,
-                      revision,
-                      value: value.run,
-                    }));
-                  },
-                  async getMany<T>(collection: string, ids: readonly string[]) {
-                    const rows = await tx.getMany<T>(collection, ids);
-                    return hasReadHook(collection) ? hookedRows(collection, rows) : rows;
-                  },
-                  ...(tx.wikiPage &&
-                  !entries.some((entry) =>
-                    entry.registration.storageCollections?.includes('memory-documents'),
-                  )
-                    ? { wikiPage: tx.wikiPage.bind(tx) }
-                    : {}),
-                  listScheduleTiming: (query) => tx.listScheduleTiming(query),
-                  async listSchedules<T>(query: StoredScheduleQuery) {
-                    return hookedPage('schedules', await tx.listSchedules<T>(query));
-                  },
-                  async canReuse(collection, id, revision) {
-                    // Read transforms can change without a DB revision, including enable/disable.
-                    // Keep the original read path for every collection eligible for interception.
-                    if (
-                      !protectedCollection(collection) &&
-                      [...registrations.values()].some(
-                        (entry) =>
-                          entry.grants.includes('storage:intercept') &&
-                          entry.storageCollections?.includes(collection),
-                      )
-                    )
-                      return false;
-                    return tx.canReuse(collection, id, revision);
-                  },
-                  async searchEvents(query) {
-                    return hookedPage('events', await tx.searchEvents(query));
-                  },
-                  async delete(collection, id) {
-                    if (!protectedCollection(collection)) {
-                      const record = await tx.get<JsonValue>(collection, id);
-                      for (const entry of entries)
-                        for (const interceptor of entry.storage) {
-                          if (
-                            !interceptor.collections.includes(collection) ||
-                            !interceptor.beforeDelete
-                          )
-                            continue;
-                          const remove = interceptor.beforeDelete;
-                          await hook(entry, () =>
-                            inStorageHook.run(true, () =>
-                              remove(freeze(structuredClone({ context, collection, id, record }))),
-                            ),
-                          );
-                        }
-                    }
-                    await tx.delete(collection, id);
-                  },
-                  async list<T>(collection: string, query: import('@hh/contracts').PageQuery) {
-                    return hookedPage(collection, await tx.list<T>(collection, query));
-                  },
-                  async get<T>(collection: string, id: string) {
-                    return afterRead(collection, id, await tx.get<T>(collection, id));
-                  },
-                  async getItem<T, R>(
+              storage.transaction(
+                context,
+                async (tx) => {
+                  const protectedCollection = (name: string) => name === registry;
+                  const hasReadHook = (collection: string) =>
+                    !protectedCollection(collection) &&
+                    entries.some((entry) =>
+                      entry.storage.some(
+                        (interceptor) =>
+                          interceptor.afterRead && interceptor.collections.includes(collection),
+                      ),
+                    );
+                  async function afterRead<T>(
                     collection: string,
                     id: string,
-                    selector: (value: T, key: string) => R,
-                    key: string,
+                    stored: StoredRecord<T> | null,
                   ) {
-                    if (!hasReadHook(collection)) return tx.getItem(collection, id, selector, key);
-                    const record = await wrapped.get<T>(collection, id);
-                    if (!record) return null;
-                    const json = JSON.stringify(selector(record.value, key));
-                    if (json === undefined)
-                      throw new TypeError('getItem selector must return JSON data');
-                    return { ...record, value: JSON.parse(json) as R };
-                  },
-                  async put<T>(
+                    if (protectedCollection(collection)) return stored;
+                    let record = stored as StoredRecord<JsonValue> | null;
+                    for (const entry of entries)
+                      for (const interceptor of entry.storage) {
+                        if (!interceptor.collections.includes(collection) || !interceptor.afterRead)
+                          continue;
+                        const read = interceptor.afterRead;
+                        const value = await hook(entry, () =>
+                          inStorageHook.run(true, () =>
+                            read(freeze(structuredClone({ context, collection, id, record }))),
+                          ),
+                        );
+                        if (value !== null && !record)
+                          throw new ApplicationError(
+                            'conflict',
+                            'Read hook cannot fabricate a storage revision',
+                          );
+                        record = value === null ? null : { ...record!, value: json(value) };
+                      }
+                    return record as StoredRecord<T> | null;
+                  }
+                  async function hookedRows<T>(
                     collection: string,
-                    input: { id: string; expectedRevision: number | null; value: T },
+                    rows: readonly StoredRecord<T>[],
                   ) {
-                    let value = input.value as JsonValue;
-                    if (!protectedCollection(collection))
+                    const visible = await Promise.all(
+                      rows.map((row) => afterRead(collection, row.id, row)),
+                    );
+                    return visible.filter((row): row is StoredRecord<T> => row !== null);
+                  }
+                  async function hookedPage<T>(collection: string, page: Page<StoredRecord<T>>) {
+                    if (!hasReadHook(collection)) return page;
+                    return { ...page, items: await hookedRows(collection, page.items) };
+                  }
+                  const wrapped: StorageTransaction = {
+                    // Host queue projections select bounded candidates; event/delivery bodies
+                    // still pass through wrapped.get immediately before use.
+                    eventInboxTargets: (query) => tx.eventInboxTargets(query),
+                    async eventInboxPage(query) {
+                      const page = await tx.eventInboxPage(query);
+                      return { ...page, items: await hookedRows('event_inbox', [...page.items]) };
+                    },
+                    eventDeliveryPage: (query) => tx.eventDeliveryPage(query),
+                    eventOutstanding: (id) => tx.eventOutstanding(id),
+                    outputReservations: (principal, since, except) =>
+                      tx.outputReservations(principal, since, except),
+                    outputIds: (principal, query) => tx.outputIds(principal, query),
+                    lastConversationMessageSeq: (id) => tx.lastConversationMessageSeq(id),
+                    async *diagnosticRows<T>(
+                      collection: DiagnosticCollection,
+                      range: DiagnosticRange,
+                    ) {
+                      const transform = hasReadHook(collection);
+                      for await (const row of tx.diagnosticRows<T>(collection, range)) {
+                        const visible = transform ? await afterRead(collection, row.id, row) : row;
+                        if (visible) yield visible;
+                      }
+                    },
+                    async activeFollowups<T>(principal: string, conversationId: string) {
+                      const rows = await tx.activeFollowups<T>(principal, conversationId);
+                      return hasReadHook('goal-followups')
+                        ? hookedRows('goal-followups', rows)
+                        : rows;
+                    },
+                    async followupStatus(principal, ids, pluginId, ideaId, legacy) {
+                      if (!hasReadHook('goal-followups'))
+                        return tx.followupStatus(principal, ids, pluginId, ideaId, legacy);
+                      const rows = await wrapped.getMany<{
+                        owner: string;
+                        pluginId?: string;
+                        ideaId?: string;
+                        state: string;
+                        goalId?: string;
+                      }>('goal-followups', ids);
+                      return rows
+                        .filter(
+                          ({ value }) =>
+                            value.owner === principal &&
+                            ((value.pluginId === pluginId && value.ideaId === ideaId) ||
+                              (legacy && !value.pluginId && !value.ideaId)),
+                        )
+                        .map(({ id, value }) => ({
+                          id,
+                          state: value.state,
+                          ...(value.goalId && { goalId: value.goalId }),
+                        }));
+                    },
+                    async conversationRows<T>(query: ConversationRowQuery) {
+                      const collection =
+                        query.kind === 'runs'
+                          ? 'conversation-run-index'
+                          : 'conversation-' + query.kind;
+                      const rows = await tx.conversationRows<T>(query);
+                      return hasReadHook(collection) ? hookedRows(collection, rows) : rows;
+                    },
+                    async getConversationRuns(ids) {
+                      const collection = 'conversation-run-details';
+                      if (!hasReadHook(collection)) return tx.getConversationRuns(ids);
+                      const rows = await wrapped.getMany<ConversationRunDetail>(collection, ids);
+                      return rows.map(({ id, revision, value }) => ({
+                        id,
+                        revision,
+                        value: value.run,
+                      }));
+                    },
+                    async getMany<T>(collection: string, ids: readonly string[]) {
+                      const rows = await tx.getMany<T>(collection, ids);
+                      return hasReadHook(collection) ? hookedRows(collection, rows) : rows;
+                    },
+                    ...(tx.wikiPage &&
+                    !entries.some((entry) =>
+                      entry.registration.storageCollections?.includes('memory-documents'),
+                    )
+                      ? { wikiPage: tx.wikiPage.bind(tx) }
+                      : {}),
+                    listScheduleTiming: (query) => tx.listScheduleTiming(query),
+                    async listSchedules<T>(query: StoredScheduleQuery) {
+                      return hookedPage('schedules', await tx.listSchedules<T>(query));
+                    },
+                    async canReuse(collection, id, revision) {
+                      // Read transforms can change without a DB revision, including enable/disable.
+                      // Keep the original read path for every collection eligible for interception.
+                      if (
+                        !protectedCollection(collection) &&
+                        [...registrations.values()].some(
+                          (entry) =>
+                            entry.grants.includes('storage:intercept') &&
+                            entry.storageCollections?.includes(collection),
+                        )
+                      )
+                        return false;
+                      return tx.canReuse(collection, id, revision);
+                    },
+                    async searchEvents(query) {
+                      return hookedPage('events', await tx.searchEvents(query));
+                    },
+                    async delete(collection, id) {
+                      if (!protectedCollection(collection)) {
+                        const record = await tx.get<JsonValue>(collection, id);
+                        for (const entry of entries)
+                          for (const interceptor of entry.storage) {
+                            if (
+                              !interceptor.collections.includes(collection) ||
+                              !interceptor.beforeDelete
+                            )
+                              continue;
+                            const remove = interceptor.beforeDelete;
+                            await hook(entry, () =>
+                              inStorageHook.run(true, () =>
+                                remove(
+                                  freeze(structuredClone({ context, collection, id, record })),
+                                ),
+                              ),
+                            );
+                          }
+                      }
+                      await tx.delete(collection, id);
+                    },
+                    async list<T>(collection: string, query: import('@hh/contracts').PageQuery) {
+                      return hookedPage(collection, await tx.list<T>(collection, query));
+                    },
+                    async get<T>(collection: string, id: string) {
+                      return afterRead(collection, id, await tx.get<T>(collection, id));
+                    },
+                    async getItem<T, R>(
+                      collection: string,
+                      id: string,
+                      selector: (value: T, key: string) => R,
+                      key: string,
+                    ) {
+                      if (!hasReadHook(collection))
+                        return tx.getItem(collection, id, selector, key);
+                      const record = await wrapped.get<T>(collection, id);
+                      if (!record) return null;
+                      const json = JSON.stringify(selector(record.value, key));
+                      if (json === undefined)
+                        throw new TypeError('getItem selector must return JSON data');
+                      return { ...record, value: JSON.parse(json) as R };
+                    },
+                    async put<T>(
+                      collection: string,
+                      input: { id: string; expectedRevision: number | null; value: T },
+                    ) {
+                      let value = input.value as JsonValue;
+                      if (!protectedCollection(collection))
+                        for (const entry of entries)
+                          for (const interceptor of entry.storage) {
+                            if (
+                              !interceptor.collections.includes(collection) ||
+                              !interceptor.beforeWrite
+                            )
+                              continue;
+                            const write = interceptor.beforeWrite;
+                            value = json(
+                              await hook(entry, () =>
+                                inStorageHook.run(true, () =>
+                                  write(
+                                    freeze(
+                                      structuredClone({ context, collection, ...input, value }),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          }
+                      return (await tx.put(collection, { ...input, value })) as {
+                        id: string;
+                        revision: number;
+                        value: T;
+                      };
+                    },
+                    // Outbox identity/destination stay under storage authority; only payload transforms.
+                    async appendOutbox(input) {
+                      let value: JsonValue = input.payload;
                       for (const entry of entries)
                         for (const interceptor of entry.storage) {
                           if (
-                            !interceptor.collections.includes(collection) ||
+                            !interceptor.collections.includes('outbox') ||
                             !interceptor.beforeWrite
                           )
                             continue;
@@ -1164,49 +1203,27 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                             await hook(entry, () =>
                               inStorageHook.run(true, () =>
                                 write(
-                                  freeze(structuredClone({ context, collection, ...input, value })),
+                                  freeze(
+                                    structuredClone({
+                                      context,
+                                      collection: 'outbox',
+                                      id: input.id,
+                                      expectedRevision: null,
+                                      value,
+                                    }),
+                                  ),
                                 ),
                               ),
                             ),
                           );
                         }
-                    return (await tx.put(collection, { ...input, value })) as {
-                      id: string;
-                      revision: number;
-                      value: T;
-                    };
-                  },
-                  // Outbox identity/destination stay under storage authority; only payload transforms.
-                  async appendOutbox(input) {
-                    let value: JsonValue = input.payload;
-                    for (const entry of entries)
-                      for (const interceptor of entry.storage) {
-                        if (!interceptor.collections.includes('outbox') || !interceptor.beforeWrite)
-                          continue;
-                        const write = interceptor.beforeWrite;
-                        value = json(
-                          await hook(entry, () =>
-                            inStorageHook.run(true, () =>
-                              write(
-                                freeze(
-                                  structuredClone({
-                                    context,
-                                    collection: 'outbox',
-                                    id: input.id,
-                                    expectedRevision: null,
-                                    value,
-                                  }),
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      }
-                    await tx.appendOutbox({ ...input, payload: value });
-                  },
-                };
-                return operation(wrapped);
-              }),
+                      await tx.appendOutbox({ ...input, payload: value });
+                    },
+                  };
+                  return operation(wrapped);
+                },
+                options,
+              ),
             ),
           );
         },

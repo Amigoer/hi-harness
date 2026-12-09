@@ -46,6 +46,9 @@ private struct InstalledSetupSave: Decodable {
         window.isReleasedWhenClosed = false; window.minSize = NSSize(width: 680, height: 660); window.delegate = self
         if !settingsOnly {
             window.styleMask.remove(.resizable)
+            window.styleMask.insert(.fullSizeContentView)
+            window.titleVisibility = .hidden
+            window.titlebarSeparatorStyle = .none
             let available = (window.screen ?? NSScreen.main)?.visibleFrame.size ?? NSSize(width: 960, height: 780)
             let size = NSSize(width: min(960, available.width - 32), height: min(780, available.height - 56))
             window.setContentSize(size)
@@ -313,6 +316,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
     private var startupStatus: NSTextField?
     private var startupProgress: NSProgressIndicator?
     private var startupYieldedFocus = false
+    private var storageStartupPanelShown = false
     init(resources: URL, directory: URL) { runtime = BundledRuntime(resources: resources, directory: directory); updates = DesktopUpdates(resources: resources, directory: directory); super.init() }
     func launch() {
         NSApplication.shared.delegate = self
@@ -335,6 +339,9 @@ private func installedRuntimeMessage(_ error: Error) -> String {
     private func startWithLoading() {
         showStartupPanel()
         runtime.onCodexCliProgress = { [weak self] progress in self?.updateStartupCodexProgress(progress) }
+        runtime.onStorageStartupProgress = { [weak self] progress, elapsed in
+            self?.updateStorageStartupProgress(progress, elapsed: elapsed)
+        }
         Task { [weak self] in
             guard let self else { return }
             do {
@@ -487,6 +494,32 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         panel.contentView?.layoutSubtreeIfNeeded()
         panel.displayIfNeeded()
     }
+    private func updateStorageStartupProgress(_ progress: RuntimeStartupMigrationProgress?, elapsed: Int) {
+        guard let progress else {
+            if storageStartupPanelShown { dismissStartupPanel() }
+            else { updateStartupStatus(DesktopLanguage.startupTitle) }
+            storageStartupPanelShown = false
+            return
+        }
+        if startupPanel == nil {
+            showStartupPanel()
+            storageStartupPanelShown = true
+        }
+        let text: String
+        switch progress.phase {
+        case .schema: text = DesktopLanguage.text("正在升级存储结构…", "Upgrading storage schema…")
+        case .copy: text = DesktopLanguage.text("正在复制存储…", "Copying storage…")
+        case .check: text = DesktopLanguage.text("正在检查存储…", "Checking storage…")
+        case .verify: text = DesktopLanguage.text("正在核对存储数据…", "Verifying storage data…")
+        }
+        if let completed = progress.completed, let total = progress.total, total > 0 {
+            updateStartupStatus("\(text) \(completed)/\(total)", progress: .fraction(min(1, Double(completed) / Double(total))))
+        } else {
+            let time = DesktopLanguage.text("\(elapsed) 秒", "\(elapsed)s")
+            let count = progress.completed.map { " \($0)" } ?? ""
+            updateStartupStatus("\(text)\(count) · \(time)", progress: .indeterminate)
+        }
+    }
     private func configureStartupAnimation(_ icon: NSImageView) {
         let cachedFile = StartupPetAnimation.cacheURL(collector: runtime.directory.appendingPathComponent("collector"))
         let cached = (try? Data(contentsOf: cachedFile)).flatMap {
@@ -637,6 +670,9 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         window.onDiagnosticSessionChanged = { [runtime] credential in runtime.updateDiagnosticSession(url: config.url, credential: credential) }
         window.onSettings = { [weak self] in Task { await self?.openSettings() } }
         window.storageDirectory = runtime.directory
+        window.onStorageInstances = { [runtime] command, current in
+            try await runtime.storageInstances(command, stillCurrent: current)
+        }
         window.codexIsolation = resolvedSettings.isolatedCodexHome
         window.onApplyEmbeddingSettings = { [weak self] in
             guard let self, !self.switchingIsolation, !self.quitting else { throw BridgeError(code: "conflict") }
@@ -680,6 +716,9 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         } else { window.show() }
         previous?.close()
         updates.windowOpened()
+        runtime.onStorageDesktopRestart = { [weak self] in
+            Task { await self?.restartDesktop(forLanguage: false) }
+        }
         runtime.onUnexpectedExit = { [weak self] in
             guard let self, !self.quitting else { return }
             self.present(InstalledError.message(DesktopLanguage.text("本地服务已退出。请重新启动 hi harness。", "The local service exited. Restart hi harness.")))
@@ -727,22 +766,34 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         try await runtime.stop()
     }
 
-    private func cancelLanguageRestart() {
-        guard DesktopLanguage.cancelRestart() else { return }
+    private func cancelDesktopRestart(notifyLanguage: Bool = true) {
+        guard DesktopRelaunch.cancel(), notifyLanguage else { return }
         desktop?.notifyLanguageRestartFailed()
         setup?.notifyLanguageRestartFailed()
     }
 
     func restartForLanguage() async {
-        guard !quitting else { cancelLanguageRestart(); return }
+        await restartDesktop(forLanguage: true)
+    }
+
+    func restartDesktop(forLanguage: Bool = true) async {
+        guard !quitting else {
+            if forLanguage { cancelDesktopRestart() }
+            return
+        }
         quitting = true
         do {
             try await prepareToQuit()
+            if !forLanguage {
+                guard try DesktopRelaunch.prepare(arguments: ["--data-directory", runtime.directory.path]) else {
+                    throw BridgeError(code: "conflict")
+                }
+            }
         } catch {
             quitting = false
             NSApp.unhideWithoutActivation()
             updates.start()
-            cancelLanguageRestart()
+            cancelDesktopRestart(notifyLanguage: forLanguage)
             present(error)
             return
         }
@@ -752,7 +803,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
     }
 
     private func quitForUpdate() async throws {
-        guard !quitting, !DesktopLanguage.restartPending else { throw BridgeError(code: "conflict") }
+        guard !quitting, !DesktopRelaunch.pending else { throw BridgeError(code: "conflict") }
         quitting = true
         do { try await prepareToQuit() }
         catch {
@@ -784,7 +835,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
                 quitting = false
                 NSApp.unhideWithoutActivation()
                 updates.start()
-                cancelLanguageRestart()
+                cancelDesktopRestart()
                 present(error)
                 sender.reply(toApplicationShouldTerminate: false)
             }

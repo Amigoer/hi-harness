@@ -141,6 +141,9 @@ export async function recallMemory(
     ...(input.filter?.types === undefined ? {} : { types: input.filter.types }),
     ...(input.goalId === undefined ? {} : { goalId: input.goalId }),
     ...(input.filter?.sourceKinds === undefined ? {} : { sourceKinds: input.filter.sourceKinds }),
+    ...(input.filter?.excludeSourceKinds === undefined
+      ? {}
+      : { excludeSourceKinds: input.filter.excludeSourceKinds }),
     ...(input.filter?.tags === undefined ? {} : { tags: input.filter.tags }),
   };
   const candidateLimit = Math.min(
@@ -471,6 +474,16 @@ export async function recallMemory(
     }
   }
   const items: MemoryRecallItem[] = [];
+  // Apply exactly once, after lane fusion and coverage, before graph packing and reranking.
+  for (const rank of ranked.values()) {
+    const document = readStoredDocument(rank.hit.document);
+    if (
+      document.type === 'user' ||
+      document.type === 'observation' ||
+      document.type === 'reflection'
+    )
+      rank.score *= document.evidenceConfidence ?? 1;
+  }
   const chosen = new Map<string, MemoryRecallItem>();
   const perMemory = new Map<string, number>();
   const evidenceGroups: MemoryEvidenceGroup[] = [];
@@ -609,6 +622,9 @@ export async function recallMemory(
             return {
               memoryId: hit.memoryId,
               type: document.type ?? null,
+              ...(document.evidenceConfidence === undefined
+                ? {}
+                : { evidenceConfidence: document.evidenceConfidence }),
               ...(document.title ? { title: document.title } : {}),
               headingPath: hit.chunk.headingPath,
               content: hit.chunk.content,

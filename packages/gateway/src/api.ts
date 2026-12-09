@@ -55,6 +55,8 @@ export interface GatewayDependencies {
   ): void;
   /** Release feature routes mounted inside this Nest application, using the same identity. */
   services?: Omit<import('./ports.js').GatewayServices, 'token' | 'context' | 'authenticate'>;
+  /** Optional loopback-only host storage control plane endpoint. */
+  hostStorage?: import('./host-storage.js').HostStorageControl;
 }
 
 /** Login providers are composed by the application; Gateway does not own provider protocols. */
@@ -77,7 +79,7 @@ export interface GatewayHandle {
 
 /** 当前只代表进程存活，不代表业务、存储、渠道或 Agent Runtime 可用。 */
 export interface HealthSnapshot {
-  service: 'hh-proactive-pa';
+  service: 'hi-harness';
   status: 'ok';
   stage: 'scaffold' | 'mvp';
   agentExecution: 'not_configured' | 'debug_echo' | 'external';

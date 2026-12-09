@@ -28,6 +28,9 @@ internal sealed partial class GitHubReleaseUpdate(string repository)
     [GeneratedRegex(@"\Asha256:[a-fA-F0-9]{64}\z")]
     private static partial Regex DigestPattern();
 
+    [GeneratedRegex(@"\A[a-f0-9]{64}-(?:HH-Public|hi-harness)-(?:Setup-)?[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+-x64\.(?:exe|msix)\z")]
+    private static partial Regex CachedInstallerPattern();
+
     internal async Task<Release> Check(Version current, HttpClient? client = null)
     {
         if (!RepositoryPattern().IsMatch(repository)) throw new InvalidDataException();
@@ -56,7 +59,8 @@ internal sealed partial class GitHubReleaseUpdate(string repository)
         var matches = release.GetProperty("assets").EnumerateArray()
             .Where(item => item.GetProperty("state").GetString() == "uploaded")
             .Select(item => (Item: item, Name: item.GetProperty("name").GetString() ?? ""))
-            .Select(item => (item.Item, item.Name, Revision: Revision(item.Name, setup, package)))
+            .Select(item => (item.Item, item.Name, Revision: Math.Max(Revision(item.Name, setup, package),
+                Revision(item.Name, $"hi-harness-Setup-{version}.", $"hi-harness-{version}."))))
             .Where(item => item.Revision >= 0)
             .OrderByDescending(item => item.Revision)
             .ThenByDescending(item => item.Name.EndsWith(".msix", StringComparison.Ordinal))
@@ -124,6 +128,14 @@ internal sealed partial class GitHubReleaseUpdate(string repository)
             verifying?.Invoke();
             await Verify(temp, asset, timeout.Token);
             File.Move(temp, path, true);
+            foreach (var previous in Directory.EnumerateFiles(directory)) {
+                var name = Path.GetFileName(previous);
+                if (previous == path || !CachedInstallerPattern().IsMatch(name)) continue;
+                try { File.Delete(previous); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+                    System.Diagnostics.Trace.TraceWarning("update_installer_cleanup_failed: " + error.GetType().Name);
+                }
+            }
         } finally {
             File.Delete(temp);
         }
