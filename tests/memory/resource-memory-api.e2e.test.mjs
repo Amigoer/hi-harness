@@ -215,6 +215,12 @@ test('main chat, sidechat and Goals inject the same account-scoped local memory'
   });
   const main = await chat.main('pi');
   const sidechat = await chat.createHistoryDraft('pi', 'memory-sidechat');
+  // A named sidechat sends only the conversation turn to the fixture model.
+  await chat.manageSidechats({
+    action: 'rename',
+    conversationId: sidechat.conversationId,
+    name: 'Memory recall',
+  });
   const goalChat = await chat.goalConversation(goal.goalId, 'pi');
   const otherGoal = await chat.followGoal({
     title: 'Separate release',
