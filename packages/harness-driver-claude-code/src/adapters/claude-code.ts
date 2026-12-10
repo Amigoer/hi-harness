@@ -1023,6 +1023,8 @@ export class ClaudeCodeDriver implements DriverPort {
       resolveResult = resolve;
       rejectResult = reject;
     });
+    // Observe early rejections (e.g., process exit during pre-turn setup) before `await turnDone` is reached.
+    turnDone.catch(() => {});
 
     const run: ActiveTurn = {
       id: randomUUID(),

@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { createHarness } from '@hh/harness-adapter';
+import { ClaudeCodeDriver } from '@hh/harness-driver-claude-code';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'mock-claude.mjs');
 
@@ -327,4 +328,56 @@ test('Claude Code driver handles cancellation, quarantine on unresponsive cancel
     }
   }
   assert.equal((await hangRun.result).status, 'cancelled');
+});
+
+test('Claude Code driver does not emit unhandledRejection when CLI exits during pre-turn setup', async (t) => {
+  const cwd = await makeWorkspace(t);
+  const unhandled = [];
+  const onUnhandledRejection = (reason) => {
+    unhandled.push(reason);
+  };
+  process.on('unhandledRejection', onUnhandledRejection);
+  t.after(() => {
+    process.off('unhandledRejection', onUnhandledRejection);
+  });
+
+  // Exit while applying a pending model switch before the turn starts.
+  const modelSdk = makeHarness(cwd, { env: { MOCK_CLAUDE_EXIT_ON_SET_MODEL: '1' } });
+  t.after(() => modelSdk.dispose());
+  const modelSession = await modelSdk.createConversation({ model: { id: 'default' } });
+  await modelSdk.setSessionModel(modelSession.id, { id: 'opus' });
+  const modelResult = await modelSdk.run(modelSession.id, 'after model switch');
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(modelResult.status, 'unknown');
+  assert.equal(modelResult.failureReason, 'runtime_connection_lost');
+  assert.match(modelResult.failureDetails ?? '', /exited during set_model/);
+  assert.equal(unhandled.length, 0);
+
+  // Exit while applying a pending permission change on a live resumed session.
+  const permDriver = new ClaudeCodeDriver({
+    cwd,
+    command: process.execPath,
+    commandArgs: [fixture],
+    env: { MOCK_CLAUDE_EXIT_ON_SET_PERMISSION: '1' },
+  });
+  t.after(() => permDriver.dispose());
+  const baseSnapshot = {
+    fingerprint: 'setup-exit-base',
+    systemPrompt: '',
+    tools: [],
+  };
+  const nativeId = await permDriver.create(baseSnapshot);
+  await permDriver.resume(nativeId, {
+    ...baseSnapshot,
+    fingerprint: 'setup-exit-full',
+    permission: 'full',
+  });
+  const permResult = await permDriver.run(nativeId, 'after permission switch', async () => null);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(permResult.status, 'unknown');
+  assert.equal(permResult.failureReason, 'runtime_connection_lost');
+  assert.match(permResult.failureDetails ?? '', /exited during set_permission_mode/);
+  assert.equal(unhandled.length, 0);
 });

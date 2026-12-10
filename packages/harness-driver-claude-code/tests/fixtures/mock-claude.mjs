@@ -25,6 +25,8 @@ const modeUnauth = env.MOCK_CLAUDE_UNAUTH === '1';
 const modeBadResume = env.MOCK_CLAUDE_BAD_RESUME === '1';
 const modeAutoFallback = env.MOCK_CLAUDE_NO_AUTO === '1';
 const modeHangCancel = env.MOCK_CLAUDE_HANG_CANCEL === '1';
+const modeExitOnSetModel = env.MOCK_CLAUDE_EXIT_ON_SET_MODEL === '1';
+const modeExitOnSetPermission = env.MOCK_CLAUDE_EXIT_ON_SET_PERMISSION === '1';
 const version = env.MOCK_CLAUDE_VERSION ?? '2.1.337';
 
 let currentModel = initialModel;
@@ -518,6 +520,10 @@ rl.on('line', (line) => {
     }
 
     if (req.subtype === 'set_model') {
+      if (modeExitOnSetModel) {
+        process.stderr.write('exited during set_model\n');
+        process.exit(1);
+      }
       currentModel = req.model;
       send({
         type: 'control_response',
@@ -527,6 +533,10 @@ rl.on('line', (line) => {
     }
 
     if (req.subtype === 'set_permission_mode') {
+      if (modeExitOnSetPermission) {
+        process.stderr.write('exited during set_permission_mode\n');
+        process.exit(1);
+      }
       if (req.mode === 'auto' && modeAutoFallback) {
         send({
           type: 'control_response',
