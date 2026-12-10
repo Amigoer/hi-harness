@@ -100,6 +100,10 @@ export interface HarnessModel extends ModelSelection {
   isDefault?: boolean;
   source: 'native' | 'custom';
 }
+/**
+ * OpenAI-compatible reasoning compatibility hints for custom models.
+ * Consumed by `OpenClawDriver` and `Pi`; unsupported drivers (such as `CodexDriver`) ignore these fields.
+ */
 export interface CustomModelCompat {
   supportsReasoningEffort?: boolean;
   thinkingFormat?:
@@ -120,7 +124,9 @@ export interface CustomModel extends ModelSelection {
   apiKey?: string;
   contextWindow?: number;
   maxOutputTokens?: number;
+  /** Whether the model supports reasoning output. Consumed by `OpenClawDriver` and `Pi`; ignored by unsupported drivers. */
   reasoning?: boolean;
+  /** Provider-specific reasoning compatibility hints. Consumed by `OpenClawDriver` and `Pi`; ignored by unsupported drivers. */
   compat?: CustomModelCompat;
 }
 // 126 起可能表示命令无法启动或被信号终止，执行器应保留这些故障。

@@ -65,6 +65,7 @@ test('custom model compat rejects unknown keys and unsupported thinking formats'
       {
         ...model,
         protocol: 'chat-completions',
+        reasoning: true,
         compat: { thinkingFormat: 'invalid-format' },
       },
     ]),
@@ -74,8 +75,58 @@ test('custom model compat rejects unknown keys and unsupported thinking formats'
       {
         ...model,
         protocol: 'chat-completions',
+        reasoning: true,
         compat: { unknownFlag: true },
       },
     ]),
   );
+});
+
+test('custom model cross-field validation rejects contradictory reasoning and protocol combinations', () => {
+  assert.throws(
+    () =>
+      customModels([
+        {
+          ...model,
+          protocol: 'chat-completions',
+          reasoning: false,
+          compat: { supportsReasoningEffort: true, thinkingFormat: 'deepseek' },
+        },
+      ]),
+    /reasoning: true/,
+  );
+  assert.throws(
+    () =>
+      customModels([
+        {
+          ...model,
+          protocol: 'chat-completions',
+          compat: { supportsReasoningEffort: true },
+        },
+      ]),
+    /reasoning: true/,
+  );
+  assert.throws(
+    () =>
+      customModels([
+        {
+          ...model,
+          protocol: 'responses',
+          reasoning: true,
+          compat: { thinkingFormat: 'qwen-chat-template' },
+        },
+      ]),
+    /chat-completions/,
+  );
+
+  const [validResponses] = customModels([
+    {
+      ...model,
+      protocol: 'responses',
+      reasoning: true,
+      compat: { supportsReasoningEffort: true },
+    },
+  ]);
+  assert.equal(validResponses.reasoning, true);
+  assert.deepEqual(validResponses.compat, { supportsReasoningEffort: true });
 });
