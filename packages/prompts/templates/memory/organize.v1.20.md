@@ -70,7 +70,7 @@
 
 - **新增**。新记忆的置信度为 `a`。
 - **合并**。相同内容有新的支持证据时，用 `edit` 给出完整更新内容，目标关系为 `merge`。旧记忆置信度更新为 `c + a * (1 - c)`。重复材料不重复加权。
-- **冲突**。以较新的信息为准，用 `add` 保存新结论，将旧记忆标为 `conflict`。旧记忆置信度更新为 `c * (1 - a)`，低于 `0.3` 时由宿主删除，等于或高于 `0.3` 时保留。当用户声明某一场景改用新邮箱或新职责范围变更时，对同场景旧条目输出 `conflict` 并新增新结论（置信度 `0.85`–`0.95`）。
+- **冲突**。以较新的信息为准，用 `add` 保存新结论，将旧记忆标为 `conflict`。旧记忆置信度更新为 `c * (1 - a)`，低于 `0.3` 时由宿主删除，等于或高于 `0.3` 时保留。当用户声明某一场景改用新邮箱或新职责范围变更时，若旧条目只记录单一场景则输出 `conflict` 并新增；若旧条目记录了多个并列场景（如多场景邮箱列表），优先对原 `global: true` 条目用 `edit`（关系 `merge`）更新为完整最新映射，避免在 `USER.md` 留下“其余保持原记录”的半截描述。
 
 ### 适用范围与常驻索引
 
@@ -95,6 +95,9 @@
 
 - `type` 取 `add`、`edit` 或 `delete`。`memory_type` 取 `user`、`observation`、`experience` 或 `reflection`。
 - 新增或编辑时，`title` 不超过 20 个字符，`description` 包含适用场景和简短描述（账户映射须写明“场景 + 账号标识”；职责须写明“仓库/项目 + 负责范围”），不超过 150 个字符。`content` 写明记忆内容、适用场景和原因。
+- **当 `global: true` 时（将直接展示在 `USER.md` 给用户本人阅读）**：
+  - `title` 只写 2–8 字的简短名词标签（如 `hi-harness 职责`、`常用邮箱`、`CR 审阅流`、`跨会话记忆`），不用“更新 XX”“新增 XX”等动作词；
+  - `description` 直接写给人看的当前完整状态：去掉“用户希望”“用户负责”“保持原记录”“替代旧版”等第三人称或变更日志腔，不重复 `title` 中已出现的词，多个并列信息用 `·` 分隔（例如 `工作 jiangshuo@xiaohongshu.com · GitHub work.tangmeng@gmail.com`）。
 - 仅编辑时填写 `edit_target`，指向同类型的旧记忆。新增时填 `null`。`target` 列出相关旧记忆的原路径、关系和原有的 `global` 值，无关联时填 `[]`。
 - 删除时，`content` 逐字引用本批用户的遗忘请求，仅用于核验，不写成新记忆。`target` 至少包含一个待删除的旧记忆，关系填 `conflict`，`global` 与目标原值一致。
 
@@ -120,8 +123,8 @@
   {
     "type": "add",
     "memory_type": "observation",
-    "description": "hi-harness 职责：负责 memory 与 harness-adapter 的 PR/Issue；GitHub 开源邮箱 b@gmail.com",
-    "content": "用户在 hi-harness 仓库负责 memory 和 harness-adapter 模块的 PR 与 Issue 跟进；GitHub 开源场景使用邮箱 b@gmail.com，工作内部场景使用 a@company.com。",
+    "description": "负责 memory 与 harness-adapter 的 PR 与 Issue 跟进 · GitHub 邮箱 b@gmail.com",
+    "content": "用户在 hi-harness 仓库负责 memory 和 harness-adapter 模块的 PR 与 Issue 跟进；GitHub 开源场景使用邮箱 b@gmail.com。",
     "confidence": 0.9,
     "edit_target": null,
     "global": true,
@@ -129,7 +132,7 @@
     "occur_date": null,
     "valid_to": null,
     "update_time": "2026-12-07 10:00:00",
-    "title": "职责与邮箱映射",
+    "title": "hi-harness 职责",
     "evidence": [
       {
         "sourceId": "s1",
