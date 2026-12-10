@@ -56,13 +56,20 @@ registerHooks({
       !s.slice(begin, end).includes('output: { partial: result.partial, items }')
     )
       throw Error('handler changed');
+    // Keep the published control's preview even after the runtime starts returning shorter excerpts.
     const cut = s.indexOf('const visible =', begin);
     if (cut < begin || cut >= end) throw Error('visibility handler changed');
     s =
       s.slice(0, begin) +
       s.slice(begin, cut).replace('reader.store.recall', 'globalThis.__liveSearch') +
       (arm === 'A'
-        ? 'result.items=result.hits;result.partial=false;' + s.slice(cut, end)
+        ? 'result.items=result.hits;result.partial=false;' +
+          s
+            .slice(cut, end)
+            .replace(
+              /const items = originals\.search\([\s\S]*?\);/,
+              "const items = visible.filter(item=>item.source.kind==='original').map(searchResultItem);",
+            )
         : 'return {callId:call.callId,isError:false,output:result.output}; } ') +
       s.slice(end);
     const get = ': await reader.store.get(context, id);';

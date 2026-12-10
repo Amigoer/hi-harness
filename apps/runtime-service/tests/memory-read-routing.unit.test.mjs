@@ -839,3 +839,115 @@ test('original search needs a managed Main call and rejects caller-specified sco
     'invalid_input',
   );
 });
+
+test('original context is only returned for the same main chat, run, principal and revision', async () => {
+  const text = 'agentloop' + '🌏'.repeat(250);
+  const source = { kind: 'original', id: 'event:3', conversationId: 'thread' };
+  const item = {
+    memoryId: 'example',
+    revision: 1,
+    chunkId: 'matched',
+    content: text,
+    source,
+    sourceSpan: { start: 0, end: text.length },
+    matchedBy: ['keyword'],
+    truncated: false,
+  };
+  let revision = 1;
+  let calls = 0;
+  const reader = {
+    store: {
+      recall: async () => ({ items: [item], partial: false }),
+      get: async () => ({ source, status: 'active', revision, content: text }),
+    },
+    projection: { filterForConversation: async (_, items) => items },
+    originalNeighbors: async (scope, id, version) => {
+      calls++;
+      assert.deepEqual(scope, ctx.scope);
+      assert.equal(id, 'example');
+      assert.equal(version, 1);
+      return [
+        { side: 'before', content: '🌏'.repeat(220) + 'vendor' },
+        { side: 'before', content: 'name?' },
+        { side: 'after', content: 'example?' },
+        { side: 'after', content: 'exchange' },
+      ];
+    },
+  };
+  const tools = withMemoryRead({}, () => reader, {
+    getConversation: async () => ({ purpose: 'main' }),
+  });
+  const search = {
+    ...searchCall('human'),
+    name: 'memory_search_originals',
+    input: { query: 'agentloop' },
+  };
+  const get = { ...search, name: 'memory_get', input: { path: 'local/example' } };
+  const read = async (req = get, context = ctx) => (await tools.invoke(context, req)).output.text;
+  assert.equal(await read(), text);
+  const result = (await tools.invoke(ctx, search)).output;
+  assert.equal(calls, 0);
+  assert.equal(Array.from(result.items[0].content).length, 200);
+  assert.equal(result.items[0].truncated, true);
+  assert.equal(result.items[0].readPath, get.input.path);
+  assert(!JSON.stringify(result).includes('vendor'));
+  assert.equal(
+    await read(),
+    ['🌏'.repeat(194) + 'vendor', 'name?', text, 'example?', 'exchange'].join('\n'),
+  );
+  assert.equal(await read({ ...get, runId: 'another' }), text);
+  assert.equal(await read({ ...get, origin: { ...get.origin, conversationId: 'another' } }), text);
+  assert.equal(await read(get, { ...ctx, principalId: 'another' }), text);
+  assert.equal(await read({ ...get, input: { ...get.input, from: 1, lines: 1 } }), text);
+  revision = 2;
+  assert.equal(await read(), text);
+  assert.equal(calls, 1);
+});
+
+test('packed IM transcripts keep the matching message and two messages on either side', async () => {
+  const entries = [
+    'too early',
+    'vendor',
+    'name?',
+    'agentloop',
+    'example?',
+    'exchange',
+    'too late',
+  ].map((m, i) => '[2030-02-15 18:10:0' + i + ' +08:00] user：\n' + m);
+  const text = entries.join('\n');
+  const source = { kind: 'original', id: 'event:thread' };
+  const item = {
+    memoryId: 'thread',
+    revision: 1,
+    chunkId: 'match',
+    content: text,
+    source,
+    sourceSpan: { start: 0, end: text.length },
+    matchedBy: ['keyword'],
+    truncated: false,
+  };
+  const tools = withMemoryRead(
+    {},
+    () => ({
+      store: {
+        recall: async () => ({ items: [item], partial: false }),
+        get: async () => ({ source, status: 'active', revision: 1, content: text }),
+      },
+      projection: { filterForConversation: async (_, items) => items },
+    }),
+    { getConversation: async () => ({ purpose: 'main' }) },
+  );
+  const search = {
+    ...searchCall('human'),
+    name: 'memory_search_originals',
+    input: { query: 'agentloop' },
+  };
+  const hit = (await tools.invoke(ctx, search)).output.items[0];
+  assert.equal(hit.content.trim(), entries[3]);
+  assert.equal(text.slice(hit.sourceSpan.start, hit.sourceSpan.end), hit.content);
+  const read = (
+    await tools.invoke(ctx, { ...search, name: 'memory_get', input: { path: hit.readPath } })
+  ).output;
+  assert.match(read.text, /vendor[\s\S]*agentloop[\s\S]*exchange/);
+  assert.doesNotMatch(read.text, /too early|too late/);
+});
