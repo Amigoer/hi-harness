@@ -76,20 +76,15 @@
 - 只在特定场景生效的记忆为 `not_global`，输出 `global: false`，写明适用场景，供召回时使用。`observation` 和 `experience` 也填 `false`。
 - 新增、编辑、合并、冲突或删除涉及全局记忆时，宿主将全部有效的全局记忆交给 Agent 重新整理 `USER.md` 索引。索引示例为 `[记忆A](memory_path) 置信度 0.90`。
 
-### 用户主动遗忘
-
-用户本人在会话中明确要求遗忘某项偏好时，直接删除匹配的旧记忆，不受置信度门槛限制。不要新增“撤回某偏好”的记忆，也不要保存已撤回的内容或助手的确认。其他无关信息照常整理。
-
-仅对 `existing_memories` 中同一人的同一事项输出 `delete`。找不到对应记忆时不编造路径。转述、引用和他人的要求不能触发删除。单纯改变偏好按冲突处理。
+本次只做正常记忆整理，用户主动遗忘由独立调用处理。不要新增“撤回某偏好”的记忆，也不要保存已撤回的内容或助手的确认。其他无关信息照常整理。
 
 ## 5. JSON 输出
 
 只返回 JSON 数组，无操作时返回 `[]`。不加解释或 Markdown 围栏。若接口要求对象，使用 `operations` 包装数组。
 
-- `type` 取 `add`、`edit` 或 `delete`。`memory_type` 取 `user`、`observation`、`experience` 或 `reflection`。
+- `type` 取 `add` 或 `edit`。`memory_type` 取 `user`、`observation`、`experience` 或 `reflection`。
 - 新增或编辑时，`title` 不超过 20 个字符，`description` 包含适用场景和简短描述，不超过 150 个字符。`content` 写明记忆内容、适用场景和原因。
 - 仅编辑时填写 `edit_target`，指向同类型的旧记忆。新增时填 `null`。`target` 列出相关旧记忆的原路径、关系和原有的 `global` 值，无关联时填 `[]`。
-- 删除时，`content` 逐字引用本批用户的遗忘请求，仅用于核验，不写成新记忆。`target` 至少包含一个待删除的旧记忆，关系填 `conflict`，`global` 与目标原值一致。
 
 以下为合成示例，实际输出使用输入中的标识、路径和时间。
 
@@ -124,14 +119,12 @@
     "update_time": "2026-12-07 10:00:00",
     "title": "回复先给结论",
     "evidence": [{ "sourceId": "s2", "quote": "以后还是先给结论，再说依据。" }]
-  },
-  {
-    "type": "delete",
-    "content": "请忘记我喜欢黑咖啡这件事。",
-    "confidence": 0.95,
-    "global": false,
-    "target": [{ "memory_path": "coffee.md", "type": "conflict", "global": false }],
-    "update_time": "2026-12-07 10:00:00"
   }
 ]
 ```
+
+只输出符合下方 JSON Schema 的 JSON 数组，不要 Markdown 围栏，不要解释。
+
+<output-schema>
+{"$schema":"https://json-schema.org/draft/2020-12/schema","maxItems":200,"type":"array","items":{"type":"object","properties":{"type":{"type":"string","enum":["add","edit"]},"memory_type":{"type":"string","enum":["observation","experience","reflection","user"]},"description":{"type":"string","minLength":1,"maxLength":150},"content":{"type":"string","minLength":1,"maxLength":12000},"confidence":{"type":"number","minimum":0.4,"maximum":0.95},"edit_target":{"anyOf":[{"type":"string","minLength":1},{"type":"null"}]},"global":{"type":"boolean"},"target":{"type":"array","items":{"type":"object","properties":{"memory_path":{"type":"string","minLength":1},"type":{"type":"string","enum":["conflict","merge"]},"global":{"type":"boolean"}},"required":["memory_path","type","global"],"additionalProperties":false}},"occur_date":{"anyOf":[{"type":"string"},{"type":"null"}]},"valid_to":{"anyOf":[{"type":"string"},{"type":"null"}]},"update_time":{"type":"string","pattern":"^\\d{4}-\\d\\d-\\d\\d (?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d$"},"title":{"type":"string","minLength":1,"maxLength":20},"evidence":{"minItems":1,"type":"array","items":{"type":"object","properties":{"sourceId":{"type":"string","minLength":1},"quote":{"type":"string","minLength":1}},"required":["sourceId","quote"],"additionalProperties":false}}},"required":["type","memory_type","description","content","confidence","edit_target","global","target","occur_date","valid_to","update_time","title","evidence"],"additionalProperties":false}}
+</output-schema>

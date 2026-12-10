@@ -39,11 +39,12 @@ export interface RuntimeProfileConfiguration
         ): Harness;
       }
     | (BuiltDriver<'pi'> & { historyDirectory?: string })
+    | BuiltDriver<'antigravity'>
     | (BuiltDriver<'codex'> & {
         /** Trusted host override for the history reader only. */
         historyHome?: string;
       })
-    | BuiltDriver<'openclaw' | 'opencode'>;
+    | BuiltDriver<'openclaw' | 'opencode' | 'dsh'>;
 }
 export interface RuntimeHarnessOptions extends RuntimeHostOptions {
   harnessInstallations?: import('./api.js').RuntimeServiceDependencies['harnessInstallations'];
@@ -51,7 +52,13 @@ export interface RuntimeHarnessOptions extends RuntimeHostOptions {
   shellEnvironment?: (context: RequestContext) => ShellEnvironment;
   completeInference(
     harness: Harness,
-    input: { prompt: string; signal: AbortSignal; model?: string; provider?: string },
+    input: {
+      prompt: string;
+      signal: AbortSignal;
+      model?: string;
+      provider?: string;
+      reasoningEffort?: string;
+    },
     onUsage: (usage: TokenUsage) => void,
   ): Promise<RunResult>;
 }
