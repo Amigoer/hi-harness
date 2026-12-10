@@ -2241,7 +2241,12 @@ async function startWithProvider(
     });
     if (publishedMemoryStore && projection) {
       memoryWriter = memoryWikiService;
-      localMemoryReader = { store: publishedMemoryStore, projection, generated: memoryWikiReader };
+      localMemoryReader = {
+        store: publishedMemoryStore,
+        projection,
+        generated: memoryWikiReader,
+        originalNeighbors: memoryStorage.memory.originalNeighbors,
+      };
     }
     scopedPreferenceRules = memoryWikiReader.scopedPreferences;
     const ideaPlugins = config.memory?.enabled
