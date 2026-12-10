@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { readLocalCodexLogin } from '@hh/credentials';
 import {
   installableHarnessKinds,
+  pluginPackageSpec,
   isInstallableHarnessKind,
   type CodexInstallationStatus,
   type InstallableHarnessKind,
@@ -129,6 +130,86 @@ async function fetchArchive(
     throw new Error('harness_install_integrity');
 }
 
+async function downloadNpm(scratch: string) {
+  // A packaged Runtime can supply Node without npm. Bootstrap the official installer in scratch.
+  const archive = join(scratch, 'npm.tgz');
+  await fetchArchive(
+    'https://registry.npmjs.org/npm/-/npm-11.9.0.tgz',
+    archive,
+    'BBZoU926FCypj4b7V7ElinxsWcy4Kss88UG3ejFYmKyq7Uc5XnT34Me2nEhgCOaL5qY4HvGu5aI92C4OYd7NaA==',
+    'sha512',
+  );
+  await exec(systemTool('tar'), ['-xf', archive, '-C', scratch], {
+    env: installEnvironment(scratch),
+    windowsHide: true,
+  });
+  return join(scratch, 'package/bin/npm-cli.js');
+}
+
+async function npmInstaller(scratch: string, local?: string) {
+  const npm = local ?? (await downloadNpm(scratch));
+  async function installWith(node: string, prefix: string, packages: string[]) {
+    await exec(node, [npm, 'install', '--no-audit', '--no-fund', '--prefix', prefix, ...packages], {
+      cwd: scratch,
+      env: {
+        ...installEnvironment(scratch),
+        PATH: dirname(node) + delimiter + (process.env.PATH ?? ''),
+        npm_config_userconfig: devNull,
+        npm_config_globalconfig: join(scratch, 'npm-global-config'),
+        npm_config_cache: join(scratch, 'npm-cache'),
+      },
+      timeout: 900000,
+      windowsHide: true,
+      maxBuffer: 4000000,
+    });
+  }
+  return installWith;
+}
+
+export async function latestPluginVersion(name: string, registry = 'https://registry.npmjs.org/') {
+  if (pluginPackageSpec(name)?.name !== name) throw new Error('Invalid registry package name');
+  const response = await fetch(new URL(name + '/latest', registry), {
+    headers: { accept: 'application/json' },
+    redirect: 'error',
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw new Error('Could not read npm latest version');
+  const metadata = z
+    .object({ name: z.literal(name), version: z.string() })
+    .parse(await response.json());
+  return metadata.version;
+}
+
+export async function installPluginPackage(
+  spec: string,
+  target: string,
+  registry = 'https://registry.npmjs.org/',
+) {
+  const parsed = pluginPackageSpec(spec);
+  if (!parsed) throw new Error('Invalid registry package name');
+  await installPrivateDirectory(target, async (stage, scratch) => {
+    const local = join(
+      dirname(process.execPath),
+      windows ? '' : '../lib',
+      'node_modules/npm/bin/npm-cli.js',
+    );
+    const install = await npmInstaller(
+      scratch,
+      (await isLocalRegularFile(local)) ? local : undefined,
+    );
+    await install(process.execPath, stage, [
+      '--registry',
+      registry,
+      '--ignore-scripts',
+      '--no-bin-links',
+      '--omit=dev',
+      '--save-exact',
+      '--',
+      parsed.name + '@' + (parsed.version ?? 'latest'),
+    ]);
+  });
+}
+
 async function installPackage(kind: ManagedInstallKind, stage: string, scratch: string) {
   if (kind === 'antigravity') {
     const release = await antigravityRelease(platform);
@@ -166,34 +247,7 @@ async function installPackage(kind: ManagedInstallKind, stage: string, scratch: 
     });
     return;
   }
-  // A packaged Runtime can supply Node without npm. Bootstrap the official installer in scratch.
-  const archive = join(scratch, 'npm.tgz');
-  await fetchArchive(
-    'https://registry.npmjs.org/npm/-/npm-11.9.0.tgz',
-    archive,
-    'BBZoU926FCypj4b7V7ElinxsWcy4Kss88UG3ejFYmKyq7Uc5XnT34Me2nEhgCOaL5qY4HvGu5aI92C4OYd7NaA==',
-    'sha512',
-  );
-  await exec(systemTool('tar'), ['-xf', archive, '-C', scratch], {
-    env: installEnvironment(scratch),
-    windowsHide: true,
-  });
-  const npm = join(scratch, 'package/bin/npm-cli.js');
-  async function installWith(node: string, prefix: string, packages: string[]) {
-    await exec(node, [npm, 'install', '--no-audit', '--no-fund', '--prefix', prefix, ...packages], {
-      cwd: scratch,
-      env: {
-        ...installEnvironment(scratch),
-        PATH: dirname(node) + delimiter + (process.env.PATH ?? ''),
-        npm_config_userconfig: devNull,
-        npm_config_globalconfig: join(scratch, 'npm-global-config'),
-        npm_config_cache: join(scratch, 'npm-cache'),
-      },
-      timeout: 900000,
-      windowsHide: true,
-      maxBuffer: 4000000,
-    });
-  }
+  const installWith = await npmInstaller(scratch);
   if (kind === 'opencode')
     await installWith(process.execPath, stage, ['opencode-ai@' + versions.opencode]);
   else {

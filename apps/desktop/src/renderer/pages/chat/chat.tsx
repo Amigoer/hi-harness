@@ -15,6 +15,7 @@ import { ScrollLoader } from '../../ui/scroll-loader.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { BackgroundBudgetNotice } from '../models/background-budget.js';
 import { PluginSurface, composePluginUi } from '../plugins/plugin-ui.js';
+import { pluginInstallOptions, pluginUpdateCommand } from '@hh/contracts/plugin';
 import type { PluginUiView, ChatExtensionLabel, GoalSummary } from '@hh/contracts';
 import type { ComponentProps } from 'react';
 import { desktopLanguage, t } from '../../i18n/locale.js';
@@ -1939,6 +1940,16 @@ export function ChatView({
     !!quote ||
     sendPending ||
     cardInputLocked;
+  // Only a direct main composer submission can ask the Runtime to install code.
+  const updateDraft = pluginUpdateCommand(draft);
+  const packageDraft =
+    purpose === 'main' &&
+    !composer.contextText &&
+    composer.shortcut?.text !== draft &&
+    !attachments.length &&
+    !sessionRefs.references.length &&
+    !quote &&
+    Boolean(updateDraft || pluginInstallOptions(draft));
   function submitShortcut(text: string, guide: string) {
     if (actionDisabled) return;
     if (canUseModel) {
@@ -1956,6 +1967,7 @@ export function ChatView({
     contextText = text === composer.shortcut?.text ? composer.shortcut.guide : composer.contextText,
   ) {
     if (stopRequested.current) return;
+    const packageCommand = packageDraft && !clientMessageId && !contextText && text === draft;
     const visibleText = [text.trim(), ...attachments.map(attachmentMarkdown)]
       .filter(Boolean)
       .join('\n\n');
@@ -1984,7 +1996,7 @@ export function ChatView({
     }
     if (
       !chat ||
-      !canUseModel ||
+      (!canUseModel && !packageCommand) ||
       !visibleText ||
       attachmentBusy ||
       sending.current ||
@@ -2063,14 +2075,19 @@ export function ChatView({
       // Prefilled requests with a submit ID are sent by an effect, without a composer action.
       if (!clientMessageId)
         trackQuery({ page: chatPages[purpose], type: active(chat) ? 'follow_up' : 'message' });
-      const result = await client.send(
-        conversationId,
-        submission.text,
-        submittedId,
-        submission.displayText,
-        submission.references,
-        submission.quote,
-      );
+      const result = packageCommand
+        ? updateDraft
+          ? await client.updatePluginsFromChat(conversationId, submission.text, submittedId)
+          : await client.installPluginFromChat(conversationId, submission.text, submittedId)
+        : await client.send(
+            conversationId,
+            submission.text,
+            submittedId,
+            submission.displayText,
+            submission.references,
+            submission.quote,
+          );
+      if (mounted.current && packageCommand) window.dispatchEvent(new Event('hh-plugins-changed'));
       if (mounted.current && historyKind) window.dispatchEvent(new Event('hh-sidechats-changed'));
       if (!current()) return;
       const confirmed = result.messages.find((message) => message.clientMessageId === submittedId);
@@ -3618,7 +3635,7 @@ export function ChatView({
                       active(chat) ? t('desktop.chat.addInstructions') : t('desktop.chat.send')
                     }
                     data-ui-tooltip={
-                      canUseModel
+                      canUseModel || packageDraft
                         ? active(chat)
                           ? t('desktop.chat.addInstructionsEnter')
                           : t('desktop.chat.sendEnter')
@@ -3627,7 +3644,7 @@ export function ChatView({
                     disabled={
                       !chat ||
                       stopping ||
-                      !canUseModel ||
+                      (!canUseModel && !packageDraft) ||
                       cardInputLocked ||
                       sendPending ||
                       switching ||

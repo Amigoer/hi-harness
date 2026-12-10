@@ -1,6 +1,12 @@
 import { isLocalExecutableFile } from '@hh/fs';
 import { homedir } from 'node:os';
-import { acpEntryIdentity, harnessKinds } from '../install/harness-tools.js';
+import {
+  acpEntryIdentity,
+  harnessKinds,
+  installPluginPackage,
+  latestPluginVersion,
+} from '../install/harness-tools.js';
+import { runPluginCommandFromChat } from '../plugins/install-command.js';
 import { createDshSetupManager } from '../install/dsh-setup.js';
 import { builtInIdeas } from '../plugins/ideas.js';
 import { createRuntimeFollowups } from './conversations/followups.js';
@@ -630,7 +636,20 @@ async function startWithProvider(
   const pluginSecrets = createRuntimeSecretStore(
     join(config.storage.dataRoot, 'auth', 'plugin-secrets.json'),
   );
+  // A custom installer may use private package names. Never send them to npm by default.
+  const lookupVersion =
+    dependencies.latestPluginVersion ??
+    (dependencies.installPluginPackage ? undefined : latestPluginVersion);
   const plugins = createPluginHost({
+    packages: {
+      root: resolve(config.storage.dataRoot, 'plugins', 'npm'),
+      install: dependencies.installPluginPackage ?? installPluginPackage,
+      ...(lookupVersion && { latestVersion: lookupVersion }),
+    },
+    mountChannel(context, plugin, restore) {
+      if (!ingestion) throw new ApplicationError('unavailable', 'Channel host is not ready');
+      return ingestion.channels.mountPackage(context, plugin, restore);
+    },
     displayLanguage: () => readAppDisplayLanguage(deviceEnvironmentFile),
     secrets: (context, pluginId) =>
       createScopedSecretStore(pluginSecrets, context, 'plugin', pluginId),
@@ -1502,19 +1521,16 @@ async function startWithProvider(
           });
         }
       }
-      if (discoveredDeployments.length)
-        ingestion = assembleIngestion(
-          hookedStorage,
-          {
-            dataDirectory: config.storage.dataRoot,
-            deployments: discoveredDeployments,
-            channels: discoveredDeployments.flatMap((d) =>
-              d.registration ? [d.registration] : [],
-            ),
-          },
-          processing.events,
-          registry,
-        );
+      ingestion = assembleIngestion(
+        hookedStorage,
+        {
+          dataDirectory: config.storage.dataRoot,
+          deployments: discoveredDeployments,
+          channels: discoveredDeployments.flatMap((d) => (d.registration ? [d.registration] : [])),
+        },
+        processing.events,
+        registry,
+      );
     }
     sourceTools = createSourceToolService(processing.events, ingestion?.channels);
     const taskConfirmations = createTaskConfirmationService(storage, conversations, {
@@ -2444,6 +2460,7 @@ async function startWithProvider(
     if (dependencies.ingestion) {
       await authorizeLocal(dependencies.ingestion.context);
       await upgradeEventStorage(hookedStorage, dependencies.ingestion.context);
+      await plugins.initialize(dependencies.ingestion.context);
       await ingestion!.resume(dependencies.ingestion.context);
       memoryProcessing.resume(dependencies.ingestion.context);
     }
@@ -2527,6 +2544,15 @@ async function startWithProvider(
         nativeRuntime!.runtimes.registerHarnessProfile(profile);
       },
     };
+    async function canManageInstallations(context: RequestContext, bearer: string) {
+      if (dependencies.canManageHarnesses) return dependencies.canManageHarnesses(context);
+      return (
+        !dependencies.authenticate &&
+        config.accounts.some(
+          (account) => account.manageHarnesses === true && sameToken(account.token, bearer),
+        )
+      );
+    }
     const installs = dependencies.harnessInstallations;
     const localGatewayHost =
       !config.gateway.host ||
@@ -2541,15 +2567,7 @@ async function startWithProvider(
       });
     const harnessInstallations: import('@hh/gateway').GatewayServices['harnessInstallations'] =
       installs && {
-        async canManage(context, bearer) {
-          if (dependencies.canManageHarnesses) return dependencies.canManageHarnesses(context);
-          return (
-            !dependencies.authenticate &&
-            config.accounts.some(
-              (account) => account.manageHarnesses === true && sameToken(account.token, bearer),
-            )
-          );
-        },
+        canManage: canManageInstallations,
         async codexStatus(context, selectedOnly) {
           const status = await installs.codexStatus(selectedOnly);
           const active = nativeRuntime?.runtimes.defaultEntryPath(context, 'codex');
@@ -2827,6 +2845,17 @@ async function startWithProvider(
           }
         : {}),
       plugins: ideaPlugins,
+      canManageInstallations,
+      async runPluginCommandFromChat(context, input, action) {
+        await runPluginCommandFromChat(
+          context,
+          input,
+          action,
+          conversations,
+          plugins,
+          await readAppDisplayLanguage(deviceEnvironmentFile),
+        );
+      },
       async verifyAccountSession(context, providerId) {
         const provider = dependencies.accountLoginProviders?.find((item) => item.id === providerId);
         return (await provider?.verifySession?.(context)) ?? 'unavailable';
