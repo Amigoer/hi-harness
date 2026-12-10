@@ -154,7 +154,7 @@ Pet 目录合并发行内置资源与 dataRoot 下账号隔离的导入资源；
 
 已观察且持久化的待处理记录在该 Agent 恢复时补收，并每 5 秒只读核对；不重新执行调查。重复完成回执不重复投递，暂停 Goal 保留结果等待恢复，终态 Goal 或原始父 Run 已取消时保留结果但不自动唤醒。进程退出不保证原生子任务继续执行；没有终态的任务保留待核实，不推断完成。系统维护的结果文件不要求模型创建索引。临时子线程的 Skill/cwd 和 hi harness 工具继承未因此得到保证，需分别验收。其他 Runtime 不自动启用此能力。
 
-会话 Prompt transform 在事件批次解析和目标过滤之后运行。主聊/旁聊提供 recallInput（用户文本或事件正文）自动检索，并将记忆与通知一起注入；Goal/任务会话不自动检索，保留记忆工具按需调用。旁聊只转换本轮输入和事件材料，通过 nativeInstruction 送入原生会话，不携带 hi harness 主聊的人设与历史。转换不改写 MessageView 或聊天气泡；完整与 continuation 使用同一次召回。原生 subagent 不新增独立召回或工具装配。
+会话 Prompt transform 在事件批次解析和目标过滤之后运行。主聊、旁聊与 Goal 会话自动召回当前账号的共享本地记忆并与通知一起注入；Goal 不再按 Goal ID 隔离记忆。旁聊只转换本轮输入和事件材料，通过 nativeInstruction 送入原生会话，不携带 hi harness 主聊的人设与历史。转换不改写 MessageView 或聊天气泡；完整与 continuation 使用同一次召回。原生 subagent 不新增独立召回或工具装配。
 
 默认流程为关键词＋向量＋图谱混合召回，再调用宿主 JEV 剔除高置信不相关候选。LLM 只做图谱抽取，默认跟随模型设置中的 Runtime / 自定义模型；图谱和 JEV 不提供关闭开关。缺失模型、登录或供应商失败明确报告状态，保留原文。接口及实测边界见 [Memory API](../../docs/api/memory-store.md)。
 
