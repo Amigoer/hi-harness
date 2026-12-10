@@ -15,6 +15,12 @@ export const modelSelectionSchema = z.strictObject({
     .regex(/^[a-z][a-z0-9_-]{0,31}$/)
     .optional(),
 });
+const customModelCompatSchema = z.strictObject({
+  supportsReasoningEffort: z.boolean().optional(),
+  thinkingFormat: z
+    .enum(['openai', 'openrouter', 'deepseek', 'together', 'zai', 'qwen', 'qwen-chat-template'])
+    .optional(),
+});
 const customSchema = modelSelectionSchema.extend({
   provider: z.string().regex(/^hh-[a-zA-Z0-9_-]{1,100}$/),
   name: identifier.optional(),
@@ -35,6 +41,8 @@ const customSchema = modelSelectionSchema.extend({
   apiKey: z.string().min(1).max(16384).optional(),
   contextWindow: z.number().int().positive().optional(),
   maxOutputTokens: z.number().int().positive().optional(),
+  reasoning: z.boolean().optional(),
+  compat: customModelCompatSchema.optional(),
 });
 export function customModels(
   input: readonly CustomModel[] = [],
