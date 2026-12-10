@@ -170,9 +170,9 @@ export interface RuntimeConversationOptions {
     text: string,
     origin: import('@hh/contracts').ToolOrigin,
   ): Promise<void>;
-  completeConfiguredTitleModel?: ReturnType<
-    typeof import('@hh/runtime').createRuntimeModelSettings
-  >['complete'];
+  sidechatTitleModel?(
+    context: RequestContext,
+  ): Promise<import('@hh/contracts').OutputReviewModel | null>;
   modelUsage?: import('@hh/model-usage').ModelUsageService;
   previewArtifactFile?: import('./ports.js').ConversationDependencies['previewArtifactFile'];
   snapshotData?(

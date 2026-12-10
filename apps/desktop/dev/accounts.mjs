@@ -450,6 +450,7 @@ export function desktopAccounts(
             (request.method === 'GET' &&
               /^\/v1\/model-usage\/(?:prompt-settings|prompts\/[a-f0-9-]{36})$/.test(target));
           if (
+            target !== '/v1/sidechat-title/settings' &&
             !goalDraftRoute &&
             !tasksRoute &&
             !skillsRoute &&

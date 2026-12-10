@@ -38,7 +38,11 @@ import type {
   SendMessageInput,
 } from '@hh/contracts';
 import type { ConversationService, DeliveryReceipt } from './api.js';
-import type { ConversationDependencies, ConversationRunUpdate, OpeningExchange } from './ports.js';
+import type {
+  ConversationDependencies,
+  ConversationRunUpdate,
+  SidechatTitleInput,
+} from './ports.js';
 import { getRunBodies, getRunDetail, getRunDetails, putRunDetail } from './run-details.js';
 import {
   saveConversationArtifacts,
@@ -261,19 +265,30 @@ export function createConversationService(deps: ConversationDependencies): Conve
     state: ConversationRows,
     input: Omit<MessageView, 'messageId' | 'seq' | 'createdAt'>,
   ) {
-    if (input.role === 'user') {
+    if (input.role === 'user' && !input.origin && !input.cardResponse && !input.userInputReply) {
       const view = await requireConversation(state, input.conversationId);
       if (
         view.sidechatOrigin === 'hh' &&
         (!view.title || view.title === '新旁聊') &&
-        !(await state.lastMessageSeq(input.conversationId)) &&
-        (await state.get('sidechat-title-policy', input.conversationId)) !== 'manual'
+        !(await state.get('sidechat-title-policy', input.conversationId)) &&
+        !(await state.messages({ conversationId: input.conversationId, human: true, limit: 1 }))
+          .length
       ) {
         const title = (input.displayText ?? input.text).replace(/\s+/g, ' ').trim();
         if (title) {
           view.title = Array.from(title).slice(0, 40).join('');
-          if (deps.generateSidechatTitle)
+          const selection = deps.generateSidechatTitle
+            ? await readSelectedRuntime(state.tx, view)
+            : undefined;
+          if (selection?.runtimeProfileId) {
+            state.sidechatTitle = {
+              conversationId: view.conversationId,
+              profileId: selection.runtimeProfileId,
+              model: selection.runtimeModel,
+              user: input.displayText ?? input.text,
+            };
             await state.put('sidechat-title-policy', input.conversationId, 'suggest');
+          }
           await change(state, { type: 'conversation.created', conversation: view });
         }
       }
@@ -371,7 +386,8 @@ export function createConversationService(deps: ConversationDependencies): Conve
       const state = new ConversationRows(tx, control, writable);
       const result = await operation(state);
       const revision = await state.flush();
-      if (pending.get(scope)?.revision === revision) return { result };
+      if (pending.get(scope)?.revision === revision)
+        return { result, sidechatTitle: state.sidechatTitle };
       const heads = new Map<string, Work>();
       const expires: Record<string, number> = {};
       const queue =
@@ -386,6 +402,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
       }
       return {
         result,
+        sidechatTitle: state.sidechatTitle,
         queue: {
           revision,
           expires,
@@ -395,6 +412,10 @@ export function createConversationService(deps: ConversationDependencies): Conve
     });
     if (committed.queue && committed.queue.revision >= (pending.get(scope)?.revision ?? 0))
       pending.set(scope, committed.queue);
+    if (committed.sidechatTitle && !stopping)
+      void suggestTitle(structuredClone(context), committed.sidechatTitle).catch(() => {
+        // The fallback title was saved with the message. Optional inference is attempted once.
+      });
     return committed.result;
   }
   function read<T>(
@@ -444,23 +465,33 @@ export function createConversationService(deps: ConversationDependencies): Conve
       cursor = page.nextCursor ?? undefined;
     } while (cursor);
   }
-  async function suggestTitle(context: RequestContext, exchange: OpeningExchange) {
+  async function suggestTitle(context: RequestContext, input: SidechatTitleInput) {
     const signal = AbortSignal.any([titleShutdown.signal, AbortSignal.timeout(30_000)]);
-    if (await checkBackgroundPause(context)) return;
-    const title = (await deps.generateSidechatTitle!(context, exchange, signal))?.trim();
+    await deps.authorizeDispatch(context);
+    if ((await checkBackgroundPause(context)) || signal.aborted) return;
+    if (
+      (await read(context, (state) => state.get('sidechat-title-policy', input.conversationId))) !==
+      'suggest'
+    )
+      return;
+    const title = (await deps.generateSidechatTitle!(context, input, signal))?.trim();
     if (!title || signal.aborted || /[\r\n]/.test(title) || Array.from(title).length > 80) return;
     await transaction(context, async (state) => {
-      if ((await state.get('sidechat-title-policy', exchange.conversationId)) !== 'suggest') return;
-      const view = await requireConversation(state, exchange.conversationId);
+      if (
+        signal.aborted ||
+        (await state.get('sidechat-title-policy', input.conversationId)) !== 'suggest'
+      )
+        return;
+      const view = await requireConversation(state, input.conversationId);
       view.title = title;
-      await state.tx.delete('sidechat-title-policy', exchange.conversationId);
+      await state.tx.delete('sidechat-title-policy', input.conversationId);
       await change(state, { type: 'conversation.created', conversation: view });
     });
   }
   async function accept(context: RequestContext, turnId: string, result: ConversationRunUpdate) {
     if (dataScopeKey(result.scope) !== dataScopeKey(context.scope))
       throw new ApplicationError('conflict', 'Result scope does not match submitted work');
-    const opening = await transaction(context, async (state) => {
+    await transaction(context, async (state) => {
       const work = await state.get('conversation-work', turnId);
       if (
         !work?.requestRef ||
@@ -710,34 +741,6 @@ export function createConversationService(deps: ConversationDependencies): Conve
           work.outputIds.push(output.outputItemId);
         }
       if (result.state !== 'succeeded' || work.cancelRequested || !work.requestRef) return;
-      if (
-        deps.generateSidechatTitle &&
-        conversation.purpose === 'history' &&
-        conversation.sidechatOrigin === 'hh' &&
-        trigger.seq === 1 &&
-        human &&
-        !work.background &&
-        (await state.get('sidechat-title-policy', conversation.conversationId)) === 'suggest'
-      ) {
-        const assistant = result.outputs
-          .map((output) => output.displayText ?? output.text)
-          .join('\n')
-          .trim();
-        if (assistant) {
-          const profileId = result.detail?.session.profileId ?? conversation.runtimeProfileId;
-          if (!profileId) return;
-          return {
-            context: work.origin,
-            exchange: {
-              conversationId: conversation.conversationId,
-              profileId,
-              model: result.detail?.session.model,
-              user: trigger.displayText ?? trigger.text,
-              assistant,
-            },
-          };
-        }
-      }
       if (work.background || conversation.purpose === 'history' || trigger.replyToRunId) return;
       const humanMessages = await humanInputsForTurn(state, work, trigger, result.runId);
       if (!humanMessages.length || spoken || (recoveredReply && fallback)) return;
@@ -788,11 +791,6 @@ export function createConversationService(deps: ConversationDependencies): Conve
         message,
       );
     });
-    // Settlement is durable before inference, and the next turn can already proceed.
-    if (opening && !stopping)
-      void suggestTitle(opening.context, opening.exchange).catch(() => {
-        // A title is optional. Keep the opening-message fallback on failure.
-      });
     await deliverReplyFallbacks(context);
   }
   async function expireQueued(context: RequestContext, conversationId: string) {

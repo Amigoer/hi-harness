@@ -39,6 +39,7 @@ import type {
 } from '@hh/contracts';
 import { ApplicationError, allowsFreshBackgroundTool } from '@hh/contracts';
 import { createUnifiedOutput } from './conversations/unified-output.js';
+import { modelSettingsRoutes } from './conversations/inference-model-catalog.js';
 import { bindGoalTools } from './goals/goal-tool-binding.js';
 import { withGoalContext } from './goals/goal-context.js';
 import { withGoalWorkspace } from './goals/goal-workspace.js';
@@ -542,6 +543,11 @@ export async function assembleRuntime(
     async (request) => (await bundle.conversations.main(request)).conversationId,
   );
   let outputs: ReturnType<typeof createUnifiedOutput>;
+  const { sidechatTitleSettings, outputReviewModels } = modelSettingsRoutes(
+    storage,
+    integration?.modelSettings,
+    (context) => outputs.reviewModels(context),
+  );
   const conversationTools = createOutputToolService({
     channels: (context) => outputs.channels(context),
     request: (...args) => outputs.request(...args),
@@ -698,9 +704,7 @@ export async function assembleRuntime(
       ? { snapshotData: (...args) => conversationIntegration!.snapshotData(...args) }
       : {}),
     ...(integration?.modelUsage ? { modelUsage: integration.modelUsage } : {}),
-    ...(integration?.modelSettings && {
-      completeConfiguredTitleModel: integration.modelSettings.complete,
-    }),
+    sidechatTitleModel: async (context) => (await sidechatTitleSettings(context)).model,
     previewArtifactFile: previewRuntimeFile,
     storage: integration?.storage ?? storage,
     runtimes,
@@ -1018,6 +1022,8 @@ export async function assembleRuntime(
     ),
     goalWorkspace,
     outputs,
+    sidechatTitleSettings,
+    outputReviewModels,
     runtimes,
     conversations,
     queue: {

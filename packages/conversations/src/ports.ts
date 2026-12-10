@@ -140,17 +140,16 @@ export interface ConversationContextPort {
     },
   ): Promise<ContextPack>;
 }
-export interface OpeningExchange {
+export interface SidechatTitleInput {
   conversationId: string;
   profileId: string;
   model: RuntimeModelSelection | undefined;
   user: string;
-  assistant: string;
 }
 export interface ConversationDependencies {
   generateSidechatTitle?(
     context: RequestContext,
-    exchange: OpeningExchange,
+    input: SidechatTitleInput,
     signal: AbortSignal,
   ): Promise<string | undefined>;
   /** Host routes the final reply-repair fallback through the registered output channel. */

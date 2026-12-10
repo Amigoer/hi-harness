@@ -9,57 +9,58 @@ function excerpt(text: string) {
 export function sidechatTitleGenerator(
   options: Pick<
     RuntimeConversationOptions,
-    'runtimes' | 'completeConfiguredTitleModel' | 'modelUsage'
+    'runtimes' | 'sidechatTitleModel' | 'modelUsage' | 'modelSelection'
   >,
 ): NonNullable<ConversationDependencies['generateSidechatTitle']> {
-  return async (context, exchange, signal) => {
-    let model = exchange.model;
-    if (!model) {
-      // The turn used its native default. Keep the exchange with that profile.
-      const available = (
-        await options.runtimes.nativeInferenceModels(context, exchange.profileId)
-      ).filter((item) => item.source === 'native' && item.available !== false);
-      model = available.find((item) => item.isDefault) ?? available[0];
+  return async (context, opening, signal) => {
+    signal.throwIfAborted();
+    const preference = await options.sidechatTitleModel?.(context);
+    let model = opening.model;
+    if (preference) {
+      if ('profileId' in preference && preference.profileId === opening.profileId) {
+        model = {
+          id: preference.model,
+          ...(preference.provider && { provider: preference.provider }),
+        };
+      } else {
+        // Resolve the configured choice on the opening harness, including its scoped provider ID.
+        const available = await options.runtimes.models?.(context, opening.profileId);
+        model = available?.find((item) => {
+          if (item.available === false || item.id !== preference.model) return false;
+          if ('configurationId' in preference)
+            return item.configurationId === preference.configurationId;
+          if ('accountProviderId' in preference)
+            return item.accountProviderId === preference.accountProviderId;
+          return item.source === 'native' && item.provider === preference.provider;
+        });
+        if (!model) return;
+      }
+    } else if (model && options.modelSelection) {
+      model = await options.modelSelection(context, model);
     }
-    if (!model || signal.aborted) return;
+    signal.throwIfAborted();
     const { text: prompt } = await createPromptService().render({
       id: 'conversation.sidechat-title',
-      version: '1.0.0',
-      variables: {
-        exchange: JSON.stringify({
-          user: excerpt(exchange.user),
-          assistant: excerpt(exchange.assistant),
-        }),
-      },
+      version: '1.1.0',
+      variables: { message: JSON.stringify(excerpt(opening.user)) },
     });
-    const request = {
-      model: model.id,
-      prompt,
-      signal,
-      maxOutputTokens: 80,
-      namespace: 'sidechat-title',
-    };
-    const complete = async () => {
+    const complete = () => {
       signal.throwIfAborted();
-      if (model.configurationId || model.accountProviderId)
-        return options.completeConfiguredTitleModel?.(context, {
-          ...request,
-          ...(model.configurationId && { configurationId: model.configurationId }),
-          ...(model.accountProviderId && { accountProviderId: model.accountProviderId }),
-        });
-      return options.runtimes.complete(context, exchange.profileId, {
-        ...request,
-        ...(model.provider && { provider: model.provider }),
+      return options.runtimes.completeSidechatTitle(context, opening.profileId, {
+        conversationId: opening.conversationId,
+        ...(model && { model }),
+        prompt,
+        signal,
       });
     };
     return options.modelUsage
       ? options.modelUsage.observe(
           context,
           {
-            id: 'sidechat-title:' + exchange.conversationId,
+            id: 'sidechat-title:' + opening.conversationId,
             scenario: 'side_chat',
             source: 'background',
-            sessionId: exchange.conversationId,
+            sessionId: opening.conversationId,
             title: 'Side chat title',
           },
           complete,
