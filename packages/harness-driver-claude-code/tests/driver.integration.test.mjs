@@ -349,7 +349,7 @@ test('Claude Code driver does not emit unhandledRejection when CLI exits during 
   const modelResult = await modelSdk.run(modelSession.id, 'after model switch');
   await new Promise((resolve) => setImmediate(resolve));
 
-  assert.equal(modelResult.status, 'unknown');
+  assert.equal(modelResult.status, 'failed');
   assert.equal(modelResult.failureReason, 'runtime_connection_lost');
   assert.match(modelResult.failureDetails ?? '', /exited during set_model/);
   assert.equal(unhandled.length, 0);
@@ -376,8 +376,174 @@ test('Claude Code driver does not emit unhandledRejection when CLI exits during 
   const permResult = await permDriver.run(nativeId, 'after permission switch', async () => null);
   await new Promise((resolve) => setImmediate(resolve));
 
-  assert.equal(permResult.status, 'unknown');
+  assert.equal(permResult.status, 'failed');
   assert.equal(permResult.failureReason, 'runtime_connection_lost');
   assert.match(permResult.failureDetails ?? '', /exited during set_permission_mode/);
   assert.equal(unhandled.length, 0);
+});
+
+test('Claude Code driver isolates options.env from host process.env when provided', async (t) => {
+  const cwd = await makeWorkspace(t);
+  const previousSecret = process.env.HH_TEST_HOST_SECRET;
+  process.env.HH_TEST_HOST_SECRET = 'host-secret-value';
+  t.after(() => {
+    if (previousSecret === undefined) delete process.env.HH_TEST_HOST_SECRET;
+    else process.env.HH_TEST_HOST_SECRET = previousSecret;
+  });
+
+  const isolatedSdk = makeHarness(cwd, {
+    env: { MOCK_CLAUDE_ISOLATED: '1' },
+  });
+  t.after(() => isolatedSdk.dispose());
+  const isolatedSession = await isolatedSdk.createConversation();
+  const isolatedRes = await isolatedSdk.run(isolatedSession.id, 'TRIGGER_ENV:HH_TEST_HOST_SECRET');
+  assert.equal(isolatedRes.status, 'completed', isolatedRes.failureDetails);
+  assert.match(isolatedRes.text, /env:HH_TEST_HOST_SECRET=missing/);
+
+  const inheritedSdk = makeHarness(cwd);
+  t.after(() => inheritedSdk.dispose());
+  const inheritedSession = await inheritedSdk.createConversation();
+  const inheritedRes = await inheritedSdk.run(
+    inheritedSession.id,
+    'TRIGGER_ENV:HH_TEST_HOST_SECRET',
+  );
+  assert.equal(inheritedRes.status, 'completed', inheritedRes.failureDetails);
+  assert.match(inheritedRes.text, /env:HH_TEST_HOST_SECRET=host-secret-value/);
+});
+
+test('Claude Code driver cancels pre-turn setup abort without admitting or starting the run', async (t) => {
+  const cwd = await makeWorkspace(t);
+  const driver = new ClaudeCodeDriver({
+    cwd,
+    command: process.execPath,
+    commandArgs: [fixture],
+    env: { MOCK_CLAUDE_HANG_SET_MODEL: '1' },
+  });
+  t.after(() => driver.dispose());
+
+  const nativeId = await driver.create({
+    fingerprint: 'abort-setup',
+    systemPrompt: '',
+    tools: [],
+    model: { id: 'default' },
+  });
+  await driver.setModel(nativeId, { id: 'opus' });
+
+  const controller = new AbortController();
+  let admittedCount = 0;
+  let startedCount = 0;
+  const execution = {
+    admitted() {
+      admittedCount += 1;
+    },
+    started() {
+      startedCount += 1;
+    },
+    emit() {},
+    async approve() {
+      return 'deny';
+    },
+    expireApproval() {},
+    async requestUserInput() {
+      return { action: 'cancel' };
+    },
+    expireUserInput() {},
+  };
+
+  setTimeout(() => controller.abort(), 50);
+  const result = await driver.run(
+    nativeId,
+    'aborted during setup',
+    async () => null,
+    controller.signal,
+    execution,
+  );
+
+  assert.equal(result.status, 'cancelled');
+  assert.equal(admittedCount, 0);
+  assert.equal(startedCount, 0);
+});
+
+test('Claude Code driver resets model and permission overrides when cleared to undefined', async (t) => {
+  const cwd = await makeWorkspace(t);
+  const driver = new ClaudeCodeDriver({
+    cwd,
+    command: process.execPath,
+    commandArgs: [fixture],
+  });
+  t.after(() => driver.dispose());
+
+  const baseSnapshot = {
+    fingerprint: 'reset-base',
+    systemPrompt: '',
+    tools: [],
+    model: { id: 'opus' },
+    permission: 'full',
+  };
+  const nativeId = await driver.create(baseSnapshot);
+  const first = await driver.run(nativeId, 'turn 1', async () => null);
+  assert.equal(first.status, 'completed');
+  assert.match(first.text, /model=opus/);
+  assert.match(first.text, /perm=bypassPermissions/);
+
+  await driver.setModel(nativeId, undefined);
+  await driver.resume(nativeId, {
+    fingerprint: 'reset-cleared',
+    systemPrompt: '',
+    tools: [],
+  });
+  const second = await driver.run(nativeId, 'turn 2', async () => null);
+  assert.equal(second.status, 'completed');
+  assert.match(second.text, /model=default/);
+  assert.match(second.text, /perm=default/);
+});
+
+test('Claude Code driver preserves all text segments in RunResult.text across tool calls', async (t) => {
+  const cwd = await makeWorkspace(t);
+  const sdk = makeHarness(cwd);
+  t.after(() => sdk.dispose());
+
+  const session = await sdk.createConversation();
+  const handle = sdk.startRun(session.id, 'TRIGGER_MULTI_SEGMENT');
+  let streamed = '';
+  for await (const event of handle.events()) {
+    if (event.type === 'text.delta') {
+      streamed += event.text;
+    }
+  }
+  const result = await handle.result;
+  assert.equal(result.status, 'completed');
+  assert.match(result.text, /^Checking files\.\.\. /);
+  assert.match(result.text, /model=default/);
+  assert.equal(result.text, streamed);
+});
+
+test('Claude Code driver pauses idleTimer while SDK MCP tool execution is pending', async (t) => {
+  const cwd = await makeWorkspace(t);
+  const sdk = makeHarness(cwd, { timeoutMs: 250 });
+  t.after(() => sdk.dispose());
+
+  sdk.mount({
+    id: 'hh-slow-test',
+    version: '1',
+    tools: [
+      {
+        name: 'slow_host_tool',
+        description: 'Slow host tool',
+        inputSchema: { type: 'object', properties: { value: { type: 'string' } } },
+        async execute() {
+          await new Promise((resolve) => setTimeout(resolve, 450));
+          return { ok: true, waited: true };
+        },
+      },
+    ],
+  });
+
+  const session = await sdk.createConversation();
+  const result = await sdk.run(session.id, 'CALL_MCP_TOOL');
+  assert.equal(result.status, 'completed', result.failureDetails);
+  assert.match(result.text, /waited/);
+
+  const followUp = await sdk.run(session.id, 'after slow sdk tool');
+  assert.equal(followUp.status, 'completed', followUp.failureDetails);
 });

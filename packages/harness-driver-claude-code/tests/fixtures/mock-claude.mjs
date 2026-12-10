@@ -27,6 +27,7 @@ const modeAutoFallback = env.MOCK_CLAUDE_NO_AUTO === '1';
 const modeHangCancel = env.MOCK_CLAUDE_HANG_CANCEL === '1';
 const modeExitOnSetModel = env.MOCK_CLAUDE_EXIT_ON_SET_MODEL === '1';
 const modeExitOnSetPermission = env.MOCK_CLAUDE_EXIT_ON_SET_PERMISSION === '1';
+const modeHangSetModel = env.MOCK_CLAUDE_HANG_SET_MODEL === '1';
 const version = env.MOCK_CLAUDE_VERSION ?? '2.1.337';
 
 let currentModel = initialModel;
@@ -119,6 +120,54 @@ async function handleUserTurn(message) {
     model: currentModel,
   });
 
+  if (text.includes('TRIGGER_MULTI_SEGMENT')) {
+    const preId = `msg_pre_${turnCounter}`;
+    const preText = 'Checking files... ';
+    send({
+      type: 'stream_event',
+      event: {
+        type: 'message_start',
+        message: { id: preId },
+      },
+    });
+    send({
+      type: 'stream_event',
+      event: {
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'text_delta', text: preText },
+      },
+    });
+    send({
+      type: 'assistant',
+      message: {
+        id: preId,
+        content: [
+          { type: 'text', text: preText },
+          {
+            type: 'tool_use',
+            id: `toolu_pre_${turnCounter}`,
+            name: 'Read',
+            input: { file_path: 'README.md' },
+          },
+        ],
+      },
+    });
+    send({
+      type: 'user',
+      message: {
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: `toolu_pre_${turnCounter}`,
+            content: 'ok',
+            is_error: false,
+          },
+        ],
+      },
+    });
+  }
+
   if (text.includes('TRIGGER_CRASH')) {
     process.stderr.write('simulated crash\n');
     process.exit(2);
@@ -199,6 +248,12 @@ async function handleUserTurn(message) {
   }
 
   let extra = '';
+
+  const envMatch = /TRIGGER_ENV:([A-Z0-9_]+)/.exec(text);
+  if (envMatch) {
+    const key = envMatch[1];
+    extra += ` env:${key}=${env[key] ?? 'missing'}`;
+  }
 
   if (text.includes('CALL_MCP_TOOL')) {
     const tool = mcpTools[0];
@@ -523,6 +578,9 @@ rl.on('line', (line) => {
       if (modeExitOnSetModel) {
         process.stderr.write('exited during set_model\n');
         process.exit(1);
+      }
+      if (modeHangSetModel) {
+        return;
       }
       currentModel = req.model;
       send({

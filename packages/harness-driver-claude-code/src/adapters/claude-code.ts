@@ -49,6 +49,7 @@ interface ActiveTurn {
   retrying: boolean;
   approvals: Set<string>;
   userInputs: Set<string>;
+  pendingSdkTools: Set<string>;
   callTool: ToolInvoker;
   execution?: DriverExecution;
   activity(): void;
@@ -68,6 +69,7 @@ interface ClaudeCodeSession {
   activeModelId?: string;
   activeEffort?: string;
   activePermission?: Snapshot['permission'];
+  initialPermissionMode: string;
   activeSystemPrompt: string;
   quarantined?: boolean;
   allowedKinds: Set<'command' | 'file-change' | 'tool'>;
@@ -323,8 +325,7 @@ export class ClaudeCodeDriver implements DriverPort {
         )
       : undefined;
     return {
-      ...process.env,
-      ...this.options.env,
+      ...(this.options.env ?? process.env),
       ...shell,
       ...sessionEnv,
     };
@@ -645,6 +646,11 @@ export class ClaudeCodeDriver implements DriverPort {
           : '1.0.0';
       const models = extractModels(started.info);
       if (models.length) this.cachedModels = models;
+      const initialPermissionMode =
+        typeof started.info.current_permission_mode === 'string' &&
+        started.info.current_permission_mode.trim()
+          ? started.info.current_permission_mode.trim()
+          : 'default';
 
       if (snapshot.permission) {
         await applyPermissionMode(client, snapshot.permission);
@@ -665,6 +671,7 @@ export class ClaudeCodeDriver implements DriverPort {
         ...(targetModelId ? { activeModelId: targetModelId } : {}),
         ...(targetEffort ? { activeEffort: targetEffort } : {}),
         ...(snapshot.permission ? { activePermission: snapshot.permission } : {}),
+        initialPermissionMode,
         activeSystemPrompt: snapshot.systemPrompt ?? '',
         allowedKinds: new Set(),
       };
@@ -749,16 +756,16 @@ export class ClaudeCodeDriver implements DriverPort {
           },
         };
       }
-      run.activity();
       const meta = asRecord(params?._meta);
       const nativeToolUseId = meta?.['claudecode/toolUseId'];
       const callId =
         typeof nativeToolUseId === 'string' && nativeToolUseId
           ? nativeToolUseId
           : `cc-mcp-${++session.mcpCallSeq}`;
+      run.pendingSdkTools.add(callId);
+      run.activity();
       try {
         const value = await run.callTool(name, args, callId);
-        run.activity();
         return {
           mcp_response: {
             jsonrpc: '2.0',
@@ -769,7 +776,6 @@ export class ClaudeCodeDriver implements DriverPort {
           },
         };
       } catch (error) {
-        run.activity();
         return {
           mcp_response: {
             jsonrpc: '2.0',
@@ -780,6 +786,9 @@ export class ClaudeCodeDriver implements DriverPort {
             },
           },
         };
+      } finally {
+        run.pendingSdkTools.delete(callId);
+        run.activity();
       }
     }
 
@@ -1012,8 +1021,8 @@ export class ClaudeCodeDriver implements DriverPort {
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
     let cancelTimer: ReturnType<typeof setTimeout> | undefined;
     let accumulatedText = '';
-    let lastAssistantText = '';
     let currentMessageId = '';
+    let dispatched = false;
     const streamedMessageIds = new Set<string>();
     const activeNativeTools = new Map<string, { name: string }>();
 
@@ -1033,13 +1042,17 @@ export class ClaudeCodeDriver implements DriverPort {
       retrying: false,
       approvals: new Set(),
       userInputs: new Set(),
+      pendingSdkTools: new Set(),
       callTool,
       ...(execution ? { execution } : {}),
       activity() {
         clearTimeout(idleTimer);
         if (
           !run.finished &&
-          (run.cancelled || (run.approvals.size === 0 && run.userInputs.size === 0))
+          (run.cancelled ||
+            (run.approvals.size === 0 &&
+              run.userInputs.size === 0 &&
+              run.pendingSdkTools.size === 0))
         ) {
           idleTimer = setTimeout(() => {
             activeSession.quarantined = true;
@@ -1071,7 +1084,15 @@ export class ClaudeCodeDriver implements DriverPort {
     };
     activeSession.run = run;
 
-    const onAbort = () => run.requestAbort();
+    let cancelSetupAbort: (() => void) | undefined;
+    const onAbort = () => {
+      if (!dispatched) {
+        run.cancelled = true;
+        cancelSetupAbort?.();
+        return;
+      }
+      run.requestAbort();
+    };
     signal?.addEventListener('abort', onAbort, { once: true });
 
     const clearRetrying = () => {
@@ -1113,7 +1134,6 @@ export class ClaudeCodeDriver implements DriverPort {
         if (event.type === 'message_start') {
           const inner = asRecord(event.message);
           currentMessageId = typeof inner?.id === 'string' && inner.id ? inner.id : randomUUID();
-          lastAssistantText = '';
           const usage = extractUsage(inner?.usage);
           if (usage) execution?.emit({ type: 'usage.updated', usage });
         } else if (event.type === 'content_block_delta') {
@@ -1122,7 +1142,6 @@ export class ClaudeCodeDriver implements DriverPort {
             const msgId = currentMessageId || 'msg';
             streamedMessageIds.add(msgId);
             accumulatedText += delta.text;
-            lastAssistantText += delta.text;
             execution?.emit({
               type: 'text.delta',
               itemId: `${run.id}:${msgId}`,
@@ -1141,12 +1160,10 @@ export class ClaudeCodeDriver implements DriverPort {
         const inner = asRecord(message.message);
         const msgId = typeof inner?.id === 'string' && inner.id ? inner.id : 'msg';
         const content = Array.isArray(inner?.content) ? inner.content : [];
-        let messageText = '';
         for (const rawBlock of content) {
           const block = asRecord(rawBlock);
           if (!block) continue;
           if (block.type === 'text' && typeof block.text === 'string' && block.text) {
-            messageText += block.text;
             if (!streamedMessageIds.has(msgId)) {
               accumulatedText += block.text;
               execution?.emit({
@@ -1168,9 +1185,6 @@ export class ClaudeCodeDriver implements DriverPort {
               ...optional('input', traceText(block.input)),
             });
           }
-        }
-        if (messageText && !streamedMessageIds.has(msgId)) {
-          lastAssistantText = messageText;
         }
         const usage = extractUsage(inner?.usage);
         if (usage) execution?.emit({ type: 'usage.updated', usage });
@@ -1209,27 +1223,66 @@ export class ClaudeCodeDriver implements DriverPort {
     };
 
     try {
-      const targetModelId = activeSession.snapshot.model?.id ?? this.options.model;
-      if (targetModelId && targetModelId !== activeSession.activeModelId) {
-        await activeSession.client.request('set_model', { model: targetModelId }, 15_000);
-        activeSession.activeModelId = targetModelId;
-      }
-
-      if (
-        activeSession.snapshot.permission &&
-        activeSession.snapshot.permission !== activeSession.activePermission
-      ) {
-        await applyPermissionMode(activeSession.client, activeSession.snapshot.permission);
-        activeSession.activePermission = activeSession.snapshot.permission;
-      }
-
-      execution?.admitted(run.id);
-      execution?.started(run.id);
-      if (signal?.aborted) {
-        run.requestAbort();
+      if (signal?.aborted || run.cancelled) {
+        run.cancelled = true;
         return { nativeId: run.id, status: 'cancelled', text: '' };
       }
 
+      const setup = async () => {
+        const targetModelId = activeSession.snapshot.model?.id ?? this.options.model;
+        if (targetModelId !== activeSession.activeModelId) {
+          if (
+            targetModelId !== undefined ||
+            (activeSession.activeModelId !== undefined && activeSession.activeModelId !== 'default')
+          ) {
+            await activeSession.client.request(
+              'set_model',
+              { model: targetModelId ?? 'default' },
+              15_000,
+            );
+          }
+          if (targetModelId === undefined) delete activeSession.activeModelId;
+          else activeSession.activeModelId = targetModelId;
+        }
+
+        const targetPermission = activeSession.snapshot.permission;
+        if (targetPermission !== activeSession.activePermission) {
+          if (targetPermission) {
+            await applyPermissionMode(activeSession.client, targetPermission);
+          } else {
+            await activeSession.client.request(
+              'set_permission_mode',
+              { mode: activeSession.initialPermissionMode },
+              15_000,
+            );
+          }
+          if (targetPermission === undefined) delete activeSession.activePermission;
+          else activeSession.activePermission = targetPermission;
+        }
+      };
+
+      if (signal) {
+        const setupAbortPromise = new Promise<never>((_, reject) => {
+          cancelSetupAbort = () => reject(new Error('Run aborted before dispatch'));
+        });
+        setupAbortPromise.catch(() => {});
+        try {
+          await Promise.race([setup(), setupAbortPromise]);
+        } finally {
+          cancelSetupAbort = undefined;
+        }
+      } else {
+        await setup();
+      }
+
+      if (signal?.aborted || run.cancelled) {
+        run.cancelled = true;
+        return { nativeId: run.id, status: 'cancelled', text: '' };
+      }
+
+      dispatched = true;
+      execution?.admitted(run.id);
+      execution?.started(run.id);
       run.activity();
       activeSession.client.sendUserMessage(buildUserContent(input, inputBlocks), nativeId);
       const resultMessage = await turnDone;
@@ -1238,7 +1291,7 @@ export class ClaudeCodeDriver implements DriverPort {
         typeof resultMessage.result === 'string' && resultMessage.result
           ? resultMessage.result
           : '';
-      const finalText = lastAssistantText || resultText || accumulatedText;
+      const finalText = accumulatedText || resultText;
 
       if (run.cancelled) {
         return { nativeId: run.id, status: 'cancelled', text: finalText };
@@ -1270,14 +1323,14 @@ export class ClaudeCodeDriver implements DriverPort {
         ...optional('failureDetails', traceText(errorText)),
       };
     } catch (error) {
-      const finalText = lastAssistantText || accumulatedText;
+      const finalText = accumulatedText;
       if (run.cancelled) {
         return { nativeId: run.id, status: 'cancelled', text: finalText };
       }
       if (error instanceof ClaudeTransportError) {
         return {
           nativeId: run.id,
-          status: 'unknown',
+          status: dispatched ? 'unknown' : 'failed',
           text: finalText,
           failureReason: error.reason,
           ...optional('failureDetails', traceText(error.message)),
