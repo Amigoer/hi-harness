@@ -33,7 +33,7 @@ export function createMemoryModifyTools(options: {
         {
           name,
           description:
-            'Create, update, or delete an entry in the current user’s account-shared local memory library from a direct main chat, sidechat, or Goal chat. Use only when the user explicitly asks to remember, correct, or forget something. For updates and deletions, first use memory_search_local to identify the exact entry and get its memoryId and revision. Pass that revision as expectedRevision. Create requires title and content and accepts an optional type (default user). Update replaces the full title or content provided. If the revision changed, read the entry again before deciding whether to retry.',
+            'Create, update, or delete an entry in the current user’s account-shared local memory library from a direct main chat, sidechat, or Goal chat. Use only when the user explicitly asks to remember, correct, or forget something. For updates and deletions, first use memory_search_local to identify the exact entry and get its memoryId and revision (in a Goal chat, pass recordId and recordRevision when present). Pass that revision as expectedRevision. Create requires title and content and accepts an optional type (default user). Update replaces the full title or content provided. If the revision changed, read the entry again before deciding whether to retry.',
           inputSchema: z.toJSONSchema(input, { target: 'draft-7', io: 'input' }) as Record<
             string,
             JsonValue

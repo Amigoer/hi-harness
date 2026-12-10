@@ -279,7 +279,7 @@ export function withMemoryRead(
         {
           name: 'memory_search_local',
           description:
-            'Search the current user’s account-shared local memory library in a direct main chat, sidechat, or active Goal. Results include the exact memoryId, revision and readPath for memory_modify and memory_get. Supply currentSource when the distribution requires source verification. Results are candidate excerpts, with source identifiers and exact offsets. Generated memories also list their original evidence: where to reopen a captured chat or event, and userText when the user said it to the PA directly. A candidate marked publishable: false changed after recall and is only a lead. Verify related source records before treating a candidate as a current fact or using it in an insight.',
+            'Search the current user’s account-shared local memory library in a direct main chat, sidechat, or active Goal. Results include the exact memoryId, revision and readPath for memory_modify and memory_get (in an active Goal, pass recordId and recordRevision to memory_modify when present). Supply currentSource when the distribution requires source verification. Results are candidate excerpts, with source identifiers and exact offsets. Generated memories also list their original evidence: where to reopen a captured chat or event, and userText when the user said it to the PA directly. A candidate marked publishable: false changed after recall and is only a lead. Verify related source records before treating a candidate as a current fact or using it in an insight.',
           inputSchema: z.toJSONSchema(searchInput, { target: 'draft-7', io: 'input' }) as Record<
             string,
             JsonValue
@@ -439,8 +439,9 @@ export function withMemoryRead(
                 history.set(item.memoryId, undefined);
                 return output;
               }
+              const rawMemoryId = item.memoryId.slice(generatedMemoryIdPrefix.length);
               const record = await reader.generated
-                .get(context, item.memoryId.slice(generatedMemoryIdPrefix.length))
+                .get(context, rawMemoryId)
                 .catch((e: unknown) => {
                   if (e instanceof ApplicationError && e.code === 'not_found') return undefined;
                   throw e;
@@ -449,7 +450,12 @@ export function withMemoryRead(
               if (!record || String(record.revision) !== item.source.version)
                 return { ...output, publishable: false };
               history.set(item.memoryId, record.revision);
-              return { ...output, evidence: memoryEvidence(record) };
+              return {
+                ...output,
+                recordId: record.memoryId ?? rawMemoryId,
+                recordRevision: record.revision,
+                evidence: memoryEvidence(record),
+              };
             }),
           );
           goalScope.evidence.issue(context, goal.goalId, call.runId, {

@@ -233,6 +233,8 @@ test('managed event and schedule Goal runs read bounded Hybrid candidates and ex
           {
             ...candidate,
             readPath: 'local/generated:e1',
+            recordId: 'e1',
+            recordRevision: 3,
             evidence: [
               {
                 sourceId: 'event:old',
