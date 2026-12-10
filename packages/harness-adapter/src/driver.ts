@@ -16,6 +16,7 @@ export type {
   HookEvent,
   ShellEnvironment,
   CustomModel,
+  CustomModelCompat,
   HarnessModel,
   ModelSelection,
   HarnessInfo,
