@@ -230,7 +230,6 @@ test('invalid action, source, target or unauthorized global write fails before c
   const { send, list, user } = await setup(t);
   for (const p of [
     { edit_target: '../other.md', type: 'edit' },
-    { memory_type: 'observation' },
     { memory_type: 'experience' },
     { confidence: 1 },
     { title: 'X'.repeat(21) },
@@ -582,4 +581,48 @@ test('an oversized old managed block is repaired on a sweep without new messages
   });
   await reopen().flushProfileProjections(ctx);
   assert.equal(await user(), original);
+});
+
+test('global observation persists user responsibilities and multi-account disambiguation to USER.md while blocking untrusted events', async (t) => {
+  const { send, list, user } = await setup(t);
+  await assert.rejects(
+    send(
+      'monitor-alert',
+      '用户 yangfan19@xiaohongshu.net 的 pi runtime 出现 runtime_preparation_failed',
+      [
+        {
+          memory_type: 'observation',
+          global: true,
+          title: '第三方邮箱',
+          description: '监控告警中的邮箱',
+          content: 'yangfan19@xiaohongshu.net 出现异常',
+        },
+      ],
+      { role: 'event', origin: 'event', preferenceEligible: false },
+    ),
+    /untrusted_global/,
+  );
+  await send(
+    'identity-1',
+    '我关注 hi-harness 仓库的 PR，负责 memory 和 harness-adapter；工作用 jiangshuo@xiaohongshu.com，GitHub 开源用 tangmeng.dev@gmail.com。',
+    [
+      {
+        memory_type: 'observation',
+        global: true,
+        title: '职责与邮箱映射',
+        description:
+          'hi-harness 职责：memory 与 harness-adapter PR/Issue；工作邮箱 jiangshuo@xiaohongshu.com，GitHub 邮箱 tangmeng.dev@gmail.com',
+        content:
+          '用户在 hi-harness 仓库负责 memory 和 harness-adapter 模块；工作场景使用 jiangshuo@xiaohongshu.com，GitHub 开源场景使用 tangmeng.dev@gmail.com。',
+        confidence: 0.92,
+      },
+    ],
+  );
+  const docs = await list();
+  assert.equal(docs.length, 1);
+  assert.equal(docs[0].type, 'observation');
+  assert.equal(docs[0].global, true);
+  assert.match(await user(), /职责与邮箱映射/);
+  assert.match(await user(), /harness-adapter/);
+  assert.match(await user(), /tangmeng\.dev@gmail\.com/);
 });

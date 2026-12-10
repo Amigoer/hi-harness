@@ -1624,7 +1624,7 @@ export function createMemoryService(
               }
               if (options.userFile && (wasGlobal || doc.global)) {
                 globalChanged = true;
-                if (doc.global === false)
+                if (!doc.global)
                   next.promotedIds = next.promotedIds.filter((old) => old !== doc.memoryId);
                 else if (!wasGlobal) next.promotedIds.push(doc.memoryId);
               }
