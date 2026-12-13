@@ -19,6 +19,7 @@ import { LoadingLabel } from '../../ui/loading.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { UiSwitch } from '../../ui/ui-switch.js';
 import { GuestUpgradeDialog } from '../accounts/guest-upgrade-drawer.js';
+import { SelfSignedRoot } from './self-signed-root.js';
 import { SettingsFieldGroup } from './settings-field-group.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
 import { SettingsFormCopy, SettingsFormRow } from './settings-form-row.js';
@@ -621,6 +622,21 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
           )}
         </div>
         {ticket?.transport === 'tls' && qrPanel}
+        {endpoint &&
+          !conflict &&
+          !refreshFailed &&
+          !status.error &&
+          status.enabled &&
+          status.listening &&
+          status.tlsMode === 'self_signed' &&
+          status.tlsSource === 'self_signed' &&
+          status.selfSignedRoot && (
+            <SelfSignedRoot
+              root={status.selfSignedRoot}
+              endpoint={endpoint}
+              copy={handleCopyText}
+            />
+          )}
       </SettingsFieldGroup>
       <SettingsFieldGroup
         title={t('settings.devices.hubTitle')}

@@ -23,7 +23,11 @@ const guest = await accountRequest('session');
 rememberIdentity(guest);
 root.render(<MultiDeviceAccessSettings session={guest.session} />);
 await wait('guest action', () => button('guestAction'));
-if (find('.multi-device-qr-frame img, input[name=hostToken], input[name=serviceName]'))
+if (
+  find(
+    '.multi-device-qr-frame img, .multi-device-root, input[name=hostToken], input[name=serviceName]',
+  )
+)
   throw Error('Guest received host controls');
 await accountRequest('register', {
   username: 'browser@example.com',
@@ -145,10 +149,102 @@ for (const lang of ['zh-CN', 'en']) {
       t('settings.devices.tlsEnableDirect')
   )
     throw Error('Missing legacy pairing guidance when Direct is off');
+  if (find('.multi-device-root')) throw Error('Hub alone cannot offer a Direct certificate');
   if ((await deviceClient.directAccessStatus()).hub.state !== 'connected')
     throw Error('Stopping Direct disrupted Hub');
   await switchTo(hub, false);
 }
+// This QR opens the public certificate on the selected listener, independently of any invitation.
+const rootSection = () => find('.multi-device-root');
+const rootImage = () => find('.multi-device-root img');
+const formats = await window.BarcodeDetector?.getSupportedFormats();
+const detector = formats?.includes('qr_code')
+  ? new BarcodeDetector({ formats: ['qr_code'] })
+  : null;
+async function checkRootCode(endpoint, path, previous) {
+  const image = await wait('certificate QR', () => {
+    const current = rootImage();
+    return current?.naturalWidth && current.src !== previous && current;
+  });
+  const expected = endpoint + path;
+  if (!rootSection().textContent.includes(expected)) throw Error('Incorrect certificate URL');
+  if (detector) {
+    const codes = await detector.detect(image);
+    if (codes.length !== 1 || codes[0].rawValue !== expected)
+      throw Error('Incorrect certificate QR payload');
+  }
+  // Verify the copy action without changing the developer's system clipboard.
+  let copied;
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: {
+      writeText: async (value) => {
+        copied = value;
+      },
+    },
+  });
+  try {
+    button('root.copy').click();
+    await wait('certificate download link copied', () => copied === expected);
+  } finally {
+    delete navigator.clipboard;
+  }
+  return image.src;
+}
+
+await deviceClient.updateDirectAccess({ customEndpoints: ['https://direct.example'] });
+for (const lang of ['zh-CN', 'en']) {
+  await saveDesktopLanguage(lang);
+  root.render(<MultiDeviceAccessSettings key={'certificate-' + lang} session={status.session} />);
+  await wait(
+    'certificate test controls',
+    () => direct() && !toggle(direct).disabled && button('saveName'),
+  );
+  if (rootSection()) throw Error('Certificate offered while Direct is off');
+  await switchTo(direct, true);
+  const current = await deviceClient.directAccessStatus();
+  const ca = current.selfSignedRoot;
+  const section = await wait('root certificate section', rootSection);
+  if (
+    !ca ||
+    section.open ||
+    rootImage() ||
+    section.querySelector('summary').textContent !== t('settings.devices.root.install')
+  )
+    throw Error('Expected a separate collapsed certificate section');
+  section.querySelector('summary').click();
+  const first = await checkRootCode(current.customEndpoints[0], ca.downloadPath);
+  if (
+    !section.textContent.includes(ca.name) ||
+    !section.textContent.includes(ca.fingerprintSha256) ||
+    !section.textContent.includes(t('settings.devices.root.verify')) ||
+    !section.textContent.includes(t('settings.devices.root.trust'))
+  )
+    throw Error('Missing certificate identity or localized trust instructions');
+
+  const select = find('.multi-device-target [role=combobox]');
+  select.focus();
+  select.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+  );
+  const local = current.discoveredEndpoints[0];
+  const option = await wait('local endpoint', () =>
+    Array.from(document.querySelectorAll('[role=option]')).find((item) =>
+      item.textContent.includes(local),
+    ),
+  );
+  option.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+  );
+  await checkRootCode(local, ca.downloadPath, first);
+  if (!section.open || find('.multi-device-qr-panel'))
+    throw Error('Certificate QR affected pairing');
+  section.querySelector('summary').click();
+  await wait('certificate hidden', () => !rootImage());
+  await switchTo(direct, false);
+  if (rootSection()) throw Error('Stale certificate after stopping Direct');
+}
+
 // Exercise all three device status responses after the live pairing checks.
 const listDevices = deviceClient.listDevices;
 const grant = { platform: 'ios', grantSource: 'pairing', lastSeenAt: new Date().toISOString() };

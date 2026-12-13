@@ -280,3 +280,42 @@
   width: 100%;
   max-width: 100%;
 }
+
+.multi-device-root-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--hh-space-3);
+  padding: 0 14px 14px;
+}
+.multi-device-root-content :is(p, ol) {
+  margin: 0;
+}
+.multi-device-root-content ol {
+  display: grid;
+  gap: var(--hh-space-2);
+  list-style: decimal;
+  padding-inline-start: 1.4em;
+}
+.multi-device-root-code {
+  width: min(164px, 100%);
+  aspect-ratio: 1;
+}
+.multi-device-root-code img {
+  display: block;
+  width: 100%;
+  border-radius: 10px;
+  border: var(--hh-card-border-width) solid var(--field-border);
+}
+.multi-device-root-content .multi-device-qr-info {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--hh-space-1);
+}
+.multi-device-root-content button {
+  justify-self: start;
+  max-width: 100%;
+}
+.multi-device-root-warning {
+  color: var(--ink);
+  font-size: var(--hh-font-size-sm);
+  line-height: 1.5;
+}

@@ -593,6 +593,21 @@ export const zhCN = {
     '已从 Direct 扫码地址中排除 Hub 地址 {address}。请展开下方设置，删除对应行并保存，再使用旧版 TLS 扫码。',
   'settings.devices.saveDirect': '保存 Direct 设置',
   'settings.devices.tlsPair': '旧版 TLS 扫码配对',
+  'settings.devices.root.install': '安装自签根证书',
+  'settings.devices.root.scan':
+    '用 iPhone 系统相机扫描下方二维码，在 Safari 中下载根证书。此码仅用于下载证书。',
+  'settings.devices.root.qrAlt': '自签根证书下载二维码',
+  'settings.devices.root.qrFailed': '无法生成证书下载二维码，请复制下载链接。',
+  'settings.devices.root.fingerprint': '根证书 SHA-256 指纹',
+  'settings.devices.root.copy': '复制证书下载链接',
+  'settings.devices.root.copied': '已复制证书下载链接。',
+  'settings.devices.root.warning':
+    '仅信任自己的 Runtime。首次访问时 Safari 可能显示安全警告。请先核实地址和证书，无法确认时请停止。',
+  'settings.devices.root.verify':
+    '打开「设置 → 已下载描述文件」，安装前查看证书详情，逐位核对上方 SHA-256 指纹。指纹不一致或无法核对时，请勿安装。',
+  'settings.devices.root.trust':
+    '核对无误后点「安装」。前往「设置 → 通用 → 关于本机 → 证书信任设置」，为上方名称对应的根证书开启完全信任。',
+  'settings.devices.root.pair': '返回 App，扫描配对二维码。',
   'settings.devices.importError':
     '请检查证书有效期和私钥是否匹配。选择两个 PEM 文件，合计不超过 100 KB。',
   'settings.devices.updateFailed': '保存失败，请检查监听 IP、端口占用和证书。',
@@ -3822,6 +3837,22 @@ export const en = {
     'Hub address {address} is excluded from Direct pairing. Remove its line below and save to use legacy TLS pairing.',
   'settings.devices.saveDirect': 'Save Direct settings',
   'settings.devices.tlsPair': 'Legacy TLS pairing QR',
+  'settings.devices.root.install': 'Install self-signed root certificate',
+  'settings.devices.root.scan':
+    'Scan with the iPhone Camera app and open the link in Safari. This QR code only downloads the root certificate.',
+  'settings.devices.root.qrAlt': 'Self-signed root certificate download QR code',
+  'settings.devices.root.qrFailed':
+    'Could not generate the certificate QR code. Copy the download link instead.',
+  'settings.devices.root.fingerprint': 'Root certificate SHA-256 fingerprint',
+  'settings.devices.root.copy': 'Copy certificate link',
+  'settings.devices.root.copied': 'Certificate download link copied.',
+  'settings.devices.root.warning':
+    'Only trust your own Runtime. Safari may show a security warning on the first visit. Stop if you cannot verify the address and certificate.',
+  'settings.devices.root.verify':
+    'Open Settings → Profile Downloaded. Before installing, view the certificate details and compare the entire SHA-256 fingerprint above. Do not install if it differs or you cannot verify it.',
+  'settings.devices.root.trust':
+    'If it matches, tap Install. Go to Settings → General → About → Certificate Trust Settings and enable full trust for the root named above.',
+  'settings.devices.root.pair': 'Return to the app and scan the pairing QR code.',
   'settings.devices.importError':
     'Check certificate validity and key match. Select two PEM files totaling at most 100 KB.',
   'settings.devices.updateFailed':
