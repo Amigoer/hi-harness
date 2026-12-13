@@ -37,16 +37,30 @@ Finish pairing before generating another pairing code. Each new pairing code rep
 
 The desktop uses the Client SDK device client's `directAccessStatus()`, `updateDirectAccess()`, `updateHubAccess()` and `createPairing()`. The Runtime stores host settings privately. Status and invitations omit the Host Token and private key. The original TLS pairing option remains available for older clients.
 
+With **Automatic self-signed** enabled, select a reachable Direct address and expand **Install self-signed root certificate**. Choose **iOS** or **Android** for instructions. Both tabs share one certificate QR code. It downloads the public root without consuming a pairing code or granting access to your account. Use the **pairing code** inside the hi harness app.
+
+Each Runtime has its own root. Adding a domain, changing a LAN address, or renewing the server certificate requires no new installation while the root stays the same. Hub does not use this root. If a custom certificate matches the hostname and the client trusts its chain, go straight to pairing. For another private CA, contact its administrator.
+
 ### Trust an automatic Direct certificate on iPhone
 
-Use these steps only when Direct uses **Automatic self-signed** and the iPhone needs to trust its issuer. Hub does not use this root. For a custom certificate matching the hostname with a chain the iPhone already trusts, go straight to pairing. For another private CA, obtain its root from that CA’s administrator.
+If your iPhone needs to trust the Runtime’s root, complete both installation and full trust.
 
-1. Turn on Direct and select an address the iPhone can reach. Expand **Install self-signed root certificate** below Direct. Scan the certificate QR code with the iPhone **Camera** and open the download in Safari. Safari may show a warning on first use. Continue only if you can verify this is your own Runtime.
+1. Use the iPhone **Camera** to scan the certificate QR code and open the download in Safari. Safari may show a warning on first use. Continue only if you can verify this is your own Runtime.
 2. Open **Settings → General → VPN & Device Management** and select the profile you just downloaded. You can also tap **Profile Downloaded** on the main Settings screen. Before installing, open the certificate details and compare the full **SHA-256 fingerprint** of the root with the desktop display. Stop if they differ or you cannot verify the fingerprint. Trusting a root affects the entire device.
 3. Tap **Install**. In **Settings → General → About → Certificate Trust Settings**, enable full trust for the root named on the desktop.
-4. Return to the hi harness app and scan the Direct **pairing code**. The certificate QR only downloads the public root. It neither consumes a pairing code nor grants account access.
+4. Return to the hi harness app and scan the Direct **pairing code**.
 
-Each Runtime has its own root. Adding a domain, changing a LAN address, or renewing the server certificate requires no new installation while the root stays the same. Verify the fingerprint again if the root changes. When you no longer use the Runtime, remove its profile under **Settings → General → VPN & Device Management**.
+When you no longer use the Runtime, remove its profile under **Settings → General → VPN & Device Management**.
+
+### Use Direct on Android
+
+**In the hi harness app**, scan the Direct **pairing code**. The app checks the server’s public key against the fingerprint in the invitation. You normally do not need to install a root certificate.
+
+**Only if your browser needs the root** and supports user-installed CAs, follow these steps.
+
+1. Use your phone’s camera to scan the certificate QR code and download the `.cer` file from your own Runtime.
+2. Before installing, compare the root certificate’s full **SHA-256 fingerprint** with the desktop display. Stop if they differ or you cannot verify it.
+3. In Settings, search for **Install a certificate**, choose **CA certificate**, and select the downloaded file. Menu names vary by device. Reopen the Direct address in your browser. Other apps may use different trust settings.
 
 ## Verify a change
 
