@@ -43,9 +43,11 @@ type ConnectStep = 'welcome' | 'scan' | 'manual';
 export function ConnectionFlowScreen({
   onOpenWorkbench,
   onCancelAdding,
+  onReturnToChat,
 }: {
   onOpenWorkbench?: (() => void) | undefined;
   onCancelAdding?: (() => void) | undefined;
+  onReturnToChat?: (() => void) | undefined;
 }) {
   const { theme } = useTheme();
   const { t } = useLocale();
@@ -564,7 +566,7 @@ export function ConnectionFlowScreen({
           </Text>
         </View>
 
-        <SavedLogins />
+        <SavedLogins onReturnToChat={onReturnToChat} />
       </ScrollView>
       <View style={styles.bottomFooter}>
         <Button

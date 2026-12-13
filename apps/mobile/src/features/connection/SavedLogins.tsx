@@ -7,12 +7,15 @@ import { loginId, type SavedRuntimeProfile } from '../../storage/profiles';
 import { useTheme } from '../../theme/theme';
 import { ListRow, SectionHeader } from '../../ui';
 
-export function methodLabel(profile: SavedRuntimeProfile) {
-  if (profile.transportKind === 'hub') return 'connect.hubE2ee';
-  return profile.transportKind === 'direct-e2ee' ? 'connect.directE2ee' : 'connect.directTls';
+export function methodLabel(profile: SavedRuntimeProfile, format: 'full' | 'short' = 'full') {
+  if (profile.transportKind === 'hub')
+    return format === 'short' ? 'connect.hub' : 'connect.hubE2ee';
+  if (profile.transportKind === 'direct-e2ee')
+    return format === 'short' ? 'connect.direct' : 'connect.directE2ee';
+  return 'connect.directTls';
 }
 
-export function SavedLogins() {
+export function SavedLogins({ onReturnToChat }: { onReturnToChat: (() => void) | undefined }) {
   const { t } = useLocale();
   const { theme } = useTheme();
   const openRow = useRef<SwipeableMethods | null>(null);
@@ -48,7 +51,9 @@ export function SavedLogins() {
                 key={loginId(profile)}
                 profile={profile}
                 accountTitle={title}
-                selected={!!current && loginId(profile) === loginId(current)}
+                onOpenCurrent={
+                  current && loginId(profile) === loginId(current) ? onReturnToChat : undefined
+                }
                 openRow={openRow}
               />
             ))}
@@ -62,19 +67,20 @@ export function SavedLogins() {
 function SavedMethod({
   profile,
   accountTitle,
-  selected,
+  onOpenCurrent,
   openRow,
 }: {
   profile: SavedRuntimeProfile;
   accountTitle: string;
-  selected: boolean;
+  onOpenCurrent: (() => void) | undefined;
   openRow: RefObject<SwipeableMethods | null>;
 }) {
   const { t } = useLocale();
   const { theme } = useTheme();
   const { switchProfile, removeProfile } = useConnection();
   const row = useRef<SwipeableMethods>(null);
-  const method = t(methodLabel(profile));
+  const selected = !!onOpenCurrent;
+  const method = t(methodLabel(profile, 'short'));
   const title = selected ? t('connect.currentMethod', { method }) : method;
   const label = [accountTitle, method, profile.endpoint].join('\n');
   const confirm = () => {
@@ -91,8 +97,12 @@ function SavedMethod({
     ]);
   };
   const select = () => {
-    openRow.current?.close();
-    if (!selected) void switchProfile(loginId(profile));
+    if (openRow.current) {
+      openRow.current.close();
+      if (openRow.current === row.current) return;
+    }
+    if (onOpenCurrent) onOpenCurrent();
+    else void switchProfile(loginId(profile));
   };
   return (
     <Swipeable

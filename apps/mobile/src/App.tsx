@@ -322,6 +322,7 @@ function AuthenticatedWorkspace({
           initialView={route.subview ?? 'root'}
           onOpenDrawer={openDrawer}
           onOpenActivity={() => setRoute({ kind: 'activity' })}
+          onReturnToChat={() => setRoute({ kind: 'main-chat' })}
         />
       ) : route.kind === 'artifact' ? (
         <ArtifactPreviewScreen

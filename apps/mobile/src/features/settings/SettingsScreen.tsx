@@ -57,10 +57,12 @@ export function SettingsScreen({
   initialView = 'root',
   onOpenDrawer,
   onOpenActivity,
+  onReturnToChat,
 }: {
   initialView?: SettingsView;
   onOpenDrawer(): void;
   onOpenActivity(): void;
+  onReturnToChat(): void;
 }) {
   const { theme, preference, setPreference } = useTheme();
   const { language, setLanguage, t } = useLocale();
@@ -134,7 +136,14 @@ export function SettingsScreen({
 
   const languageLabel = language === 'zh-CN' ? t('settings.langZh') : t('settings.langEn');
 
-  if (adding) return <ConnectionFlowScreen onCancelAdding={() => setAdding(false)} />;
+  if (adding) {
+    return (
+      <ConnectionFlowScreen
+        onCancelAdding={() => setAdding(false)}
+        onReturnToChat={onReturnToChat}
+      />
+    );
+  }
 
   if (view === 'about') {
     return (
@@ -233,7 +242,7 @@ export function SettingsScreen({
             onPress={() => setAssistantSheetOpen(true)}
           />
 
-          <SavedLogins />
+          <SavedLogins onReturnToChat={onReturnToChat} />
 
           <ListRow
             title={t('connect.addRuntime')}
