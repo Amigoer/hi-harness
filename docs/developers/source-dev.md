@@ -30,12 +30,23 @@ pnpm runtime:dev
 
 On the desktop that manages the Runtime, sign in to a registered or external account and open **Settings → Multi-device**. Save a service name such as `Home Mac`, or leave it blank to use the computer name. Direct and Hub can run together. Both use this Runtime and the signed-in account.
 
-- **Self-hosted Direct**. On the same network, turn on Direct, select a reachable address if several appear, and scan its QR code. The default listener uses port 7443 and a self-signed certificate. Mobile verifies the public-key fingerprint in the invitation. For public access, expand the Direct settings and add an HTTPS origin such as `https://runtime.example.com`. Select **Custom certificate** to import a PEM chain and matching unencrypted PEM key. Existing deployment certificates remain available. Browsers require a trusted chain. For a reverse proxy, use TLS passthrough or serve the same trusted certificate and forward HTTPS and WSS to the Direct listener. Never forward the management port.
+- **Self-hosted Direct**. On the same network, turn on Direct, select a reachable address if several appear, and scan its QR code. The default listener uses port 7443 and a certificate issued by this Runtime’s local root. Mobile verifies the public-key fingerprint in the invitation. For public access, expand the Direct settings and add an HTTPS origin such as `https://runtime.example.com`. Select **Custom certificate** to import a PEM chain and matching unencrypted PEM key. Existing deployment certificates remain available. Browsers require a trusted chain. For a reverse proxy, use TLS passthrough or serve the same trusted certificate and forward HTTPS and WSS to the Direct listener. Never forward the management port.
 - **Hub relay**. Enter the separate relay origin, such as `https://hub.example.com`, and its Host Token. Save, enable Hub, and wait for **Connected** before scanning. A new URL requires its own token. If a Hub URL was previously saved under Direct, remove that line manually and save Direct settings. The desktop excludes the conflicting address from encrypted Direct pairing.
 
-Scan one code before generating the next. A new code replaces the outstanding code for this account. Pairing twice with separate device identities creates separate grants. A single authorized device can also switch between available encrypted routes. Revoke individual grants under **Authorized devices**.
+Finish pairing before generating another pairing code. Each new pairing code replaces the outstanding invitation for this account. Pairing twice with separate device identities creates separate grants. A single authorized device can also switch between available encrypted routes. Revoke individual grants under **Authorized devices**.
 
 The desktop uses the Client SDK device client's `directAccessStatus()`, `updateDirectAccess()`, `updateHubAccess()` and `createPairing()`. The Runtime stores host settings privately. Status and invitations omit the Host Token and private key. The original TLS pairing option remains available for older clients.
+
+### Trust an automatic Direct certificate on iPhone
+
+Use these steps only when Direct uses **Automatic self-signed** and the iPhone needs to trust its issuer. Hub does not use this root. For a custom certificate matching the hostname with a chain the iPhone already trusts, go straight to pairing. For another private CA, obtain its root from that CA’s administrator.
+
+1. Turn on Direct and select an address the iPhone can reach. Expand **Install self-signed root certificate** below Direct. Scan the certificate QR code with the iPhone **Camera** and open the download in Safari. Safari may show a warning on first use. Continue only if you can verify this is your own Runtime.
+2. Open **Settings → Profile Downloaded** and view the certificate details. Before installing, compare the full **SHA-256 fingerprint** of the root with the desktop display. Stop if they differ or you cannot verify the fingerprint. Trusting a root affects the entire device.
+3. Tap **Install**. In **Settings → General → About → Certificate Trust Settings**, enable full trust for the root named on the desktop.
+4. Return to the hi harness app and scan the Direct **pairing code**. The certificate QR only downloads the public root. It neither consumes a pairing code nor grants account access.
+
+Each Runtime has its own root. Adding a domain, changing a LAN address, or renewing the server certificate requires no new installation while the root stays the same. Verify the fingerprint again if the root changes. When you no longer use the Runtime, remove its profile under **Settings → General → VPN & Device Management**.
 
 ## Verify a change
 
