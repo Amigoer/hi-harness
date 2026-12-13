@@ -26,6 +26,17 @@ pnpm runtime:dev
 
 **Settings → Memory** shows which settings the connected Runtime provides. The generated development configuration leaves graph extraction and embedding model settings unavailable. If a supported settings read fails, use **Retry loading settings** in that section.
 
+## Pair a device with Direct or Hub
+
+On the desktop that manages the Runtime, sign in to a registered or external account and open **Settings → Multi-device**. Save a service name such as `Home Mac`, or leave it blank to use the computer name. Direct and Hub can run together. Both use this Runtime and the signed-in account.
+
+- **Self-hosted Direct**. On the same network, turn on Direct, select a reachable address if several appear, and scan its QR code. The default listener uses port 7443 and a self-signed certificate. Mobile verifies the public-key fingerprint in the invitation. For public access, expand the Direct settings and add an HTTPS origin such as `https://runtime.example.com`. Select **Custom certificate** to import a PEM chain and matching unencrypted PEM key. Existing deployment certificates remain available. Browsers require a trusted chain. For a reverse proxy, use TLS passthrough or serve the same trusted certificate and forward HTTPS and WSS to the Direct listener. Never forward the management port.
+- **Hub relay**. Enter the separate relay origin, such as `https://hub.example.com`, and its Host Token. Save, enable Hub, and wait for **Connected** before scanning. A new URL requires its own token. If a Hub URL was previously saved under Direct, remove that line manually and save Direct settings. The desktop excludes the conflicting address from encrypted Direct pairing.
+
+Scan one code before generating the next. A new code replaces the outstanding code for this account. Pairing twice with separate device identities creates separate grants. A single authorized device can also switch between available encrypted routes. Revoke individual grants under **Authorized devices**.
+
+The desktop uses the Client SDK device client's `directAccessStatus()`, `updateDirectAccess()`, `updateHubAccess()` and `createPairing()`. The Runtime stores host settings privately. Status and invitations omit the Host Token and private key. The original TLS pairing option remains available for older clients.
+
 ## Verify a change
 
 Run `pnpm check` and the tests that cover your change. `pnpm check:full` builds the workspace and runs its broader checks. Native coverage depends on the host platform.
