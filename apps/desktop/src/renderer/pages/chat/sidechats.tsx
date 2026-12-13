@@ -979,7 +979,7 @@ function SidechatEditor({
                         ? 'desktop.chat.noModels'
                         : anyAvailable
                           ? 'desktop.sidechats.runtimeNotSidechatReady'
-                        : 'desktop.sidechats.noRuntime',
+                          : 'desktop.sidechats.noRuntime',
                 )}
               />
             </label>
@@ -991,7 +991,7 @@ function SidechatEditor({
                       ? 'desktop.sidechats.configurePiModel'
                       : anyAvailable
                         ? 'desktop.sidechats.runtimeNotSidechatReadyHint'
-                      : 'settings.harnessSettings.installACompatibleCliThen',
+                        : 'settings.harnessSettings.installACompatibleCliThen',
                   )}
                 </p>
                 <button type="button" className="pill" onClick={onConfigureRuntime}>

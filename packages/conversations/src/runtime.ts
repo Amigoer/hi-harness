@@ -1909,18 +1909,24 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     // OpenClaw has no in-place model update, and its native session label embeds a configuration
     // fingerprint that includes the model, so resuming a bound side chat with a different model
     // fails the label check before the model can be patched. Reject the switch here instead of
-    // failing on the next turn.
-    if (
+    // failing on the next turn. A side chat is bound once it has a native session: either an
+    // imported history binding or the runtime session persisted after the first turn, which is
+    // the same record the resume path reads.
+    const openclawModelSwitch =
       selectedProfile.kind === 'openclaw' &&
       previous.purpose === 'history' &&
-      previous.historySession?.nativeSessionId &&
       model !== undefined &&
-      !sameModelSelection(model, previous.runtimeModel)
-    )
-      throw new ApplicationError(
-        'invalid_request',
-        'OpenClaw side chats cannot switch models after the first turn',
-      );
+      !sameModelSelection(model, previous.runtimeModel);
+    if (openclawModelSwitch) {
+      const bound =
+        previous.historySession?.nativeSessionId ??
+        (await sessionHistory(context, id)).at(-1)?.nativeSessionId;
+      if (bound)
+        throw new ApplicationError(
+          'invalid_request',
+          'OpenClaw side chats cannot switch models after the first turn',
+        );
+    }
     let resolvedModel = model;
     const sidechatDefault =
       previous.purpose === 'history' &&
