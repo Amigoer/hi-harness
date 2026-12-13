@@ -142,6 +142,21 @@ const messageSource = (ref: string | undefined): Pick<ChatMessage, 'source'> => 
   return {};
 };
 
+/** Two model selections address the same native configuration. */
+function sameModelSelection(
+  left: import('@hi-harness/contracts').RuntimeModelSelection | null | undefined,
+  right: import('@hi-harness/contracts').RuntimeModelSelection | null | undefined,
+): boolean {
+  if (!left || !right) return !left && !right;
+  return (
+    left.id === right.id &&
+    left.provider === right.provider &&
+    left.configurationId === right.configurationId &&
+    left.accountProviderId === right.accountProviderId &&
+    left.reasoningEffort === right.reasoningEffort
+  );
+}
+
 /** One queue and one execution ledger. Desktop snapshots are projections of that queue. */
 export function createRuntimeConversationService(options: RuntimeConversationOptions) {
   function supportsPermission(profile: { kind: string; acp?: boolean } | undefined) {
@@ -1898,6 +1913,27 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     if (['pi', 'antigravity', 'opencode'].includes(selectedProfile.kind) && permission === 'auto')
       throw new ApplicationError('invalid_request', 'This profile supports ask or full permission');
     const previous = await conversations.get(context, id);
+    // OpenClaw has no in-place model update, and its native session label embeds a configuration
+    // fingerprint that includes the model, so resuming a bound side chat with a different model
+    // fails the label check before the model can be patched. Reject the switch here instead of
+    // failing on the next turn. A side chat is bound once it has a native session: either an
+    // imported history binding or the runtime session persisted after the first turn, which is
+    // the same record the resume path reads.
+    const openclawModelSwitch =
+      selectedProfile.kind === 'openclaw' &&
+      previous.purpose === 'history' &&
+      model !== undefined &&
+      !sameModelSelection(model, previous.runtimeModel);
+    if (openclawModelSwitch) {
+      const bound =
+        previous.historySession?.nativeSessionId ??
+        (await sessionHistory(context, id)).at(-1)?.nativeSessionId;
+      if (bound)
+        throw new ApplicationError(
+          'invalid_request',
+          'OpenClaw side chats cannot switch models after the first turn',
+        );
+    }
     let resolvedModel = model;
     const sidechatDefault =
       previous.purpose === 'history' &&
@@ -2179,6 +2215,32 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
   }
   const sidechatSources = (context: RequestContext) =>
     options.runtimes.sidechatSources?.(context) ?? options.runtimes.historySources(context);
+  async function append(
+    context: RequestContext,
+    input: import('./chat-api.js').AppendMessageInput,
+  ): Promise<ChatSnapshot>;
+  async function append(
+    context: RequestContext,
+    input: import('./chat-api.js').AppendMessageInput,
+    response: 'receipt',
+  ): Promise<import('@hi-harness/contracts').ChatSendReceipt>;
+  async function append(
+    context: RequestContext,
+    input: import('./chat-api.js').AppendMessageInput,
+    response?: 'receipt',
+  ) {
+    const { message } = await conversations.deliver(context, {
+      ...(await quotedInput(context, input)),
+      wake: 'now',
+    });
+    if (response === 'receipt') {
+      return {
+        messageId: message.messageId,
+        ...(message.steering ? { steering: message.steering } : {}),
+      };
+    }
+    return (await snapshot(context, input.conversationId))!;
+  }
   const chat: ChatService = traceServiceObject<ChatService>('conversation.chat', {
     async sidechats(context, page) {
       const sources = await chat.historySources(context);
@@ -2257,12 +2319,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const source = sidechatSources(context).find((item) => item.profileId === profileId);
       if (!source)
         throw new ApplicationError('invalid_request', 'Runtime does not support native sidechats');
-      const draft = await conversations.create(context, {
-        clientConversationId,
-        title: '',
-        historyProfileId: profileId,
-      });
-      if (source.kind === 'pi' && !draft.runtimeModel) {
+      async function findPiModel() {
         const main = await conversations.main(context);
         const current = main.runtimeProfileId === profileId ? main.runtimeModel : undefined;
         const available =
@@ -2275,7 +2332,29 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
               model.accountProviderId === current.accountProviderId &&
               model.available !== false,
           );
-        const model = available ? current : await options.defaultModel?.(context, profileId);
+        return available ? current : options.defaultModel?.(context, profileId);
+      }
+      const draft = await conversations.create(context, {
+        clientConversationId,
+        title: '',
+        historyProfileId: profileId,
+        ...(source.kind === 'pi'
+          ? {
+              async prepareHistoryModel() {
+                const model = await findPiModel();
+                if (!model)
+                  throw new ApplicationError(
+                    'sidechat_model_required',
+                    'Configure a usable Pi model',
+                  );
+                return model;
+              },
+            }
+          : {}),
+      });
+      if (source.kind === 'pi' && !draft.runtimeModel) {
+        // Older drafts may have been saved before model selection succeeded.
+        const model = await findPiModel();
         if (model)
           await conversations.selectProfile(
             context,
@@ -2498,10 +2577,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         'Choose a history source to load earlier native records',
       );
     },
-    async append(context, input) {
-      await conversations.deliver(context, { ...(await quotedInput(context, input)), wake: 'now' });
-      return (await snapshot(context, input.conversationId))!;
-    },
+    append,
     async submitCard(context, input) {
       await conversations.submitCard(context, input);
       return (await snapshot(context, input.conversationId))!;

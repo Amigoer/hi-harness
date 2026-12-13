@@ -7,7 +7,7 @@ import { createHarnessRuntime, runHarnessInference } from '@hi-harness/execution
 import { renderDeviceEnvironment } from './device-environment.js';
 import { observePreparation } from '@hi-harness/observability';
 import { createSubagentResults } from './conversations/subagent-results.js';
-import { previewArtifactFile } from './artifacts.js';
+import { previewArtifactFile, resolveProgressMediaForOrigin } from './artifacts.js';
 import { createComputerUseAccess } from '@hi-harness/policy';
 import { prepareLocalCodexLogin } from '@hi-harness/credentials';
 import { randomBytes, generateKeyPairSync, createHash, randomUUID } from 'node:crypto';
@@ -192,10 +192,6 @@ export async function assembleRuntime(
     onGoalCreated?: NonNullable<GoalToolServiceOptions['onGoalCreated']>;
     onGoalChanged?(context: RequestContext, goalId: string): Promise<void>;
     sidechatBrowserTool?: string;
-    taskReceiptKey?: (
-      context: RequestContext,
-      task: import('@hi-harness/contracts').Task,
-    ) => Promise<string | undefined>;
     onTaskChanged?: NonNullable<import('@hi-harness/goals').GoalMutationHooks['onTaskChanged']>;
     memoryEvidence?: import('./memory/memory-read.js').IssuedMemoryEvidence;
     sharedProfiles?: boolean;
@@ -344,7 +340,8 @@ export async function assembleRuntime(
         profile.kind === 'dsh' ||
         profile.kind === 'antigravity' ||
         profile.kind === 'claude-code' ||
-        profile.kind === 'opencode',
+        profile.kind === 'opencode' ||
+        profile.kind === 'openclaw',
       nativeHistory: profile.kind === 'codex' || profile.kind === 'pi' || profile.kind === 'dsh',
       profileId: profile.profileId,
       kind: profile.kind,
@@ -587,6 +584,10 @@ export async function assembleRuntime(
               ? { goalId: conversation.goalId! }
               : { conversationId: conversation.conversationId };
           },
+          resolveProgressMedia: (request, origin, callId, mediaInput) =>
+            resolveProgressMediaForOrigin(request, origin, callId, mediaInput, {
+              conversations: bundle.conversations,
+            }),
           advance: (request, input, call) =>
             advanceGoal({ storage, conversations: bundle.conversations }, request, {
               ...input,
@@ -621,7 +622,50 @@ export async function assembleRuntime(
     request: (...args) => outputs.request(...args),
     get: (...args) => outputs.get(...args),
   });
-  const updates = createGoalUpdateService({ storage });
+  const updates = createGoalUpdateService({
+    storage,
+    conversations: {
+      previewArtifact: (...args) => bundle.conversations.previewArtifact(...args),
+      get: (request, conversationId) => bundle.conversations.get(request, conversationId),
+      getArtifactSource: (request, conversationId, artifactId) =>
+        bundle.conversations.getArtifactSource(request, conversationId, artifactId),
+    },
+    async resolveTrustedSourceRoot(request, entry) {
+      if (entry.meta?.sourceConversationId && entry.meta?.sourceArtifactRoot) {
+        try {
+          await bundle.conversations.get(request, entry.meta.sourceConversationId);
+          return entry.meta.sourceArtifactRoot;
+        } catch {
+          return null;
+        }
+      }
+      if (entry.progress.runId) {
+        const detail = await storage.readRecordValue(
+          request,
+          'conversation-run-details',
+          entry.progress.runId,
+        );
+        if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+          const run = (detail as Record<string, unknown>)['run'];
+          if (run && typeof run === 'object' && !Array.isArray(run)) {
+            const convId = (run as Record<string, unknown>)['conversationId'];
+            const root =
+              (run as Record<string, unknown>)['artifactRoot'] ??
+              (detail as Record<string, unknown>)['artifactRoot'];
+            if (typeof convId === 'string' && typeof root === 'string' && root) {
+              try {
+                await bundle.conversations.get(request, convId);
+                return root;
+              } catch {
+                return null;
+              }
+            }
+          }
+        }
+      }
+      return null;
+    },
+  });
   const followups = integration?.createFollowups?.({
     goalTasks,
     storage,
@@ -686,13 +730,13 @@ export async function assembleRuntime(
         .render({ id, version, variables: {}, requestOutputAvailable })
         .then((value) => value.text);
     const [system, main, goal, goals, artifacts] = await Promise.all([
-      render('conversation.system', '1.26.1'),
+      render('conversation.system', '1.27.0'),
       render('conversation.main-rules', '1.23.0'),
       render('conversation.goal-rules', '1.22.0'),
       integration?.registry?.policy('hh-goals')?.enabled === false
         ? ''
         : render('runtime.goals', '1.22.4'),
-      requestOutputAvailable ? render('runtime.artifacts', '1.2.3') : '',
+      requestOutputAvailable ? render('runtime.artifacts', '1.2.4') : '',
     ]);
     return {
       system,
@@ -931,7 +975,7 @@ export async function assembleRuntime(
         if (input.conversation.purpose === 'goal') {
           const guidance = await createPromptService().render({
             id: 'goal.updates',
-            version: '1.4.0',
+            version: '1.5.0',
             variables: {},
           });
           runtime.systemPrompt = [runtime.systemPrompt, guidance.text].filter(Boolean).join('\n\n');
@@ -1002,7 +1046,6 @@ export async function assembleRuntime(
     ...(integration?.authorizeDispatch ? { authorizeDispatch: integration.authorizeDispatch } : {}),
   });
   outputs = createUnifiedOutput({
-    ...(integration?.taskReceiptKey && { taskReceiptKey: integration.taskReceiptKey }),
     ...(integration?.onOutputGate && { onOutputGate: integration.onOutputGate }),
     ...(integration?.reviewModelPriority
       ? { reviewModelPriority: integration.reviewModelPriority }

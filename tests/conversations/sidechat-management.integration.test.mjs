@@ -118,6 +118,18 @@ test('Gateway exposes only hi harness sidechat management, validates commands, a
   assert.ok(recovered.every((draft) => draft.conversationId === created.conversationId));
   assert.equal((await client.sidechats()).sessions.length, 1);
 
+  const missingModel = await fetch(gateway.url + '/v1/chat/history-sessions/create', {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer isolated-sidechat-test',
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ profileId: 'pi', clientConversationId: 'pi-without-model' }),
+  });
+  assert.equal(missingModel.status, 409);
+  assert.equal((await missingModel.json()).error, 'sidechat_model_required');
+  assert.equal((await client.sidechats()).sessions.length, 1);
+
   await client.manageSidechats({
     action: 'move',
     conversationId: created.conversationId,
@@ -153,6 +165,43 @@ test('Gateway exposes only hi harness sidechat management, validates commands, a
     });
     assert.equal(response.status, 404, path);
   }
+});
+
+test('Pi requires a usable model for new drafts and recovers committed drafts by their original key', async (t) => {
+  const model = { id: 'configured', provider: 'hh-pi' };
+  let defaultModel;
+  let catalogReads = 0;
+  const f = await fixture(t, {
+    defaultModel: async () => {
+      catalogReads++;
+      return defaultModel;
+    },
+  });
+  const create = (clientKey) => f.bundle.chat.createHistoryDraft(owner, 'pi', clientKey);
+  const list = () => f.bundle.chat.sidechats(owner);
+  const missing = { code: 'sidechat_model_required' };
+
+  await assert.rejects(create('unwritten'), missing);
+  assert.deepEqual((await list()).sessions, []);
+
+  defaultModel = model;
+  const [draft, concurrent] = await Promise.all([create('committed'), create('committed')]);
+  assert.equal(concurrent.conversationId, draft.conversationId);
+  assert.deepEqual(draft.model, model);
+
+  defaultModel = undefined;
+  await f.restart();
+  const readsBeforeRecovery = catalogReads;
+  assert.equal((await create('committed')).conversationId, draft.conversationId);
+  assert.equal(catalogReads, readsBeforeRecovery);
+  await assert.rejects(create('unwritten'), missing);
+  assert.equal((await list()).sessions.length, 1);
+
+  defaultModel = model;
+  const created = await create('unwritten');
+  assert.notEqual(created.conversationId, draft.conversationId);
+  assert.deepEqual(created.model, model);
+  assert.equal((await list()).sessions.length, 2);
 });
 
 test('restoring an unconfigured sidechat commits its native model or the available default without replacing an explicit choice', async (t) => {
@@ -292,4 +341,35 @@ test('decouples sidechat creation from native history browsing for antigravity, 
       },
     );
   }
+});
+
+test('rejects a model switch on a bound OpenClaw side chat', async (t) => {
+  const openclaw = { profileId: 'openclaw', kind: 'openclaw', hostId: 'test' };
+  const f = await fixture(t, {
+    listProfiles: [openclaw],
+    sidechatProfiles: [openclaw],
+    historyProfiles: [],
+  });
+  const bound = (
+    await f.bundle.conversations.bindConversation(owner, {
+      nativeSessionId: 'native-openclaw',
+      nativeSessionVersion: 'native-openclaw',
+      profileId: 'openclaw',
+      title: 'history',
+    })
+  ).conversationId;
+
+  // OpenClaw cannot update a bound session's model in place, and resuming with a different model
+  // fails the native label/fingerprint check, so the switch is rejected up front (issue #312).
+  await assert.rejects(
+    f.bundle.chat.selectRuntime(owner, bound, {
+      profileId: 'openclaw',
+      model: { id: 'other-model', provider: 'other-provider' },
+    }),
+    (error) => {
+      assert.equal(error.code, 'invalid_request');
+      assert.match(error.message, /cannot switch models/i);
+      return true;
+    },
+  );
 });

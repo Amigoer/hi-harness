@@ -118,10 +118,15 @@ export interface ConversationService {
     permission?: import('@hi-harness/contracts').RuntimePermission | null,
     sidechatDefault?: import('@hi-harness/contracts').RuntimeModelSelection,
   ): Promise<void>;
-  /** Compatibility entry: creates the main conversation only when absent; never a second one. */
+  /** Create a conversation once per client key. A draft can resolve its initial model before writing. */
   create(
     context: RequestContext,
-    input: { clientConversationId: string; title: string; historyProfileId?: string },
+    input: {
+      clientConversationId: string;
+      title: string;
+      historyProfileId?: string;
+      prepareHistoryModel?: () => Promise<import('@hi-harness/contracts').RuntimeModelSelection>;
+    },
   ): Promise<ConversationView>;
   /** One-time, trusted upgrade of saved model preferences under the existing Runtime profiles. */
   upgradeModels(
@@ -147,10 +152,24 @@ export interface ConversationService {
     context: RequestContext,
     conversationId: string,
   ): Promise<import('@hi-harness/contracts').ConversationArtifact[]>;
+  /** Authorized internal lookup for progress media/attachment validation without exposing private tables. */
+  getArtifactSource(
+    context: RequestContext,
+    conversationId: string,
+    artifactId: string,
+  ): Promise<{
+    id: string;
+    conversationId: string;
+    title?: string;
+    path?: string;
+    subtype?: string;
+    fileRoot?: string;
+  } | null>;
   previewArtifact(
     context: RequestContext,
     conversationId: string,
     artifactId: string,
+    purpose?: 'progress',
   ): Promise<import('@hi-harness/contracts').ArtifactPreview>;
   send(
     context: RequestContext,
