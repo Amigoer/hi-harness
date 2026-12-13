@@ -604,7 +604,7 @@ export const zhCN = {
   'settings.devices.root.warning':
     '仅信任自己的 Runtime。首次访问时 Safari 可能显示安全警告。请先核实地址和证书，无法确认时请停止。',
   'settings.devices.root.verify':
-    '打开「设置 → 已下载描述文件」，安装前查看证书详情，逐位核对上方 SHA-256 指纹。指纹不一致或无法核对时，请勿安装。',
+    '在「设置 → 通用 → VPN 与设备管理」中选择已下载的描述文件，或在「设置」首页点「已下载描述文件」直达。安装前请查看证书详情，逐位核对上方完整的 SHA-256 指纹。指纹不符或无法核对时，请勿安装。',
   'settings.devices.root.trust':
     '核对无误后点「安装」。前往「设置 → 通用 → 关于本机 → 证书信任设置」，为上方名称对应的根证书开启完全信任。',
   'settings.devices.root.pair': '返回 App，扫描配对二维码。',
@@ -3849,7 +3849,7 @@ export const en = {
   'settings.devices.root.warning':
     'Only trust your own Runtime. Safari may show a security warning on the first visit. Stop if you cannot verify the address and certificate.',
   'settings.devices.root.verify':
-    'Open Settings → Profile Downloaded. Before installing, view the certificate details and compare the entire SHA-256 fingerprint above. Do not install if it differs or you cannot verify it.',
+    'Go to Settings → General → VPN & Device Management and select the downloaded profile, or tap Profile Downloaded on the main Settings screen. Before installing, open the certificate details and compare the full SHA-256 fingerprint with the one above. Do not install if it differs or you cannot verify it.',
   'settings.devices.root.trust':
     'If it matches, tap Install. Go to Settings → General → About → Certificate Trust Settings and enable full trust for the root named above.',
   'settings.devices.root.pair': 'Return to the app and scan the pairing QR code.',
