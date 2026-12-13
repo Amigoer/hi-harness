@@ -27,3 +27,17 @@ Scan, select a QR image, paste or open a `hhpair://` link. Hub and Direct E2EE a
 在「设置 → 多端连接」中生成一次性邀请。Hub 和加密直连共用 Runtime 的设备授权和加密通道。移动端适配器负责原生 TLS、密钥操作和文件读写。
 
 扫码、相册、粘贴和深链均使用 `hhpair://`。Hub 和自部署直连也支持带 `#/pair?d=…` 片段的 HTTPS 链接。Hub 使用中继，直连使用 HTTPS，邀请带公钥指纹时必须校验。原生 Direct TLS 仍独立校验 CA 或公钥指纹。需重新构建原生客户端以更新系统链接注册。
+
+### Sign-in and saved connections / 登录与已保存的连接
+
+Scan a Direct or Hub invitation to sign in without a password. In the portrait viewfinder, swipe up to zoom in, swipe down to zoom out, and double-tap to reset. On iOS the scanner prefers the rear standard wide camera when available. Photos and Paste link use the same invitation. Manual Direct sign-in requires a Runtime that supports an HTTPS address, account and password. A failed connection or expired session offers a new scan. Back or Cancel returns to sign-in and stops retries while retaining saved entries.
+
+The service name comes from the invitation. Only the authenticated Runtime and account IDs determine the account. Pairing Direct and Hub independently keeps two selectable grants with one agent selection, chat history and cache. Automatically discovered fallback routes do not add sign-ins.
+
+Under Settings → General → Account, sign out to end the current login and keep its entry. On either the sign-in screen or the account screen, swipe left on one method and tap Delete, then confirm to remove only that local entry and credential. Other methods and remote data remain intact. The last credential's removal clears that account's local drafts and cache.
+
+直连和 Hub 均可扫码免密登录。竖屏取景时上滑放大，下滑缩小，双击重置。iOS 优先使用可用的后置标准主摄。也可以从相册识别二维码或粘贴配对链接。手动直连适用于支持 HTTPS 地址、账号和密码登录的 Runtime。连接失败或授权过期后可以直接重扫。返回或取消会停止重试并回到登录首页，保留已保存的登录。
+
+服务名来自配对邀请，仅用于展示。手机按服务端验证的 Runtime ID 和账号 ID 识别账号。分别配对的直连和 Hub 各自保留授权，可随时切换，共用助手选择、聊天历史和缓存。自动发现的备用地址不会新增登录选项。
+
+在「设置 → 通用 → 账号」中退出当前登录，会保留该条记录。要移除某一种方式，可在登录首页或账号页左滑对应行，点「删除」并确认。只删除该方式的本机记录和凭据，保留其他登录和远端数据。清除该账号最后一份凭据时，同时清除其本机草稿和缓存。

@@ -1,6 +1,7 @@
 import { setCryptoProvider, type RawCryptoProvider } from '@hi-harness/secure-transport/client';
 
 interface HhHubCrypto extends RawCryptoProvider {
+  pairingCameraLens?(): string | null;
   detectQrFromImageUri?(imageUri: string): Promise<string | null>;
 }
 
@@ -22,4 +23,9 @@ export async function detectQrFromImageUri(imageUri: string) {
   if (native.detectQrFromImageUri) return native.detectQrFromImageUri(imageUri);
   const { scanFromURLAsync } = await import('expo-camera');
   return (await scanFromURLAsync(imageUri, ['qr']))[0]?.data ?? null;
+}
+
+export function pairingCameraLens() {
+  ensureHubCryptoProvider();
+  return native?.pairingCameraLens?.() ?? undefined;
 }

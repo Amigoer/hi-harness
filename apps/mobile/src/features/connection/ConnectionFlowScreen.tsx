@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -11,7 +12,8 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { CameraView, useCameraPermissions } from 'expo-camera';
+import { PairingScanner } from './PairingScanner';
+import { SavedLogins } from './SavedLogins';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { detectQrFromImageUri } from '../../transport/hub-crypto';
@@ -30,9 +32,7 @@ import {
   Button,
   HaiAvatar,
   IconButton,
-  ListRow,
   MobileIcon,
-  SectionHeader,
   StatusLabel,
   TextField,
 } from '../../ui';
@@ -42,13 +42,9 @@ type ConnectStep = 'welcome' | 'scan' | 'manual';
 
 export function ConnectionFlowScreen({
   onOpenWorkbench,
-  initialMode,
-  reloginProfile,
   onCancelAdding,
 }: {
   onOpenWorkbench?: (() => void) | undefined;
-  initialMode?: ConnectStep | undefined;
-  reloginProfile?: SavedRuntimeProfile | null | undefined;
   onCancelAdding?: (() => void) | undefined;
 }) {
   const { theme } = useTheme();
@@ -61,36 +57,74 @@ export function ConnectionFlowScreen({
     failure,
     pairWithUri,
     loginManually,
-    switchProfile,
+    canRetry,
     retryLastConnection,
     cancelConnecting,
     enterOfflineMode,
   } = useConnection();
 
-  const [step, setStep] = useState<ConnectStep>(
-    initialMode ?? (reloginProfile && !('hostId' in reloginProfile) ? 'manual' : 'welcome'),
-  );
+  const [step, setStep] = useState<ConnectStep>('welcome');
   const [pasteSheetOpen, setPasteSheetOpen] = useState(false);
   const [pasteValue, setPasteValue] = useState('');
-  const [reconnectSheetOpen, setReconnectSheetOpen] = useState(false);
-
-  const candidate = reloginProfile ?? (phase === 'expired' ? activeProfile : null);
-  const targetRelogin = candidate && 'hostId' in candidate ? null : candidate;
-  const [runtimeUrl, setRuntimeUrl] = useState(targetRelogin?.endpoint ?? '');
-  const [account, setAccount] = useState(targetRelogin?.accountEmail ?? '');
+  const [runtimeUrl, setRuntimeUrl] = useState('');
+  const [account, setAccount] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-
-  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  const [targetRelogin, setTargetRelogin] = useState<SavedRuntimeProfile | null>(null);
   const scanLockedRef = useRef(false);
+  const generation = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      generation.current++;
+      scanLockedRef.current = false;
+    },
+    [step, phase],
+  );
+
+  const connecting = phase === 'connecting' || phase === 'booting';
+  const problem = !onCancelAdding && (phase === 'failed' || phase === 'expired');
+
+  function navigate(next: ConnectStep = 'welcome') {
+    generation.current++;
+    scanLockedRef.current = false;
+    if (connecting || problem) cancelConnecting();
+    setPasteSheetOpen(false);
+    setPasteValue('');
+    setPassword('');
+    setShowPassword(false);
+    setFormError(null);
+    setStep(next);
+  }
+
+  const back = () => {
+    if (!connecting && !problem && step === 'welcome') onCancelAdding?.();
+    else navigate();
+  };
+  const openScan = () => navigate('scan');
+  const openPaste = () => {
+    navigate();
+    setPasteSheetOpen(true);
+  };
+  const openManual = (saved?: SavedRuntimeProfile) => {
+    navigate('manual');
+    setTargetRelogin(saved ?? null);
+    setRuntimeUrl(saved?.endpoint ?? '');
+    setAccount(saved?.accountEmail ?? '');
+  };
 
   useEffect(() => {
-    if (targetRelogin) {
-      setRuntimeUrl((prev) => prev || targetRelogin.endpoint);
-      setAccount((prev) => prev || targetRelogin.accountEmail);
-    }
-  }, [targetRelogin]);
+    if (pasteSheetOpen || (!problem && !connecting && step === 'welcome' && !onCancelAdding))
+      return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      back();
+      return true;
+    });
+    return () => sub.remove();
+  });
+  const backButton = (
+    <IconButton icon="chevron-left" accessibilityLabel={t('common.back')} onPress={back} />
+  );
 
   const parsedPaste = useMemo<{
     ticket?: ParsedPairingTicket | HubPairingInvite;
@@ -120,13 +154,14 @@ export function ConnectionFlowScreen({
         trimmedUrl.replace(/\/+$/, '').toLowerCase()
         ? targetRelogin
         : undefined;
+    setStep('welcome');
+    setPassword('');
     await loginManually({
       baseUrl: trimmedUrl,
       username: trimmedAccount,
       password,
       existingProfile: matchingExisting,
     });
-    setPassword('');
   };
 
   const handleSubmitPaste = async () => {
@@ -134,41 +169,36 @@ export function ConnectionFlowScreen({
     if (!trimmed || !parsedPaste.ticket) return;
     setPasteSheetOpen(false);
     setPasteValue('');
-    if (await pairWithUri(trimmed)) onCancelAdding?.();
+    await pairWithUri(trimmed);
   };
 
-  const pairScannedCode = async (data: string) => {
+  const pairScannedCode = (data: string) => {
     const uri = data.trim();
     if (!isPairingLink(uri)) return false;
-    setStep('welcome');
-    if (await pairWithUri(uri)) onCancelAdding?.();
-    return true;
-  };
-
-  const handleBarcodeScanned = ({ data }: { data: string }) => {
-    if (scanLockedRef.current) return;
     scanLockedRef.current = true;
-    void pairScannedCode(data).finally(() => {
-      scanLockedRef.current = false;
-    });
+    setStep('welcome');
+    void pairWithUri(uri);
+    return true;
   };
 
   const scanFromPhoto = async () => {
     if (scanLockedRef.current) return;
+    const request = ++generation.current;
     scanLockedRef.current = true;
     try {
       const photo = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         quality: 1,
       });
-      if (photo.canceled) return;
+      if (photo.canceled || request !== generation.current) return;
       const uri = photo.assets[0]?.uri;
       const data = uri && (await detectQrFromImageUri(uri));
-      if (!data || !(await pairScannedCode(data))) Alert.alert(t('connect.noPairingQr'));
+      if (request !== generation.current) return;
+      if (!data || !pairScannedCode(data)) Alert.alert(t('connect.noPairingQr'));
     } catch {
-      Alert.alert(t('connect.photoError'));
+      if (request === generation.current) Alert.alert(t('connect.photoError'));
     } finally {
-      scanLockedRef.current = false;
+      if (request === generation.current) scanLockedRef.current = false;
     }
   };
 
@@ -183,9 +213,10 @@ export function ConnectionFlowScreen({
   };
 
   // Screen 109 · Connecting
-  if (phase === 'connecting' || phase === 'booting') {
+  if (connecting) {
     return (
       <SafeAreaView style={[styles.root, { backgroundColor: theme.colors.canvas }]}>
+        <AppBar title={t('connect.subtitle')} left={backButton} />
         <View style={styles.centeredState}>
           <ActivityIndicator size="small" color={theme.colors.ink} />
           <Text style={[styles.stateTitle, { color: theme.colors.inkStrong, marginTop: 18 }]}>
@@ -200,7 +231,7 @@ export function ConnectionFlowScreen({
         {phase === 'connecting' ? (
           <View style={styles.bottomFooter}>
             <Pressable
-              onPress={cancelConnecting}
+              onPress={back}
               style={styles.textLinkButton}
               accessibilityRole="button"
               accessibilityLabel={t('common.cancel')}
@@ -215,233 +246,80 @@ export function ConnectionFlowScreen({
     );
   }
 
-  // Screen 111 · Session expired / Device revoked
-  if (phase === 'expired' && step === 'welcome') {
+  if (problem) {
+    const expired = phase === 'expired';
+    const message = expired
+      ? 'connect.expiredBody'
+      : failure?.kind === 'tls'
+        ? 'connect.failedTls'
+        : failure?.kind === 'pairing'
+          ? 'connect.failedPairing'
+          : failure?.kind === 'auth'
+            ? 'connect.failedAuth'
+            : 'connect.failedGeneric';
     return (
       <SafeAreaView style={[styles.root, { backgroundColor: theme.colors.canvas }]}>
-        <View style={styles.centeredState}>
-          <MobileIcon name="shield-alert" size={34} color={theme.colors.calloutBar} />
+        <AppBar title={t('connect.subtitle')} left={backButton} />
+        <ScrollView contentContainerStyle={styles.centeredState}>
+          <MobileIcon
+            name={expired ? 'shield-alert' : 'wifi-off'}
+            size={34}
+            color={theme.colors.calloutBar}
+          />
           <Text style={[styles.stateTitle, { color: theme.colors.inkStrong, marginTop: 16 }]}>
-            {t('connect.expiredTitle')}
+            {t(expired ? 'connect.expiredTitle' : 'connect.failedTitle')}
           </Text>
           <Text style={[styles.stateSubtitle, { color: theme.colors.inkSecondary }]}>
-            {t('connect.expiredBody')}
+            {t(message)}
           </Text>
-          {activeProfile ? (
+          {activeProfile && (
             <Text style={[styles.hostHint, { color: theme.colors.inkMuted }]}>
               {activeProfile.hostName} · {activeProfile.endpoint}
             </Text>
-          ) : null}
-        </View>
-        <View style={styles.bottomFooter}>
-          <Button
-            label={t('connect.reconnect')}
-            variant="primary"
-            fullWidth
-            onPress={() => setReconnectSheetOpen(true)}
-          />
-          {profiles.length > 1 ? (
-            <Pressable
-              onPress={() => {
-                const other = profiles.find((p) => p.profileId !== activeProfile?.profileId);
-                if (other) void switchProfile(other.profileId);
-              }}
-              style={styles.textLinkButton}
-            >
-              <Text style={[styles.textLinkLabel, { color: theme.colors.inkSecondary }]}>
-                {t('connect.switchRuntime')}
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
-
-        <AppBottomSheet
-          visible={reconnectSheetOpen}
-          title={t('connect.reconnect')}
-          onClose={() => setReconnectSheetOpen(false)}
-        >
-          <ListRow
-            title={t('connect.scanQr')}
-            icon="scan"
-            showChevron
-            showDivider
-            onPress={() => {
-              setReconnectSheetOpen(false);
-              scanLockedRef.current = false;
-              setStep('scan');
-            }}
-          />
-          <ListRow
-            title={t('connect.pasteCode')}
-            icon="clipboard"
-            showChevron
-            showDivider
-            onPress={() => {
-              setReconnectSheetOpen(false);
-              setPasteSheetOpen(true);
-            }}
-          />
-          {(!activeProfile || !('hostId' in activeProfile)) && (
-            <ListRow
-              title={t('connect.reloginTitle')}
-              subtitle={activeProfile?.endpoint}
-              icon="server"
-              showChevron
-              onPress={() => {
-                setReconnectSheetOpen(false);
-                if (activeProfile) {
-                  setRuntimeUrl(activeProfile.endpoint);
-                  setAccount(activeProfile.accountEmail);
-                }
-                setStep('manual');
-              }}
+          )}
+        </ScrollView>
+        <View style={[styles.bottomFooter, { gap: 8 }]}>
+          <Button label={t('connect.rescan')} leadingIcon="scan" fullWidth onPress={openScan} />
+          {canRetry && failure?.kind !== 'pairing' && (
+            <Button
+              label={t('common.retry')}
+              fullWidth
+              variant="outline"
+              onPress={() => void retryLastConnection()}
             />
           )}
-        </AppBottomSheet>
-
-        {renderPasteSheet()}
-      </SafeAreaView>
-    );
-  }
-
-  // Screen 110 · Connection failed
-  if (phase === 'failed' && step === 'welcome') {
-    const failureText =
-      failure?.kind === 'tls'
-        ? t('connect.failedTls')
-        : failure?.kind === 'pairing'
-          ? t('connect.failedPairing')
-          : failure?.kind === 'auth'
-            ? t('connect.failedAuth')
-            : failure?.message || t('connect.failedGeneric');
-
-    return (
-      <SafeAreaView style={[styles.root, { backgroundColor: theme.colors.canvas }]}>
-        <AppBar
-          title={t('connect.subtitle')}
-          left={
-            <IconButton
-              icon="chevron-left"
-              accessibilityLabel={t('common.back')}
-              onPress={() => setStep('manual')}
+          {expired && activeProfile && !('hostId' in activeProfile) && (
+            <Button
+              label={t('connect.connectManually')}
+              fullWidth
+              variant="outline"
+              onPress={() => openManual(activeProfile)}
             />
-          }
-        />
-        <View style={styles.centeredState}>
-          <MobileIcon name="wifi-off" size={34} color={theme.colors.calloutBar} />
-          <Text style={[styles.stateTitle, { color: theme.colors.inkStrong, marginTop: 16 }]}>
-            {t('connect.failedTitle')}
-          </Text>
-          <Text style={[styles.stateSubtitle, { color: theme.colors.inkSecondary }]}>
-            {failureText}
-          </Text>
-        </View>
-        <View style={styles.bottomFooter}>
-          <Button
-            label={t('common.retry')}
-            variant="primary"
-            fullWidth
-            onPress={() => void retryLastConnection()}
-          />
-          <Pressable
-            onPress={() => setStep('manual')}
-            style={styles.textLinkButton}
-            accessibilityRole="button"
-          >
-            <Text style={[styles.textLinkLabel, { color: theme.colors.ink }]}>
-              {t('connect.editDetails')}
-            </Text>
-          </Pressable>
-          {activeProfile ? (
-            <Pressable
+          )}
+          <Button label={t('connect.backToLogin')} variant="ghost" fullWidth onPress={back} />
+          {!expired && activeProfile && failure?.kind === 'network' && (
+            <Button
+              label={t('connect.viewOffline')}
+              variant="ghost"
+              fullWidth
               onPress={enterOfflineMode}
-              style={[styles.textLinkButton, { paddingVertical: 6 }]}
-              accessibilityRole="button"
-            >
-              <Text style={[styles.textLinkLabel, { color: theme.colors.inkMuted }]}>
-                {t('connect.viewOffline')}
-              </Text>
-            </Pressable>
-          ) : null}
+            />
+          )}
         </View>
       </SafeAreaView>
     );
   }
 
-  // Screen 107 · Scan QR code
   if (step === 'scan') {
-    const granted = cameraPermission?.granted ?? false;
     return (
-      <View style={[styles.root, { backgroundColor: '#121212' }]}>
-        <SafeAreaView style={styles.scanSafe}>
-          <View style={styles.scanHeader}>
-            <IconButton
-              icon="chevron-left"
-              color="#FFFFFF"
-              accessibilityLabel={t('common.back')}
-              onPress={() => setStep('welcome')}
-            />
-            <Text style={styles.scanHeaderTitle}>{t('connect.scanTitle')}</Text>
-            <View style={styles.headerSpacer} />
-          </View>
-
-          <View style={styles.scanBody}>
-            {granted ? (
-              <View style={styles.cameraBox}>
-                <CameraView
-                  style={StyleSheet.absoluteFill}
-                  facing="back"
-                  barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-                  onBarcodeScanned={handleBarcodeScanned}
-                />
-                <View style={styles.scanReticle}>
-                  <View style={[styles.corner, styles.cornerTL]} />
-                  <View style={[styles.corner, styles.cornerTR]} />
-                  <View style={[styles.corner, styles.cornerBL]} />
-                  <View style={[styles.corner, styles.cornerBR]} />
-                  <View style={styles.scanLaser} />
-                </View>
-              </View>
-            ) : (
-              <View style={styles.permissionBox}>
-                <MobileIcon name="scan" size={32} color="#FFFFFF" />
-                <Text style={styles.permissionTitle}>{t('connect.cameraPermissionTitle')}</Text>
-                <Text style={styles.permissionBody}>{t('connect.cameraPermissionBody')}</Text>
-                <Button
-                  label={t('connect.cameraPermissionAction')}
-                  variant="secondary"
-                  onPress={() => void requestCameraPermission()}
-                />
-              </View>
-            )}
-            <Text style={styles.scanHint}>{t('connect.scanHint')}</Text>
-          </View>
-
-          <View style={styles.scanFooter}>
-            {Platform.OS === 'ios' && (
-              <Pressable
-                onPress={scanFromPhoto}
-                style={styles.scanPasteButton}
-                accessibilityRole="button"
-              >
-                <MobileIcon name="photo" size={16} color="#FFFFFF" />
-                <Text style={styles.scanPasteLabel}>{t('connect.scanPhoto')}</Text>
-              </Pressable>
-            )}
-            <Pressable
-              onPress={() => {
-                setStep('welcome');
-                setPasteSheetOpen(true);
-              }}
-              style={styles.scanPasteButton}
-              accessibilityRole="button"
-            >
-              <MobileIcon name="clipboard" size={16} color="#FFFFFF" />
-              <Text style={styles.scanPasteLabel}>{t('connect.pasteCode')}</Text>
-            </Pressable>
-          </View>
-        </SafeAreaView>
-      </View>
+      <PairingScanner
+        onBack={back}
+        onCode={(data) => {
+          if (!scanLockedRef.current) pairScannedCode(data);
+        }}
+        onPhoto={scanFromPhoto}
+        onPaste={openPaste}
+      />
     );
   }
 
@@ -450,24 +328,23 @@ export function ConnectionFlowScreen({
     const canSubmit = Boolean(runtimeUrl.trim() && account.trim() && password);
     return (
       <SafeAreaView style={[styles.root, { backgroundColor: theme.colors.canvas }]}>
-        <AppBar
-          title={t('connect.manualTitle')}
-          left={
-            <IconButton
-              icon="chevron-left"
-              accessibilityLabel={t('common.back')}
-              onPress={() => {
-                if (onCancelAdding && initialMode === 'manual') onCancelAdding();
-                else setStep('welcome');
-              }}
-            />
-          }
-        />
+        <AppBar title={t('connect.manualTitle')} left={backButton} />
         <KeyboardAvoidingView
           style={styles.flex}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           <ScrollView contentContainerStyle={styles.formScroll} keyboardShouldPersistTaps="handled">
+            <Text style={[styles.manualHint, { color: theme.colors.inkSecondary }]}>
+              {t('connect.manualHint')}
+            </Text>
+            <Button
+              label={t('connect.scanQr')}
+              leadingIcon="scan"
+              variant="outline"
+              fullWidth
+              onPress={openScan}
+              style={{ marginBottom: 18 }}
+            />
             <View style={styles.fieldGroup}>
               <TextField
                 label={t('connect.runtimeUrl')}
@@ -621,9 +498,17 @@ export function ConnectionFlowScreen({
               )}
             </View>
           ) : parsedPaste.error ? (
-            <Text style={[styles.formError, { color: theme.colors.danger }]}>
-              {parsedPaste.error}
-            </Text>
+            <>
+              <Text style={[styles.formError, { color: theme.colors.danger }]}>
+                {parsedPaste.error}
+              </Text>
+              <Button
+                label={t('connect.rescan')}
+                leadingIcon="scan"
+                variant="ghost"
+                onPress={openScan}
+              />
+            </>
           ) : null}
 
           <View style={styles.pasteSubmitWrap}>
@@ -670,74 +555,48 @@ export function ConnectionFlowScreen({
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.brandBlock}>
-          <HaiAvatar size={132} unclipped />
+          <HaiAvatar size={profiles.length ? 62 : 112} unclipped />
           <Text style={[styles.brandWordmark, { color: theme.colors.inkStrong }]}>
             {t('brand')}
           </Text>
           <Text style={[styles.brandSubtitle, { color: theme.colors.inkMuted }]}>
-            {t('connect.subtitle')}
+            {t('connect.scanIntro')}
           </Text>
         </View>
 
-        {profiles.length > 0 ? (
-          <View style={styles.savedProfilesBox}>
-            <SectionHeader label={t('connect.savedRuntimes')} />
-            {profiles.map((profile, idx) => (
-              <ListRow
-                key={profile.profileId}
-                title={profile.hostName}
-                subtitle={`${'hostId' in profile ? t(profile.transportKind === 'hub' ? 'connect.hubE2ee' : 'connect.directE2ee') + ' · ' : ''}${profile.accountEmail} · ${profile.endpoint}`}
-                icon="server"
-                showChevron
-                showDivider={idx < profiles.length - 1}
-                onPress={() => void switchProfile(profile.profileId)}
-              />
-            ))}
-          </View>
-        ) : null}
+        <SavedLogins />
       </ScrollView>
-
       <View style={styles.bottomFooter}>
         <Button
           label={t('connect.scanQr')}
           leadingIcon="scan"
           variant="primary"
           fullWidth
-          onPress={() => {
-            scanLockedRef.current = false;
-            setStep('scan');
-          }}
+          onPress={openScan}
         />
-        {Platform.OS === 'ios' && (
-          <>
-            <View style={styles.buttonGap} />
-            <Button
-              label={t('connect.scanPhoto')}
-              leadingIcon="photo"
-              variant="outline"
-              fullWidth
-              onPress={scanFromPhoto}
-            />
-          </>
-        )}
-        <View style={styles.buttonGap} />
+        <View style={styles.alternatives}>
+          <Button
+            label={t('connect.scanPhoto')}
+            leadingIcon="photo"
+            variant="ghost"
+            size="pill-sm"
+            onPress={scanFromPhoto}
+          />
+          <Button
+            label={t('connect.pasteCode')}
+            leadingIcon="clipboard"
+            variant="ghost"
+            size="pill-sm"
+            onPress={openPaste}
+          />
+        </View>
         <Button
           label={t('connect.connectManually')}
           variant="outline"
           fullWidth
-          onPress={() => setStep('manual')}
+          onPress={() => openManual()}
         />
-        <Pressable
-          onPress={() => setPasteSheetOpen(true)}
-          style={styles.textLinkButton}
-          accessibilityRole="button"
-        >
-          <Text style={[styles.textLinkLabel, { color: theme.colors.inkMuted }]}>
-            {t('connect.pasteCode')}
-          </Text>
-        </Pressable>
       </View>
-
       {renderPasteSheet()}
     </SafeAreaView>
   );
@@ -764,7 +623,7 @@ const styles = StyleSheet.create({
   },
   brandBlock: {
     alignItems: 'center',
-    paddingVertical: 24,
+    paddingVertical: 12,
   },
   brandWordmark: {
     fontSize: 28,
@@ -773,18 +632,23 @@ const styles = StyleSheet.create({
     marginTop: 14,
   },
   brandSubtitle: {
+    textAlign: 'center',
+    lineHeight: 21,
     fontSize: 15,
     marginTop: 8,
   },
-  savedProfilesBox: {
-    marginTop: 24,
+  alternatives: {
+    flexDirection: 'row',
+    justifyContent: 'space-evenly',
+    flexWrap: 'wrap',
+    marginVertical: 8,
   },
+  manualHint: { fontSize: 14, lineHeight: 20, marginBottom: 12 },
   bottomFooter: {
     paddingHorizontal: 20,
     paddingBottom: 18,
     paddingTop: 10,
   },
-  buttonGap: { height: 10 },
   textLinkButton: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -795,7 +659,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   centeredState: {
-    flex: 1,
+    flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 32,
@@ -840,117 +704,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 18,
     marginTop: 6,
-  },
-  scanSafe: {
-    flex: 1,
-    justifyContent: 'space-between',
-  },
-  scanHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    height: 48,
-  },
-  scanHeaderTitle: {
-    color: '#FFFFFF',
-    fontSize: 17,
-    fontWeight: '600',
-  },
-  scanBody: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 24,
-  },
-  cameraBox: {
-    width: 268,
-    height: 268,
-    borderRadius: 20,
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#1E1E1E',
-  },
-  scanReticle: {
-    width: 224,
-    height: 224,
-    position: 'relative',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  corner: {
-    position: 'absolute',
-    width: 26,
-    height: 26,
-    borderColor: '#FFFFFF',
-  },
-  cornerTL: { top: 0, left: 0, borderTopWidth: 3, borderLeftWidth: 3, borderTopLeftRadius: 8 },
-  cornerTR: { top: 0, right: 0, borderTopWidth: 3, borderRightWidth: 3, borderTopRightRadius: 8 },
-  cornerBL: {
-    bottom: 0,
-    left: 0,
-    borderBottomWidth: 3,
-    borderLeftWidth: 3,
-    borderBottomLeftRadius: 8,
-  },
-  cornerBR: {
-    bottom: 0,
-    right: 0,
-    borderBottomWidth: 3,
-    borderRightWidth: 3,
-    borderBottomRightRadius: 8,
-  },
-  scanLaser: {
-    width: '92%',
-    height: 2,
-    backgroundColor: '#2F8F4E',
-    opacity: 0.9,
-  },
-  permissionBox: {
-    alignItems: 'center',
-    padding: 24,
-    gap: 12,
-  },
-  permissionTitle: {
-    color: '#FFFFFF',
-    fontSize: 17,
-    fontWeight: '600',
-    marginTop: 6,
-  },
-  permissionBody: {
-    color: '#CCCCCC',
-    fontSize: 14,
-    lineHeight: 20,
-    textAlign: 'center',
-    marginBottom: 6,
-  },
-  scanHint: {
-    color: '#D4D4D4',
-    fontSize: 14,
-    lineHeight: 20,
-    textAlign: 'center',
-    marginTop: 24,
-    maxWidth: 280,
-  },
-  scanFooter: {
-    gap: 8,
-    alignItems: 'center',
-    paddingBottom: 24,
-  },
-  scanPasteButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 18,
-    paddingVertical: 11,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.14)',
-  },
-  scanPasteLabel: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '500',
   },
   pasteSheetContent: {
     paddingHorizontal: 20,

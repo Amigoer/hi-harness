@@ -59,7 +59,7 @@ export function installTestStorage(t, db) {
         specifier === 'expo-sqlite'
           ? 'export const openDatabaseSync=()=>globalThis.mobileTestDb'
           : specifier === 'expo-secure-store'
-            ? 'const items=globalThis.mobileTestKeys;export const setItemAsync=(key,value)=>items.set(key,value),getItemAsync=key=>items.get(key),deleteItemAsync=key=>items.delete(key)'
+            ? 'const items=globalThis.mobileTestKeys;export const setItemAsync=(key,value)=>items.set(key,value),getItemAsync=key=>items.get(key)??null,deleteItemAsync=key=>items.delete(key)'
             : '';
       return source
         ? { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(source) }

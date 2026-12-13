@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreImage
 import CryptoKit
 import ExpoModulesCore
@@ -120,5 +121,9 @@ public final class HhHubCryptoModule: Module {
     AsyncFunction("aesGcmDecrypt", HubCrypto.aesGcmDecrypt)
     Function("randomBytes", HubCrypto.randomBytes)
     AsyncFunction("detectQrFromImageUri", HubCrypto.detectQrFromImageUri)
+    // Expo Camera selects by localized name, not by AVCaptureDevice.DeviceType.
+    Function("pairingCameraLens") { () -> String? in
+      AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)?.localizedName
+    }
   }
 }

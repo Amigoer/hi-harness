@@ -81,14 +81,12 @@ function AuthenticatedWorkspace({
   initialDemoMode = 'default',
   devRouteRequest,
   onClearDevRoute,
-  onOpenAddRuntime,
 }: {
   initialScreen?: 'main-chat' | 'workbench';
   initialDrawerOpen?: boolean;
   initialDemoMode?: ChatDemoMode;
   devRouteRequest?: string | null;
   onClearDevRoute?: () => void;
-  onOpenAddRuntime(): void;
 }) {
   const { session } = useConnection();
   const { t } = useLocale();
@@ -324,7 +322,6 @@ function AuthenticatedWorkspace({
           initialView={route.subview ?? 'root'}
           onOpenDrawer={openDrawer}
           onOpenActivity={() => setRoute({ kind: 'activity' })}
-          onOpenAddRuntime={onOpenAddRuntime}
         />
       ) : route.kind === 'artifact' ? (
         <ArtifactPreviewScreen
@@ -419,7 +416,6 @@ function MobileShell({
     __DEV__ && initialScreen === 'workbench',
   );
   const [demoMode, setDemoMode] = useState<ChatDemoMode>(initialDemoMode);
-  const [addingRuntime, setAddingRuntime] = useState(false);
   const [devRouteRequest, setDevRouteRequest] = useState<string | null>(null);
 
   useEffect(() => {
@@ -432,7 +428,6 @@ function MobileShell({
         return;
       }
       writePreference(HASHED_PAIR_URL_PREF_KEY, digest);
-      setAddingRuntime(false);
       setWorkbenchFromAuth(false);
       void pairWithUri(pairUri);
     };
@@ -502,7 +497,7 @@ function MobileShell({
         translucent
         backgroundColor="transparent"
       />
-      {isAuthenticatedShell && !addingRuntime ? (
+      {isAuthenticatedShell ? (
         <ChatCoordinatorProvider>
           <AuthenticatedWorkspace
             initialScreen={initialScreen}
@@ -510,12 +505,10 @@ function MobileShell({
             initialDemoMode={demoMode}
             devRouteRequest={devRouteRequest}
             onClearDevRoute={() => setDevRouteRequest(null)}
-            onOpenAddRuntime={() => setAddingRuntime(true)}
           />
         </ChatCoordinatorProvider>
       ) : (
         <ConnectionFlowScreen
-          onCancelAdding={addingRuntime ? () => setAddingRuntime(false) : undefined}
           onOpenWorkbench={__DEV__ ? () => setWorkbenchFromAuth(true) : undefined}
         />
       )}
