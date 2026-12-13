@@ -2,7 +2,9 @@ import '../../../scripts/dev/distribution.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, stat, rm, mkdir, writeFile, readFile } from 'node:fs/promises';
-import { createDecipheriv, randomBytes } from 'node:crypto';
+import { createDecipheriv, createHash, randomBytes, X509Certificate } from 'node:crypto';
+import { get as httpsGet } from 'node:https';
+import forge from 'node-forge';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
@@ -348,11 +350,46 @@ test(
   },
 );
 
+// A pre-upgrade Runtime used the same key for the server and its self-signature.
+async function legacyTls(root) {
+  const keys = forge.pki.rsa.generateKeyPair(2048);
+  const cert = forge.pki.createCertificate();
+  cert.publicKey = keys.publicKey;
+  cert.serialNumber = '01';
+  cert.validity.notBefore = new Date(Date.now() - 60_000);
+  cert.validity.notAfter = new Date(Date.now() + 365 * 86_400_000);
+  cert.setSubject([{ name: 'commonName', value: 'localhost' }]);
+  cert.setIssuer(cert.subject.attributes);
+  const altNames = [
+    { type: 7, ip: '127.0.0.1' },
+    { type: 7, ip: '::1' },
+    { type: 2, value: 'localhost' },
+  ];
+  cert.setExtensions([
+    { name: 'basicConstraints', cA: false, critical: true },
+    { name: 'extKeyUsage', serverAuth: true },
+    { name: 'subjectAltName', altNames },
+  ]);
+  cert.sign(keys.privateKey, forge.md.sha256.create());
+  const certPem = forge.pki.certificateToPem(cert);
+  const keyPem = forge.pki.privateKeyToPem(keys.privateKey);
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  await writeFile(join(root, 'tls-cert.pem'), certPem);
+  await writeFile(join(root, 'tls-key.pem'), keyPem, { mode: 0o600 });
+  await writeFile(
+    join(root, 'tls-meta.json'),
+    JSON.stringify({ sanSignature: JSON.stringify(altNames) }),
+  );
+  return { source: 'imported', certPem, keyPem };
+}
+
 test(
   'Host settings persist independently and two invitations share only the signed-in account',
   { timeout: 30000 },
   async (t) => {
     const dir = await mkdtemp(join(tmpdir(), 'hh-paths-'));
+    const root = join(dir, 'auth', 'direct-access');
+    const tls = await legacyTls(root);
     const host = randomBytes(32).toString('hex');
     const relay = await startHubRelayServer({ host: '127.0.0.1', port: 0 });
     const ca = getCACertificates();
@@ -443,10 +480,14 @@ test(
       tls: { source: 'self_signed' },
     });
     assert.equal(first.listening, true);
-    const root = join(dir, 'auth', 'direct-access');
-    const certPem = await readFile(join(root, 'tls-cert.pem'), 'utf8');
-    const keyPem = await readFile(join(root, 'tls-key.pem'), 'utf8');
-    const tls = { source: 'imported', certPem, keyPem };
+    const spki = new X509Certificate(tls.certPem).publicKey.export({ type: 'spki', format: 'der' });
+    assert.equal(first.tlsFingerprintSha256, createHash('sha256').update(spki).digest('base64url'));
+    const caCert = new X509Certificate(await readFile(join(root, 'tls-root.crt')));
+    assert.equal(caCert.fingerprint256, first.selfSignedRoot.fingerprintSha256);
+    assert.ok(
+      new X509Certificate(await readFile(join(root, 'tls-cert.pem'))).verify(caCert.publicKey),
+    );
+    assert.equal((await stat(join(root, 'tls-root-key.pem'))).mode & 0o777, 0o600);
     await save({ tls: { ...tls, keyPem: 'invalid PRIVATE KEY' } }, 400);
     assert.equal((await get()).listenAddress, first.listenAddress);
     const internal = first.discoveredEndpoints[0];
@@ -483,6 +524,15 @@ test(
     await save({ customEndpoints: [] });
     const imported = await save({ tls });
     assert.equal(imported.tlsSource, 'imported');
+    assert.equal(imported.selfSignedRoot, undefined);
+    const oldDownloadStatus = await new Promise((resolve, reject) => {
+      const url = new URL(first.selfSignedRoot.downloadPath, imported.listenAddress);
+      httpsGet(url, { ca: tls.certPem }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      }).on('error', reject);
+    });
+    assert.equal(oldDownloadStatus, 404);
     assert.equal(imported.tlsFingerprintSha256, first.tlsFingerprintSha256);
     const stored = JSON.parse(await readFile(join(root, 'settings.json'), 'utf8'));
     assert.ok(!JSON.stringify(stored).includes('PRIVATE KEY'));
@@ -497,7 +547,7 @@ test(
     assert.equal(restored.tlsSource, 'imported');
     assert.equal(restored.listening, true);
     assert.equal(restored.configuredPort, 0);
-    setDefaultCACertificates([...ca, certPem]);
+    setDefaultCACertificates([...ca, tls.certPem]);
     const session = '/v1/auth/session';
     const main = '/v1/conversations/main';
     async function pair(account, transport) {
@@ -567,10 +617,12 @@ test(
     assert.equal((await save({ hub: { enabled: false } })).hub.state, 'disconnected');
     assert.equal((await direct.client.chat.request(session)).device.deviceId, direct.grant);
     await save({ tls: { source: 'self_signed' } });
+    assert.deepEqual((await get()).selfSignedRoot, first.selfSignedRoot);
     await assert.rejects(stat(importedKey), { code: 'ENOENT' });
     await service.stop();
     await start();
     assert.equal((await get()).hub.enabled, false);
     assert.equal((await get()).listening, true);
+    assert.deepEqual((await get()).selfSignedRoot, first.selfSignedRoot);
   },
 );

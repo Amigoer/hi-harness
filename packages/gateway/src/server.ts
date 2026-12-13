@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { readLocalConfigText } from '@hi-harness/fs';
 import { validateGatewayAddress } from './address.js';
 import 'reflect-metadata';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, X509Certificate } from 'node:crypto';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -33,6 +33,8 @@ import { createHostStorageHandler, hostStoragePath } from './host-storage.js';
 import { createSyncHandler } from './sync.js';
 import { createApplicationHandler } from './routes.js';
 import type { GatewayServices } from './ports.js';
+
+export const directRootPath = '/v1/direct-access/root-ca.cer';
 
 export function isDirectAccessRouteAllowed(method: string, pathname: string): boolean {
   if (method === 'GET') {
@@ -136,6 +138,16 @@ async function startListener(
         minVersion: 'TLSv1.2' as const,
       }
     : undefined;
+  const directRoot =
+    options.surface === 'direct_access' && !encryptedTransport ? options.directRoot : undefined;
+  if (
+    directRoot &&
+    (!httpsOptions?.cert ||
+      !directRoot.ca ||
+      !new X509Certificate(httpsOptions.cert).verify(directRoot.publicKey))
+  ) {
+    throw new Error('Direct root does not sign the active TLS certificate');
+  }
   if (!Number.isInteger(options.port) || options.port < 0 || options.port > 65535)
     throw new Error('Gateway port must be an integer between 0 and 65535');
   let localOrigin = '';
@@ -354,6 +366,24 @@ async function startListener(
       return;
     }
     const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
+    // Safari needs the public certificate before pairing. Keep it off the shared
+    // business allowlist so neither Hub nor the management listener can serve it.
+    if (
+      directRoot &&
+      request.method === 'GET' &&
+      request.url === directRootPath &&
+      !context.draining
+    ) {
+      request.routeTemplate = directRootPath;
+      const der = directRoot.raw;
+      response.writeHead(200, {
+        'Content-Type': 'application/x-x509-ca-cert',
+        'Content-Disposition': 'inline; filename="hi-harness-direct-root.cer"',
+        'Content-Length': der.byteLength,
+      });
+      response.end(der);
+      return;
+    }
     const deviceProfile =
       encryptedTransport && request.method === 'POST' && pathname === '/v1/client/device-profile';
     if (

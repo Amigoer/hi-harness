@@ -18,6 +18,8 @@ export interface GatewayOptions {
   host: string;
   publicUrl?: string;
   tls?: { certFile: string; keyFile: string };
+  /** Public issuer of the automatic Direct certificate, only on its own HTTPS listener. */
+  directRoot?: import('node:crypto').X509Certificate;
   port: number;
   allowedOrigins?: readonly string[];
   syncIntervalMs?: number;

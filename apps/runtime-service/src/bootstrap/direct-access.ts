@@ -1,16 +1,7 @@
-import {
-  createHash,
-  createPrivateKey,
-  createPublicKey,
-  generateKeyPairSync,
-  randomBytes,
-  randomUUID,
-  X509Certificate,
-} from 'node:crypto';
+import { createHash, createPrivateKey, randomUUID, X509Certificate } from 'node:crypto';
 import { isIP } from 'node:net';
 import { hostname as osHostname, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
-import forge from 'node-forge';
 import {
   ApplicationError,
   type PairingTicketView,
@@ -20,6 +11,7 @@ import {
 } from '@hi-harness/contracts';
 import { readLocalConfigText, readOptionalTextFile, writePrivateTextFile } from '@hi-harness/fs';
 import {
+  directRootPath,
   startGateway,
   type DirectAccessGatewayPort,
   type GatewayDependencies,
@@ -27,12 +19,11 @@ import {
 } from '@hi-harness/gateway';
 import { createLogger } from '@hi-harness/observability';
 import { importCertificate, importedCertificate, removeCertificate } from './direct-certificate.js';
+import { resolveSelfSignedDirect } from './direct-self-signed.js';
 import type { DirectAccessFileConfig } from '../api.js';
 
 const DEFAULT_DIRECT_ACCESS_HOST = '0.0.0.0';
 const DEFAULT_DIRECT_ACCESS_PORT = 7443;
-const CERT_VALIDITY_DAYS = 365;
-const CERT_RENEW_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 interface PersistedDirectAccessSettings {
   enabled: boolean;
@@ -50,6 +41,7 @@ interface ResolvedTlsMaterial {
   trustMode: DirectAccessTrustMode;
   tlsFingerprintSha256: string;
   expiresAt?: string;
+  root?: X509Certificate;
 }
 
 export interface DirectAccessManagerOptions {
@@ -176,29 +168,6 @@ function cleanHostName(): string {
   );
 }
 
-async function ensurePersistentRsaKeyPair(keyFile: string) {
-  let keyPem = await readOptionalTextFile(keyFile);
-  if (!keyPem) {
-    const generated = generateKeyPairSync('rsa', {
-      modulusLength: 2048,
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-    });
-    keyPem = generated.privateKey;
-    await writePrivateTextFile(keyFile, keyPem);
-  }
-  const nodePrivate = createPrivateKey(keyPem);
-  const nodePublic = createPublicKey(nodePrivate);
-  const spki = nodePublic.export({ format: 'der', type: 'spki' });
-  const pkcs1Pem = String(nodePrivate.export({ format: 'pem', type: 'pkcs1' }));
-  const spkiPem = String(nodePublic.export({ format: 'pem', type: 'spki' }));
-  return {
-    privateKey: forge.pki.privateKeyFromPem(pkcs1Pem),
-    publicKey: forge.pki.publicKeyFromPem(spkiPem),
-    fingerprint: createHash('sha256').update(spki).digest('base64url'),
-  };
-}
-
 export async function createDirectAccessManager(
   options: DirectAccessManagerOptions,
 ): Promise<DirectAccessManager> {
@@ -207,9 +176,6 @@ export async function createDirectAccessManager(
   const identityFile = join(dir, 'identity.json');
   const settingsFile = join(dir, 'settings.json');
   const configuredTls = options.initialConfig?.tls ?? options.gatewayTls;
-  const selfKeyFile = join(dir, 'tls-key.pem');
-  const selfCertFile = join(dir, 'tls-cert.pem');
-  const selfMetaFile = join(dir, 'tls-meta.json');
 
   // 1. Persistent runtimeId
   let runtimeId: string;
@@ -322,63 +288,16 @@ export async function createDirectAccessManager(
       };
     }
 
-    const keys = await ensurePersistentRsaKeyPair(selfKeyFile);
     const sans = collectSanEntries(settings.host, discoveredEndpoints, customEndpoints);
-    const sanSignature = JSON.stringify(sans);
-    const existingCertPem = await readOptionalTextFile(selfCertFile);
-    const existingMetaRaw = await readOptionalTextFile(selfMetaFile);
-    let needsResign = true;
-    if (existingCertPem && existingMetaRaw) {
-      try {
-        const cert = new X509Certificate(existingCertPem);
-        const meta = JSON.parse(existingMetaRaw) as { sanSignature?: string };
-        const validToMs = Date.parse(cert.validTo);
-        if (
-          meta.sanSignature === sanSignature &&
-          spkiFingerprintSha256(cert) === keys.fingerprint &&
-          Number.isFinite(validToMs) &&
-          validToMs - Date.now() > CERT_RENEW_WINDOW_MS
-        ) {
-          needsResign = false;
-        }
-      } catch {
-        needsResign = true;
-      }
-    }
-
-    if (needsResign) {
-      const nowMs = Date.now();
-      const cert = forge.pki.createCertificate();
-      cert.publicKey = keys.publicKey;
-      // Positive 16-byte serial number (leading 01 prevents negative ASN.1 integer).
-      cert.serialNumber = '01' + randomBytes(15).toString('hex');
-      cert.validity.notBefore = new Date(nowMs - 5 * 60_000);
-      cert.validity.notAfter = new Date(nowMs + CERT_VALIDITY_DAYS * 24 * 60 * 60 * 1000);
-      const attrs = [{ name: 'commonName', value: `hi-harness-${runtimeId.slice(0, 12)}` }];
-      cert.setSubject(attrs);
-      cert.setIssuer(attrs);
-      cert.setExtensions([
-        { name: 'basicConstraints', cA: false, critical: true },
-        { name: 'keyUsage', digitalSignature: true, keyEncipherment: true, critical: true },
-        { name: 'extKeyUsage', serverAuth: true },
-        { name: 'subjectAltName', altNames: sans },
-      ]);
-      cert.sign(keys.privateKey, forge.md.sha256.create());
-      const pem = forge.pki.certificateToPem(cert);
-      await writePrivateTextFile(selfCertFile, pem);
-      await writePrivateTextFile(
-        selfMetaFile,
-        JSON.stringify({ sanSignature, expiresAt: cert.validity.notAfter.toISOString() }, null, 2) +
-          '\n',
-      );
-    }
-
+    const { certFile, keyFile, root, leaf } = await resolveSelfSignedDirect(dir, runtimeId, sans);
     return {
-      certFile: selfCertFile,
-      keyFile: selfKeyFile,
+      certFile,
+      keyFile,
+      root,
       tlsMode: 'self_signed',
       trustMode: 'pin',
-      tlsFingerprintSha256: keys.fingerprint,
+      tlsFingerprintSha256: spkiFingerprintSha256(leaf),
+      expiresAt: new Date(leaf.validTo).toISOString(),
     };
   }
 
@@ -451,6 +370,7 @@ export async function createDirectAccessManager(
           host: settings.host,
           port: settings.port,
           tls: { certFile: tls.certFile, keyFile: tls.keyFile },
+          ...(tls.root ? { directRoot: tls.root } : {}),
           allowedHosts,
           allowedOrigins: effectiveAllowedOrigins,
           ...(options.syncIntervalMs !== undefined
@@ -487,9 +407,6 @@ export async function createDirectAccessManager(
     );
     const customEndpoints = [...settings.customEndpoints];
     const endpoints = [...new Set([...customEndpoints, ...discoveredEndpoints])];
-    const tls =
-      activeTls ??
-      (await resolveTlsMaterial(discoveredEndpoints, customEndpoints).catch(() => undefined));
     const tlsSource =
       settings.tls === 'self_signed'
         ? 'self_signed'
@@ -498,6 +415,12 @@ export async function createDirectAccessManager(
           : configuredTls
             ? 'configured'
             : 'self_signed';
+    // Opening settings with Direct off must not create a local CA or replace certificates.
+    const tls =
+      activeTls ??
+      (tlsSource === 'self_signed'
+        ? undefined
+        : await resolveTlsMaterial(discoveredEndpoints, customEndpoints).catch(() => undefined));
     const tlsMode = tls?.tlsMode ?? (tlsSource === 'self_signed' ? 'self_signed' : 'custom_cert');
     const trustMode = tls?.trustMode ?? (tlsMode === 'custom_cert' ? 'ca' : 'pin');
     return {
@@ -510,6 +433,15 @@ export async function createDirectAccessManager(
       ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
       tlsSource,
       hasConfiguredTls: Boolean(configuredTls),
+      ...(handle && tls?.root
+        ? {
+            selfSignedRoot: {
+              name: tls.root.subject.slice('CN='.length),
+              fingerprintSha256: tls.root.fingerprint256,
+              downloadPath: directRootPath,
+            },
+          }
+        : {}),
       ...(tls?.expiresAt ? { certificateExpiresAt: tls.expiresAt } : {}),
       runtimeId,
       hostName: manager.hostName(),

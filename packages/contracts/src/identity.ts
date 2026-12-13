@@ -117,6 +117,8 @@ export interface DirectAccessStatusView {
   tlsSource?: 'self_signed' | 'configured' | 'imported';
   hasConfiguredTls?: boolean;
   certificateExpiresAt?: string;
+  /** The active Direct listener's public CA. This SHA-256 identifies the certificate, not the pairing SPKI. */
+  selfSignedRoot?: { name: string; downloadPath: string; fingerprintSha256: string };
   trustMode: DirectAccessTrustMode;
   tlsFingerprintSha256?: string;
   discoveredEndpoints: readonly string[];
