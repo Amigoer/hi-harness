@@ -35,7 +35,9 @@ export async function createRemoteAccessManager(
   const saved = await readOptionalTextFile(settingsFile);
   const overrides: HubAccessSettingsUpdate = saved ? JSON.parse(saved) : {};
   let relayUrl = overrides.relayUrl ? relayOrigin(overrides.relayUrl, defaults) : defaultUrl;
-  let enabled = overrides.enabled ?? (Boolean(relayUrl) && defaults.enabled !== false);
+  // A deployment-level disable takes precedence over a saved desktop preference.
+  const disabledByHost = defaults.enabled === false;
+  let enabled = !disabledByHost && (overrides.enabled ?? Boolean(relayUrl));
   let hostToken = overrides.hostToken;
   function tokenFor(url: string, token: string | undefined) {
     const value = token ?? (url === defaultUrl ? defaults.relayToken : undefined);
@@ -148,6 +150,8 @@ export async function createRemoteAccessManager(
 
   async function saveHub(update: HubAccessSettingsUpdate) {
     if (stopped) throw new ApplicationError('unavailable', 'Runtime is stopping');
+    if (disabledByHost && update.enabled)
+      throw new ApplicationError('forbidden', 'Hub access is disabled by the host');
     let url: string;
     try {
       url = relayOrigin(update.relayUrl ?? relayUrl, defaults);

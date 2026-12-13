@@ -975,6 +975,23 @@ test('LAN IP change before regenerating a pairing ticket resyncs cert SAN and Ho
   const cert1 = new X509Certificate(await readFile(certFile, 'utf8'));
   assert.ok(cert1.subjectAltName?.includes('IP Address:192.168.1.10'));
 
+  // The certificate download must work after roaming, before issuing another invitation.
+  activeIps = ['192.0.2.20'];
+  const fresh = await localApi('/v1/direct-access/status', { bearer: hostToken });
+  assert.deepEqual(fresh.json.selfSignedRoot, enabled.json.selfSignedRoot);
+  const refreshed = await readFile(certFile, 'utf8');
+  assert.ok(new X509Certificate(refreshed).checkIP(activeIps[0]));
+  const download = await pinnedHttpsRequest(
+    `https://127.0.0.1:${directPort}`,
+    fresh.json.selfSignedRoot.downloadPath,
+    { headers: { host: `${activeIps[0]}:${directPort}` }, ca: refreshed, expectedFp: fp1 },
+  );
+  assert.equal(download.status, 200);
+  assert.equal(
+    new X509Certificate(download.bytes).fingerprint256,
+    enabled.json.selfSignedRoot.fingerprintSha256,
+  );
+
   // 2. Laptop switches Wi-Fi to 192.168.2.20.
   activeIps = ['192.168.2.20'];
 

@@ -333,6 +333,24 @@ export async function createDirectAccessManager(
     return { endpoints, allowedHosts: [...allowedHosts], allowedOrigins };
   }
 
+  function addressesChanged() {
+    const discovered = collectDiscoveredEndpoints(
+      settings.host,
+      settings.port || DEFAULT_DIRECT_ACCESS_PORT,
+      resolveLocalIps,
+    );
+    const sans = collectSanEntries(settings.host, discovered, settings.customEndpoints);
+    const { allowedHosts } = computeAllowedHostsAndOrigins(
+      settings.port,
+      discovered,
+      settings.customEndpoints,
+    );
+    return (
+      JSON.stringify(sans) !== activeSanSignature ||
+      JSON.stringify(allowedHosts.sort()) !== activeAllowedHostsSignature
+    );
+  }
+
   async function stopListener(): Promise<void> {
     const current = handle;
     handle = undefined;
@@ -469,7 +487,11 @@ export async function createDirectAccessManager(
     // Session refresh must not wait behind shutdown of its own HTTP listener.
     activeStatus: () => (handle && activeTls ? buildStatus() : undefined),
     async status() {
-      return enqueue(() => buildStatus());
+      return enqueue(async () => {
+        // The root QR can be used before the first pairing ticket after a Wi-Fi change.
+        if (handle && activeTls?.root && addressesChanged()) await startListener();
+        return buildStatus();
+      });
     },
     async updateSettings(update: DirectAccessSettingsUpdate) {
       return enqueue(async () => {
@@ -565,36 +587,7 @@ export async function createDirectAccessManager(
           needsListenerRestart = true;
         }
 
-        // Also ensure that if local network interfaces changed (e.g., laptop switched Wi-Fi),
-        // the active TLS certificate SANs and Gateway allowedHosts match the endpoints written
-        // into the new pairing ticket before returning it.
-        if (settings.enabled && handle && !needsListenerRestart) {
-          const probePort = settings.port > 0 ? settings.port : DEFAULT_DIRECT_ACCESS_PORT;
-          const freshDiscovered = collectDiscoveredEndpoints(
-            settings.host,
-            probePort,
-            resolveLocalIps,
-          );
-          const freshSanSignature = JSON.stringify(
-            collectSanEntries(settings.host, freshDiscovered, settings.customEndpoints),
-          );
-          const { allowedHosts: freshAllowedHosts } = computeAllowedHostsAndOrigins(
-            settings.port,
-            freshDiscovered,
-            settings.customEndpoints,
-          );
-          const freshAllowedHostsSignature = JSON.stringify([...freshAllowedHosts].sort());
-          if (
-            freshSanSignature !== activeSanSignature ||
-            freshAllowedHostsSignature !== activeAllowedHostsSignature
-          ) {
-            needsListenerRestart = true;
-          }
-        }
-
-        if (needsListenerRestart && handle) {
-          await startListener();
-        }
+        if (handle && (needsListenerRestart || addressesChanged())) await startListener();
 
         const current = await buildStatus();
         let endpoints: string[];

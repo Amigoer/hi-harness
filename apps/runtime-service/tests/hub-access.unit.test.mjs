@@ -540,6 +540,14 @@ test(
     for (const path of [importedKey, join(dir, 'auth', 'remote-hosts', 'builtin', 'hub.json')])
       assert.equal((await stat(path)).mode & 0o777, 0o600);
     await service.stop();
+    const defaults = config.gateway.hubAccess;
+    config.gateway.hubAccess = { ...defaults, enabled: false };
+    await start();
+    assert.equal((await get()).hub.enabled, false);
+    assert.equal(service.hubAccess.getStatus().state, 'disconnected');
+    await save({ hub: { enabled: true } }, 403);
+    await service.stop();
+    config.gateway.hubAccess = defaults;
     await start();
     await waitFor('connected');
     const restored = await get();

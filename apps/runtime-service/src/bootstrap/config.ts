@@ -463,7 +463,7 @@ export function readConfig(
         ? {
             hubAccess: {
               ...hub,
-              enabled,
+              ...(flag !== undefined || hub?.enabled !== undefined || relayUrl ? { enabled } : {}),
               ...(relayUrl ? { relayUrl } : {}),
               ...(relayToken ? { relayToken } : {}),
             },
