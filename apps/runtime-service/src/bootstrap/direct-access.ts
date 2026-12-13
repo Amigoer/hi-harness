@@ -26,6 +26,7 @@ import {
   type GatewayHandle,
 } from '@hi-harness/gateway';
 import { createLogger } from '@hi-harness/observability';
+import { importCertificate, importedCertificate, removeCertificate } from './direct-certificate.js';
 import type { DirectAccessFileConfig } from '../api.js';
 
 const DEFAULT_DIRECT_ACCESS_HOST = '0.0.0.0';
@@ -38,6 +39,8 @@ interface PersistedDirectAccessSettings {
   host: string;
   port: number;
   customEndpoints: string[];
+  serviceName?: string;
+  tls?: 'self_signed' | { certificateId: string };
 }
 
 interface ResolvedTlsMaterial {
@@ -46,6 +49,7 @@ interface ResolvedTlsMaterial {
   tlsMode: 'self_signed' | 'custom_cert';
   trustMode: DirectAccessTrustMode;
   tlsFingerprintSha256: string;
+  expiresAt?: string;
 }
 
 export interface DirectAccessManagerOptions {
@@ -62,6 +66,7 @@ export interface DirectAccessManagerOptions {
 }
 
 export interface DirectAccessManager extends DirectAccessGatewayPort {
+  hostName(): string;
   pairingTarget(
     extraEndpoint?: string,
   ): Promise<Omit<PairingTicketView, 'expiresAt' | 'pairingUri'>>;
@@ -83,7 +88,7 @@ export function normalizeHttpsOrigin(raw: string): string {
   ) {
     throw new ApplicationError(
       'invalid_request',
-      `External endpoint must be an exact HTTPS origin: ${trimmed}`,
+      'External endpoint must be an exact HTTPS origin',
     );
   }
   return parsed.origin;
@@ -201,6 +206,7 @@ export async function createDirectAccessManager(
   const dir = join(options.dataRoot, 'auth', 'direct-access');
   const identityFile = join(dir, 'identity.json');
   const settingsFile = join(dir, 'settings.json');
+  const configuredTls = options.initialConfig?.tls ?? options.gatewayTls;
   const selfKeyFile = join(dir, 'tls-key.pem');
   const selfCertFile = join(dir, 'tls-cert.pem');
   const selfMetaFile = join(dir, 'tls-meta.json');
@@ -236,6 +242,13 @@ export async function createDirectAccessManager(
     try {
       const parsed = JSON.parse(rawSettings) as Partial<PersistedDirectAccessSettings>;
       settings = {
+        ...(typeof parsed.serviceName === 'string' &&
+        parsed.serviceName.trim() &&
+        parsed.serviceName.length <= 64 &&
+        !/[\x00-\x1f]/.test(parsed.serviceName)
+          ? { serviceName: parsed.serviceName.trim() }
+          : {}),
+        ...(parsed.tls ? { tls: parsed.tls } : {}),
         enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : configDefaults.enabled,
         host:
           typeof parsed.host === 'string' && isIP(parsed.host) ? parsed.host : configDefaults.host,
@@ -279,7 +292,12 @@ export async function createDirectAccessManager(
     discoveredEndpoints: readonly string[],
     customEndpoints: readonly string[],
   ): Promise<ResolvedTlsMaterial> {
-    const customTls = options.initialConfig?.tls ?? options.gatewayTls;
+    const customTls =
+      settings.tls === 'self_signed'
+        ? undefined
+        : settings.tls
+          ? importedCertificate(dir, settings.tls.certificateId)
+          : configuredTls;
     if (customTls) {
       const [certPem, keyPem] = await Promise.all([
         readLocalConfigText(customTls.certFile),
@@ -300,6 +318,7 @@ export async function createDirectAccessManager(
         tlsMode: 'custom_cert',
         trustMode,
         tlsFingerprintSha256: spkiFingerprintSha256(cert),
+        expiresAt: new Date(cert.validTo).toISOString(),
       };
     }
 
@@ -398,6 +417,7 @@ export async function createDirectAccessManager(
   async function stopListener(): Promise<void> {
     const current = handle;
     handle = undefined;
+    activeTls = undefined;
     activeSanSignature = '';
     activeAllowedHostsSignature = '';
     if (current) {
@@ -450,8 +470,10 @@ export async function createDirectAccessManager(
       boundPort = actualPort;
       log.info('direct_access.listening', { url: started.url, tlsMode: tls.tlsMode });
     } catch (error) {
-      lastError = error instanceof Error ? error.message : 'Failed to start direct access listener';
-      log.warn('direct_access.start_failed', { error: lastError });
+      lastError = 'Failed to start direct access listener';
+      log.warn('direct_access.start_failed', {
+        errorType: error instanceof Error ? error.name : 'Unknown',
+      });
       throw error;
     }
   }
@@ -468,17 +490,31 @@ export async function createDirectAccessManager(
     const tls =
       activeTls ??
       (await resolveTlsMaterial(discoveredEndpoints, customEndpoints).catch(() => undefined));
-    const tlsMode =
-      tls?.tlsMode ??
-      (options.initialConfig?.tls || options.gatewayTls ? 'custom_cert' : 'self_signed');
+    const tlsSource =
+      settings.tls === 'self_signed'
+        ? 'self_signed'
+        : settings.tls
+          ? 'imported'
+          : configuredTls
+            ? 'configured'
+            : 'self_signed';
+    const tlsMode = tls?.tlsMode ?? (tlsSource === 'self_signed' ? 'self_signed' : 'custom_cert');
     const trustMode = tls?.trustMode ?? (tlsMode === 'custom_cert' ? 'ca' : 'pin');
     return {
       enabled: settings.enabled,
       listening: Boolean(handle),
       ...(handle ? { listenAddress: handle.url } : {}),
       port: activePort,
+      host: settings.host,
+      configuredPort: settings.port,
+      ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
+      tlsSource,
+      hasConfiguredTls: Boolean(configuredTls),
+      ...(tls?.expiresAt ? { certificateExpiresAt: tls.expiresAt } : {}),
       runtimeId,
-      hostName: cleanHostName(),
+      hostName: manager.hostName(),
+      computerName: cleanHostName(),
+      serviceName: settings.serviceName ?? '',
       tlsMode,
       trustMode,
       ...(tls?.tlsFingerprintSha256 ? { tlsFingerprintSha256: tls.tlsFingerprintSha256 } : {}),
@@ -490,6 +526,7 @@ export async function createDirectAccessManager(
   }
 
   const manager: DirectAccessManager = {
+    hostName: () => settings.serviceName || cleanHostName(),
     runtimeId,
     async startIfEnabled() {
       await enqueue(async () => {
@@ -514,38 +551,66 @@ export async function createDirectAccessManager(
             ? normalizeCustomEndpoints(update.customEndpoints)
             : settings.customEndpoints;
         const nextEnabled = update.enabled ?? settings.enabled;
+        const serviceName = update.serviceName ?? settings.serviceName;
 
+        const previousSettings = settings;
+        const oldId = typeof settings.tls === 'object' ? settings.tls.certificateId : undefined;
+        let tls = settings.tls;
+        let importedId: string | undefined;
+        if (update.tls?.source === 'configured') {
+          if (!configuredTls)
+            throw new ApplicationError('invalid_request', 'No deployment certificate');
+          tls = undefined;
+        } else if (update.tls?.source === 'self_signed') {
+          tls = 'self_signed';
+        } else if (update.tls?.source === 'imported') {
+          importedId = await importCertificate(dir, update.tls.certPem, update.tls.keyPem);
+          tls = { certificateId: importedId };
+        }
         const changedListenerConfig =
           nextHost !== settings.host ||
           nextPort !== settings.port ||
+          tls !== settings.tls ||
           JSON.stringify(nextCustom) !== JSON.stringify(settings.customEndpoints);
 
-        const previousSettings = settings;
-        const nextSettings: PersistedDirectAccessSettings = {
+        settings = {
           enabled: nextEnabled,
           host: nextHost,
           port: nextPort,
           customEndpoints: nextCustom,
+          ...(serviceName ? { serviceName } : {}),
+          ...(tls ? { tls } : {}),
         };
-
-        settings = nextSettings;
-        if (!nextEnabled) {
-          lastError = undefined;
-          await stopListener();
-        } else if (!handle || changedListenerConfig) {
-          try {
+        const restart =
+          nextEnabled && (changedListenerConfig || (!handle && update.serviceName === undefined));
+        try {
+          if (!nextEnabled) {
+            lastError = undefined;
+            await stopListener();
+          } else if (restart) {
             await startListener();
-          } catch (error) {
-            const failureMessage = lastError;
-            settings = previousSettings;
-            if (previousSettings.enabled) {
-              await startListener().catch(() => {});
-              if (handle) lastError = failureMessage;
-            }
-            throw error;
           }
+          await writePrivateTextFile(settingsFile, JSON.stringify(settings, null, 2) + '\n');
+        } catch (error) {
+          settings = previousSettings;
+          if (restart || !nextEnabled) {
+            await stopListener();
+            if (previousSettings.enabled) {
+              try {
+                await startListener();
+              } catch {
+                log.warn('direct_access.restore_failed');
+              }
+            }
+          }
+          lastError = 'Could not apply Direct settings';
+          if (importedId) await removeCertificate(dir, importedId);
+          if (!update.tls) throw error;
+          throw new ApplicationError('unavailable', lastError);
         }
-        await writePrivateTextFile(settingsFile, JSON.stringify(settings, null, 2) + '\n');
+        if (oldId && tls !== previousSettings.tls) {
+          await removeCertificate(dir, oldId).catch(() => log.warn('direct_access.cleanup_failed'));
+        }
         return buildStatus();
       });
     },

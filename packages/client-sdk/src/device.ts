@@ -6,6 +6,7 @@ import type {
   DirectAccessSettingsUpdate,
   DirectAccessStatusView,
   DirectAccessTrustMode,
+  HubAccessSettingsUpdate,
   PairingTicketView,
 } from '@hi-harness/contracts';
 import type { ChatTransport } from './chat.js';
@@ -398,6 +399,8 @@ export function createDeviceClient(transport: Pick<ChatTransport, 'request'>) {
     directAccessStatus: () => request<DirectAccessStatusView>('/v1/direct-access/status'),
     updateDirectAccess: (update: DirectAccessSettingsUpdate) =>
       request<DirectAccessStatusView>('/v1/direct-access/settings', 'POST', update),
+    updateHubAccess: (hub: HubAccessSettingsUpdate) =>
+      request<DirectAccessStatusView>('/v1/direct-access/settings', 'POST', { hub }),
     createPairing: <
       T extends { endpoint?: string; transport?: 'direct-e2ee' } | { transport: 'hub' } = {},
     >(

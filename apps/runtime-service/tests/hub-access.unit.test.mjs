@@ -347,3 +347,213 @@ test(
         assert.ok(!frame.includes(privateValue));
   },
 );
+
+test(
+  'Host settings persist independently and two invitations share only the signed-in account',
+  { timeout: 30000 },
+  async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'hh-paths-'));
+    const host = randomBytes(32).toString('hex');
+    const relay = await startHubRelayServer({ host: '127.0.0.1', port: 0 });
+    const ca = getCACertificates();
+    const clients = [];
+    let service;
+    t.after(async () => {
+      for (const client of clients) client.close();
+      setDefaultCACertificates(ca);
+      await service?.stop();
+      await relay.close();
+      await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+    });
+    const config = readConfig(
+      {},
+      {
+        version: 1,
+        logLevel: 'silent',
+        storage: { dataRoot: dir },
+        accounts: [{ tenantId: 'local', accountId: 'local-user', token: host }],
+        gateway: { host: '127.0.0.1', port: 0, hubAccess: { allowInsecureLoopbackHttp: true } },
+        agent: { config: { workspaceRoot: join(dir, 'agents') } },
+      },
+    );
+    async function start() {
+      service = await startRuntimeService(config, {
+        context: debugContext,
+        discoverLocalIps: () => [],
+        createExecution: ({ storage }) => createDebugExecution(storage, 0),
+      });
+    }
+    await start();
+    async function api(bearer, path, body, expected = 200, manage = true) {
+      const res = await fetch(service.url + '/v1/' + path, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: {
+          authorization: 'Bearer ' + bearer,
+          'content-type': 'application/json',
+          ...(manage ? { 'x-hh-host-credential': host } : {}),
+        },
+        body: JSON.stringify(body),
+      });
+      assert.equal(res.status, expected, path);
+      const text = await res.text();
+      assert.ok(!text.includes(relay.hostToken) && !text.includes('PRIVATE KEY'));
+      return JSON.parse(text);
+    }
+    const register = (username) =>
+      api(host, 'auth/register', { username, password: randomBytes(24).toString('hex') });
+    const owner = await register('same@example.com');
+    const other = await register('different@example.com');
+    const settings = 'direct-access/settings';
+    const get = () => api(owner.token, 'direct-access/status');
+    const save = (input, ...args) => api(owner.token, settings, input, ...args);
+    const hub = { relayUrl: relay.url, hostToken: relay.hostToken };
+    const waitFor = async (state) => {
+      for (let i = 0; i < 200; i++) {
+        if (service.hubAccess.getStatus().state === state) break;
+        await delay(20);
+      }
+      assert.equal((await get()).hub.state, state);
+    };
+    assert.equal((await get()).hub.relayUrl, '');
+    for (const body of [{ hub }, { tls: { source: 'self_signed' } }, { serviceName: 'New' }]) {
+      await api(host, settings, body, 403);
+      await save(body, 403, false);
+    }
+    const defaultName = (await get()).hostName;
+    await save({ serviceName: 'x'.repeat(65) }, 400);
+    await save({ serviceName: 'bad\nname' }, 400);
+    assert.equal((await save({ serviceName: ' 家里 Mac ' })).hostName, '家里 Mac');
+    await save({ hub, enabled: true }, 400);
+    await save({ hub: { ...hub, relayUrl: 'http://invalid.example' } }, 400);
+    await save({ hub: { ...hub, hostToken: host } }, 400);
+    await save({ hub: { ...hub, hostToken: owner.token } }, 400);
+    await save({ hub: { ...hub, relayUrl: relay.url + '?token=private' } }, 400);
+    assert.equal((await save({ hub })).hub.tokenConfigured, true);
+    await save({ hub: { relayUrl: 'https://other.example' } }, 400);
+    assert.equal((await get()).hub.relayUrl, relay.url);
+    await save({ hub: { enabled: true, hostToken: randomBytes(24).toString('hex') } });
+    await waitFor('reconnecting');
+    await api(owner.token, 'devices/pairing', { transport: 'hub' }, 503);
+    await save({ hub: { hostToken: relay.hostToken } });
+    await waitFor('connected');
+    const first = await save({
+      enabled: true,
+      host: '127.0.0.1',
+      port: 0,
+      tls: { source: 'self_signed' },
+    });
+    assert.equal(first.listening, true);
+    const root = join(dir, 'auth', 'direct-access');
+    const certPem = await readFile(join(root, 'tls-cert.pem'), 'utf8');
+    const keyPem = await readFile(join(root, 'tls-key.pem'), 'utf8');
+    const tls = { source: 'imported', certPem, keyPem };
+    await save({ tls: { ...tls, keyPem: 'invalid PRIVATE KEY' } }, 400);
+    assert.equal((await get()).listenAddress, first.listenAddress);
+    const internal = first.discoveredEndpoints[0];
+    const publicUrl = 'https://runtime.example';
+    const mixed = await save({ customEndpoints: [publicUrl] });
+    for (const endpoint of [publicUrl, mixed.discoveredEndpoints[0]]) {
+      const issued = await api(owner.token, 'devices/pairing', {
+        transport: 'direct-e2ee',
+        endpoint,
+      });
+      const invite = parseHubPairingUri(issued.pairingUri);
+      assert.equal(invite.directUrl, endpoint);
+      assert.equal(invite.tlsFingerprintSha256, first.tlsFingerprintSha256);
+    }
+    assert.deepEqual((await get()).customEndpoints, [publicUrl]);
+    assert.ok(internal.startsWith('https://127.0.0.1:'));
+    await save({ customEndpoints: [] });
+    const imported = await save({ tls });
+    assert.equal(imported.tlsSource, 'imported');
+    assert.equal(imported.tlsFingerprintSha256, first.tlsFingerprintSha256);
+    const stored = JSON.parse(await readFile(join(root, 'settings.json'), 'utf8'));
+    assert.ok(!JSON.stringify(stored).includes('PRIVATE KEY'));
+    const importedKey = join(root, stored.tls.certificateId + '.key');
+    for (const path of [importedKey, join(dir, 'auth', 'remote-hosts', 'builtin', 'hub.json')])
+      assert.equal((await stat(path)).mode & 0o777, 0o600);
+    await service.stop();
+    await start();
+    await waitFor('connected');
+    const restored = await get();
+    assert.equal(restored.hostName, '家里 Mac');
+    assert.equal(restored.tlsSource, 'imported');
+    assert.equal(restored.listening, true);
+    assert.equal(restored.configuredPort, 0);
+    setDefaultCACertificates([...ca, certPem]);
+    const session = '/v1/auth/session';
+    const main = '/v1/conversations/main';
+    async function pair(account, transport) {
+      const ticket = await api(account.token, 'devices/pairing', { transport });
+      const invite = parseHubPairingUri(ticket.pairingUri, { allowInsecureLoopbackHttp: true });
+      assert.equal(invite.transport, transport);
+      assert.equal(invite.hostName, '家里 Mac');
+      assert.ok(
+        !JSON.stringify(invite).includes(relay.hostToken) &&
+          !JSON.stringify(invite).includes('PRIVATE KEY'),
+      );
+      const deviceIdentity = await generateIdentity();
+      const channel =
+        transport === 'hub'
+          ? createHubRelayChannel({
+              ...invite,
+              deviceId: deviceIdentity.id,
+              allowInsecureLoopbackHttp: true,
+            })
+          : directChannel(
+              invite.directUrl,
+              invite.hostId,
+              deviceIdentity.id,
+              invite.tlsFingerprintSha256,
+            );
+      const options = { ...invite, deviceIdentity, channel };
+      await pairDevice(options);
+      const client = await createSecureTransport(options);
+      clients.push(client);
+      const view = await client.chat.request(session);
+      assert.equal(view.runtimeId, restored.runtimeId);
+      assert.equal(view.account.accountId, account.account.accountId);
+      assert.equal(view.encryptedRoutes.length, 2);
+      const conversationId = (await client.chat.request(main)).conversationId;
+      assert.equal(conversationId, (await api(account.token, 'conversations/main')).conversationId);
+      return { client, grant: view.device.deviceId, conversationId };
+    }
+    const direct = await pair(owner, 'direct-e2ee');
+    const viaHub = await pair(owner, 'hub');
+    assert.notEqual(direct.grant, viaHub.grant);
+    assert.equal(direct.conversationId, viaHub.conversationId);
+    const separate = await pair(other, 'hub');
+    assert.notEqual(separate.conversationId, direct.conversationId);
+    assert.deepEqual(
+      (await api(other.token, 'devices')).items.map((d) => d.deviceId),
+      [separate.grant],
+    );
+    assert.equal((await api(owner.token, 'devices')).items.length, 2);
+    const renamed = await save({ serviceName: '办公室 Mac' });
+    assert.equal(renamed.listenAddress, restored.listenAddress);
+    assert.equal(renamed.hub.hostId, restored.hub.hostId);
+    assert.equal((await viaHub.client.chat.request(session)).device.deviceId, viaHub.grant);
+    assert.equal((await save({ serviceName: '' })).hostName, defaultName);
+    for (const transport of ['hub', 'direct-e2ee']) {
+      const { pairingUri } = await api(owner.token, 'devices/pairing', { transport });
+      assert.equal(
+        parseHubPairingUri(pairingUri, { allowInsecureLoopbackHttp: true }).hostName,
+        defaultName,
+      );
+    }
+    await api(owner.token, 'devices/' + viaHub.grant + '/revoke', {});
+    await assert.rejects(viaHub.client.chat.request(session), /untrusted_device/);
+    assert.equal(
+      (await separate.client.chat.request(session)).account.accountId,
+      other.account.accountId,
+    );
+    assert.equal((await save({ hub: { enabled: false } })).hub.state, 'disconnected');
+    assert.equal((await direct.client.chat.request(session)).device.deviceId, direct.grant);
+    await save({ tls: { source: 'self_signed' } });
+    await assert.rejects(stat(importedKey), { code: 'ENOENT' });
+    await service.stop();
+    await start();
+    assert.equal((await get()).hub.enabled, false);
+    assert.equal((await get()).listening, true);
+  },
+);

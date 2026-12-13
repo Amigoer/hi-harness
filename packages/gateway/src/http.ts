@@ -44,6 +44,7 @@ import {
   type DevicePlatform,
   type DirectAccessSettingsUpdate,
   type DirectAccessStatusView,
+  type HubAccessSettingsUpdate,
   type ErrorCode,
   type JsonValue,
   type RequestContext,
@@ -946,17 +947,61 @@ async function requireRemoteManagement(gateway: GatewayContext, request: Gateway
   return deps;
 }
 
+function withHubStatus(deps: GatewayDependencies, status: DirectAccessStatusView) {
+  const hub = deps.encryptedDevices?.hubStatus?.();
+  return {
+    ...status,
+    ...(hub ? { hub } : {}),
+    ...(deps.encryptedDevices?.hubEnabled ? { hubEnabled: true } : {}),
+  };
+}
+
+function settingsObject(value: JsonValue): value is Record<string, JsonValue> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function hubSettings(value: JsonValue): HubAccessSettingsUpdate {
+  if (
+    !settingsObject(value) ||
+    !Object.keys(value).length ||
+    Object.keys(value).some((key) => !['enabled', 'relayUrl', 'hostToken'].includes(key)) ||
+    (value['enabled'] !== undefined && typeof value['enabled'] !== 'boolean') ||
+    (value['relayUrl'] !== undefined &&
+      (typeof value['relayUrl'] !== 'string' || value['relayUrl'].length > 2048)) ||
+    (value['hostToken'] !== undefined &&
+      (typeof value['hostToken'] !== 'string' || !/^[!-~]{1,4096}$/.test(value['hostToken'])))
+  )
+    throw new ApplicationError('invalid_request', 'Invalid Hub settings');
+  return value as HubAccessSettingsUpdate;
+}
+
+function directTls(value: JsonValue): NonNullable<DirectAccessSettingsUpdate['tls']> {
+  if (settingsObject(value)) {
+    const source = value['source'];
+    if ((source === 'configured' || source === 'self_signed') && Object.keys(value).length === 1)
+      return { source };
+    if (
+      source === 'imported' &&
+      typeof value['certPem'] === 'string' &&
+      typeof value['keyPem'] === 'string'
+    )
+      return { source, certPem: value['certPem'], keyPem: value['keyPem'] };
+  }
+  throw new ApplicationError('invalid_request', 'Invalid TLS settings');
+}
+
 @Controller('v1')
 export class DeviceManagementController {
   constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {}
   @Get('direct-access/status')
   async directAccessStatus(@Req() request: GatewayRequest): Promise<DirectAccessStatusView> {
     const deps = assertLoopbackSurface(this.gateway, request);
+    await rejectDeviceSession(deps, request);
     await assertHostCredential(deps, request, true);
     if (!deps.directAccess)
       throw new ApplicationError('not_implemented', 'Direct access is not configured');
     const status = await deps.directAccess.status();
-    return deps.encryptedDevices?.hubEnabled ? { ...status, hubEnabled: true } : status;
+    return withHubStatus(deps, status);
   }
   @Post('direct-access/settings')
   @HttpCode(200)
@@ -964,11 +1009,45 @@ export class DeviceManagementController {
     @Req() request: GatewayRequest,
   ): Promise<DirectAccessStatusView> {
     const deps = assertLoopbackSurface(this.gateway, request);
+    await rejectDeviceSession(deps, request);
     await assertHostCredential(deps, request, true);
     if (!deps.directAccess)
       throw new ApplicationError('not_implemented', 'Direct access is not configured');
-    const input = await body(request, 16 * 1024);
+    const input = await body(request);
     const update: DirectAccessSettingsUpdate = {};
+    // Legacy Direct CLI commands support a standalone host bearer. New settings also
+    // require a signed-in owner and the separate credential from the desktop bridge.
+    if (
+      input['hub'] !== undefined ||
+      input['tls'] !== undefined ||
+      input['serviceName'] !== undefined
+    ) {
+      await assertHostCredential(deps, request, false);
+      const auth = request.headers.authorization;
+      if (!auth?.startsWith('Bearer ')) throw new ApplicationError('forbidden', 'Account required');
+      const owner = await authenticated(deps, auth.slice(7), request.requestId);
+      const account = await deps.accounts?.account(owner);
+      if (!account || account.kind === 'local' || owner.principalId !== owner.scope.accountId)
+        throw new ApplicationError('forbidden', 'Signed-in account owner required');
+      if (input['hub'] !== undefined) {
+        if (!deps.encryptedDevices?.updateHub)
+          throw new ApplicationError('not_implemented', 'Hub management is unavailable');
+        if (Object.keys(input).length !== 1)
+          throw new ApplicationError('invalid_request', 'Update one connection at a time');
+        const settings = hubSettings(input['hub']);
+        if (settings.hostToken === auth.slice(7))
+          throw new ApplicationError('invalid_request', 'Use a separate Hub credential');
+        await deps.encryptedDevices.updateHub(settings);
+        return withHubStatus(deps, await deps.directAccess.status());
+      }
+      if (input['serviceName'] !== undefined) {
+        const name = string(input, 'serviceName');
+        if (name.length > 64 || /[\x00-\x1f]/.test(name))
+          throw new ApplicationError('invalid_request', 'Invalid service name');
+        update.serviceName = name.trim();
+      }
+      if (input['tls'] !== undefined) update.tls = directTls(input['tls']);
+    }
     if (input['enabled'] !== undefined) {
       if (typeof input['enabled'] !== 'boolean')
         throw new ApplicationError('invalid_request', 'enabled must be a boolean');
@@ -1005,7 +1084,7 @@ export class DeviceManagementController {
       update.customEndpoints = input['customEndpoints'] as string[];
     }
     const status = await deps.directAccess.updateSettings(update);
-    return deps.encryptedDevices?.hubEnabled ? { ...status, hubEnabled: true } : status;
+    return withHubStatus(deps, status);
   }
   @Post('devices/:deviceId/rename')
   @HttpCode(200)

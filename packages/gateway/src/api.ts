@@ -4,6 +4,8 @@ import type {
   DeviceGrantView,
   DirectAccessSettingsUpdate,
   DirectAccessStatusView,
+  HubAccessSettingsUpdate,
+  HubAccessStatusView,
   GatewayStatus,
   PairingTicketView,
   RequestContext,
@@ -84,6 +86,8 @@ export interface GatewayDependencies {
   };
   encryptedDevices?: {
     hubEnabled: boolean;
+    hubStatus?(): HubAccessStatusView;
+    updateHub?(input: HubAccessSettingsUpdate): Promise<void>;
     invite(
       owner: RequestContext,
       transport: 'direct-e2ee' | 'hub',

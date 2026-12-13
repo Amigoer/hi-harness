@@ -1,9 +1,9 @@
-import { isLocalRegularFile } from '@hi-harness/fs';
+import { isLocalRegularFile, readOptionalTextFile, writePrivateTextFile } from '@hi-harness/fs';
 import { join } from 'node:path';
-import { hostname } from 'node:os';
 import {
   ApplicationError,
   type EncryptedRoute,
+  type HubAccessSettingsUpdate,
   type AccountRequestContext,
 } from '@hi-harness/contracts';
 import {
@@ -17,17 +17,34 @@ import type { HubAccessFileConfig } from '../api.js';
 import type { DirectAccessManager } from './direct-access.js';
 import type { GatewayDependencies } from '@hi-harness/gateway';
 
-export type RemoteAccessManager = ReturnType<typeof createRemoteAccessManager>;
-export function createRemoteAccessManager(
+export type RemoteAccessManager = Awaited<ReturnType<typeof createRemoteAccessManager>>;
+export async function createRemoteAccessManager(
   options: RemoteHostOptions & {
     dataRoot: string;
     config?: HubAccessFileConfig;
+    isAccountToken(token: string): boolean;
     direct: DirectAccessManager;
     publicUrl?: string;
   },
 ) {
-  const { config } = options;
+  const defaults = options.config ?? {};
   const directory = join(options.dataRoot, 'auth', 'remote-hosts', 'builtin');
+  const settingsFile = join(directory, 'hub.json');
+  const defaultUrl = defaults.relayUrl ? relayOrigin(defaults.relayUrl, defaults) : '';
+  // Keep credentials supplied by deployment configuration out of desktop overrides.
+  const saved = await readOptionalTextFile(settingsFile);
+  const overrides: HubAccessSettingsUpdate = saved ? JSON.parse(saved) : {};
+  let relayUrl = overrides.relayUrl ? relayOrigin(overrides.relayUrl, defaults) : defaultUrl;
+  let enabled = overrides.enabled ?? (Boolean(relayUrl) && defaults.enabled !== false);
+  let hostToken = overrides.hostToken;
+  function tokenFor(url: string, token: string | undefined) {
+    const value = token ?? (url === defaultUrl ? defaults.relayToken : undefined);
+    if (value && options.isAccountToken(value))
+      throw new ApplicationError('invalid_request', 'Use a separate Hub credential');
+    return value;
+  }
+  let generation = 0;
+  let pending = Promise.resolve();
   let builtin: RemoteHost | undefined;
   let starting: Promise<RemoteHost> | undefined;
   let agent: ReturnType<typeof connectHostToHub> | undefined;
@@ -36,7 +53,7 @@ export function createRemoteAccessManager(
 
   async function encryptedRoutes() {
     const routes: EncryptedRoute[] = [];
-    if (agent && config?.relayUrl) routes.push({ transport: 'hub', relayUrl: config.relayUrl });
+    if (agent && relayUrl) routes.push({ transport: 'hub', relayUrl });
     const direct = await options.direct.activeStatus();
     if (direct?.listening)
       for (const directUrl of direct.endpoints) {
@@ -90,19 +107,68 @@ export function createRemoteAccessManager(
       });
     },
   };
-  async function startIfEnabled() {
-    if (!config?.relayUrl || config.enabled === false) return;
-    const relayUrl = relayOrigin(config.relayUrl, config);
-    const remote = await ensureHost();
+  function stopHub() {
+    generation++;
+    agent?.close();
+    agent = undefined;
+    state = 'disconnected';
+  }
+
+  function connect(remote: RemoteHost) {
+    const current = generation;
+    const token = tokenFor(relayUrl, hostToken);
     agent = connectHostToHub({
       relayUrl,
       secureHost: remote.host,
-      ...(config.relayToken ? { relayAuthToken: config.relayToken } : {}),
-      allowInsecureLoopbackHttp: config.allowInsecureLoopbackHttp === true,
-      onState: (value) => {
-        state = value;
+      ...(token ? { relayAuthToken: token } : {}),
+      allowInsecureLoopbackHttp: defaults.allowInsecureLoopbackHttp === true,
+      onState(value) {
+        if (current === generation) state = value;
       },
     });
+  }
+
+  function serialize(operation: () => Promise<void>) {
+    const result = pending.then(operation);
+    pending = result.catch(() => undefined);
+    return result;
+  }
+
+  function startIfEnabled() {
+    return serialize(async () => {
+      if (enabled && !agent && relayUrl) connect(await ensureHost());
+    });
+  }
+
+  async function saveHub(update: HubAccessSettingsUpdate) {
+    if (stopped) throw new ApplicationError('unavailable', 'Runtime is stopping');
+    let url: string;
+    try {
+      url = relayOrigin(update.relayUrl ?? relayUrl, defaults);
+    } catch {
+      throw new ApplicationError('invalid_request', 'Invalid Hub origin');
+    }
+    // A URL edit must never redirect an existing bearer to a different host.
+    if (url !== relayUrl && !update.hostToken)
+      throw new ApplicationError('invalid_request', 'Enter a new Host Token for this Hub');
+    const token = update.hostToken ?? hostToken;
+    tokenFor(url, token);
+    const nextEnabled = update.enabled ?? enabled;
+    const remote = nextEnabled ? await ensureHost() : undefined;
+    await writePrivateTextFile(
+      settingsFile,
+      JSON.stringify({
+        enabled: nextEnabled,
+        ...(token !== undefined || url !== defaultUrl ? { relayUrl: url } : {}),
+        ...(token !== undefined ? { hostToken: token } : {}),
+      }) + '\n',
+    );
+    if (agent && nextEnabled && url === relayUrl && token === hostToken) return;
+    stopHub();
+    enabled = nextEnabled;
+    relayUrl = url;
+    hostToken = token;
+    if (remote && !stopped) connect(remote);
   }
   function active() {
     if (!builtin || stopped)
@@ -110,19 +176,34 @@ export function createRemoteAccessManager(
     return builtin;
   }
   const management: NonNullable<GatewayDependencies['encryptedDevices']> = {
-    hubEnabled: !!config?.relayUrl && config.enabled !== false,
+    get hubEnabled() {
+      return enabled;
+    },
+    hubStatus: () => ({
+      enabled,
+      relayUrl,
+      tokenConfigured: Boolean(hostToken || (relayUrl === defaultUrl && defaults.relayToken)),
+      state,
+      ...(builtin ? { hostId: builtin.host.hostId } : {}),
+    }),
+    updateHub: (update) => serialize(() => saveHub(update)),
     async invite(owner, transport, endpoint) {
       if (transport === 'hub') {
-        if (!agent || !config?.relayUrl)
+        if (!agent || state !== 'connected')
           throw new ApplicationError('unavailable', 'Hub is inactive');
         const invite = await active().invite(owner, {
-          relayUrl: relayOrigin(config.relayUrl, config),
-          hostName: hostname(),
+          relayUrl,
+          hostName: options.direct.hostName(),
         });
-        return { pairingUri: formatHubPairingUri(invite, config), expiresAt: invite.expiresAt };
+        return { pairingUri: formatHubPairingUri(invite, defaults), expiresAt: invite.expiresAt };
       }
-      const target = await options.direct.pairingTarget(endpoint);
-      const directUrl = target.endpoints[0];
+      // Selecting a detected LAN address must not add it to the permanent CLI overrides.
+      const detected =
+        endpoint && (await options.direct.activeStatus())?.discoveredEndpoints.includes(endpoint);
+      const target = await options.direct.pairingTarget(detected ? undefined : endpoint);
+      const directUrl = detected
+        ? target.endpoints.find((url) => url === endpoint)
+        : target.endpoints[0];
       if (!directUrl) throw new ApplicationError('unavailable', 'No HTTPS endpoint available');
       const remote = await ensureHost();
       const invite = await remote.invite(owner, {
@@ -156,8 +237,8 @@ export function createRemoteAccessManager(
     forget: (owner: AccountRequestContext, id: string) => builtin?.forget(owner, id),
     async close() {
       stopped = true;
-      agent?.close();
-      agent = undefined;
+      await pending;
+      stopHub();
       await starting?.catch(() => undefined);
       await builtin?.close();
       builtin = undefined;

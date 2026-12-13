@@ -3082,13 +3082,9 @@ async function startWithProvider(
         }),
       });
       const hubConfig = config.gateway.hubAccess;
-      if (
-        hubConfig?.enabled &&
-        hubConfig.relayToken &&
-        config.accounts.some((account) => sameToken(hubConfig.relayToken!, account.token))
-      )
-        throw new Error('Use a separate Hub credential');
-      remoteAccessManager = createRemoteAccessManager({
+      remoteAccessManager = await createRemoteAccessManager({
+        isAccountToken: (token) =>
+          config.accounts.some((account) => sameToken(token, account.token)),
         direct: directAccessManager,
         ...(config.gateway.publicUrl ? { publicUrl: config.gateway.publicUrl } : {}),
         dataRoot: config.storage.dataRoot,
@@ -3207,9 +3203,7 @@ async function startWithProvider(
     }
     return {
       url: gateway.url,
-      ...(remoteAccessManager && config.gateway.hubAccess?.enabled
-        ? { hubAccess: { getStatus: remoteAccessManager.getStatus } }
-        : {}),
+      ...(remoteAccessManager ? { hubAccess: { getStatus: remoteAccessManager.getStatus } } : {}),
       ...(localRuntimes ? { localRuntimes } : {}),
       ...(nativeRuntime ? { tryPauseForRestart: nativeRuntime.tryPauseForRestart } : {}),
       beginStorageRestart() {
