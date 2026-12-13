@@ -463,6 +463,23 @@ test(
     }
     assert.deepEqual((await get()).customEndpoints, [publicUrl]);
     assert.ok(internal.startsWith('https://127.0.0.1:'));
+    const mistaken = 'https://second.example';
+    await save({ customEndpoints: [publicUrl, mistaken] });
+    await save({
+      hub: { relayUrl: mistaken, enabled: false, hostToken: randomBytes(32).toString('hex') },
+    });
+    const directOnly = await api(owner.token, 'devices/pairing', { transport: 'direct-e2ee' });
+    assert.equal(parseHubPairingUri(directOnly.pairingUri).directUrl, publicUrl);
+    assert.ok(!directOnly.endpoints.includes(mistaken));
+    await api(
+      owner.token,
+      'devices/pairing',
+      { transport: 'direct-e2ee', endpoint: mistaken },
+      400,
+    );
+    assert.deepEqual((await get()).customEndpoints, [publicUrl, mistaken]);
+    await save({ hub: { ...hub, enabled: true } });
+    await waitFor('connected');
     await save({ customEndpoints: [] });
     const imported = await save({ tls });
     assert.equal(imported.tlsSource, 'imported');

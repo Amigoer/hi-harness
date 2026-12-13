@@ -51,12 +51,17 @@ export async function createRemoteAccessManager(
   let state: HubState = 'disconnected';
   let stopped = false;
 
+  function isRelay(url: string) {
+    return url === relayUrl.replace(/^wss:/, 'https:');
+  }
+
   async function encryptedRoutes() {
     const routes: EncryptedRoute[] = [];
     if (agent && relayUrl) routes.push({ transport: 'hub', relayUrl });
     const direct = await options.direct.activeStatus();
     if (direct?.listening)
       for (const directUrl of direct.endpoints) {
+        if (isRelay(directUrl)) continue;
         routes.push({
           transport: 'direct-e2ee',
           directUrl,
@@ -65,7 +70,8 @@ export async function createRemoteAccessManager(
             : {}),
         });
       }
-    if (options.publicUrl) routes.push({ transport: 'direct-e2ee', directUrl: options.publicUrl });
+    if (options.publicUrl && !isRelay(options.publicUrl))
+      routes.push({ transport: 'direct-e2ee', directUrl: options.publicUrl });
     return routes;
   }
 
@@ -197,13 +203,17 @@ export async function createRemoteAccessManager(
         });
         return { pairingUri: formatHubPairingUri(invite, defaults), expiresAt: invite.expiresAt };
       }
+      if (endpoint && isRelay(endpoint.trim()))
+        throw new ApplicationError(
+          'invalid_request',
+          'Choose a Direct address different from the Hub',
+        );
       // Selecting a detected LAN address must not add it to the permanent CLI overrides.
       const detected =
         endpoint && (await options.direct.activeStatus())?.discoveredEndpoints.includes(endpoint);
       const target = await options.direct.pairingTarget(detected ? undefined : endpoint);
-      const directUrl = detected
-        ? target.endpoints.find((url) => url === endpoint)
-        : target.endpoints[0];
+      const endpoints = target.endpoints.filter((url) => !isRelay(url));
+      const directUrl = detected ? endpoints.find((url) => url === endpoint) : endpoints[0];
       if (!directUrl) throw new ApplicationError('unavailable', 'No HTTPS endpoint available');
       const remote = await ensureHost();
       const invite = await remote.invite(owner, {
@@ -213,7 +223,12 @@ export async function createRemoteAccessManager(
           ? { tlsFingerprintSha256: target.tlsFingerprintSha256 }
           : {}),
       });
-      return { ...target, pairingUri: formatHubPairingUri(invite), expiresAt: invite.expiresAt };
+      return {
+        ...target,
+        endpoints,
+        pairingUri: formatHubPairingUri(invite),
+        expiresAt: invite.expiresAt,
+      };
     },
     async profiles(owner) {
       if (!builtin && !starting && !(await isLocalRegularFile(join(directory, 'host.json'))))
