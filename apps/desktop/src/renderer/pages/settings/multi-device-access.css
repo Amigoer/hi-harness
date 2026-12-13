@@ -131,6 +131,17 @@
   padding: 12px 14px;
 }
 
+.multi-device-row .multi-device-status-dot {
+  display: inline-block;
+  margin-inline-start: 6px;
+  vertical-align: middle;
+  color: var(--muted);
+}
+
+.multi-device-row .multi-device-status-dot[data-online='true'] {
+  color: var(--hh-success-ink);
+}
+
 .multi-device-row + .multi-device-row {
   border-block-start: var(--hh-divider-width) dashed var(--field-border);
 }

@@ -115,4 +115,46 @@ for (const lang of ['zh-CN', 'en']) {
     throw Error('Stopping Direct disrupted Hub');
   await switchTo(hub, false);
 }
+// Exercise all three device status responses after the live pairing checks.
+const listDevices = deviceClient.listDevices;
+const grant = { platform: 'ios', grantSource: 'pairing', lastSeenAt: new Date().toISOString() };
+try {
+  deviceClient.listDevices = async () => ({
+    items: [
+      {
+        ...grant,
+        deviceId: 'one',
+        deviceName: 'Phone',
+        alias: 'Work',
+        deviceModel: 'Model A',
+        online: true,
+      },
+      { ...grant, deviceId: 'two', deviceName: 'Tablet', online: false },
+      { ...grant, deviceId: 'three', deviceName: 'Other' },
+    ],
+  });
+  for (const lang of ['zh-CN', 'en']) {
+    await saveDesktopLanguage(lang);
+    root.render(<MultiDeviceAccessSettings key={'devices-' + lang} session={status.session} />);
+    await wait('localized device status', () =>
+      find(`.multi-device-row [aria-label="${t('settings.devices.online')}"]`),
+    );
+    const names = Array.from(document.querySelectorAll('.multi-device-row .settings-form-label'));
+    if (names.map((name) => name.textContent).join('|') !== 'Work · Model A|Tablet|Other')
+      throw Error('Unexpected device name or visible status text');
+    for (const [index, key] of ['online', 'offline'].entries()) {
+      const label = t('settings.devices.' + key);
+      const dot = names[index].querySelector('[role=img]');
+      if (
+        dot?.getAttribute('aria-label') !== label ||
+        dot.dataset.uiTooltip !== label ||
+        !dot.offsetWidth
+      )
+        throw Error('Missing device status indicator or tooltip');
+    }
+    if (names[2].querySelector('[role=img]')) throw Error('Unknown device status displayed');
+  }
+} finally {
+  deviceClient.listDevices = listDevices;
+}
 await fetch('/done');

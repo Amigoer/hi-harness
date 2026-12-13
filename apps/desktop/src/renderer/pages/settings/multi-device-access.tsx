@@ -43,6 +43,20 @@ function formatPlatform(platform: DevicePlatform): string {
   }
 }
 
+function DeviceStatusDot({ online }: { online: DeviceGrantView['online'] }) {
+  if (typeof online !== 'boolean') return null;
+  const label = t(online ? 'settings.devices.online' : 'settings.devices.offline');
+  return (
+    <span
+      className="multi-device-status-dot"
+      role="img"
+      aria-label={label}
+      data-ui-tooltip={label}
+      data-online={online}
+    />
+  );
+}
+
 function formatLastActive(iso: string, nowMs: number): string {
   const time = Date.parse(iso);
   if (!Number.isFinite(time)) return iso;
@@ -635,15 +649,13 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
             {devices.map((device) => (
               <li key={device.deviceId} className="multi-device-row">
                 <SettingsFormCopy
-                  label={[
-                    device.alias || device.deviceName,
-                    device.deviceModel,
-                    device.online === undefined
-                      ? ''
-                      : t(device.online ? 'settings.devices.online' : 'settings.devices.offline'),
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
+                  label={
+                    <>
+                      {device.alias || device.deviceName}
+                      <DeviceStatusDot online={device.online} />
+                      {device.deviceModel && ` · ${device.deviceModel}`}
+                    </>
+                  }
                   description={t('settings.devices.deviceMeta', {
                     platform: formatPlatform(device.platform),
                     source:
