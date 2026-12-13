@@ -214,13 +214,77 @@ for (const lang of ['zh-CN', 'en']) {
     throw Error('Expected a separate collapsed certificate section');
   section.querySelector('summary').click();
   const first = await checkRootCode(current.customEndpoints[0], ca.downloadPath);
+  if (!section.textContent.includes(ca.name) || !section.textContent.includes(ca.fingerprintSha256))
+    throw Error('Missing certificate identity');
+
+  const original = rootImage();
+  const tabs = section.querySelectorAll('[role=tab]');
+  const shared = section.querySelector('.multi-device-root-content > p');
   if (
-    !section.textContent.includes(ca.name) ||
-    !section.textContent.includes(ca.fingerprintSha256) ||
-    !section.textContent.includes(t('settings.devices.root.verify')) ||
-    !section.textContent.includes(t('settings.devices.root.trust'))
+    tabs.length !== 2 ||
+    !shared.textContent.includes(t('settings.devices.root.scan')) ||
+    /iPhone|Safari|Android/.test(shared.textContent)
   )
-    throw Error('Missing certificate identity or localized trust instructions');
+    throw Error('Certificate download guidance must be platform-neutral');
+
+  async function checkGuide(platform) {
+    const panel = await wait(platform + ' instructions', () => {
+      const active = section.querySelector('[role=tab][aria-selected=true]');
+      return (
+        active?.textContent.trim() === t('settings.devices.platform.' + platform) &&
+        section.querySelector('[role=tabpanel]:not([hidden])')
+      );
+    });
+    const ios = platform === 'ios';
+    const keys = ios
+      ? ['ios.download', 'verify', 'trust', 'pair']
+      : [
+          'android.pair',
+          'android.browser',
+          'android.download',
+          'android.verify',
+          'android.install',
+        ];
+    if (
+      keys.some((key) => !panel.textContent.includes(t('settings.devices.root.' + key))) ||
+      (ios ? /Android|\.cer\b/ : /iPhone|Safari|VPN/).test(panel.textContent)
+    )
+      throw Error('Mixed or missing certificate instructions');
+    if (
+      !ios &&
+      (panel.querySelector('p')?.textContent !== t('settings.devices.root.android.pair') ||
+        panel.querySelector('ol')?.textContent.includes(t('settings.devices.root.android.pair')) ||
+        panel.querySelector('ol li')?.textContent !== t('settings.devices.root.android.download'))
+    )
+      throw Error('App pairing must be separate from optional browser installation');
+    if (section.scrollWidth > section.clientWidth)
+      throw Error('Certificate instructions overflow the available width');
+    if (
+      rootImage() !== original ||
+      rootImage().src !== first ||
+      section.querySelectorAll('img').length !== 1 ||
+      section.querySelector('code')?.textContent !== ca.fingerprintSha256
+    )
+      throw Error('Changing instructions changed the certificate QR or fingerprint');
+  }
+  await checkGuide('ios');
+  tabs[1].click();
+  await checkGuide('android');
+  await checkRootCode(current.customEndpoints[0], ca.downloadPath);
+  tabs[0].click();
+  await checkGuide('ios');
+  // Repeat the round trip by keyboard at a narrow settings width.
+  section.style.maxWidth = '320px';
+  tabs[0].focus();
+  tabs[0].dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }),
+  );
+  await checkGuide('android');
+  tabs[1].dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }),
+  );
+  await checkGuide('ios');
+  section.style.removeProperty('max-width');
 
   const select = find('.multi-device-target [role=combobox]');
   select.focus();

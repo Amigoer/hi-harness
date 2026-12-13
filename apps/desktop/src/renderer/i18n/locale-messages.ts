@@ -595,14 +595,25 @@ export const zhCN = {
   'settings.devices.tlsPair': '旧版 TLS 扫码配对',
   'settings.devices.root.install': '安装自签根证书',
   'settings.devices.root.scan':
-    '用 iPhone 系统相机扫描下方二维码，在 Safari 中下载根证书。此码仅用于下载证书。',
+    '此二维码仅用于下载根证书。在 hi harness App 中配对时，请扫描 Direct 配对码。',
   'settings.devices.root.qrAlt': '自签根证书下载二维码',
   'settings.devices.root.qrFailed': '无法生成证书下载二维码，请复制下载链接。',
   'settings.devices.root.fingerprint': '根证书 SHA-256 指纹',
   'settings.devices.root.copy': '复制证书下载链接',
   'settings.devices.root.copied': '已复制证书下载链接。',
   'settings.devices.root.warning':
-    '仅信任自己的 Runtime。首次访问时 Safari 可能显示安全警告。请先核实地址和证书，无法确认时请停止。',
+    '仅信任自己的 Runtime。遇到安全警告时，请先核实地址和证书，无法确认时请停止。',
+  'settings.devices.root.platform': '按系统查看证书安装说明',
+  'settings.devices.root.ios.download':
+    '用 iPhone 系统相机扫描上方证书码，在 Safari 中下载根证书。首次访问时 Safari 可能显示安全警告。',
+  'settings.devices.root.android.pair':
+    '在 hi harness App 中直接扫描 Direct 配对码。App 会校验码内的公钥指纹，通常无需安装根证书。',
+  'settings.devices.root.android.browser': '仅浏览器需要时安装（可选）',
+  'settings.devices.root.android.download': '扫描上方证书码，下载 .cer 文件。',
+  'settings.devices.root.android.verify':
+    '查看证书详情，逐位核对上方完整的 SHA-256 指纹。指纹不符或无法核对时，请勿安装。',
+  'settings.devices.root.android.install':
+    '核对无误后，在系统设置中搜索「安装证书」，选择「CA 证书」，再选择下载的 .cer 文件。菜单因厂商而异，部分应用不信任用户安装的证书。',
   'settings.devices.root.verify':
     '在「设置 → 通用 → VPN 与设备管理」中选择已下载的描述文件，或在「设置」首页点「已下载描述文件」直达。安装前请查看证书详情，逐位核对上方完整的 SHA-256 指纹。指纹不符或无法核对时，请勿安装。',
   'settings.devices.root.trust':
@@ -3839,7 +3850,7 @@ export const en = {
   'settings.devices.tlsPair': 'Legacy TLS pairing QR',
   'settings.devices.root.install': 'Install self-signed root certificate',
   'settings.devices.root.scan':
-    'Scan with the iPhone Camera app and open the link in Safari. This QR code only downloads the root certificate.',
+    'This QR code only downloads the root certificate. To pair in the hi harness app, scan the Direct pairing code.',
   'settings.devices.root.qrAlt': 'Self-signed root certificate download QR code',
   'settings.devices.root.qrFailed':
     'Could not generate the certificate QR code. Copy the download link instead.',
@@ -3847,7 +3858,19 @@ export const en = {
   'settings.devices.root.copy': 'Copy certificate link',
   'settings.devices.root.copied': 'Certificate download link copied.',
   'settings.devices.root.warning':
-    'Only trust your own Runtime. Safari may show a security warning on the first visit. Stop if you cannot verify the address and certificate.',
+    'Only trust your own Runtime. If you see a security warning, verify the address and certificate. Stop if you cannot verify both.',
+  'settings.devices.root.platform': 'Certificate instructions by operating system',
+  'settings.devices.root.ios.download':
+    'Scan the certificate QR code above with the iPhone Camera app and download the root certificate in Safari. Safari may show a security warning on the first visit.',
+  'settings.devices.root.android.pair':
+    'Scan the Direct pairing code in the hi harness app. The app verifies the public key fingerprint in the code, so you usually do not need to install the root certificate.',
+  'settings.devices.root.android.browser': 'Optional installation for browsers',
+  'settings.devices.root.android.download':
+    'Only if your browser needs the certificate, scan the certificate QR code above to download the .cer file.',
+  'settings.devices.root.android.verify':
+    'Open the certificate details and compare the full SHA-256 fingerprint with the one above. Do not install if it differs or you cannot verify it.',
+  'settings.devices.root.android.install':
+    'If it matches, search Settings for “Install a certificate”, choose “CA certificate” and select the downloaded .cer file. Menus vary by manufacturer. Some apps do not trust certificates installed by users.',
   'settings.devices.root.verify':
     'Go to Settings → General → VPN & Device Management and select the downloaded profile, or tap Profile Downloaded on the main Settings screen. Before installing, open the certificate details and compare the full SHA-256 fingerprint with the one above. Do not install if it differs or you cannot verify it.',
   'settings.devices.root.trust':

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@heroui/react/button';
+import { Tabs } from '@heroui/react/tabs';
 import type { DirectAccessStatusView } from '@hi-harness/contracts';
 import QRCode from 'qrcode';
 import { t } from '../../i18n/locale.js';
@@ -89,11 +90,37 @@ export function SelfSignedRoot({
             </div>
           </div>
           <p className="multi-device-root-warning">{t('settings.devices.root.warning')}</p>
-          <ol className="settings-form-description">
-            <li>{t('settings.devices.root.verify')}</li>
-            <li>{t('settings.devices.root.trust')}</li>
-            <li>{t('settings.devices.root.pair')}</li>
-          </ol>
+          <Tabs className="hh-underline-tabs" variant="secondary" defaultSelectedKey="ios">
+            <Tabs.ListContainer>
+              <Tabs.List aria-label={t('settings.devices.root.platform')}>
+                <Tabs.Tab id="ios">
+                  {t('settings.devices.platform.ios')}
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+                <Tabs.Tab id="android">
+                  {t('settings.devices.platform.android')}
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+              </Tabs.List>
+            </Tabs.ListContainer>
+            <Tabs.Panel id="ios">
+              <ol className="settings-form-description">
+                <li>{t('settings.devices.root.ios.download')}</li>
+                <li>{t('settings.devices.root.verify')}</li>
+                <li>{t('settings.devices.root.trust')}</li>
+                <li>{t('settings.devices.root.pair')}</li>
+              </ol>
+            </Tabs.Panel>
+            <Tabs.Panel id="android">
+              <p className="multi-device-root-app">{t('settings.devices.root.android.pair')}</p>
+              <h4 className="settings-form-label">{t('settings.devices.root.android.browser')}</h4>
+              <ol className="settings-form-description">
+                <li>{t('settings.devices.root.android.download')}</li>
+                <li>{t('settings.devices.root.android.verify')}</li>
+                <li>{t('settings.devices.root.android.install')}</li>
+              </ol>
+            </Tabs.Panel>
+          </Tabs>
         </div>
       )}
     </details>

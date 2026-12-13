@@ -294,6 +294,7 @@
   display: grid;
   gap: var(--hh-space-2);
   list-style: decimal;
+  padding-block-start: var(--hh-space-3);
   padding-inline-start: 1.4em;
 }
 .multi-device-root-code {
@@ -314,6 +315,10 @@
   justify-self: start;
   max-width: 100%;
 }
+.multi-device-root-content .multi-device-root-app {
+  padding-block: var(--hh-space-3);
+}
+.multi-device-root-app,
 .multi-device-root-warning {
   color: var(--ink);
   font-size: var(--hh-font-size-sm);
