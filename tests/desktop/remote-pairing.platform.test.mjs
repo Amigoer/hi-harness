@@ -16,7 +16,7 @@ const browser =
   (process.platform === 'darwin'
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
     : 'google-chrome');
-test('Desktop guest guidance and built-in QR issue, refresh and clear in both languages', () =>
+test('Desktop guest guidance, connection settings, QR issue, refresh and clear in both languages', () =>
   acceptance());
 async function acceptance() {
   const dir = await mkdtemp(join(tmpdir(), 'hh-remote-pairing-'));
@@ -51,11 +51,8 @@ async function acceptance() {
           gateway: {
             host: '127.0.0.1',
             port: 0,
-            hubAccess: {
-              relayUrl: relay.url,
-              relayToken: relay.hostToken,
-              allowInsecureLoopbackHttp: true,
-            },
+            directAccess: { host: '127.0.0.1', port: 0 },
+            hubAccess: { allowInsecureLoopbackHttp: true },
           },
           storage: { dataRoot: dir },
           agent: { config: { workspaceRoot: join(dir, 'agents') } },
@@ -78,6 +75,7 @@ async function acceptance() {
       entryPoints: ['apps/desktop/dev/remote-pairing-acceptance.jsx'],
       loader: { '.md': 'text', '.svg': 'dataurl', '.png': 'dataurl', '.woff2': 'dataurl' },
       define: {
+        __TEST_RELAY__: JSON.stringify({ url: relay.url, token: relay.hostToken }),
         'import.meta.env.DEV': 'false',
         'import.meta.env.PROD': 'false',
         __HH_BUILD_INFO__: '{}',

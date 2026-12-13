@@ -23,21 +23,79 @@ const guest = await accountRequest('session');
 rememberIdentity(guest);
 root.render(<MultiDeviceAccessSettings session={guest.session} />);
 await wait('guest action', () => button('guestAction'));
-if (find('.multi-device-qr-frame img')) throw Error('Guest received a QR');
+if (find('.multi-device-qr-frame img, input[name=hostToken], input[name=serviceName]'))
+  throw Error('Guest received host controls');
 await accountRequest('register', {
   username: 'browser@example.com',
   password: crypto.randomUUID(),
 });
 const status = await accountRequest('session');
 rememberIdentity(status);
-await deviceClient.updateDirectAccess({ enabled: true, host: '127.0.0.1', port: 0 });
+const direct = () => find('.multi-device-direct');
+const hub = () => find('.multi-device-hub');
+const toggle = (section) =>
+  section().closest('.settings-field-group').querySelector('[role=switch]');
+function field(name, value) {
+  const input = find('[name=' + name + ']');
+  input.value = value;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+async function switchTo(section, on) {
+  const control = toggle(section);
+  if (control.getAttribute('aria-checked') !== String(on)) control.click();
+  await wait(
+    'switch ' + on,
+    () => !control.disabled && control.getAttribute('aria-checked') === String(on),
+  );
+}
 for (const lang of ['zh-CN', 'en']) {
   await saveDesktopLanguage(lang);
   root.render(<MultiDeviceAccessSettings key={lang} session={status.session} />);
+  await wait(
+    'localized fields',
+    () =>
+      hub() &&
+      button('saveName') &&
+      document.body.textContent.includes(t('settings.devices.serviceName')),
+  );
+  if (direct().open || find('[name=keyFile]')) throw Error('Unexpected advanced fields');
+  if (lang === 'zh-CN') {
+    if (!hub().open || !toggle(hub).disabled || !find('input[name=hostToken][type=password]'))
+      throw Error('Hub setup missing');
+    field('serviceName', '家里 Mac');
+    button('saveName').click();
+    await wait(
+      'service name save',
+      () => !button('saveName').disabled && find('[name=serviceName]').defaultValue === '家里 Mac',
+    );
+    await switchTo(direct, true);
+    if ((await deviceClient.directAccessStatus()).hub.enabled)
+      throw Error('Direct also enabled Hub');
+    field('relayUrl', __TEST_RELAY__.url);
+    field('hostToken', __TEST_RELAY__.token);
+    button('saveHub').click();
+    await wait('hub saved', () => !hub().open && !toggle(hub).disabled);
+    if (find('input[name=hostToken]').value) throw Error('Host Token was echoed');
+  }
+  if (find('[name=serviceName]').value !== '家里 Mac') throw Error('Lost service name');
+  direct().querySelector('summary').click();
+  await wait(
+    'expanded',
+    () => direct().open && find('[name=host]') && find('[name=port]').value === '0',
+  );
+  direct().querySelector('summary').click();
+  await wait('collapsed', () => !direct().open);
+  await switchTo(direct, true);
+  await switchTo(hub, true);
+  await wait('hub connected', () =>
+    hub()
+      .closest('.settings-field-group')
+      .textContent.includes(t('settings.devices.hub.connected')),
+  );
   for (const label of [t('settings.devices.hubPair'), t('settings.devices.encryptedPair')]) {
-    const row = await wait('hub row', () =>
-      Array.from(document.querySelectorAll('section.settings-form-row')).find((r) =>
-        r.textContent.includes(label),
+    const row = await wait('pair row', () =>
+      Array.from(document.querySelectorAll('section.settings-form-row')).find(
+        (r) => r.textContent.includes(label) && !r.querySelector('button').disabled,
       ),
     );
     row.querySelector('button').click();
@@ -48,5 +106,13 @@ for (const lang of ['zh-CN', 'en']) {
     button('revokeQrAndHide').click();
     await wait('hide QR', () => !qr());
   }
+  button('tlsPair').click();
+  await wait('legacy QR', () => find('.multi-device-qr-frame img')?.naturalWidth);
+  button('revokeQrAndHide').click();
+  await wait('hide legacy QR', () => !find('.multi-device-qr-frame img'));
+  await switchTo(direct, false);
+  if ((await deviceClient.directAccessStatus()).hub.state !== 'connected')
+    throw Error('Stopping Direct disrupted Hub');
+  await switchTo(hub, false);
 }
 await fetch('/done');
