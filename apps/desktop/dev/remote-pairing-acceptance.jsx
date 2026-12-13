@@ -164,7 +164,7 @@ try {
         online: true,
       },
       { ...grant, deviceId: 'two', deviceName: 'Tablet', online: false },
-      { ...grant, deviceId: 'three', deviceName: 'Other' },
+      { ...grant, deviceId: 'three', deviceName: 'Other', grantSource: 'password' },
     ],
   });
   for (const lang of ['zh-CN', 'en']) {
@@ -176,6 +176,17 @@ try {
     const names = Array.from(document.querySelectorAll('.multi-device-row .settings-form-label'));
     if (names.map((name) => name.textContent).join('|') !== 'Work · Model A|Tablet|Other')
       throw Error('Unexpected device name or visible status text');
+    const metadata = Array.from(
+      document.querySelectorAll('.multi-device-row .settings-form-description'),
+      (element) => element.textContent,
+    );
+    const paired = lang === 'zh-CN' ? 'iOS · 最近活跃 刚刚' : 'iOS · Last active just now';
+    const password =
+      lang === 'zh-CN'
+        ? 'iOS · 密码登录 · 最近活跃 刚刚'
+        : 'iOS · Password login · Last active just now';
+    if (metadata[0] !== paired || metadata[1] !== paired || metadata[2] !== password)
+      throw Error('Unexpected device login label or separator');
     for (const [index, key] of ['online', 'offline'].entries()) {
       const label = t('settings.devices.' + key);
       const dot = names[index].querySelector('[role=img]');

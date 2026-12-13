@@ -683,14 +683,15 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
                       {device.deviceModel && ` · ${device.deviceModel}`}
                     </>
                   }
-                  description={t('settings.devices.deviceMeta', {
-                    platform: formatPlatform(device.platform),
-                    source:
-                      device.grantSource === 'pairing'
-                        ? t('settings.devices.source.pairing')
-                        : t('settings.devices.source.password'),
-                    lastSeen: formatLastActive(device.lastSeenAt, nowMs),
-                  })}
+                  description={t(
+                    device.grantSource === 'password'
+                      ? 'settings.devices.deviceMeta.password'
+                      : 'settings.devices.deviceMeta',
+                    {
+                      platform: formatPlatform(device.platform),
+                      lastSeen: formatLastActive(device.lastSeenAt, nowMs),
+                    },
+                  )}
                 />
                 <div className="multi-device-actions">
                   {device.online !== undefined && (
