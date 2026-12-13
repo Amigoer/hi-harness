@@ -42,7 +42,7 @@ The desktop uses the Client SDK device client's `directAccessStatus()`, `updateD
 Use these steps only when Direct uses **Automatic self-signed** and the iPhone needs to trust its issuer. Hub does not use this root. For a custom certificate matching the hostname with a chain the iPhone already trusts, go straight to pairing. For another private CA, obtain its root from that CA’s administrator.
 
 1. Turn on Direct and select an address the iPhone can reach. Expand **Install self-signed root certificate** below Direct. Scan the certificate QR code with the iPhone **Camera** and open the download in Safari. Safari may show a warning on first use. Continue only if you can verify this is your own Runtime.
-2. Open **Settings → Profile Downloaded** and view the certificate details. Before installing, compare the full **SHA-256 fingerprint** of the root with the desktop display. Stop if they differ or you cannot verify the fingerprint. Trusting a root affects the entire device.
+2. Open **Settings → General → VPN & Device Management** and select the profile you just downloaded. You can also tap **Profile Downloaded** on the main Settings screen. Before installing, open the certificate details and compare the full **SHA-256 fingerprint** of the root with the desktop display. Stop if they differ or you cannot verify the fingerprint. Trusting a root affects the entire device.
 3. Tap **Install**. In **Settings → General → About → Certificate Trust Settings**, enable full trust for the root named on the desktop.
 4. Return to the hi harness app and scan the Direct **pairing code**. The certificate QR only downloads the public root. It neither consumes a pairing code nor grants account access.
 
