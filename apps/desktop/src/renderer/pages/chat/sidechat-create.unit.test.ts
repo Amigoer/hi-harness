@@ -29,12 +29,13 @@ function fake(
 }
 
 test('no ready runtime keeps Create disabled', async () => {
-  const { sources, needsPiModel } = await readySidechatSources(
+  const { sources, needsPiModel, anyAvailable } = await readySidechatSources(
     fake({ codex: [profiles('codex', 'missing')] }),
     [source('codex', 'codex')],
   );
   assert.deepEqual(sources, []);
   assert.equal(needsPiModel, false);
+  assert.equal(anyAvailable, false);
   assert.equal(sidechatCreateSources(sources, 'loaded').canCreateChat, false);
 });
 
@@ -188,8 +189,133 @@ test('a stalled Pi catalog stops blocking a ready Codex after three seconds', as
   const check = readySidechatSources(client, [pi, codex]);
   await started;
   t.mock.timers.tick(3_000);
-  assert.deepEqual(await check, { sources: [codex], needsPiModel: false });
+  assert.deepEqual(await check, { sources: [codex], anyAvailable: true, needsPiModel: false });
   rejectCatalog(new Error('Late catalog failure'));
+});
+
+// OpenClaw side chats are gated on the live Gateway's create + continue actions and turn start,
+// not just readiness: a connected read-only Gateway must not be offered (issue #312).
+const openclaw = (
+  profileId: string,
+  availability: string,
+  capabilities?: { create?: boolean; continue?: boolean; turnStart?: boolean },
+) => ({
+  profileId,
+  kind: 'openclaw',
+  availability,
+  ...(capabilities
+    ? {
+        capabilities: {
+          supportsTurnStart: capabilities.turnStart === true,
+          actions: {
+            createConversation: { available: capabilities.create === true, reasons: [] },
+            continueConversation: { available: capabilities.continue === true, reasons: [] },
+          },
+        },
+      }
+    : {}),
+});
+
+test('a ready OpenClaw that can create, continue and start a turn is offered alongside Codex', async () => {
+  const { sources } = await readySidechatSources(
+    fake({
+      openclaw: [openclaw('openclaw', 'ready', { create: true, continue: true, turnStart: true })],
+      codex: [profiles('codex', 'ready')],
+    }),
+    [source('openclaw', 'openclaw'), source('codex', 'codex')],
+  );
+  assert.deepEqual(sources.map((item) => item.kind).sort(), ['codex', 'openclaw']);
+});
+
+test('a ready OpenClaw without create permission is filtered and Codex remains', async () => {
+  const { sources } = await readySidechatSources(
+    fake({
+      openclaw: [openclaw('openclaw', 'ready', { create: false, continue: true, turnStart: true })],
+      codex: [profiles('codex', 'ready')],
+    }),
+    [source('openclaw', 'openclaw'), source('codex', 'codex')],
+  );
+  assert.deepEqual(
+    sources.map((item) => item.profileId),
+    ['codex'],
+  );
+});
+
+test('a ready OpenClaw without resume is filtered', async () => {
+  const { sources } = await readySidechatSources(
+    fake({
+      openclaw: [openclaw('openclaw', 'ready', { create: true, continue: false, turnStart: true })],
+      codex: [profiles('codex', 'ready')],
+    }),
+    [source('openclaw', 'openclaw'), source('codex', 'codex')],
+  );
+  assert.deepEqual(
+    sources.map((item) => item.profileId),
+    ['codex'],
+  );
+});
+
+test('a ready OpenClaw that cannot start a turn is filtered', async () => {
+  const { sources } = await readySidechatSources(
+    fake({
+      openclaw: [openclaw('openclaw', 'ready', { create: true, continue: true, turnStart: false })],
+      codex: [profiles('codex', 'ready')],
+    }),
+    [source('openclaw', 'openclaw'), source('codex', 'codex')],
+  );
+  assert.deepEqual(
+    sources.map((item) => item.profileId),
+    ['codex'],
+  );
+});
+
+test('OpenClaw alone is offered when capable and kept out when not', async () => {
+  const capable = await readySidechatSources(
+    fake({
+      openclaw: [openclaw('openclaw', 'ready', { create: true, continue: true, turnStart: true })],
+    }),
+    [source('openclaw', 'openclaw')],
+  );
+  const next = sidechatCreateSources(capable.sources, 'loaded');
+  assert.equal(next.profileId, 'openclaw');
+  assert.equal(next.canCreateChat, true);
+
+  const incapable = await readySidechatSources(
+    fake({
+      openclaw: [openclaw('openclaw', 'ready', { create: false, continue: true, turnStart: true })],
+    }),
+    [source('openclaw', 'openclaw')],
+  );
+  assert.deepEqual(incapable.sources, []);
+  assert.equal(sidechatCreateSources(incapable.sources, 'loaded').canCreateChat, false);
+});
+
+test('a ready OpenClaw with no reported capabilities is not offered', async () => {
+  const { sources } = await readySidechatSources(
+    fake({ openclaw: [openclaw('openclaw', 'ready')] }),
+    [source('openclaw', 'openclaw')],
+  );
+  assert.deepEqual(sources, []);
+});
+
+test('a connected runtime that cannot start a side chat still counts as available', async () => {
+  // OpenClaw is connected but read-only: not offered, yet anyAvailable separates it from a
+  // machine with nothing installed, which must keep the install-a-CLI guidance.
+  const connectedButUnusable = await readySidechatSources(
+    fake({
+      openclaw: [openclaw('openclaw', 'ready', { create: false, continue: true, turnStart: true })],
+    }),
+    [source('openclaw', 'openclaw')],
+  );
+  assert.deepEqual(connectedButUnusable.sources, []);
+  assert.equal(connectedButUnusable.anyAvailable, true);
+
+  const nothingInstalled = await readySidechatSources(
+    fake({ openclaw: [openclaw('openclaw', 'unavailable')] }),
+    [source('openclaw', 'openclaw')],
+  );
+  assert.deepEqual(nothingInstalled.sources, []);
+  assert.equal(nothingInstalled.anyAvailable, false);
 });
 
 type Draft = { conversationId: string; profileId: string; model?: { id: string } };
