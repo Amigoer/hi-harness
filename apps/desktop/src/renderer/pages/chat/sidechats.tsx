@@ -217,7 +217,7 @@ export function Sidechats({
     const currentRequest = () => mounted.current && request === createVersion.current;
     creatingRef.current = request;
     setCreating(true);
-    const edit: Extract<Edit, { kind: 'create' }> = {
+    let edit: Extract<Edit, { kind: 'create' }> = {
       kind: 'create',
       id: pendingDraft.current?.id ?? id ?? crypto.randomUUID(),
       anchor,
@@ -245,13 +245,12 @@ export function Sidechats({
 
       if (!currentRequest()) return;
       setError(undefined);
-      if (sources.length !== 1) {
-        setEdit({ ...edit, sources, needsPiModel });
-        return;
-      }
-
-      try {
-        createWrite.current = request;
+      const rejectedProfiles = new Set<string>();
+      while (currentRequest()) {
+        if (sources.length !== 1) {
+          setEdit({ ...edit, sources, needsPiModel });
+          return;
+        }
         // Reuse both keys until confirmed: the service deduplicates clientConversationId.
         // A sidebar refresh cannot resolve this key to its server-generated conversation ID.
         const draft = (pendingDraft.current ??= {
@@ -259,22 +258,48 @@ export function Sidechats({
           profileId: sources[0]!.profileId,
           sources,
         });
-        const chat = await createSidechatDraft(client, draft.profileId, draft.id);
-        pendingDraft.current = undefined;
-        if (currentRequest()) {
-          setEdit(undefined);
-          created(chat);
-        } else if (mounted.current) {
-          void refresh(true);
-        }
-      } catch (error) {
-        if (isSidechatModelRequired(error)) {
+        try {
+          createWrite.current = request;
+          const chat = await createSidechatDraft(client, draft.profileId, draft.id);
           pendingDraft.current = undefined;
-          if (currentRequest()) setEdit({ ...edit, sources: [], needsPiModel: true });
+          if (currentRequest()) {
+            setEdit(undefined);
+            created(chat);
+          } else if (mounted.current) {
+            void refresh(true);
+          }
           return;
+        } catch (error) {
+          if (!isSidechatModelRequired(error)) {
+            // Keep the pending identity even if closing the editor invalidated this request.
+            if (currentRequest()) setEdit({ ...edit, sources, unconfirmed: true });
+            return;
+          }
+          pendingDraft.current = undefined;
+          createWrite.current = 0;
+          if (!currentRequest()) return;
+
+          rejectedProfiles.add(draft.profileId);
+          needsPiModel = true;
+          sources = [];
+          try {
+            // An in-flight list may predate the rejection. Wait before reading current sources.
+            await workspaceRequest.current;
+            if (!currentRequest()) return;
+            const current = await refresh();
+            if (!currentRequest()) return;
+            if (current) {
+              // A catalog read can still list a model after the service rejected the draft.
+              ({ sources } = await readySidechatSources(
+                client,
+                current.sources.filter((source) => !rejectedProfiles.has(source.profileId)),
+              ));
+            }
+          } catch {
+            // The Pi configuration hint is still valid when discovery fails.
+          }
+          if (sources.length) edit = { ...edit, id: crypto.randomUUID() };
         }
-        // Keep the pending identity even if closing the editor invalidated this request.
-        if (currentRequest()) setEdit({ ...edit, sources, unconfirmed: true });
       }
     } finally {
       if (creatingRef.current === request) {

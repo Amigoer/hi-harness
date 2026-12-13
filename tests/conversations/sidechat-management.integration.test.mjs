@@ -204,6 +204,44 @@ test('Pi requires a usable model for new drafts and recovers committed drafts by
   assert.equal((await list()).sessions.length, 2);
 });
 
+test('Pi recovers a legacy draft without a model when the catalog is offline', async (t) => {
+  const model = { id: 'configured', provider: 'hh-pi' };
+  let catalogOffline = true;
+  const f = await fixture(t, {
+    models: async () => {
+      if (catalogOffline) throw Error('catalog offline');
+      return [model];
+    },
+  });
+  const main = await f.bundle.conversations.main(owner);
+  await f.bundle.conversations.selectProfile(owner, main.conversationId, 'pi', model);
+  const clientConversationId = 'legacy-pi-draft';
+  const draft = await f.bundle.conversations.create(owner, {
+    clientConversationId,
+    title: '',
+    historyProfileId: 'pi',
+  });
+  assert.equal(draft.runtimeModel, undefined);
+  await f.restart();
+
+  const recover = () => f.bundle.chat.createHistoryDraft(owner, 'pi', clientConversationId);
+  const recovered = await recover();
+  assert.equal(recovered.conversationId, draft.conversationId);
+  assert.equal(recovered.profileId, 'pi');
+  assert.equal(recovered.model, undefined);
+  await assert.rejects(
+    f.bundle.chat.createHistoryDraft(owner, 'pi', 'new-draft'),
+    /catalog offline/,
+  );
+  assert.deepEqual(
+    (await f.bundle.chat.sidechats(owner)).sessions.map(({ conversationId }) => conversationId),
+    [draft.conversationId],
+  );
+
+  catalogOffline = false;
+  assert.deepEqual((await recover()).model, model);
+});
+
 test('restoring an unconfigured sidechat commits its native model or the available default without replacing an explicit choice', async (t) => {
   const profileId = 'codex';
   const defaultModel = { id: 'default-model' };
