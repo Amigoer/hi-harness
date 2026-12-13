@@ -27,6 +27,7 @@ interface ProfileRow {
   host_id: string | null;
   key_id: string | null;
   encrypted_routes: string | null;
+  other_logins: string | null;
   host_sign_public: string | null;
   host_dh_public: string | null;
   profile_id: string;
@@ -98,6 +99,7 @@ export function getMobileDatabase(): SQLite.SQLiteDatabase {
         host_id: 'TEXT',
         key_id: 'TEXT',
         encrypted_routes: 'TEXT',
+        other_logins: 'TEXT',
         host_sign_public: 'TEXT',
         host_dh_public: 'TEXT',
       })) {
@@ -159,19 +161,68 @@ export function bindEncryptedProfile(
   profile: Extract<SavedRuntimeProfile, { hostId: string }>,
   session: AccountSessionView,
 ): SavedRuntimeProfile {
-  const existing = listSavedProfiles().find(
-    (p) => p.profileId === profileIdFor(session.runtimeId ?? '', session.account.accountId),
+  const existing = listSavedLogins().filter(
+    (p) => p.runtimeId === session.runtimeId && p.accountId === session.account.accountId,
   );
-  const verified = bindProfile(
-    profile,
-    session,
-    existing && 'hostId' in existing ? existing : undefined,
-  );
+  const encrypted = existing.find((p) => 'hostId' in p);
+  const verified = bindProfile(profile, session, encrypted);
   return {
     ...profile,
     ...verified,
-    ...(existing?.activeAgentId ? { activeAgentId: existing.activeAgentId } : {}),
+    ...(existing[0]?.activeAgentId ? { activeAgentId: existing[0].activeAgentId } : {}),
   };
+}
+
+// One account row owns the selected method and shared agent. Only explicit logins are
+// selectable. A server-advertised encryptedRoute is a fallback on its original grant.
+type LoginMethod = ProfileSecurity &
+  Pick<
+    SavedRuntimeProfile,
+    'hostName' | 'endpoint' | 'deviceId' | 'deviceName' | 'lastConnectedAt'
+  >;
+
+function methodOf(profile: SavedRuntimeProfile): LoginMethod {
+  const {
+    profileId,
+    runtimeId,
+    accountId,
+    accountEmail,
+    accountName,
+    activeAgentId,
+    isActive,
+    ...method
+  } = profile;
+  return method;
+}
+
+export function loginId(profile: SavedRuntimeProfile): string {
+  return JSON.stringify([profile.profileId, profile.transportKind ?? 'direct']);
+}
+
+function loginsForRow(row: ProfileRow): SavedRuntimeProfile[] {
+  const selected = rowToProfile(row);
+  const others: LoginMethod[] = JSON.parse(row.other_logins ?? '[]');
+  return [
+    selected,
+    ...others.map((method) => ({
+      ...method,
+      profileId: selected.profileId,
+      runtimeId: selected.runtimeId,
+      accountId: selected.accountId,
+      accountEmail: selected.accountEmail,
+      accountName: selected.accountName,
+      ...(selected.activeAgentId ? { activeAgentId: selected.activeAgentId } : {}),
+      isActive: false,
+    })),
+  ];
+}
+
+export function listSavedLogins(): SavedRuntimeProfile[] {
+  return getMobileDatabase()
+    .getAllSync<ProfileRow>(
+      'SELECT * FROM connection_profiles ORDER BY is_active DESC, last_connected_at DESC',
+    )
+    .flatMap(loginsForRow);
 }
 
 export function listSavedProfiles(): SavedRuntimeProfile[] {
@@ -192,21 +243,31 @@ export function getActiveSavedProfile(): SavedRuntimeProfile | null {
 
 export function upsertSavedProfile(profile: SavedRuntimeProfile): void {
   const db = getMobileDatabase();
-  db.withTransactionSync(() => {
-    if (profile.isActive) {
-      db.runSync('UPDATE connection_profiles SET is_active = 0');
-    }
-    db.runSync(
-      `INSERT INTO connection_profiles (
+  const saved = listSavedLogins().filter((p) => p.profileId === profile.profileId);
+  if (saved.some((p) => p.runtimeId !== profile.runtimeId || p.accountId !== profile.accountId)) {
+    throw new Error('Runtime account mismatch');
+  }
+  const others = saved.filter((p) => loginId(p) !== loginId(profile)).map(methodOf);
+  db.withTransactionSync(() => writeProfile(profile, others));
+}
+
+function writeProfile(profile: SavedRuntimeProfile, others: LoginMethod[]): void {
+  const db = getMobileDatabase();
+  if (profile.isActive) {
+    db.runSync('UPDATE connection_profiles SET is_active = 0');
+  }
+  db.runSync(
+    `INSERT INTO connection_profiles (
         profile_id, runtime_id, host_name, endpoint, trust_mode, tls_fingerprint_sha256,
         account_id, account_name, account_email, device_id, device_name, active_agent_id,
-        is_active, last_connected_at, transport_kind, host_id, host_sign_public, host_dh_public, key_id, encrypted_routes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        is_active, last_connected_at, transport_kind, host_id, host_sign_public, host_dh_public, key_id, encrypted_routes, other_logins
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(profile_id) DO UPDATE SET
         transport_kind = excluded.transport_kind,
         host_id = excluded.host_id,
         key_id=excluded.key_id,
         encrypted_routes=excluded.encrypted_routes,
+        other_logins=excluded.other_logins,
         host_sign_public = excluded.host_sign_public,
         host_dh_public = excluded.host_dh_public,
         host_name = excluded.host_name,
@@ -220,32 +281,32 @@ export function upsertSavedProfile(profile: SavedRuntimeProfile): void {
         active_agent_id = COALESCE(excluded.active_agent_id, connection_profiles.active_agent_id),
         is_active = excluded.is_active,
         last_connected_at = excluded.last_connected_at`,
-      [
-        profile.profileId,
-        profile.runtimeId,
-        profile.hostName,
-        profile.endpoint,
-        profile.trustMode ?? profile.transportKind,
-        profile.tlsFingerprintSha256 ?? null,
-        profile.accountId,
-        profile.accountName,
-        profile.accountEmail,
-        profile.deviceId,
-        profile.deviceName,
-        profile.activeAgentId ?? null,
-        profile.isActive ? 1 : 0,
-        profile.lastConnectedAt,
-        profile.transportKind ?? 'direct',
-        'hostId' in profile ? profile.hostId : null,
-        'hostId' in profile ? profile.hostSignPublic : null,
-        'hostId' in profile ? profile.hostDhPublic : null,
-        'hostId' in profile ? (profile.keyId ?? null) : null,
-        'hostId' in profile && profile.encryptedRoutes
-          ? JSON.stringify(profile.encryptedRoutes)
-          : null,
-      ],
-    );
-  });
+    [
+      profile.profileId,
+      profile.runtimeId,
+      profile.hostName,
+      profile.endpoint,
+      profile.trustMode ?? profile.transportKind,
+      profile.tlsFingerprintSha256 ?? null,
+      profile.accountId,
+      profile.accountName,
+      profile.accountEmail,
+      profile.deviceId,
+      profile.deviceName,
+      profile.activeAgentId ?? null,
+      profile.isActive ? 1 : 0,
+      profile.lastConnectedAt,
+      profile.transportKind ?? 'direct',
+      'hostId' in profile ? profile.hostId : null,
+      'hostId' in profile ? profile.hostSignPublic : null,
+      'hostId' in profile ? profile.hostDhPublic : null,
+      'hostId' in profile ? (profile.keyId ?? null) : null,
+      'hostId' in profile && profile.encryptedRoutes
+        ? JSON.stringify(profile.encryptedRoutes)
+        : null,
+      JSON.stringify(others),
+    ],
+  );
 }
 
 export function setActiveSavedProfile(profileId: string | null): void {
@@ -264,6 +325,21 @@ export function updateProfileActiveAgent(profileId: string, agentId: string): vo
     agentId,
     profileId,
   ]);
+}
+
+export function deleteSavedLogin(target: SavedRuntimeProfile): void {
+  const db = getMobileDatabase();
+  const remaining = listSavedLogins().filter(
+    (p) => p.profileId === target.profileId && loginId(p) !== loginId(target),
+  );
+  const [next, ...others] = remaining;
+  if (!next) {
+    deleteSavedProfile(target.profileId);
+    return;
+  }
+  db.withTransactionSync(() => {
+    writeProfile(next, others.map(methodOf));
+  });
 }
 
 export function deleteSavedProfile(profileId: string): void {

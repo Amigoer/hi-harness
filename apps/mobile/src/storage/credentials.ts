@@ -30,11 +30,7 @@ export async function loadDeviceToken(profileId: string): Promise<string | null>
 }
 
 export async function deleteDeviceToken(profileId: string): Promise<void> {
-  try {
-    await SecureStore.deleteItemAsync(tokenKey(profileId), SECURE_OPTIONS);
-  } catch {
-    // Best-effort cleanup
-  }
+  await SecureStore.deleteItemAsync(tokenKey(profileId), SECURE_OPTIONS);
 }
 
 // Escape the escape character too so distinct profile IDs never share a Keychain entry.
