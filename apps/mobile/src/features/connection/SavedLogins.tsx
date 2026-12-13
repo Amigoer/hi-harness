@@ -1,3 +1,4 @@
+import type { SyncState } from '@hi-harness/client-sdk';
 import { useRef, type RefObject } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import Swipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
@@ -5,6 +6,7 @@ import { useLocale } from '../../i18n/locale';
 import { useConnection } from '../../session/connection-manager';
 import { loginId, type SavedRuntimeProfile } from '../../storage/profiles';
 import { useTheme } from '../../theme/theme';
+import { RemoteStatusDot, remoteStatusKey } from './RemoteStatusDot';
 import { ListRow, SectionHeader } from '../../ui';
 
 export function methodLabel(profile: SavedRuntimeProfile, format: 'full' | 'short' = 'full') {
@@ -15,12 +17,19 @@ export function methodLabel(profile: SavedRuntimeProfile, format: 'full' | 'shor
   return 'connect.directTls';
 }
 
-export function SavedLogins({ onReturnToChat }: { onReturnToChat: (() => void) | undefined }) {
+export function SavedLogins({
+  onReturnToChat,
+  syncState,
+}: {
+  syncState: SyncState | undefined;
+  onReturnToChat: (() => void) | undefined;
+}) {
   const { t } = useLocale();
   const { theme } = useTheme();
   const openRow = useRef<SwipeableMethods | null>(null);
-  const { profiles, session, activeProfile, isOfflineBrowsing } = useConnection();
+  const { profiles, session, activeProfile, isOfflineBrowsing, isNetworkOnline } = useConnection();
   const current = session?.profile ?? (isOfflineBrowsing ? activeProfile : null);
+  const remoteState = isNetworkOnline && !isOfflineBrowsing ? syncState : 'disconnected';
   if (!profiles.length) return null;
   const accounts = new Map<string, SavedRuntimeProfile[]>();
   for (const profile of profiles) {
@@ -51,6 +60,7 @@ export function SavedLogins({ onReturnToChat }: { onReturnToChat: (() => void) |
                 key={loginId(profile)}
                 profile={profile}
                 accountTitle={title}
+                state={current && loginId(profile) === loginId(current) ? remoteState : undefined}
                 onOpenCurrent={
                   current && loginId(profile) === loginId(current) ? onReturnToChat : undefined
                 }
@@ -67,11 +77,13 @@ export function SavedLogins({ onReturnToChat }: { onReturnToChat: (() => void) |
 function SavedMethod({
   profile,
   accountTitle,
+  state,
   onOpenCurrent,
   openRow,
 }: {
   profile: SavedRuntimeProfile;
   accountTitle: string;
+  state: SyncState | undefined;
   onOpenCurrent: (() => void) | undefined;
   openRow: RefObject<SwipeableMethods | null>;
 }) {
@@ -136,7 +148,7 @@ function SavedMethod({
       <View
         accessible
         accessibilityRole="button"
-        accessibilityLabel={label}
+        accessibilityLabel={label + ', ' + t(remoteStatusKey(state))}
         accessibilityState={{ selected }}
         accessibilityActions={[{ name: 'activate' }, { name: 'delete', label: t('common.delete') }]}
         onAccessibilityAction={({ nativeEvent: { actionName } }) => {
@@ -144,7 +156,13 @@ function SavedMethod({
           else if (actionName === 'activate') select();
         }}
       >
-        <ListRow title={title} subtitle={profile.endpoint} showChevron onPress={select} />
+        <ListRow
+          leading={<RemoteStatusDot state={state} />}
+          title={title}
+          subtitle={profile.endpoint}
+          showChevron
+          onPress={select}
+        />
       </View>
     </Swipeable>
   );

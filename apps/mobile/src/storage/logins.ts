@@ -115,7 +115,11 @@ export function clearLogin(
         p.accountId === target.accountId &&
         loginId(p) !== loginId(target),
     );
-    const retainCache = (await Promise.all(siblings.map(readCredential))).some(Boolean);
+    // A locked or temporarily inaccessible keystore is not proof of a missing login.
+    const credentials = await Promise.allSettled(siblings.map(readCredential));
+    const retainCache = credentials.some(
+      (result) => result.status === 'rejected' || !!result.value,
+    );
     const shared =
       'hostId' in target &&
       siblings.some((p) => 'hostId' in p && credentialKey(p) === credentialKey(target));

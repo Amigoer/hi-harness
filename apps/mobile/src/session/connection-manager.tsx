@@ -94,6 +94,7 @@ export interface ActiveSessionContext {
 export interface ConnectionFailure {
   readonly kind: 'network' | 'tls' | 'auth' | 'pairing' | 'unknown';
   readonly message: string;
+  readonly untrustedIssuer?: boolean;
   readonly endpoint?: string;
 }
 
@@ -210,8 +211,16 @@ function classifyError(error: unknown, endpoint?: string): ConnectionFailure {
     return { kind: 'network', message: error.message, ...(endpoint ? { endpoint } : {}) };
   }
   if (error instanceof DirectTlsError) {
+    if (error.code === 'tls_untrusted_issuer' && Platform.OS === 'ios')
+      return {
+        kind: 'tls',
+        untrustedIssuer: true,
+        message: error.message,
+        ...(endpoint ? { endpoint } : {}),
+      };
     const lower = error.message.toLowerCase();
     if (
+      error.code === 'tls_verification_failed' ||
       error.code === 'tls_config_error' ||
       error.code === 'insecure_scheme' ||
       error.code === 'redirect_blocked' ||
@@ -364,9 +373,13 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         throw new Error('Runtime account mismatch');
       }
       const agents = agentsResponse.items;
-      const chosenAgent =
-        agents.find((item) => item.agentId === (preferredAgentId ?? verified.activeAgentId)) ??
-        agents[0];
+      const selectedAgent =
+        preferredAgentId ??
+        verified.activeAgentId ??
+        listSavedLogins().find(
+          (p) => p.runtimeId === verified.runtimeId && p.accountId === verified.accountId,
+        )?.activeAgentId;
+      const chosenAgent = agents.find((item) => item.agentId === selectedAgent) ?? agents[0];
       const resolvedAgentId = chosenAgent?.agentId ?? 'default';
 
       const updatedProfile: SavedRuntimeProfile = {
@@ -869,8 +882,11 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       }
     }
 
-    if (currentProfile) await clearLogin(currentProfile, appState, false);
-    if (signingOut === attemptIdRef.current) cancelConnecting();
+    try {
+      if (currentProfile) await clearLogin(currentProfile, appState, false);
+    } finally {
+      if (signingOut === attemptIdRef.current) cancelConnecting();
+    }
   }, [appState, cancelConnecting, stopAttempt]);
 
   const retryLastConnection = useCallback(async () => {

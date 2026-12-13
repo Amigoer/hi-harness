@@ -22,11 +22,7 @@ export async function saveDeviceToken(profileId: string, token: string): Promise
 }
 
 export async function loadDeviceToken(profileId: string): Promise<string | null> {
-  try {
-    return await SecureStore.getItemAsync(tokenKey(profileId), SECURE_OPTIONS);
-  } catch {
-    return null;
-  }
+  return SecureStore.getItemAsync(tokenKey(profileId), SECURE_OPTIONS);
 }
 
 export async function deleteDeviceToken(profileId: string): Promise<void> {

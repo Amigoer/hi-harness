@@ -70,7 +70,7 @@ export function SettingsScreen({
   const { session, activeProfile, selectAgent, signOut } = useConnection();
   const profile = session?.profile ?? activeProfile;
   const [adding, setAdding] = useState(false);
-  const { client } = useChatCoordinator();
+  const { client, syncState } = useChatCoordinator();
 
   const [view, setView] = useState<SettingsView>(initialView);
   const [assistantSheetOpen, setAssistantSheetOpen] = useState(false);
@@ -140,6 +140,7 @@ export function SettingsScreen({
     return (
       <ConnectionFlowScreen
         onCancelAdding={() => setAdding(false)}
+        syncState={syncState}
         onReturnToChat={onReturnToChat}
       />
     );
@@ -242,7 +243,7 @@ export function SettingsScreen({
             onPress={() => setAssistantSheetOpen(true)}
           />
 
-          <SavedLogins onReturnToChat={onReturnToChat} />
+          <SavedLogins syncState={syncState} onReturnToChat={onReturnToChat} />
 
           <ListRow
             title={t('connect.addRuntime')}

@@ -1,3 +1,4 @@
+import type { SyncState } from '@hi-harness/client-sdk';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -44,9 +45,11 @@ export function ConnectionFlowScreen({
   onOpenWorkbench,
   onCancelAdding,
   onReturnToChat,
+  syncState,
 }: {
   onOpenWorkbench?: (() => void) | undefined;
   onCancelAdding?: (() => void) | undefined;
+  syncState?: SyncState;
   onReturnToChat?: (() => void) | undefined;
 }) {
   const { theme } = useTheme();
@@ -274,6 +277,16 @@ export function ConnectionFlowScreen({
           <Text style={[styles.stateSubtitle, { color: theme.colors.inkSecondary }]}>
             {t(message)}
           </Text>
+          {failure?.untrustedIssuer && (
+            <Text
+              style={[
+                styles.stateSubtitle,
+                { color: theme.colors.inkSecondary, textAlign: 'left' },
+              ]}
+            >
+              {t('connect.iosRootGuide')}
+            </Text>
+          )}
           {activeProfile && (
             <Text style={[styles.hostHint, { color: theme.colors.inkMuted }]}>
               {activeProfile.hostName} · {activeProfile.endpoint}
@@ -566,7 +579,7 @@ export function ConnectionFlowScreen({
           </Text>
         </View>
 
-        <SavedLogins onReturnToChat={onReturnToChat} />
+        <SavedLogins syncState={syncState} onReturnToChat={onReturnToChat} />
       </ScrollView>
       <View style={styles.bottomFooter}>
         <Button

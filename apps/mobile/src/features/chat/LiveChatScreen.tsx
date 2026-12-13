@@ -23,6 +23,7 @@ import {
   Screen,
   UnderlineTabs,
 } from '../../ui';
+import { RemoteStatusDot } from '../connection/RemoteStatusDot';
 import { Composer, type PendingAttachmentChip } from './Composer';
 import { MessageList, type MessageListHandle } from './MessageList';
 import { PermissionPickerSheet } from './PermissionPickerSheet';
@@ -331,6 +332,11 @@ export function LiveChatScreen({
     <>
       <AppBar
         title={headerTitle}
+        titleLeading={
+          <RemoteStatusDot
+            state={isNetworkOnline && !isOfflineBrowsing ? syncState : 'disconnected'}
+          />
+        }
         titleDropdown
         onTitlePress={() => setOptionsSheetOpen(true)}
         left={

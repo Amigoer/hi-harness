@@ -34,10 +34,18 @@ Scan a Direct or Hub invitation to sign in without a password. In the portrait v
 
 The service name comes from the invitation. Only the authenticated Runtime and account IDs determine the account. Pairing Direct and Hub independently keeps two selectable grants with one agent selection, chat history and cache. Automatically discovered fallback routes do not add sign-ins.
 
+The chat title and current saved sign-in show the Runtime sync connection. Green means online, amber means connecting or reconnecting, and solid gray means disconnected. A hollow circle marks an inactive sign-in whose connection is not being checked.
+
+If iOS reports an untrusted issuer for your own automatic Direct certificate, follow the [iPhone root verification and installation steps](../../docs/developers/source-dev.md#trust-an-automatic-direct-certificate-on-iphone). Never trust a mismatched fingerprint.
+
 Under Settings → General → Account, sign out to end the current login and keep its entry. On either the sign-in screen or the account screen, swipe left on one method and tap Delete, then confirm to remove only that local entry and credential. Other methods and remote data remain intact. The last credential's removal clears that account's local drafts and cache.
 
 直连和 Hub 均可扫码免密登录。竖屏取景时上滑放大，下滑缩小，双击重置。iOS 优先使用可用的后置标准主摄。也可以从相册识别二维码或粘贴配对链接。手动直连适用于支持 HTTPS 地址、账号和密码登录的 Runtime。连接失败或授权过期后可以直接重扫。返回或取消会停止重试并回到登录首页，保留已保存的登录。
 
 服务名来自配对邀请，仅用于展示。手机按服务端验证的 Runtime ID 和账号 ID 识别账号。分别配对的直连和 Hub 各自保留授权，可随时切换，共用助手选择、聊天历史和缓存。自动发现的备用地址不会新增登录选项。
+
+聊天标题和已保存登录列表中的当前方式会显示 Runtime 同步连接状态。绿色表示在线，黄色表示连接中或重连中，灰色实心表示已断开。空心圆表示未使用该登录方式，未检测连接。
+
+如果 iOS 提示不信任证书签发者，且自己的 Runtime 使用自动自签，请按[开发指南](../../docs/zh/developers/source-dev.md)中的「iPhone 首次信任 Direct 自签证书」核对指纹并安装。指纹不一致时请停止。
 
 在「设置 → 通用 → 账号」中退出当前登录，会保留该条记录。要移除某一种方式，可在登录首页或账号页左滑对应行，点「删除」并确认。只删除该方式的本机记录和凭据，保留其他登录和远端数据。清除该账号最后一份凭据时，同时清除其本机草稿和缓存。

@@ -170,6 +170,17 @@ test('Cancelling failed restores, repeated retries, manual login and pairing lea
   assert.equal(state.phase, 'failed');
   await back();
   await staysOnLogin();
+  for (const [code, issuer] of [
+    ['tls_untrusted_issuer', true],
+    ['tls_verification_failed', false],
+  ]) {
+    respond = () => Promise.reject(Object.assign(new Error('TLS failure'), { code }));
+    await act(async () => state.loginManually(manual));
+    assert.equal(state.failure.kind, 'tls');
+    assert.equal(!!state.failure.untrustedIssuer, issuer);
+    await back();
+  }
+
   const pending = Promise.withResolvers();
   respond = () => pending.promise;
   let result;
@@ -277,4 +288,67 @@ test('Cancelling failed restores, repeated retries, manual login and pairing lea
   await act(async () => state.removeProfile(loginId(saved)));
   assert.equal(state.profiles.length, 0);
   assert.equal(calls.length, afterLogout);
+
+  const { commitLogin } = await import('../dist/storage/logins.js');
+  const hub = {
+    ...saved,
+    transportKind: 'hub',
+    deviceId: 'hub-grant',
+    keyId: 'hub-key',
+    hostId: 'host',
+    hostSignPublic: 'sign',
+    hostDhPublic: 'dh',
+    activeAgentId: 'second',
+  };
+  await commitLogin(hub, { id: hub.keyId }, () => true, false);
+  respond = ({ url }) =>
+    ok(
+      url.endsWith('/agents')
+        ? { items: [{ agentId: 'first' }, { agentId: 'second' }] }
+        : {
+            runtimeId: 'local',
+            account: { accountId: 'a', username: 'a' },
+            accountId: 'a',
+            device: { deviceId: 'phone', deviceName: 'Phone' },
+            token: 'fixture',
+          },
+    );
+  await act(async () => {
+    await state.loginManually(manual);
+  });
+  assert.equal(state.session.agentId, 'second');
+  assert.deepEqual(
+    state.profiles.map((p) => p.activeAgentId),
+    ['second', 'second'],
+  );
+
+  // A transient Keychain read failure must not clear the active sibling's data.
+  db.prepare('INSERT INTO scoped_drafts VALUES(?,?,?,?)').run(
+    'local::a::second',
+    'main',
+    'draft',
+    'now',
+  );
+  const keys = globalThis.mobileTestKeys;
+  const unavailable = () => {
+    throw new Error('storage unavailable');
+  };
+  keys.get = unavailable;
+  await act(async () => state.removeProfile(loginId(hub)));
+  delete keys.get;
+  assert.equal(state.profiles.length, 1);
+  assert.equal(await loadDeviceToken(saved.profileId), 'fixture');
+  assert.equal(db.prepare('SELECT draft_text FROM scoped_drafts').get().draft_text, 'draft');
+  assert.ok(state.appState.isEpochCurrent(state.session.epoch));
+
+  keys.delete = unavailable;
+  await act(async () => {
+    await assert.rejects(state.signOut(), /storage unavailable/);
+  });
+  delete keys.delete;
+  assert.equal(state.phase, 'unauthenticated');
+  assert.equal(state.session, null);
+  assert.equal(getActiveSavedProfile(), null);
+  await act(async () => state.removeProfile(loginId(saved)));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM scoped_drafts').get().n, 0);
 });

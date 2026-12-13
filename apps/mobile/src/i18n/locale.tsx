@@ -94,6 +94,12 @@ const enMessages = {
   'connect.connectingTitle': 'Connecting to Runtime',
   'connect.failedTitle': 'Connection failed',
   'connect.failedGeneric': "Couldn't reach this address. Check your network and the Runtime URL.",
+  'connect.online': 'Runtime online',
+  'connect.reconnecting': 'Connecting to Runtime',
+  'connect.offline': 'Runtime disconnected',
+  'connect.inactive': 'Inactive sign-in',
+  'connect.iosRootGuide':
+    'For Automatic self-signed on your own Runtime only\n1. On the desktop, open Settings → Multi-device → Install self-signed root certificate. Scan with iPhone Camera and download in Safari.\n2. Go to Settings → General → VPN & Device Management. Install only if the full SHA-256 fingerprint in the certificate details matches the desktop.\n3. Under Settings → General → About → Certificate Trust Settings, enable full trust for this root and retry.\nTrust applies device-wide. Stop if you cannot verify the fingerprint.',
   'connect.failedTls':
     'Could not verify the secure connection. Check the address and certificate. If the server key changed, scan a new code.',
   'connect.failedPairing':
@@ -428,6 +434,12 @@ const zhMessages: Record<MobileMessageKey, string> = {
   'connect.connectingTitle': '正在连接 Runtime',
   'connect.failedTitle': '连接失败',
   'connect.failedGeneric': '无法访问这个地址，请检查网络和 Runtime 地址。',
+  'connect.online': '远端在线',
+  'connect.reconnecting': '正在连接远端',
+  'connect.offline': '远端连接已断开',
+  'connect.inactive': '未连接此登录方式',
+  'connect.iosRootGuide':
+    '如果桌面使用「自动自签」，请先确认这是你自己的 Runtime。\n1. 在桌面「设置 → 多端连接 → 安装自签根证书」用 iPhone 系统相机扫码，用 Safari 下载。\n2. 打开「设置 → 通用 → VPN 与设备管理」，在证书详情中核对完整 SHA-256 指纹，与桌面一致才安装。\n3. 到「设置 → 通用 → 关于本机 → 证书信任设置」为该根证书开启完全信任，再返回重试。\n信任将影响整台设备。无法核对时请停止。',
   'connect.failedTls': '无法验证安全连接，请检查访问地址和证书。若服务器密钥已更换，请重新扫码。',
   'connect.failedPairing': '配对码无效或已过期，请在 Runtime 端重新生成。',
   'connect.failedAuth': '账号或密码校验未通过。',
