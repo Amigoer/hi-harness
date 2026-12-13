@@ -96,6 +96,7 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
   const isLocalGuest = session.account.kind === 'local';
   const toggleLabelId = useId();
   const hubLabelId = useId();
+  const legacyHintId = useId();
   const [accountModalOpen, setAccountModalOpen] = useState(false);
 
   const [status, setStatus] = useState<DirectAccessStatusView>();
@@ -296,6 +297,13 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
   ).filter((url) => url !== relayOrigin);
   const endpoint = endpoints.includes(selectedEndpoint) ? selectedEndpoint : endpoints[0];
   const canPair = Boolean(endpoint) && !refreshFailed;
+  const legacyHint = refreshFailed
+    ? t('settings.devices.loadFailed')
+    : conflict
+      ? t('settings.devices.tlsConflict')
+      : !endpoint
+        ? t(status.enabled ? 'settings.devices.tlsNotReady' : 'settings.devices.tlsEnableDirect')
+        : undefined;
   const connected = hub?.state === 'connected' && !refreshFailed;
   const tlsLabel =
     status.tlsSource === 'imported'
@@ -359,6 +367,7 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
     if (pairingBusy) return;
     // Issuing a new code retires the old one even if the reply never reaches us.
     setTicket(undefined);
+    setQrDataUrl('');
     setPairingBusy(true);
     try {
       const issued = await deviceClient.createPairing(
@@ -373,6 +382,8 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
       );
       setNowMs(Date.now());
       setTicket({ ...issued, transport });
+      if (transport === 'tls' && ticket?.transport === 'tls')
+        showNotice(t('settings.devices.tlsRefreshed'));
     } catch {
       showError(t('settings.devices.pairingFailed'));
     } finally {
@@ -422,10 +433,19 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
   const expired = Boolean(ticket) && remainingMs <= 0;
   const qrPanel = ticket && (
     <div className="multi-device-qr-panel">
+      <h4 className="settings-form-label">{t(`settings.devices.qrTitle.${ticket.transport}`)}</h4>
       <div className="multi-device-qr-body">
         {qrDataUrl && !expired && (
           <div className="multi-device-qr-frame">
-            <img src={qrDataUrl} alt={t('settings.devices.qrAlt')} />
+            <img
+              src={qrDataUrl}
+              alt={t(`settings.devices.qrTitle.${ticket.transport}`)}
+              onLoad={(event) =>
+                event.currentTarget
+                  .closest('.multi-device-qr-panel')
+                  ?.scrollIntoView({ block: 'nearest' })
+              }
+            />
           </div>
         )}
         <div className="multi-device-qr-info">
@@ -582,18 +602,25 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
             )}
           </div>
         )}
-        {ticket && ticket.transport !== 'hub' && qrPanel}
+        {ticket?.transport === 'direct-e2ee' && qrPanel}
         <DirectSettingsForm {...forms} copy={handleCopyText} />
         <div className="multi-device-legacy">
           <button
             className="multi-device-text-action"
             type="button"
             disabled={busy || !canPair || conflict}
+            aria-describedby={legacyHint ? legacyHintId : undefined}
             onClick={() => void handleGeneratePairing('tls')}
           >
             {t('settings.devices.tlsPair')}
           </button>
+          {legacyHint && (
+            <div className="settings-form-description" id={legacyHintId}>
+              {legacyHint}
+            </div>
+          )}
         </div>
+        {ticket?.transport === 'tls' && qrPanel}
       </SettingsFieldGroup>
       <SettingsFieldGroup
         title={t('settings.devices.hubTitle')}

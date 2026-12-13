@@ -92,25 +92,59 @@ for (const lang of ['zh-CN', 'en']) {
       .closest('.settings-field-group')
       .textContent.includes(t('settings.devices.hub.connected')),
   );
-  for (const label of [t('settings.devices.hubPair'), t('settings.devices.encryptedPair')]) {
+  const qr = () => find('.multi-device-qr-frame img');
+  const visibleCode = (transport) => {
+    const title = t('settings.devices.qrTitle.' + transport);
+    const image = qr();
+    return (
+      image?.naturalWidth &&
+      image.alt === title &&
+      find('.multi-device-qr-panel h4')?.textContent === title &&
+      image.src
+    );
+  };
+  for (const [label, transport] of [
+    ['hubPair', 'hub'],
+    ['encryptedPair', 'direct-e2ee'],
+  ]) {
     const row = await wait('pair row', () =>
       Array.from(document.querySelectorAll('section.settings-form-row')).find(
-        (r) => r.textContent.includes(label) && !r.querySelector('button').disabled,
+        (r) =>
+          r.textContent.includes(t('settings.devices.' + label)) &&
+          !r.querySelector('button').disabled,
       ),
     );
     row.querySelector('button').click();
-    const qr = () => find('.multi-device-qr-frame img');
-    const first = await wait('built-in QR', () => qr()?.naturalWidth > 0 && qr().src);
+    const first = await wait('built-in QR', () => visibleCode(transport));
     button('refreshQr').click();
-    await wait('refreshed QR', () => qr()?.naturalWidth > 0 && qr().src !== first);
+    await wait('refreshed QR', () => visibleCode(transport) && qr().src !== first);
     button('revokeQrAndHide').click();
     await wait('hide QR', () => !qr());
   }
+  direct().querySelector('summary').click();
+  direct().closest('.settings-field-group').querySelector('button.primary').click();
+  await wait('Direct before TLS', () => visibleCode('direct-e2ee'));
   button('tlsPair').click();
-  await wait('legacy QR', () => find('.multi-device-qr-frame img')?.naturalWidth);
+  const firstTls = await wait('legacy QR', () => visibleCode('tls'));
+  if (
+    !direct().open ||
+    qr().getBoundingClientRect().top < button('tlsPair').getBoundingClientRect().bottom
+  )
+    throw Error('Legacy code must follow its entry with settings expanded');
+  direct().querySelector('summary').click();
+  if (visibleCode('tls') !== firstTls) throw Error('Collapsing settings replaced the legacy code');
+  button('tlsPair').click();
+  await wait('replacement legacy code', () => visibleCode('tls') && qr().src !== firstTls);
   button('revokeQrAndHide').click();
-  await wait('hide legacy QR', () => !find('.multi-device-qr-frame img'));
+  await wait('hide legacy QR', () => !qr());
   await switchTo(direct, false);
+  const legacy = button('tlsPair');
+  if (
+    !legacy.disabled ||
+    document.getElementById(legacy.getAttribute('aria-describedby'))?.textContent !==
+      t('settings.devices.tlsEnableDirect')
+  )
+    throw Error('Missing legacy pairing guidance when Direct is off');
   if ((await deviceClient.directAccessStatus()).hub.state !== 'connected')
     throw Error('Stopping Direct disrupted Hub');
   await switchTo(hub, false);
