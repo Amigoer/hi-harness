@@ -53,9 +53,14 @@ type PermissionReview = {
   | { action: 'reapprove'; installationId: string; id: string }
 );
 
+export type PackageAction =
+  | { kind: 'install' | 'rollback' }
+  | { kind: 'update'; installationId: string }
+  | { kind: 'reapprove'; id: string };
+
 export function usePackageCommands(
   instances: readonly PluginView[],
-  action: (id: string, run: () => Promise<void | 'unchanged'>) => Promise<boolean>,
+  action: (operation: PackageAction, run: () => Promise<void | 'unchanged'>) => Promise<boolean>,
   setError: (value: { message: string }) => void,
   setNotice: (message: string) => void,
 ) {
@@ -72,17 +77,17 @@ export function usePackageCommands(
       setError({ message: t('plugins.installInvalidSpec') });
       return;
     }
-    await action('__install__', async () => {
-      setReview(undefined);
+    await action({ kind: target?.action ?? 'install' }, async () => {
       const selected = target ?? {
         action: 'install' as const,
         installationId:
           instances.find((v) => v.removable && v.packageName === pkg.name)?.installationId ?? null,
       };
-      const installed =
+      const installed = await (
         selected.action === 'rollback'
-          ? await client.rollbackPlugin(pkg.name, pkg.version!, allow, selected.installationId)
-          : await client.installPluginWithReview(spec, allow, selected.installationId);
+          ? client.rollbackPlugin(pkg.name, pkg.version!, allow, selected.installationId)
+          : client.installPluginWithReview(spec, allow, selected.installationId)
+      ).finally(() => setReview(undefined));
       if (installed.state === 'approval_required') {
         closeInstall();
         setReview({
@@ -115,7 +120,7 @@ export function usePackageCommands(
   }
   function confirmPermissions(review: PermissionReview) {
     if (review.action === 'reapprove')
-      return action(review.id, async () => {
+      return action({ kind: 'reapprove', id: review.id }, async () => {
         setReview(undefined);
         await client.reapprovePlugin(review.id, review.installationId, review.permissions);
         window.dispatchEvent(new Event('hh-speech-settings-changed'));
@@ -126,7 +131,7 @@ export function usePackageCommands(
     return submitInstall(review.name + '@' + review.version, review.permissions, review);
   }
   function updatePlugin(name: string, installationId: string, version?: string, allow?: string[]) {
-    return action(name, async () => {
+    return action({ kind: 'update', installationId }, async () => {
       setReview(undefined);
       const [result] = await client.updatePlugins({
         installationId,

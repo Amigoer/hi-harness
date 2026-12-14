@@ -64,6 +64,7 @@ async function verify(language, nativeBridge) {
   let loseReply = false;
   let deny = false;
   let replaced = false;
+  let pendingCommand;
   window.fetch = async (url, options) => {
     if (url === '/hh-api/v1/plugins')
       return Response.json({
@@ -97,6 +98,7 @@ async function verify(language, nativeBridge) {
     }
     const body = JSON.parse(options.body);
     posts.push(body);
+    if (pendingCommand) await pendingCommand.promise;
     if (url === '/hh-api/v1/plugins/install') {
       if (body.installationId !== null) throw new Error('Expected an absent installation');
       if (!body.reviewPermissions) throw new Error('Missing permission review');
@@ -155,6 +157,27 @@ async function verify(language, nativeBridge) {
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await click('plugins.installSubmit', document.querySelector('dialog'));
+  }
+  async function checkProgress(operation, run) {
+    pendingCommand = Promise.withResolvers();
+    try {
+      await run();
+      const installing = operation === 'install';
+      const button = installing
+        ? findButton('plugins.installing', document.querySelector('dialog[open]'))
+        : findButton('plugins.update');
+      if (
+        !button?.disabled ||
+        !button.querySelector('.hh-spinner') ||
+        (!installing && button.getAttribute('aria-label') !== t('plugins.updating'))
+      )
+        throw new Error('Missing progress on the active ' + operation + ' button');
+    } finally {
+      await act(async () => pendingCommand.resolve());
+      pendingCommand = undefined;
+    }
+    if (findButton('plugins.installing') || document.querySelector('button[aria-busy="true"]'))
+      throw new Error('Progress did not clear after ' + operation);
   }
   function review(version) {
     const dialog = document.querySelector('dialog[open]');
@@ -225,7 +248,7 @@ async function verify(language, nativeBridge) {
     for (const operation of ['install', 'update']) {
       const request = operation === 'install' ? requestInstall : () => click('plugins.update');
       const version = operation === 'install' ? '1.0.0' : '2.0.0';
-      await request();
+      await checkProgress(operation, request);
       const before = posts.length;
       if (posts.at(-1).allow) throw new Error('Request granted permissions before confirmation');
       await click('desktop.action.cancel', review(version));
@@ -233,9 +256,11 @@ async function verify(language, nativeBridge) {
         throw new Error('Cancel should dismiss the dialog without retrying');
       await request();
       failRefresh = operation === 'install';
-      await click(
-        operation === 'install' ? 'plugins.installGrantSubmit' : 'plugins.updateGrantSubmit',
-        review(version),
+      await checkProgress(operation, () =>
+        click(
+          operation === 'install' ? 'plugins.installGrantSubmit' : 'plugins.updateGrantSubmit',
+          review(version),
+        ),
       );
       if (
         installed !== version ||
