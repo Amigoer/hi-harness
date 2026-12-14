@@ -25,6 +25,7 @@ export type {
   RunFailureReason,
   TokenUsage,
   ControlReceipt,
+  SteerOptions,
   ApprovalDecision,
   ApprovalRequest,
   UserInputAnswers,

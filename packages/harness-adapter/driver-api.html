@@ -1257,15 +1257,17 @@ interface RunResult {
           </div>
           <div class="method">
             <pre><code>interrupt?(nativeSessionId, nativeRunId) → Promise&lt;void&gt;
-steer?(nativeSessionId, nativeRunId, input) → Promise&lt;ControlReceipt | void&gt;</code></pre>
+steer?(nativeSessionId, nativeRunId, input, options?) → Promise&lt;ControlReceipt | void&gt;</code></pre>
             <p data-lang="zh">
               精确保留原生 Run 或 Session 范围，不能以取消重跑代替追加指令。ControlReceipt 的
-              accepted / unknown / not_supported 与原生终态分别判断。
+              accepted / unknown / not_supported 与原生终态分别判断。迟到的明确回执通过
+              steer.updated 发出，并携带原 options 中的 inputId 和 attemptId。
             </p>
             <p data-lang="en">
               Preserve native Run or Session scope. Do not implement steering by cancelling and
               rerunning. ControlReceipt accepted / unknown / not_supported is distinct from a
-              terminal execution outcome.
+              terminal execution outcome. Emit a definitive late receipt as steer.updated with the
+              inputId and attemptId supplied in options.
             </p>
           </div>
           <div class="method">

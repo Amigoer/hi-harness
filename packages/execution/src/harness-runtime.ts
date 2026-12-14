@@ -578,6 +578,15 @@ export async function createHarnessRuntime(
               decision: event.decision === 'allow-session' ? 'allow' : event.decision,
             };
             break;
+          case 'steer.updated':
+            mapped = {
+              ...base,
+              type: 'steer_updated',
+              inputId: event.inputId,
+              ...(event.attemptId !== undefined ? { attemptId: event.attemptId } : {}),
+              receipt: event.receipt,
+            };
+            break;
           case 'run.finished':
           case 'run.unknown':
             runs.get(handle.runId)!.approvals.clear();
@@ -608,9 +617,9 @@ export async function createHarnessRuntime(
         if (mapped) yield mapped;
       }
     },
-    async steer(handle, instruction) {
+    async steer(handle, instruction, options) {
       try {
-        return await sdk.steer(native(handle).id, instruction);
+        return await sdk.steer(native(handle).id, instruction, options);
       } catch (error) {
         if (error instanceof RunNotActiveError)
           return { status: 'not_supported', reason: 'run_not_active' };

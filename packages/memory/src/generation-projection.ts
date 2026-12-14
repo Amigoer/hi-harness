@@ -298,6 +298,10 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
       const result = await store.recall(context, {
         query: Array.from(query.trim()).slice(0, 4096).join(''),
         mode,
+        ...(mode === 'hybrid' ? { includeGraph: 'stored' as const } : {}),
+        rerank: false,
+        minVectorScore: 0,
+        minKeywordCoverage: 0,
         ...(goalId ? { goalId } : {}),
         topK: Math.max(1, Math.min(50, limit * 3)),
         filter: { sourceKinds: [generatedMemorySourceKind], ...(type ? { types: [type] } : {}) },
