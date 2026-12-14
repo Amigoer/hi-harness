@@ -32,7 +32,7 @@ export function installTestStorage(t, db) {
   globalThis.mobileTestDb = {
     execSync: (sql) => db.exec(sql),
     getAllSync: (sql) => db.prepare(sql).all(),
-    getFirstSync: (sql) => db.prepare(sql).get(),
+    getFirstSync: (sql, args = []) => db.prepare(sql).get(...args),
     runSync: (sql, args = []) => db.prepare(sql).run(...args),
     withTransactionSync(fn) {
       db.exec('BEGIN');
