@@ -1,7 +1,17 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import { AppState, Platform, Settings } from 'react-native';
 import { readPreference, writePreference } from '../storage/profiles';
 
 export type MobileLanguage = 'en' | 'zh-CN';
+type LanguagePreference = 'system' | MobileLanguage;
 
 const enMessages = {
   brand: 'hi harness',
@@ -297,6 +307,7 @@ const enMessages = {
   'settings.appearanceLight': 'Light',
   'settings.appearanceDark': 'Dark',
   'settings.language': 'Language',
+  'settings.langSystem': 'Follow System',
   'settings.langEn': 'English',
   'settings.langZh': 'Simplified Chinese',
   'settings.about': 'About',
@@ -635,6 +646,7 @@ const zhMessages: Record<MobileMessageKey, string> = {
   'settings.appearanceLight': '浅色',
   'settings.appearanceDark': '深色',
   'settings.language': '语言',
+  'settings.langSystem': '跟随系统',
   'settings.langEn': 'English',
   'settings.langZh': '简体中文',
   'settings.about': '关于',
@@ -690,11 +702,20 @@ const tables: Record<MobileLanguage, Record<MobileMessageKey, string>> = {
 
 interface LocaleContextValue {
   readonly language: MobileLanguage;
-  setLanguage(language: MobileLanguage): void;
+  readonly languagePreference: LanguagePreference;
+  setLanguage(preference: LanguagePreference): void;
   t(key: MobileMessageKey, params?: Record<string, string>): string;
 }
 
 const LocaleContext = createContext<LocaleContextValue | null>(null);
+
+function readSystemLanguage(): MobileLanguage {
+  const locale: unknown =
+    Platform.OS === 'ios'
+      ? (Settings.get('AppleLanguages')?.[0] ?? Settings.get('AppleLocale'))
+      : Intl.DateTimeFormat().resolvedOptions().locale;
+  return typeof locale === 'string' && /^zh(?:[-_]|$)/i.test(locale) ? 'zh-CN' : 'en';
+}
 
 export function LocaleProvider({
   initialLanguage,
@@ -703,20 +724,35 @@ export function LocaleProvider({
   initialLanguage?: MobileLanguage;
   children: ReactNode;
 }) {
-  const [language, setLanguageState] = useState<MobileLanguage>(() => {
+  const [languagePreference, setLanguagePreference] = useState<LanguagePreference>(() => {
     if (initialLanguage) return initialLanguage;
     const stored = readPreference('language');
-    return stored === 'zh-CN' ? 'zh-CN' : 'en';
+    return stored === 'zh-CN' || stored === 'en' ? stored : 'system';
   });
+  const [systemLanguage, setSystemLanguage] = useState(readSystemLanguage);
+  const language = languagePreference === 'system' ? systemLanguage : languagePreference;
 
-  const setLanguage = useCallback((next: MobileLanguage) => {
-    setLanguageState(next);
+  useEffect(() => {
+    const refresh = () => setSystemLanguage(readSystemLanguage());
+    if (Platform.OS === 'ios') {
+      const watch = Settings.watchKeys(['AppleLanguages', 'AppleLocale'], refresh);
+      return () => Settings.clearWatch(watch);
+    }
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refresh();
+    });
+    return () => subscription.remove();
+  }, []);
+
+  const setLanguage = useCallback((next: LanguagePreference) => {
+    setLanguagePreference(next);
     writePreference('language', next);
   }, []);
 
   const value = useMemo<LocaleContextValue>(
     () => ({
       language,
+      languagePreference,
       setLanguage,
       t(key, params) {
         let result = tables[language][key];
@@ -728,7 +764,7 @@ export function LocaleProvider({
         return result;
       },
     }),
-    [language, setLanguage],
+    [language, languagePreference, setLanguage],
   );
 
   return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;

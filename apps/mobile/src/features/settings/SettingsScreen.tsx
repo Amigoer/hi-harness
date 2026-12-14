@@ -67,7 +67,7 @@ export function SettingsScreen({
   onReturnToChat(): void;
 }) {
   const { theme, preference, setPreference } = useTheme();
-  const { language, setLanguage, t } = useLocale();
+  const { language, languagePreference, setLanguage, t } = useLocale();
   const isZh = language === 'zh-CN';
   const { session, activeProfile, selectAgent, signOut } = useConnection();
   const profile = session?.profile ?? activeProfile;
@@ -146,7 +146,11 @@ export function SettingsScreen({
         ? t('settings.appearanceDark')
         : t('settings.appearanceSystem');
 
-  const languageLabel = language === 'zh-CN' ? t('settings.langZh') : t('settings.langEn');
+  const languageLabels = {
+    system: t('settings.langSystem'),
+    'zh-CN': t('settings.langZh'),
+    en: t('settings.langEn'),
+  };
 
   if (adding) {
     return (
@@ -619,7 +623,7 @@ export function SettingsScreen({
           <ListRow
             title={t('settings.language')}
             icon="globe"
-            trailingText={languageLabel}
+            trailingText={languageLabels[languagePreference]}
             showChevron
             showDivider
             onPress={() => setLanguageSheetOpen(true)}
@@ -682,23 +686,18 @@ export function SettingsScreen({
           title={t('settings.language')}
           onClose={() => setLanguageSheetOpen(false)}
         >
-          <ListRow
-            title={t('settings.langZh')}
-            selected={language === 'zh-CN'}
-            showDivider
-            onPress={() => {
-              setLanguage('zh-CN');
-              setLanguageSheetOpen(false);
-            }}
-          />
-          <ListRow
-            title={t('settings.langEn')}
-            selected={language === 'en'}
-            onPress={() => {
-              setLanguage('en');
-              setLanguageSheetOpen(false);
-            }}
-          />
+          {(['system', 'zh-CN', 'en'] as const).map((value, index, options) => (
+            <ListRow
+              key={value}
+              title={languageLabels[value]}
+              selected={languagePreference === value}
+              showDivider={index < options.length - 1}
+              onPress={() => {
+                setLanguage(value);
+                setLanguageSheetOpen(false);
+              }}
+            />
+          ))}
         </AppBottomSheet>
       </SafeAreaView>
     );
