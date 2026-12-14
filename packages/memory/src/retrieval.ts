@@ -19,6 +19,7 @@ import type {
 import type {
   EmbeddingProvider,
   MemoryConfiguration,
+  MemoryRecallC4cTrace,
   MemoryReranker,
   MemoryRerankCandidate,
   MemoryRelevanceAssessment,
@@ -59,6 +60,7 @@ export interface RetrievalOptions {
   rerankEnabled?: boolean;
   rerankUnavailableReason?: string;
   authorizeGoal?: (context: RequestContext, goalId: string) => Promise<void>;
+  onRecallTrace?: (trace: MemoryRecallC4cTrace) => void;
 }
 
 /**
@@ -446,9 +448,10 @@ export async function recallMemory(
         weight = null;
         if (latest?.status === 'active' && latest.revision === rank.hit.revision) {
           const { type, source } = readStoredDocument(rank.hit.document);
-          weight = usesRecallAgeWeight(type)
-            ? recallAgeWeight(source.factOccurredAt ?? source.occurredAt ?? latest.createdAt, now)
-            : 1;
+          weight =
+            !options.config.retrieval.disableAgeWeight && usesRecallAgeWeight(type)
+              ? recallAgeWeight(source.factOccurredAt ?? source.occurredAt ?? latest.createdAt, now)
+              : 1;
         }
         weights.set(revisionKey, weight);
       }
@@ -467,7 +470,7 @@ export async function recallMemory(
       const { type, source } = readStoredDocument(rank.hit.document);
       const occurred = localDate(source.factOccurredAt ?? source.occurredAt);
       if (!occurred) continue;
-      if (!usesRecallAgeWeight(type)) {
+      if (!options.config.retrieval.disableAgeWeight && !usesRecallAgeWeight(type)) {
         const age = Math.max(0, (Date.parse(anchor) - Date.parse(occurred)) / 86_400_000);
         rank.score *= 1 + (analysis.current ? 0.2 : 0.1) * (Math.max(0, 1 - age / 30) - 0.5);
       }
@@ -657,6 +660,10 @@ export async function recallMemory(
               ...(document.evidenceConfidence === undefined
                 ? {}
                 : { evidenceConfidence: document.evidenceConfidence }),
+              ...(document.source.occurredAt ? { occurredAt: document.source.occurredAt } : {}),
+              ...(document.source.factOccurredAt
+                ? { factOccurredAt: document.source.factOccurredAt }
+                : {}),
               ...(document.title ? { title: document.title } : {}),
               headingPath: hit.chunk.headingPath,
               content: hit.chunk.content,
@@ -673,6 +680,12 @@ export async function recallMemory(
         const request = {
           query: input.query,
           ...(input.context === undefined ? {} : { context: input.context }),
+          ...(input.now === undefined ? {} : { now: input.now }),
+          ...(analysis.timeWindow === undefined
+            ? {}
+            : {
+                timeWindow: { from: analysis.timeWindow.from, to: analysis.timeWindow.to },
+              }),
           candidates: pool,
         };
         const assessments: readonly MemoryRelevanceAssessment[] = !pool.length
@@ -725,6 +738,66 @@ export async function recallMemory(
   }
   if (rerank.state !== 'used')
     items.sort((a, b) => b.rankScore - a.rankScore || a.chunkId.localeCompare(b.chunkId));
+  if (options.onRecallTrace) {
+    const preTopK = [...ranked.values()]
+      .sort((a, b) => b.score - a.score || hitKey(a.hit).localeCompare(hitKey(b.hit)))
+      .slice(0, 50)
+      .map((rank, index) => {
+        const doc = readStoredDocument(rank.hit.document);
+        return {
+          memoryId: rank.hit.memoryId,
+          chunkId: rank.hit.chunk.chunkId,
+          rank: index,
+          score: rank.score,
+          ageWeight: rank.ageWeight,
+          evidenceConfidence: doc.evidenceConfidence ?? 1,
+          channels: [...rank.channels],
+          content: rank.hit.chunk.content,
+        };
+      });
+    options.onRecallTrace({
+      stage: 'C4c',
+      requestId: context.requestId,
+      query: input.query,
+      mode: input.mode,
+      channels: {
+        keyword: {
+          state: channels.keyword.state,
+          ...('candidateCount' in channels.keyword
+            ? { candidateCount: channels.keyword.candidateCount }
+            : {}),
+        },
+        vector: {
+          state: channels.vector.state,
+          ...('candidateCount' in channels.vector
+            ? { candidateCount: channels.vector.candidateCount }
+            : {}),
+        },
+        graph: {
+          state: channels.graph.state,
+          ...('candidateCount' in channels.graph
+            ? { candidateCount: channels.graph.candidateCount }
+            : {}),
+        },
+        temporal: {
+          state: channels.temporal.state,
+          ...('candidateCount' in channels.temporal
+            ? { candidateCount: channels.temporal.candidateCount }
+            : {}),
+        },
+      },
+      candidatesBeforeTopK: preTopK,
+      topKItems: items.map((entry, rank) => ({
+        rank,
+        memoryId: entry.memoryId,
+        chunkId: entry.chunkId,
+        rankScore: entry.rankScore,
+        matchedBy: [...entry.matchedBy],
+        sourceOccurredAt: entry.source.occurredAt ?? null,
+        content: entry.content,
+      })),
+    });
+  }
   return {
     requestId: context.requestId,
     mode: input.mode,
