@@ -255,8 +255,7 @@ export async function createDirectAccessManager(
   let handle: GatewayHandle | undefined;
   let boundPort = settings.port;
   let activeTls: ResolvedTlsMaterial | undefined;
-  let activeSanSignature = '';
-  let activeAllowedHostsSignature = '';
+  let activeAddressSignature = '';
   let lastError: string | undefined;
   let serialized: Promise<unknown> = Promise.resolve();
   const resolveLocalIps = options.discoverLocalIps ?? discoverLocalIps;
@@ -358,11 +357,14 @@ export async function createDirectAccessManager(
     };
   }
 
-  function computeAllowedHostsAndOrigins(
-    portForEndpoints: number,
-    discovered: readonly string[],
-    custom: readonly string[],
-  ) {
+  function listenerAddresses() {
+    const portForEndpoints = settings.port;
+    const discovered = collectDiscoveredEndpoints(
+      settings.host,
+      settings.port || DEFAULT_DIRECT_ACCESS_PORT,
+      resolveLocalIps,
+    );
+    const custom = settings.customEndpoints;
     const endpoints = [...new Set([...custom, ...discovered])];
     const allowedHosts = new Set<string>(['127.0.0.1', '::1', 'localhost']);
     if (portForEndpoints > 0) {
@@ -386,15 +388,34 @@ export async function createDirectAccessManager(
         allowedHosts.add(parsed.hostname.toLowerCase());
       }
     }
-    const allowedOrigins = [...new Set([...endpoints, ...(options.allowedOrigins ?? [])])];
-    return { endpoints, allowedHosts: [...allowedHosts], allowedOrigins };
+    const allowedOrigins = [
+      ...new Set([...(settings.port ? endpoints : custom), ...(options.allowedOrigins ?? [])]),
+    ];
+    const hosts = [...allowedHosts].sort();
+    return {
+      discovered,
+      allowedHosts: hosts,
+      allowedOrigins,
+      signature: JSON.stringify([hosts, allowedOrigins.sort()]),
+    };
+  }
+
+  async function refreshListenerAddresses(): Promise<void> {
+    if (!handle) return;
+    const { discovered, allowedHosts, allowedOrigins, signature } = listenerAddresses();
+    if (signature === activeAddressSignature) return;
+    if (!handle.refreshDirectAccess) throw new Error('Cannot refresh Direct listener');
+    const tls = await resolveTlsMaterial(discovered, settings.customEndpoints);
+    await handle.refreshDirectAccess(allowedHosts, allowedOrigins);
+    activeTls = tls;
+    activeAddressSignature = signature;
   }
 
   async function stopListener(): Promise<void> {
     const current = handle;
     handle = undefined;
-    activeSanSignature = '';
-    activeAllowedHostsSignature = '';
+    activeTls = undefined;
+    activeAddressSignature = '';
     if (current) {
       await current.close();
     }
@@ -403,22 +424,8 @@ export async function createDirectAccessManager(
   async function startListener(): Promise<void> {
     await stopListener();
     lastError = undefined;
-    const probePort = settings.port > 0 ? settings.port : DEFAULT_DIRECT_ACCESS_PORT;
-    const preDiscovered = collectDiscoveredEndpoints(settings.host, probePort, resolveLocalIps);
-    const tls = await resolveTlsMaterial(preDiscovered, settings.customEndpoints);
-    const sanSignature = JSON.stringify(
-      collectSanEntries(settings.host, preDiscovered, settings.customEndpoints),
-    );
-    const { allowedHosts, allowedOrigins } = computeAllowedHostsAndOrigins(
-      settings.port,
-      preDiscovered,
-      settings.customEndpoints,
-    );
-    const allowedHostsSignature = JSON.stringify([...allowedHosts].sort());
-    const effectiveAllowedOrigins =
-      settings.port > 0
-        ? allowedOrigins
-        : [...new Set([...settings.customEndpoints, ...(options.allowedOrigins ?? [])])];
+    const { discovered, allowedHosts, allowedOrigins, signature } = listenerAddresses();
+    const tls = await resolveTlsMaterial(discovered, settings.customEndpoints);
     try {
       const started = await startGateway(
         {
@@ -427,7 +434,7 @@ export async function createDirectAccessManager(
           port: settings.port,
           tls: { certFile: tls.certFile, keyFile: tls.keyFile },
           allowedHosts,
-          allowedOrigins: effectiveAllowedOrigins,
+          allowedOrigins,
           ...(options.syncIntervalMs !== undefined
             ? { syncIntervalMs: options.syncIntervalMs }
             : {}),
@@ -439,8 +446,7 @@ export async function createDirectAccessManager(
       );
       handle = started;
       activeTls = tls;
-      activeSanSignature = sanSignature;
-      activeAllowedHostsSignature = allowedHostsSignature;
+      activeAddressSignature = signature;
       const actualPort = Number(new URL(started.url).port || 443);
       boundPort = actualPort;
       log.info('direct_access.listening', { url: started.url, tlsMode: tls.tlsMode });
@@ -508,10 +514,7 @@ export async function createDirectAccessManager(
             : settings.customEndpoints;
         const nextEnabled = update.enabled ?? settings.enabled;
 
-        const changedListenerConfig =
-          nextHost !== settings.host ||
-          nextPort !== settings.port ||
-          JSON.stringify(nextCustom) !== JSON.stringify(settings.customEndpoints);
+        const changedListenerConfig = nextHost !== settings.host || nextPort !== settings.port;
 
         const previousSettings = settings;
         const nextSettings: PersistedDirectAccessSettings = {
@@ -537,6 +540,13 @@ export async function createDirectAccessManager(
             }
             throw error;
           }
+        } else if (update.customEndpoints !== undefined) {
+          try {
+            await refreshListenerAddresses();
+          } catch (error) {
+            settings = previousSettings;
+            throw error;
+          }
         }
         await writePrivateTextFile(settingsFile, JSON.stringify(settings, null, 2) + '\n');
         return buildStatus();
@@ -545,52 +555,19 @@ export async function createDirectAccessManager(
     async buildPairingTicket(issued, extraEndpoint) {
       return enqueue(async () => {
         const normalizedExtra = extraEndpoint ? normalizeHttpsOrigin(extraEndpoint) : undefined;
-        let needsListenerRestart = false;
-        // If running a self-signed direct listener and caller passes a new external endpoint
-        // (e.g., cloud server public EIP via CLI --endpoint), ensure SAN and allowedHosts cover it.
         if (
           normalizedExtra &&
           settings.enabled &&
           !settings.customEndpoints.includes(normalizedExtra)
         ) {
-          settings = {
+          const next = {
             ...settings,
             customEndpoints: [...settings.customEndpoints, normalizedExtra],
           };
-          await writePrivateTextFile(settingsFile, JSON.stringify(settings, null, 2) + '\n');
-          needsListenerRestart = true;
+          await writePrivateTextFile(settingsFile, JSON.stringify(next, null, 2) + '\n');
+          settings = next;
         }
-
-        // Also ensure that if local network interfaces changed (e.g., laptop switched Wi-Fi),
-        // the active TLS certificate SANs and Gateway allowedHosts match the endpoints written
-        // into the new pairing ticket before returning it.
-        if (settings.enabled && handle && !needsListenerRestart) {
-          const probePort = settings.port > 0 ? settings.port : DEFAULT_DIRECT_ACCESS_PORT;
-          const freshDiscovered = collectDiscoveredEndpoints(
-            settings.host,
-            probePort,
-            resolveLocalIps,
-          );
-          const freshSanSignature = JSON.stringify(
-            collectSanEntries(settings.host, freshDiscovered, settings.customEndpoints),
-          );
-          const { allowedHosts: freshAllowedHosts } = computeAllowedHostsAndOrigins(
-            settings.port,
-            freshDiscovered,
-            settings.customEndpoints,
-          );
-          const freshAllowedHostsSignature = JSON.stringify([...freshAllowedHosts].sort());
-          if (
-            freshSanSignature !== activeSanSignature ||
-            freshAllowedHostsSignature !== activeAllowedHostsSignature
-          ) {
-            needsListenerRestart = true;
-          }
-        }
-
-        if (needsListenerRestart && handle) {
-          await startListener();
-        }
+        await refreshListenerAddresses();
 
         const current = await buildStatus();
         let endpoints: string[];

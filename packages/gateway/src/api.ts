@@ -113,6 +113,11 @@ export interface ExternalAccountLogin {
 export interface GatewayHandle {
   url: string;
   nativeUrl: string;
+  /** In-process only. Refresh the running Direct listener without dropping sync sockets. */
+  refreshDirectAccess?(
+    allowedHosts: readonly string[],
+    allowedOrigins: readonly string[],
+  ): Promise<void>;
   close(): Promise<void>;
 }
 

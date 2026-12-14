@@ -925,8 +925,25 @@ test('LAN IP change before regenerating a pairing ticket resyncs cert SAN and Ho
   assert.ok(t1.json.endpoints.includes(`https://192.168.1.10:${directPort}`));
   const fp1 = t1.json.tlsFingerprintSha256;
   const certFile = join(directory, 'auth', 'direct-access', 'tls-cert.pem');
-  const cert1 = new X509Certificate(await readFile(certFile, 'utf8'));
+  const certPem1 = await readFile(certFile, 'utf8');
+  const cert1 = new X509Certificate(certPem1);
   assert.ok(cert1.subjectAltName?.includes('IP Address:192.168.1.10'));
+  const base = 'https://127.0.0.1:' + directPort;
+  const first = await pinnedHttpsRequest(base, '/v1/devices/pair', {
+    method: 'POST',
+    ca: certPem1,
+    expectedFp: fp1,
+    body: {
+      pairingCode: parsePairingUri(t1.json.pairingUri).pairingCode,
+      deviceName: 'Connected phone',
+      platform: 'ios',
+    },
+  });
+  assert.equal(first.status, 200);
+  const socket = await openPinnedWs(base, { ca: certPem1, expectedFp: fp1 });
+  t.after(() => socket.terminate());
+  socket.send(JSON.stringify({ type: 'auth', token: first.json.token }));
+  assert.equal((await nextWsFrame(socket)).type, 'ready');
 
   // 2. Laptop switches Wi-Fi to 192.168.2.20.
   activeIps = ['192.168.2.20'];
@@ -946,6 +963,31 @@ test('LAN IP change before regenerating a pairing ticket resyncs cert SAN and Ho
   const certPem2 = await readFile(certFile, 'utf8');
   const cert2 = new X509Certificate(certPem2);
   assert.ok(cert2.subjectAltName?.includes('IP Address:192.168.2.20'));
+
+  const pong = new Promise((resolve, reject) => {
+    const timeout = setTimeout(
+      () => reject(new Error('Existing socket lost during refresh')),
+      3000,
+    );
+    socket.once('pong', () => {
+      clearTimeout(timeout);
+      resolve();
+    });
+  });
+  socket.ping();
+  await pong;
+  const staleHost = await pinnedHttpsRequest(base, '/v1/auth/session', {
+    ca: certPem2,
+    expectedFp: fp1,
+    headers: { host: '192.168.1.10:' + directPort },
+  });
+  assert.equal(staleHost.status, 400);
+  const staleOrigin = await pinnedHttpsRequest(base, '/v1/auth/session', {
+    ca: certPem2,
+    expectedFp: fp1,
+    headers: { origin: 'https://192.168.1.10:' + directPort },
+  });
+  assert.equal(staleOrigin.status, 403);
 
   // 4. Active direct Gateway accepts Host: 192.168.2.20:<directPort> and completes pairing over pinned TLS.
   const parsed = parsePairingUri(t2.json.pairingUri);
