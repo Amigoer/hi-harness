@@ -122,6 +122,73 @@ test('two live hosts share a device without sharing totals, events or credential
   await check();
 });
 
+test('the viewer time zone sets the activity and retention calendar without moving UTC buckets', async (t) => {
+  let time = Date.parse('2026-01-31T15:30:00Z');
+  const seenDevices = new Map([[shared, { firstSeenAt: time, lastSeenAt: time }]]);
+  const stats = await createAnalytics({ seenDevices, now: () => time });
+  t.after(() => stats.close());
+  const query = (params) => stats.query('summary', new URLSearchParams(params));
+  const local = { timeZone: 'Asia/Shanghai' };
+  stats.record('rpc', a, shared, 5);
+  stats.record('rpc', b, other, 4);
+  time += hour;
+  stats.record('rpc', a, shared, 7);
+  const shanghai = query(local);
+  assert.equal(shanghai.heatmap.at(-1).day, '2026-02-01');
+  assert.equal(shanghai.heatmap.at(-1).hours[0].bytesRelayed, 7);
+  assert.equal(shanghai.heatmap.at(-2).hours[23].bytesRelayed, 9);
+  assert.equal(shanghai.todayActiveDevices, 1);
+  assert.equal(shanghai.activeHostsToday, 1);
+  assert.equal(shanghai.active7dDevices, 2);
+  assert.equal(shanghai.d1Retention, 1);
+  assert.equal(query({ ...local, hostId: a, deviceId: shared }).d1Retention, 1);
+  assert.equal(query({}).todayActiveDevices, 2);
+  assert.equal(query({}).d1Retention, null);
+  assert.deepEqual(query({}), query({ timeZone: 'UTC' }));
+  time += 6 * day;
+  stats.record('rpc', a, shared, 1);
+  assert.equal(query(local).d7Retention, 1);
+  assert.equal(query(local).active7dDevices, 1);
+  assert.equal(query({}).d7Retention, null);
+  assert.equal(query({ timeZone: 'No/SuchZone' }).error, 'invalid_time_zone');
+  assert.equal(query('timeZone=UTC&timeZone=Asia/Shanghai').error, 'invalid_time_zone');
+});
+
+test('local heatmaps skip spring gaps and combine fall repeats without counting a device twice', async (t) => {
+  let time = Date.parse('2026-03-08T06:30:00Z');
+  const stats = await createAnalytics({ seenDevices: new Map(), now: () => time });
+  t.after(() => stats.close());
+  const summary = () =>
+    stats.query('summary', new URLSearchParams({ timeZone: 'America/New_York', hostId: a }));
+  stats.record('rpc', a, shared, 1);
+  time += hour;
+  stats.record('rpc', a, shared, 2);
+  const spring = summary().heatmap.at(-1).hours;
+  assert.deepEqual(
+    spring.slice(1, 4).map((h) => h.bytesRelayed),
+    [1, 0, 2],
+  );
+  time = Date.parse('2026-11-01T05:30:00Z');
+  stats.record('rpc', a, shared, 4);
+  time += hour;
+  stats.record('rpc', a, shared, 8);
+  stats.record('stream_open', a, other, 16);
+  const fall = summary().heatmap.at(-1).hours;
+  assert.equal(fall.length, 24);
+  assert.deepEqual(fall[1], {
+    hour: 1,
+    bytesRelayed: 28,
+    activeDevices: 2,
+    rpcCount: 2,
+    streamOpens: 1,
+    incomplete: false,
+  });
+  time = Date.parse('2026-11-02T04:30:00Z');
+  assert.equal(summary().heatmap.at(-1).day, '2026-11-01');
+  stats.record('rpc', a, other, 32);
+  assert.equal(summary().heatmap.at(-1).hours[23].bytesRelayed, 32);
+});
+
 test('whole UTC hours deduplicate across buckets and host retention follows the same host', async (t) => {
   let stats;
   const dataDir = await fixture(t, () => stats?.close());
