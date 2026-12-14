@@ -10,6 +10,7 @@ import {
 import {
   clearScopedStorageForAccount,
   deleteSavedLogin,
+  getMobileDatabase,
   listSavedLogins,
   loginId,
   upsertSavedProfile,
@@ -68,6 +69,34 @@ function serialize<T>(operation: () => Promise<T>): Promise<T> {
   return result;
 }
 
+// Run on the same queue as key writes, but outside the login that replaced the key.
+export function retryIdentityCleanup(): Promise<void> {
+  return serialize(async () => {
+    const db = getMobileDatabase();
+    const retired = db.getAllSync<{ credential_ref: string }>(
+      'SELECT credential_ref FROM retired_device_identities',
+    );
+    if (!retired.length) return;
+    const inUse = new Set(
+      listSavedLogins()
+        .filter((p) => 'hostId' in p)
+        .map(credentialKey),
+    );
+    for (const { credential_ref: key } of retired) {
+      try {
+        // Another saved route may still use this identity or have reclaimed it.
+        if (!inUse.has(key)) await deleteHubDeviceIdentity(key);
+        db.runSync('DELETE FROM retired_device_identities WHERE credential_ref = ?', [key]);
+      } catch {
+        // Keep the row for the next launch or foreground transition.
+        console.warn('Device identity cleanup deferred');
+      }
+    }
+  }).catch(() => {
+    console.warn('Device identity cleanup unavailable');
+  });
+}
+
 export function commitLogin(
   profile: SavedRuntimeProfile,
   credential: string | Identity,
@@ -86,10 +115,12 @@ export function commitLogin(
     if (!isCurrent()) return false;
     if (writeIdentity) await saveHubDeviceIdentity(key, credential);
     if (writeToken) await saveDeviceToken(profile.profileId, credential);
+    const retired =
+      writeIdentity && previous && 'hostId' in previous ? credentialKey(previous) : undefined;
     let committed = false;
     try {
       if (!isCurrent()) return false;
-      upsertSavedProfile(profile);
+      upsertSavedProfile(profile, retired);
       committed = true;
     } finally {
       if (!committed) {
@@ -100,14 +131,7 @@ export function commitLogin(
         }
       }
     }
-    // Retire only the key replaced by re-pairing this method. Preserve other grants.
-    if (
-      writeIdentity &&
-      previous &&
-      !listSavedLogins().some((p) => 'hostId' in p && credentialKey(p) === credentialKey(previous))
-    ) {
-      await forgetCredential(previous);
-    }
+    if (retired) void retryIdentityCleanup();
     return true;
   });
 }

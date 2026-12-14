@@ -28,7 +28,7 @@ import {
 } from '../transport/direct-tls';
 import { parseMobilePairingUri, type Identity } from '@hi-harness/secure-transport/client';
 import { createMobileEncryptedTransport, pairEncryptedMobileDevice } from '../transport/encrypted';
-import { clearLogin, commitLogin, loadCredential } from '../storage/logins';
+import { clearLogin, commitLogin, loadCredential, retryIdentityCleanup } from '../storage/logins';
 import {
   bindEncryptedProfile,
   getActiveSavedProfile,
@@ -503,6 +503,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     reloadProfiles();
+    void retryIdentityCleanup();
     // Do not clobber a pairing/login flow already initiated during cold-start deep link handling.
     if (attemptIdRef.current > 0) return;
     const active = getActiveSavedProfile();
@@ -938,6 +939,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       previousState = nextState;
       if (!resumed) return;
 
+      void retryIdentityCleanup();
       setForegroundCount((count) => count + 1);
       const currentSession = sessionRef.current;
       if (currentSession) {

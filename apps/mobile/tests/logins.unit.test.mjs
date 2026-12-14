@@ -30,9 +30,8 @@ test(
       loginId,
       getActiveSavedProfile,
     } = await import('../dist/storage/profiles.js');
-    const { commitLogin, clearLogin, loadCredential, alternativeLogin } = await import(
-      '../dist/storage/logins.js'
-    );
+    const { commitLogin, clearLogin, loadCredential, alternativeLogin, retryIdentityCleanup } =
+      await import('../dist/storage/logins.js');
     const app = new MobileAppStateStore();
     const tls = localTls(t);
     const pin = createHash('sha256')
@@ -205,7 +204,27 @@ test(
         account,
         'now',
       );
+      const keys = globalThis.mobileTestKeys;
+      if (account === 'alice') {
+        keys.delete = () => {
+          throw new Error('SecureStore unavailable after commit');
+        };
+      }
       const replacement = await scan('home', account, second);
+      assert.equal((await loadCredential(replacement)).id, replacement.keyId);
+      assert.equal(getActiveSavedProfile().keyId, replacement.keyId);
+      if (account === 'alice') {
+        // The committed login already reached main chat. A failed delete must
+        // survive a restart, without losing the other method or its draft.
+        assert.equal((await loadCredential(b)).id, b.keyId);
+        assert.equal((await loadCredential(a)).id, a.keyId);
+        assert.equal(app.getDraft('main'), account);
+        assert.equal(db.prepare('SELECT count(*) AS n FROM retired_device_identities').get().n, 1);
+        delete keys.delete;
+        await retryIdentityCleanup();
+        assert.equal(db.prepare('SELECT count(*) AS n FROM retired_device_identities').get().n, 0);
+        await connect(getActiveSavedProfile(), await loadCredential(replacement));
+      }
       assert.equal(globalThis.mobileTestKeys.size, before);
       assert.equal(await loadCredential(b), null);
       assert.equal((await loadCredential(a)).id, a.keyId);

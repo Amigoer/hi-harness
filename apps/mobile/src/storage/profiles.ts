@@ -69,6 +69,9 @@ export function getMobileDatabase(): SQLite.SQLiteDatabase {
         is_active INTEGER NOT NULL DEFAULT 0,
         last_connected_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS retired_device_identities (
+        credential_ref TEXT PRIMARY KEY NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS app_preferences (
         pref_key TEXT PRIMARY KEY NOT NULL,
         pref_value TEXT NOT NULL
@@ -241,14 +244,23 @@ export function getActiveSavedProfile(): SavedRuntimeProfile | null {
   return row ? rowToProfile(row) : null;
 }
 
-export function upsertSavedProfile(profile: SavedRuntimeProfile): void {
+export function upsertSavedProfile(profile: SavedRuntimeProfile, retiredIdentity?: string): void {
   const db = getMobileDatabase();
   const saved = listSavedLogins().filter((p) => p.profileId === profile.profileId);
   if (saved.some((p) => p.runtimeId !== profile.runtimeId || p.accountId !== profile.accountId)) {
     throw new Error('Runtime account mismatch');
   }
   const others = saved.filter((p) => loginId(p) !== loginId(profile)).map(methodOf);
-  db.withTransactionSync(() => writeProfile(profile, others));
+  db.withTransactionSync(() => {
+    writeProfile(profile, others);
+    // Only a SecureStore reference, never a private key. A crash after the
+    // profile switch must leave enough information to finish cleanup.
+    if (retiredIdentity) {
+      db.runSync('INSERT OR IGNORE INTO retired_device_identities (credential_ref) VALUES (?)', [
+        retiredIdentity,
+      ]);
+    }
+  });
 }
 
 function writeProfile(profile: SavedRuntimeProfile, others: LoginMethod[]): void {
