@@ -178,7 +178,6 @@ function scopedTransportFor(
           : { relayUrl: profile.endpoint }),
         hostId: profile.hostId,
         hostSignPublic: profile.hostSignPublic,
-        ...(profile.encryptedRoutes ? { encryptedRoutes: profile.encryptedRoutes } : {}),
         deviceIdentity: credential,
         ...(agentId ? { agentId } : {}),
       },

@@ -30,7 +30,9 @@ test(
       loginId,
       getActiveSavedProfile,
     } = await import('../dist/storage/profiles.js');
-    const { commitLogin, clearLogin, loadCredential } = await import('../dist/storage/logins.js');
+    const { commitLogin, clearLogin, loadCredential, alternativeLogin } = await import(
+      '../dist/storage/logins.js'
+    );
     const app = new MobileAppStateStore();
     const tls = localTls(t);
     const pin = createHash('sha256')
@@ -46,7 +48,10 @@ test(
             runtimeId,
             account: { accountId },
             device: { deviceId },
-            encryptedRoutes: [{ transport: 'hub', relayUrl: relay.url }],
+            encryptedRoutes: [
+              { transport: 'hub', relayUrl: relay.url },
+              { transport: 'direct-e2ee', directUrl, tlsFingerprintSha256: pin },
+            ],
           };
         assert.equal(path, '/v1/chat/conversations/main');
         return { conversationId: [runtimeId, accountId, 'main'].join('/') };
@@ -82,6 +87,14 @@ test(
       await relay.close();
     });
     await ready.promise;
+    // Simulate a stale saved origin while both advertised alternatives are healthy.
+    const unavailable = createServer(tls, (req, res) => {
+      res.writeHead(503, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'unavailable' }));
+    });
+    await new Promise((resolve) => unavailable.listen(0, '127.0.0.1', resolve));
+    t.after(() => unavailable.close());
+    const staleUrl = 'https://127.0.0.1:' + unavailable.address().port;
     async function connect(profile, identity) {
       const transport = await createMobileEncryptedTransport(
         {
@@ -164,6 +177,18 @@ test(
         assert.equal(loginId(getActiveSavedProfile()), loginId(choice));
         assert.equal(app.getDraft('main'), account);
       }
+      const selected = methods().find((p) => loginId(p) === loginId(a));
+      const key = await loadCredential(selected);
+      assert.equal(selected.encryptedRoutes.length, 2);
+      await assert.rejects(connect({ ...selected, endpoint: staleUrl }, key), { status: 503 });
+      assert.equal(loginId(getActiveSavedProfile()), loginId(a));
+      const alternative = await alternativeLogin(selected, listSavedLogins());
+      assert.equal(loginId(alternative), loginId(b));
+      assert.notEqual(alternative.deviceId, selected.deviceId);
+      await connect(alternative, await loadCredential(alternative));
+      assert.equal(loginId(getActiveSavedProfile()), loginId(b));
+      assert.equal(app.getDraft('main'), account);
+
       const before = globalThis.mobileTestKeys.size;
       const cancelled = { ...b, keyId: 'cancelled' };
       let checks = 0;
@@ -186,6 +211,7 @@ test(
       assert.equal((await loadCredential(a)).id, a.keyId);
       await clearLogin(a, app, true);
       assert.equal(await loadCredential(a), null);
+      assert.equal(await alternativeLogin(replacement, listSavedLogins()), null);
       assert.equal(methods().length, 1);
       assert.equal(
         db
@@ -199,8 +225,16 @@ test(
     const other = await scan('office', 'alice', 'hub');
     assert.equal(app.getDraft('main'), '');
     assert.equal(listSavedProfiles().length, 3);
+    assert.equal(await alternativeLogin(other, listSavedLogins()), null);
+    const officeDirect = await scan('office', 'alice', 'direct-e2ee');
+    assert.equal(
+      (await alternativeLogin(officeDirect, listSavedLogins())).deviceId,
+      other.deviceId,
+    );
     await clearLogin(other, app, false);
     assert.equal(await loadCredential(other), null);
+    assert.equal(await alternativeLogin(officeDirect, listSavedLogins()), null);
+    await clearLogin(officeDirect, app, true);
     assert.equal(listSavedProfiles().length, 3);
     await clearLogin(other, app, true);
     assert.equal(listSavedProfiles().length, 2);

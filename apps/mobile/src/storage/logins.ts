@@ -27,6 +27,23 @@ export function loadCredential(profile: SavedRuntimeProfile) {
   return pending.then(() => readCredential(profile));
 }
 
+export async function alternativeLogin(
+  current: SavedRuntimeProfile,
+  profiles: readonly SavedRuntimeProfile[],
+) {
+  const methods = current.transportKind === 'hub' ? ['direct-e2ee', 'direct'] : ['hub'];
+  for (const method of methods) {
+    const candidate = profiles.find(
+      (p) =>
+        p.runtimeId === current.runtimeId &&
+        p.accountId === current.accountId &&
+        (p.transportKind ?? 'direct') === method,
+    );
+    if (candidate && (await loadCredential(candidate))) return candidate;
+  }
+  return null;
+}
+
 async function readCredential(profile: SavedRuntimeProfile) {
   return 'hostId' in profile
     ? loadHubDeviceIdentity(credentialKey(profile))

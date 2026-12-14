@@ -14,7 +14,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { PairingScanner } from './PairingScanner';
-import { SavedLogins } from './SavedLogins';
+import { SavedLogins, methodLabel } from './SavedLogins';
+import { SwitchLoginButton } from './SwitchLoginButton';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { detectQrFromImageUri } from '../../transport/hub-crypto';
@@ -289,8 +290,12 @@ export function ConnectionFlowScreen({
           )}
           {activeProfile && (
             <Text style={[styles.hostHint, { color: theme.colors.inkMuted }]}>
-              {activeProfile.hostName} · {activeProfile.endpoint}
+              {t(methodLabel(activeProfile, 'short'))} · {activeProfile.hostName} ·{' '}
+              {activeProfile.endpoint}
             </Text>
+          )}
+          {!expired && activeProfile && failure?.kind !== 'auth' && failure?.kind !== 'pairing' && (
+            <SwitchLoginButton />
           )}
         </ScrollView>
         <View style={[styles.bottomFooter, { gap: 8 }]}>

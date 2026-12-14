@@ -10,7 +10,9 @@ export interface MobileFileIO {
   readBase64(uri: string): Promise<string>;
   writeBase64(uri: string, data: string): Promise<void>;
 }
-export type MobileEncryptedConnection = EncryptedConnection & { deviceIdentity: Identity };
+export type MobileEncryptedConnection = Omit<EncryptedConnection, 'encryptedRoutes'> & {
+  deviceIdentity: Identity;
+};
 export async function pairEncryptedMobileDevice(
   uri: string,
   options: Omit<Parameters<typeof pairEncryptedDevice>[1], 'deviceIdentity'> & {
@@ -26,7 +28,9 @@ export async function createMobileEncryptedTransport(
   config: MobileEncryptedConnection,
   files: MobileFileIO,
 ): Promise<MobileAuthenticatedTransport> {
-  const shared = await createEncryptedTransport(config);
+  // A saved login selects its endpoint for both RPC and sync, including reconnects.
+  // Never use advertised routes behind the user's selected method.
+  const shared = await createEncryptedTransport({ ...config, encryptedRoutes: [] });
   const { raw } = shared;
   return {
     ...shared,
