@@ -35,6 +35,8 @@ On the desktop that manages the Runtime, sign in to a registered or external acc
 
 Finish pairing before generating another pairing code. Each new pairing code replaces the outstanding invitation for this account. Pairing twice with separate device identities creates separate grants. A single authorized device can also switch between available encrypted routes. Revoke individual grants under **Authorized devices**.
 
+On iOS, the app reports the hardware model (for example, `iPhone 16 Pro`) when available. Existing encrypted logins with the generic `iPhone` label update on reconnect. A desktop alias stays visible alongside the model.
+
 The desktop uses the Client SDK device client's `directAccessStatus()`, `updateDirectAccess()`, `updateHubAccess()` and `createPairing()`. The Runtime stores host settings privately. Status and invitations omit the Host Token and private key. The original TLS pairing option remains available for older clients.
 
 With **Automatic self-signed** enabled, select a reachable Direct address and expand **Install self-signed root certificate**. Choose **iOS** or **Android** for instructions. Both tabs share one certificate QR code. It downloads the public root without consuming a pairing code or granting access to your account. Use the **pairing code** inside the hi harness app.

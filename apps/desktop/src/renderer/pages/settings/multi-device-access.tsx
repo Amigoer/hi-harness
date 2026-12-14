@@ -696,7 +696,9 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
                     <>
                       {device.alias || device.deviceName}
                       <DeviceStatusDot online={device.online} />
-                      {device.deviceModel && ` · ${device.deviceModel}`}
+                      {device.deviceModel &&
+                        device.deviceModel !== (device.alias || device.deviceName) &&
+                        ` · ${device.deviceModel}`}
                     </>
                   }
                   description={t(
