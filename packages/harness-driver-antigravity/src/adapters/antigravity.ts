@@ -16,6 +16,7 @@ import type {
   RunFailureReason,
   RunResult,
   Snapshot,
+  SteerOptions,
   TokenUsage,
 } from '@hi-harness/harness-adapter/driver';
 import { optional, traceText } from '@hi-harness/harness-adapter/driver';
@@ -33,10 +34,20 @@ interface AcpPromptResult {
   usage?: unknown;
 }
 
+type SteerStatus = 'pending' | 'accepted' | 'rejected' | 'unknown';
+
 interface ActivePrompt {
   readonly promise: Promise<AcpPromptResult>;
   settled: boolean;
-  supersededBy?: ActivePrompt;
+  result?: AcpPromptResult;
+  failure?: { error: unknown };
+  inputId?: string;
+  attemptId?: string;
+  steerStatus?: SteerStatus;
+  nextSteer?: ActivePrompt;
+  onPeerActivity?: () => void;
+  resolution?: Promise<void>;
+  cleanup?: () => void;
 }
 
 interface AntigravitySession {
@@ -58,20 +69,16 @@ interface AntigravitySession {
     approvals: Set<string>;
     callTool: Parameters<DriverPort['run']>[2];
     execution?: DriverExecution;
-    activePrompt?: ActivePrompt;
+    currentPrompt?: ActivePrompt;
+    pendingSteer?: ActivePrompt;
     steering?: Promise<ControlReceipt>;
     activity(): void;
+    notifyPeerActivity(): void;
     requestAbort(): void;
   };
 }
 
 const MCP_SERVER_NAME = 'hh';
-
-function parseSemver(version: string | undefined): [number, number, number] | undefined {
-  const match = version?.trim().match(/^v?(\d+)\.(\d+)\.(\d+)(?:$|[-+])/);
-  if (!match) return undefined;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
-}
 
 function supportsAntigravitySteer(
   version: string | undefined,
@@ -80,19 +87,27 @@ function supportsAntigravitySteer(
   const agyMeta = caps?._meta?.antigravity;
   if (typeof agyMeta?.steer === 'boolean') return agyMeta.steer;
   if (!agyMeta) return false;
-  const semver = parseSemver(version);
-  if (!semver) return false;
-  return semver[0] > 1 || (semver[0] === 1 && semver[1] >= 5);
+  const match = version?.trim().match(/^v?(\d+)\.(\d+)\.(\d+)(-[\w.-]+)?(?:\+[\w.-]+)?$/);
+  if (!match) return false;
+  const [, major, minor, patch, prerelease] = match;
+  if (Number(major) !== 1) return Number(major) > 1;
+  return Number(minor) > 5 || (Number(minor) === 5 && (Number(patch) > 0 || !prerelease));
 }
 
-function trackPrompt(promise: Promise<AcpPromptResult>): ActivePrompt {
+function trackPrompt(client: AcpClient, sessionId: string, text: string): ActivePrompt {
+  const promise = client.request<AcpPromptResult>('session/prompt', {
+    sessionId,
+    prompt: [{ type: 'text', text }],
+  });
   const tracked: ActivePrompt = { promise, settled: false };
   void promise.then(
-    () => {
+    (result) => {
       tracked.settled = true;
+      tracked.result = result;
     },
-    () => {
+    (error: unknown) => {
       tracked.settled = true;
+      tracked.failure = { error };
     },
   );
   return tracked;
@@ -112,9 +127,7 @@ function mapSteerRejectionReason(error: AcpRpcError): string {
 function isDefinitePreExecutionSteerRejection(error: AcpRpcError): boolean {
   return (
     error.code === -32601 ||
-    /can't add this prompt|waiting for a permission or question answer|being cancelled/i.test(
-      error.message,
-    )
+    (error.code === -32603 && /^can't add this prompt to session\b/i.test(error.message))
   );
 }
 
@@ -675,6 +688,12 @@ export class AntigravityDriver implements DriverPort {
           }, idleTimeoutMs);
         }
       },
+      notifyPeerActivity() {
+        // Responses and updates can share one stdout read. Observe prior responses
+        // (including a rejection) before attributing activity to the pending prompt.
+        const pending = run.pendingSteer;
+        if (pending) queueMicrotask(() => pending.onPeerActivity?.());
+      },
       requestAbort() {
         if (run.finished || run.cancelled) return;
         run.cancelled = true;
@@ -702,13 +721,14 @@ export class AntigravityDriver implements DriverPort {
       if (rec?.sessionId !== nativeId) return;
       const update = asRecord(rec.update);
       if (!update) return;
-      run.activity();
-
       const kind = update.sessionUpdate;
-      if (kind === 'agent_message_chunk') {
+      if (kind === 'agent_message_chunk' || kind === 'agent_thought_chunk') {
         const content = asRecord(update.content);
         const chunk = typeof content?.text === 'string' ? content.text : '';
-        if (chunk) {
+        if (!chunk) return;
+        run.activity();
+        run.notifyPeerActivity();
+        if (kind === 'agent_message_chunk') {
           text += chunk;
           execution?.emit({ type: 'text.delta', itemId: run.id + ':msg', text: chunk });
         }
@@ -716,15 +736,17 @@ export class AntigravityDriver implements DriverPort {
       }
 
       if (kind === 'tool_call' || kind === 'tool_call_update') {
-        if (isHhMcpToolCall(update)) return;
         const callId = typeof update.toolCallId === 'string' ? update.toolCallId : '';
+        if (!callId) return;
+        run.activity();
+        if (kind === 'tool_call') run.notifyPeerActivity();
+        if (isHhMcpToolCall(update)) return;
         const name =
           typeof update.name === 'string'
             ? update.name
             : typeof update.title === 'string'
               ? update.title
               : 'tool';
-        if (!callId) return;
         const status = update.status;
         if (kind === 'tool_call' && !activeNativeTools.has(callId)) {
           activeNativeTools.set(callId, { name });
@@ -761,7 +783,10 @@ export class AntigravityDriver implements DriverPort {
 
       if (kind === 'usage_update') {
         const usage = mapUsage(update);
-        if (usage) execution?.emit({ type: 'usage.updated', usage });
+        if (usage) {
+          run.activity();
+          execution?.emit({ type: 'usage.updated', usage });
+        }
       }
     };
 
@@ -780,7 +805,10 @@ export class AntigravityDriver implements DriverPort {
           ? { outcome: { outcome: 'selected', optionId } }
           : { outcome: { outcome: 'cancelled' } };
 
-      if (run.finished || run.cancelled) return { outcome: { outcome: 'cancelled' } };
+      if (rec?.sessionId !== nativeId || run.finished || run.cancelled)
+        return { outcome: { outcome: 'cancelled' } };
+      run.activity();
+      run.notifyPeerActivity();
 
       const toolCall = asRecord(rec?.toolCall);
       if (session.bridge && toolCall && isHhMcpToolCall(toolCall)) {
@@ -802,6 +830,7 @@ export class AntigravityDriver implements DriverPort {
         typeof toolCall?.toolCallId === 'string' && toolCall.toolCallId
           ? toolCall.toolCallId
           : randomUUID();
+      if (run.approvals.has(approvalId)) return { outcome: { outcome: 'cancelled' } };
       run.approvals.add(approvalId);
       run.activity();
       try {
@@ -857,33 +886,33 @@ export class AntigravityDriver implements DriverPort {
       }
 
       run.activity();
-      let current = trackPrompt(
-        session.client.request<AcpPromptResult>('session/prompt', {
-          sessionId: nativeId,
-          prompt: [{ type: 'text', text: input }],
-        }),
-      );
-      run.activePrompt = current;
+      let current = trackPrompt(session.client, nativeId, input);
+      run.currentPrompt = current;
 
-      let promptResult: AcpPromptResult;
+      let promptResult: AcpPromptResult | undefined;
       let priorCancelled = false;
       for (;;) {
+        let result: AcpPromptResult | undefined;
         try {
-          const result = await current.promise;
-          if (current.supersededBy) {
-            if (result?.stopReason === 'cancelled') priorCancelled = true;
-            const usage = mapUsage(result?.usage);
-            if (usage) execution?.emit({ type: 'usage.updated', usage });
-            current = current.supersededBy;
-            continue;
-          }
-          promptResult = result;
-          break;
+          result = await current.promise;
         } catch (error) {
-          if (current.supersededBy && !(error instanceof AcpTransportError)) {
-            current = current.supersededBy;
-            continue;
-          }
+          if (error instanceof AcpTransportError) throw error;
+        }
+
+        const candidate = current.nextSteer;
+        if (candidate) await candidate.resolution;
+
+        if (candidate?.steerStatus === 'accepted') {
+          const usage = mapUsage(result?.usage);
+          if (usage) execution?.emit({ type: 'usage.updated', usage });
+          if (result?.stopReason === 'cancelled') priorCancelled = true;
+          current = candidate;
+          continue;
+        }
+
+        if (candidate?.failure?.error instanceof AcpTransportError) throw candidate.failure.error;
+        if (current.failure) {
+          const { error } = current.failure;
           if (
             priorCancelled &&
             error instanceof AcpRpcError &&
@@ -893,6 +922,9 @@ export class AntigravityDriver implements DriverPort {
           }
           throw error;
         }
+
+        promptResult = result;
+        break;
       }
 
       const finalUsage = mapUsage(promptResult?.usage);
@@ -954,6 +986,7 @@ export class AntigravityDriver implements DriverPort {
       };
     } finally {
       run.finished = true;
+      run.pendingSteer?.cleanup?.();
       clearTimeout(idleTimer);
       clearTimeout(cancelTimer);
       for (const id of run.approvals) execution?.expireApproval(id);
@@ -970,7 +1003,12 @@ export class AntigravityDriver implements DriverPort {
     }
   }
 
-  async steer(nativeId: string, runId: string, input: string): Promise<ControlReceipt> {
+  async steer(
+    nativeId: string,
+    runId: string,
+    input: string,
+    options?: SteerOptions,
+  ): Promise<ControlReceipt> {
     const session = this.sessions.get(nativeId);
     if (!session || session.quarantined) {
       return { status: 'not_supported', disposition: 'next-turn', reason: 'run_not_active' };
@@ -1002,10 +1040,13 @@ export class AntigravityDriver implements DriverPort {
         session.run !== run ||
         run.finished ||
         run.cancelled ||
-        !run.activePrompt ||
-        run.activePrompt.settled
+        !run.currentPrompt ||
+        run.currentPrompt.settled
       ) {
         return { status: 'not_supported', disposition: 'next-turn', reason: 'run_not_active' };
+      }
+      if (run.pendingSteer) {
+        return { status: 'not_supported', disposition: 'next-turn', reason: 'steer_pending' };
       }
       if (run.approvals.size > 0) {
         return { status: 'not_supported', disposition: 'next-turn', reason: 'approval_pending' };
@@ -1018,91 +1059,91 @@ export class AntigravityDriver implements DriverPort {
         };
       }
 
-      const prev = run.activePrompt;
-      const next = trackPrompt(
-        session.client.request<AcpPromptResult>('session/prompt', {
-          sessionId: nativeId,
-          prompt: [{ type: 'text', text: input }],
-        }),
-      );
-      prev.supersededBy = next;
-      run.activePrompt = next;
+      const prev = run.currentPrompt;
+      const next = trackPrompt(session.client, nativeId, input);
+      if (options?.inputId !== undefined) next.inputId = options.inputId;
+      if (options?.attemptId !== undefined) next.attemptId = options.attemptId;
+      next.steerStatus = 'pending';
+      prev.nextSteer = next;
+      run.pendingSteer = next;
       run.activity();
 
-      const rollback = () => {
-        if (prev.supersededBy === next) delete prev.supersededBy;
-        if (run.activePrompt === next) run.activePrompt = prev;
-      };
+      let resolveHandoff!: () => void;
+      next.resolution = new Promise<void>((resolve) => {
+        resolveHandoff = resolve;
+      });
 
-      type SteerOutcome =
-        | { kind: 'accepted' }
-        | { kind: 'rejected'; reason: string }
-        | { kind: 'unknown' };
+      return new Promise<ControlReceipt>((resolve) => {
+        // The caller's deadline does not end observation of the native prompt.
+        const ackTimer = setTimeout(() => {
+          next.steerStatus = 'unknown';
+          resolve({ status: 'unknown' });
+        }, ackTimeoutMs);
 
-      const outcome = await new Promise<SteerOutcome>((resolve) => {
-        let done = false;
-        let ackTimer: ReturnType<typeof setTimeout> | undefined;
-        const finish = (value: SteerOutcome) => {
-          if (done) return;
-          done = true;
+        const settle = (receipt: ControlReceipt) => {
+          if (run.pendingSteer !== next || !next.cleanup) return;
+          const late = next.steerStatus === 'unknown';
           clearTimeout(ackTimer);
-          resolve(value);
+          delete next.onPeerActivity;
+          delete next.cleanup;
+          if (receipt.status === 'accepted') {
+            next.steerStatus = 'accepted';
+            run.currentPrompt = next;
+            delete run.pendingSteer;
+          } else if (receipt.status === 'not_supported') {
+            next.steerStatus = 'rejected';
+            delete prev.nextSteer;
+            delete run.pendingSteer;
+          } else {
+            // A generic failure cannot establish which prompt owns the session.
+            // Keep further steers blocked until the original run terminates.
+            next.steerStatus = 'unknown';
+          }
+          resolveHandoff();
+          if (!late) resolve(receipt);
+          else if (receipt.status !== 'unknown' && next.inputId !== undefined && !run.finished) {
+            run.execution?.emit({
+              type: 'steer.updated',
+              inputId: next.inputId,
+              ...(next.attemptId !== undefined ? { attemptId: next.attemptId } : {}),
+              receipt,
+            });
+          }
         };
 
-        ackTimer = setTimeout(() => finish({ kind: 'unknown' }), ackTimeoutMs);
-
-        // `agy acp` acknowledges a mid-turn steer by immediately settling the superseded
-        // `session/prompt` request with `end_turn` while transferring the active turn lease
-        // to the new `session/prompt` request.
-        void prev.promise.then(
-          (result) => {
-            if (result?.stopReason !== 'cancelled') {
-              finish({ kind: 'accepted' });
-            }
-          },
-          (error) => {
-            if (error instanceof AcpTransportError) {
-              finish({ kind: 'unknown' });
-            }
-          },
-        );
+        next.onPeerActivity = () => {
+          if (!run.cancelled && prev.result?.stopReason === 'end_turn')
+            settle({ status: 'accepted' });
+        };
+        next.cleanup = () => settle({ status: 'unknown' });
 
         void next.promise.then(
-          () => {
-            if (!prev.settled) rollback();
-            finish({ kind: 'accepted' });
+          (result) => {
+            // A matching RPC id alone does not prove delivery on a malformed reply.
+            if (typeof result?.stopReason === 'string' && result.stopReason)
+              settle({ status: 'accepted' });
+            else settle({ status: 'unknown' });
           },
           (error) => {
-            if (error instanceof AcpRpcError) {
-              if (!prev.settled) {
-                rollback();
-                finish({ kind: 'rejected', reason: mapSteerRejectionReason(error) });
-                return;
-              }
-              if (isDefinitePreExecutionSteerRejection(error)) {
-                finish({ kind: 'rejected', reason: mapSteerRejectionReason(error) });
-                return;
-              }
-            }
-            finish({ kind: 'unknown' });
+            if (error instanceof AcpRpcError && isDefinitePreExecutionSteerRejection(error)) {
+              settle({
+                status: 'not_supported',
+                disposition: 'next-turn',
+                reason: mapSteerRejectionReason(error),
+              });
+            } else settle({ status: 'unknown' });
           },
         );
       });
-
-      if (outcome.kind === 'accepted') return { status: 'accepted' };
-      if (outcome.kind === 'rejected') {
-        return {
-          status: 'not_supported',
-          disposition: 'next-turn',
-          reason: outcome.reason,
-        };
-      }
-      return { status: 'unknown' };
     };
 
     const current = execute();
     run.steering = current;
-    return current;
+    try {
+      return await current;
+    } finally {
+      if (run.steering === current) delete run.steering;
+    }
   }
 
   async interrupt(nativeId: string, runId: string): Promise<void> {

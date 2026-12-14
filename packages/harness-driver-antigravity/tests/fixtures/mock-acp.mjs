@@ -13,6 +13,7 @@ const hasProcessPerSession = process.argv.includes('--process-per-session');
 let currentModel = 'gemini-4-neon-high';
 let currentMode = 'default';
 let activePromptId = null;
+let thirdId;
 let activePromptText = '';
 let activePromptSessionId = null;
 let cancelTimer = null;
@@ -152,6 +153,135 @@ rl.on('line', async (line) => {
 
         // Handle mid-turn steering when a prompt is already active on this session.
         if (activePromptId !== null && activePromptSessionId === sid) {
+          const complete = (id, stopReason) => send({ jsonrpc: '2.0', id, result: { stopReason } });
+          const deny = (id, message) =>
+            send({ jsonrpc: '2.0', id, error: { code: -32603, message } });
+          const emit = (value) =>
+            send({
+              jsonrpc: '2.0',
+              method: 'session/update',
+              params: {
+                sessionId: sid,
+                update: {
+                  sessionUpdate: 'agent_message_chunk',
+                  content: { type: 'text', text: value },
+                },
+              },
+            });
+          const unsupported =
+            "Can't add this prompt to session " + sid + ': steering not supported';
+          if (text === 'BATCHED_REJECTION') {
+            clearTimeout(cancelTimer);
+            const frames = [
+              { id: activePromptId, result: { stopReason: 'end_turn' } },
+              { id: msg.id, error: { code: -32603, message: unsupported } },
+              {
+                method: 'session/update',
+                params: {
+                  sessionId: sid,
+                  update: {
+                    sessionUpdate: 'agent_message_chunk',
+                    content: { type: 'text', text: '|ORIGINAL_DONE' },
+                  },
+                },
+              },
+            ];
+            activePromptId = null;
+            process.stdout.write(
+              frames.map((frame) => JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n').join(''),
+            );
+            return;
+          }
+          if (text === 'MALFORMED_ACK') {
+            clearTimeout(cancelTimer);
+            complete(activePromptId, 'end_turn');
+            activePromptId = null;
+            send({ jsonrpc: '2.0', id: msg.id, result: null });
+            return;
+          }
+          if (text === 'PROCESSED_WITH_ERROR') {
+            clearTimeout(cancelTimer);
+            const original = activePromptId;
+            emit('|ALREADY_HANDLED');
+            deny(msg.id, 'Internal error while saving result');
+            setTimeout(() => {
+              emit('|ORIGINAL_DONE');
+              complete(original, 'end_turn');
+              activePromptId = null;
+            }, 50);
+            return;
+          }
+          if (text === 'REJECT_AFTER_LIMIT' || text === 'REJECT_AFTER_END') {
+            clearTimeout(cancelTimer);
+            const frames = [
+              {
+                jsonrpc: '2.0',
+                method: 'session/update',
+                params: {
+                  sessionId: sid,
+                  update: {
+                    sessionUpdate: 'agent_message_chunk',
+                    content: { type: 'text', text: '|ORIGINAL_DONE' },
+                  },
+                },
+              },
+              {
+                jsonrpc: '2.0',
+                id: activePromptId,
+                result: { stopReason: text === 'REJECT_AFTER_LIMIT' ? 'max_tokens' : 'end_turn' },
+              },
+              {
+                jsonrpc: '2.0',
+                method: 'session/update',
+                params: { sessionId: sid, update: { sessionUpdate: 'session_info_update' } },
+              },
+            ];
+            process.stdout.write(frames.map((frame) => JSON.stringify(frame) + '\n').join(''));
+            activePromptId = null;
+            setTimeout(() => deny(msg.id, unsupported), 45);
+            return;
+          }
+          if (text === 'LATE_ACCEPTED') {
+            clearTimeout(cancelTimer);
+            const original = activePromptId;
+            const keepAlive = setInterval(() => emit('.'), 50);
+            setTimeout(() => {
+              clearInterval(keepAlive);
+              complete(original, 'end_turn');
+              emit('|LATE_OUTPUT');
+              complete(msg.id, 'end_turn');
+              activePromptId = null;
+            }, 700);
+            return;
+          }
+          if (text === 'SECOND_UNCONFIRMED') {
+            clearTimeout(cancelTimer);
+            const original = activePromptId;
+            const keep = setInterval(() => emit('.'), 50);
+            // Reject independently of the third send. A correct driver may queue it locally.
+            setTimeout(() => {
+              clearInterval(keep);
+              deny(msg.id, unsupported);
+              setTimeout(() => {
+                complete(original, 'end_turn');
+                if (activePromptId === original) activePromptId = null;
+              }, 25);
+              if (thirdId !== undefined) {
+                setTimeout(() => {
+                  emit('|THIRD_HANDLED');
+                  complete(thirdId, 'end_turn');
+                  activePromptId = null;
+                }, 90);
+              }
+            }, 900);
+            return;
+          }
+          if (text === 'THIRD_DURING_UNCERTAINTY') {
+            thirdId = msg.id;
+            activePromptId = thirdId;
+            return;
+          }
+
           if (pendingPermissions.size > 0 || activePromptText === 'STEERABLE_QUESTION') {
             send({
               jsonrpc: '2.0',
@@ -333,7 +463,7 @@ rl.on('line', async (line) => {
             jsonrpc: '2.0',
             id: msg.id,
             result: {
-              stopReason: 'end_turn',
+              stopReason: text === 'STEER_LIMIT' ? 'max_tokens' : 'end_turn',
               usage: { inputTokens: 6, outputTokens: 4, totalTokens: 10 },
             },
           });

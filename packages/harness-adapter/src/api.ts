@@ -394,6 +394,7 @@ export interface DriverPort {
     nativeSessionId: string,
     nativeRunId: string,
     input: string,
+    options?: SteerOptions,
   ): Promise<ControlReceipt | void>;
   validateExtension?(extension: Extension): void;
   create(snapshot: Snapshot): Promise<string>;
@@ -468,6 +469,10 @@ export interface RunReceipt {
   /** A lost acknowledgement is not a rejected dispatch or permission to retry. */
   status: 'accepted' | 'unknown';
 }
+export interface SteerOptions {
+  inputId?: string;
+  attemptId?: string;
+}
 export type ControlReceipt =
   | {
       status: 'accepted';
@@ -509,6 +514,12 @@ export type ExecutionUpdate =
   | { type: 'run.retrying'; active: boolean }
   | { type: 'text.delta'; itemId: string; text: string }
   | { type: 'text.replace'; itemId: string; text: string }
+  | {
+      type: 'steer.updated';
+      inputId: string;
+      attemptId?: string;
+      receipt: ControlReceipt;
+    }
   | {
       type: 'tool.started';
       callId: string;

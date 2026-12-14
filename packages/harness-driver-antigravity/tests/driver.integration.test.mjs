@@ -276,6 +276,7 @@ test('Antigravity driver advertises steer only for supporting peers and rejects 
   for (const [label, env] of [
     ['non-antigravity ACP peer', { ...process.env, MOCK_ACP_NO_AGY_META: '1' }],
     ['pre-1.5 Antigravity peer', { ...process.env, MOCK_ACP_VERSION: '1.4.9' }],
+    ['1.5.0 prerelease peer', { ...process.env, MOCK_ACP_VERSION: '1.5.0-rc.1' }],
     ['explicit steer=false metadata', { ...process.env, MOCK_ACP_STEER_META_FALSE: '1' }],
   ]) {
     await t.test(label, async (st) => {
@@ -419,4 +420,112 @@ test('Antigravity driver reports unknown when transport drops or steer acknowled
     const result = await handle.result;
     assert.equal(result.status, 'cancelled');
   });
+});
+
+async function startSteeringCase(t) {
+  const harness = createScriptedHarness({ timeoutMs: 550 });
+  t.after(() => harness.dispose());
+  const session = await harness.createConversation();
+  const handle = harness.startRun(session.id, 'STEERABLE');
+  await waitForEvent(
+    handle,
+    (event) => event.type === 'text.delta' && event.text.includes('P1_START'),
+  );
+  return { harness, handle };
+}
+
+test(
+  'steering regression F1: a processed prompt followed by a generic error is not safe to retry',
+  { timeout: 10000 },
+  async (t) => {
+    const { harness, handle } = await startSteeringCase(t);
+    const receipt = await harness.steer(handle.id, 'PROCESSED_WITH_ERROR');
+    const result = await handle.result;
+    t.diagnostic(JSON.stringify({ receipt, status: result.status, text: result.text }));
+    assert.match(result.text, /ALREADY_HANDLED/);
+    assert.equal(receipt.status, 'unknown');
+    assert.notEqual(receipt.disposition, 'next-turn');
+    assert.equal(result.status, 'completed');
+    assert.match(result.text, /ORIGINAL_DONE/);
+  },
+);
+
+for (const [control, status, failureReason] of [
+  ['BATCHED_REJECTION', 'completed', undefined],
+  ['REJECT_AFTER_END', 'completed', undefined],
+  ['REJECT_AFTER_LIMIT', 'failed', 'model_context_exceeded'],
+]) {
+  test(
+    'steering regression F2: retain original result for ' + control,
+    { timeout: 10000 },
+    async (t) => {
+      const { harness, handle } = await startSteeringCase(t);
+      const receipt = await harness.steer(handle.id, control);
+      const result = await handle.result;
+      t.diagnostic(
+        JSON.stringify({ receipt, status: result.status, failureReason: result.failureReason }),
+      );
+      assert.deepEqual(
+        [receipt.status, receipt.disposition, result.status, result.failureReason],
+        ['not_supported', 'next-turn', status, failureReason],
+      );
+      assert.match(result.text, /ORIGINAL_DONE/);
+    },
+  );
+}
+
+test('Antigravity emits a correlated late acceptance before the run ends', async (t) => {
+  const { harness, handle } = await startSteeringCase(t);
+  const identity = { inputId: 'follow-up', attemptId: 'first-attempt' };
+  assert.deepEqual(await harness.steer(handle.id, 'LATE_ACCEPTED', identity), {
+    status: 'unknown',
+  });
+  const event = await waitForEvent(handle, (item) => item.type === 'steer.updated');
+  assert.equal(event.inputId, identity.inputId);
+  assert.equal(event.attemptId, identity.attemptId);
+  assert.deepEqual(event.receipt, { status: 'accepted' });
+  assert.match((await handle.result).text, /LATE_OUTPUT/);
+});
+
+test(
+  'steering regression F3: a late rejection must not detach an accepted third prompt',
+  { timeout: 10000 },
+  async (t) => {
+    const { harness, handle } = await startSteeringCase(t);
+    const identity = { inputId: 'second', attemptId: 'first-attempt' };
+    const second = await harness.steer(handle.id, 'SECOND_UNCONFIRMED', identity);
+    assert.equal(second.status, 'unknown');
+    const third = await harness.steer(handle.id, 'THIRD_DURING_UNCERTAINTY');
+    assert.deepEqual(third, {
+      status: 'not_supported',
+      disposition: 'next-turn',
+      reason: 'steer_pending',
+    });
+    const event = await waitForEvent(handle, (item) => item.type === 'steer.updated');
+    assert.equal(event.inputId, identity.inputId);
+    assert.equal(event.attemptId, identity.attemptId);
+    assert.equal(event.receipt.status, 'not_supported');
+    const result = await handle.result;
+    assert.equal(result.status, 'completed');
+    assert.doesNotMatch(result.text, /THIRD_HANDLED/);
+  },
+);
+
+test('a steered prompt can be accepted and then hit the token limit', async (t) => {
+  const { harness, handle } = await startSteeringCase(t);
+  const receipt = await harness.steer(handle.id, 'STEER_LIMIT', {
+    inputId: 'follow-up',
+    attemptId: 'first',
+  });
+  assert.deepEqual(receipt, { status: 'accepted' });
+  const result = await handle.result;
+  assert.equal(result.status, 'failed');
+  assert.equal(result.failureReason, 'model_context_exceeded');
+  assert.match(result.text, /STEERED:STEER_LIMIT/);
+});
+
+test('an empty ACP reply cannot acknowledge a steer', async (t) => {
+  const { harness, handle } = await startSteeringCase(t);
+  assert.deepEqual(await harness.steer(handle.id, 'MALFORMED_ACK'), { status: 'unknown' });
+  assert.equal((await handle.result).status, 'completed');
 });
