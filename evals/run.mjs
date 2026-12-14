@@ -11,6 +11,7 @@ import { runPermissionGate } from './harness/native-permission-gate.mjs';
 import { verifyIndependentIntegrity } from './harness/suite-integrity.mjs';
 import { freezeSuiteScore, scorePublicSuite } from './harness/public-suite-score.mjs';
 import { productIdentity } from './harness/product-identity.mjs';
+import { assertEvalModel, explicitEvalModel } from './harness/product-runtime.mjs';
 
 const exec = promisify(execFile);
 const source = dirname(fileURLToPath(import.meta.url));
@@ -25,6 +26,7 @@ const { positionals, values } = parseArgs({
     case: { type: 'string', multiple: true },
     parallel: { type: 'string' },
     repeat: { type: 'string' },
+    model: { type: 'string' },
   },
 });
 if (positionals[0] === 'score') {
@@ -106,7 +108,7 @@ async function executeV4(folder, args, log, preserveVerdicts = false) {
     throw error;
   }
 }
-async function planV4(items, setup, folder, parallel, repeat) {
+async function planV4(items, setup, folder, parallel, repeat, modelOverride) {
   const path = join(folder, 'plan.json');
   await executeV4(
     folder,
@@ -120,6 +122,7 @@ async function planV4(items, setup, folder, parallel, repeat) {
       String(parallel),
       '--repeat',
       String(repeat),
+      ...(modelOverride === undefined ? [] : ['--model', modelOverride]),
       ...items.flatMap(({ path }) => ['--case', path]),
     ],
     'plan.log',
@@ -135,11 +138,20 @@ async function planV4(items, setup, folder, parallel, repeat) {
   }
   return { path, sha256: hashBytes(jsonBytes(plan)) };
 }
-async function runV4(items, setup, folder, frozen) {
+async function runV4(items, setup, folder, frozen, modelOverride) {
   const run = join(folder, 'run');
   const exit = await executeV4(
     folder,
-    ['run', '--setup', setup, '--plan', frozen.path, '--out', run],
+    [
+      'run',
+      '--setup',
+      setup,
+      '--plan',
+      frozen.path,
+      '--out',
+      run,
+      ...(modelOverride === undefined ? [] : ['--model', modelOverride]),
+    ],
     'run.log',
     true,
   );
@@ -182,7 +194,7 @@ async function verifyProduct(build) {
 
 if (values.list) {
   assert.ok(
-    !values.setup && !values.out && !values.repeat && !values.parallel,
+    !values.setup && !values.out && !values.repeat && !values.parallel && !values.model,
     'Use --list alone or with --case',
   );
   console.log(JSON.stringify(registry, null, 2));
@@ -197,7 +209,11 @@ if (values.list) {
   assert.ok([1, 3].includes(repeat), 'Repeat must be 1 or 3');
   const setup = resolve(values.setup);
   const out = resolve(values.out);
-  const build = await readJson(join(setup, 'build.json'));
+  const setupBuild = await readJson(join(setup, 'build.json'));
+  const modelOverride = explicitEvalModel(values.model);
+  if (setupBuild.decisionModelId !== undefined) assertEvalModel(setupBuild.decisionModelId);
+  const build =
+    modelOverride === undefined ? setupBuild : { ...setupBuild, decisionModelId: modelOverride };
   const controlled = selected.filter(({ executor }) => executor === 'controlled');
   if (controlled.length) {
     assert.equal(
@@ -256,7 +272,14 @@ if (values.list) {
   for (const group of groups) {
     await mkdir(group.folder, { recursive: true, mode: 0o700 });
     try {
-      group.frozen = await planV4(group.items, setup, group.folder, group.parallel, group.repeat);
+      group.frozen = await planV4(
+        group.items,
+        setup,
+        group.folder,
+        group.parallel,
+        group.repeat,
+        modelOverride,
+      );
     } catch (error) {
       group.error = error.message;
     }
@@ -313,7 +336,7 @@ if (values.list) {
         if (!group.frozen) return { verdict: 'not_executed', reason: group.error };
         if (permissionGate?.verdict !== 'pass')
           return { verdict: 'not_executed', reason: 'Native permissions preflight did not pass' };
-        return await runV4(group.items, setup, folder, group.frozen);
+        return await runV4(group.items, setup, folder, group.frozen, modelOverride);
       } catch (error) {
         return { verdict: 'unknown', reason: error.message };
       }
@@ -376,7 +399,8 @@ if (values.list) {
     [
       '# Public HH evaluation',
       '',
-      `Suite ${suite.id} r${suite.revision} · ${records.length} Cases · ${repeat} round(s)`,
+      `Suite ${suite.id} r${suite.revision} · ${records.length} Cases · ${repeat} round(s)` +
+        (build.decisionModelId ? ` · model ${build.decisionModelId}` : ''),
       '',
       `Pass ${counts.pass} · Fail ${counts.fail} · Unknown ${counts.unknown} · Not executed ${counts.not_executed}`,
       '',

@@ -13,7 +13,7 @@ node evals/run.mjs score --full-suite --out "$scratch/suite"
 node evals/harness/eval.mjs score --out "$scratch/suite/run"
 ```
 
-Use repeated --case flags to select specific Case IDs. Use score without --full-suite to replay a selection or a historical archive. The Suite retains the selected registry, and the Run retains both reports, the frozen Plan and grader, and structured evidence. Keep the local Run private. Its temporary product workspace can contain runtime state. For a release comparison, prepare each version separately, keep the Case definitions, runner, model, and execution settings fixed, and retain the original reports.
+Use repeated --case flags to select specific Case IDs. Official baseline comparisons default to `gpt-6.2-sol`; pass `--model <id>` (to `harness-setup.mjs`, `evals/run.mjs suite`, or `evals/harness/eval.mjs plan`) or set `HH_EVAL_MODEL` to run locally with another Codex-accessible model, which is recorded in `build.decisionModelId` and report metadata. Use score without --full-suite to replay a selection or a historical archive. The Suite retains the selected registry, and the Run retains both reports, the frozen Plan and grader, and structured evidence. Keep the local Run private. Its temporary product workspace can contain runtime state. For a release comparison, prepare each version separately, keep the Case definitions, runner, model, and execution settings fixed, and retain the original reports.
 
 ## Coverage
 

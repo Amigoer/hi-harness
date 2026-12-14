@@ -11,7 +11,7 @@ import { runPermissionGate } from './native-permission-gate.mjs';
 import { assertBuiltPermissionsProfile } from './harness-setup.mjs';
 import { groupExists, processIdentity, reclaim, recoverOwnedGroup } from './process-owner.mjs';
 
-import { publicEvalEnvironment } from './product-runtime.mjs';
+import { assertEvalModel, explicitEvalModel, publicEvalEnvironment } from './product-runtime.mjs';
 import { productIdentity } from './product-identity.mjs';
 import { buildReport, localReportDate, saveReport, validateCaseMetrics } from './report.mjs';
 import { slotVerdict, trialCodexHome } from './trial-integrity.mjs';
@@ -76,13 +76,17 @@ async function codePath(name, harnessRoot = root) {
   return file;
 }
 
-async function hhBuild(setup) {
-  const build = await readJson(join(setup, 'build.json'));
-  const productRoot = await realpath(build.productRoot);
-  assert.equal(build.runtimeMode, 'real-hh');
-  assert.equal(build.runtimeProfileId, 'codex');
-  assert.equal(build.decisionModelId, 'gpt-6.2-sol');
-  assert.equal(build.decisionProviderId, 'eval-codex-cli');
+async function hhBuild(setup, modelOverride) {
+  const setupBuild = await readJson(join(setup, 'build.json'));
+  const productRoot = await realpath(setupBuild.productRoot);
+  assert.equal(setupBuild.runtimeMode, 'real-hh');
+  assert.equal(setupBuild.runtimeProfileId, 'codex');
+  assertEvalModel(setupBuild.decisionModelId);
+  assert.equal(setupBuild.decisionProviderId, 'eval-codex-cli');
+  const build =
+    modelOverride === undefined
+      ? setupBuild
+      : { ...setupBuild, decisionModelId: assertEvalModel(modelOverride) };
   await assertBuiltPermissionsProfile(productRoot);
   const identity = await productIdentity(productRoot);
   assert.equal(identity.commitSha, build.commitSha);
@@ -136,7 +140,7 @@ async function validateCase(c, planOptions) {
 function validParallel(value) {
   return Number.isSafeInteger(value) && value >= 1 && value <= 8;
 }
-async function makePlan(caseFiles, repeat, setup, maxParallelTrials) {
+async function makePlan(caseFiles, repeat, setup, maxParallelTrials, modelOverride) {
   assert.ok(validParallel(maxParallelTrials), 'Parallelism must be 1–8');
   assert.ok(caseFiles?.length && Number.isSafeInteger(repeat) && repeat > 0);
   const byId = new Map();
@@ -163,7 +167,7 @@ async function makePlan(caseFiles, repeat, setup, maxParallelTrials) {
         });
     }
   }
-  const { build, codex, productIdentity } = await hhBuild(setup);
+  const { build, codex, productIdentity } = await hhBuild(setup, explicitEvalModel(modelOverride));
   return {
     format: 'hh-eval',
     schemaVersion: 4,
@@ -201,6 +205,7 @@ async function runSlot(out, plan, run, slot, productRoot, harnessRoot) {
     fixture: variant.fixture ?? c.fixture,
     window: variant.window ?? c.window,
     profile: c.profile,
+    model: plan.build.decisionModelId,
     script: await codePath(c.testScript, harnessRoot),
     productRoot,
   });
@@ -217,7 +222,10 @@ async function runSlot(out, plan, run, slot, productRoot, harnessRoot) {
     ],
     {
       cwd: productRoot,
-      env: publicEvalEnvironment(productRoot),
+      env: {
+        ...publicEvalEnvironment(productRoot),
+        HH_EVAL_MODEL: plan.build.decisionModelId,
+      },
       detached: true,
       stdio: ['ignore', 'ignore', 'inherit'],
     },
@@ -484,6 +492,7 @@ const {
     plan: { type: 'string' },
     parallel: { type: 'string' },
     repeat: { type: 'string' },
+    model: { type: 'string' },
   },
 });
 assert.ok(values.out, 'Supply --out');
@@ -496,12 +505,13 @@ if (command === 'plan') {
       Number(values.repeat ?? 1),
       resolve(values.setup),
       Number(values.parallel ?? 1),
+      values.model,
     ),
   );
 } else if (command === 'run') {
   const plan = await readJson(resolve(values.plan));
   assert.equal(plan.schemaVersion, 4);
-  const frozen = await makePlanFromFrozen(plan, resolve(values.setup));
+  const frozen = await makePlanFromFrozen(plan, resolve(values.setup), values.model);
   await mkdir(out, { mode: 0o700 });
   const harnessRoot = await freezeCode(out, plan);
   await writeJson(join(out, 'run-plan.json'), plan);
@@ -556,6 +566,7 @@ if (command === 'plan') {
   console.log(jsonBytes(result));
   if (result.counts.pass !== result.planned) process.exitCode = 1;
 } else if (command === 'score') {
+  assert.equal(values.model, undefined, '--model is only valid for plan or run');
   const plan = await readJson(join(out, 'run-plan.json'));
   const run = await readJson(join(out, 'run.json'));
   assert.equal(run.planSha256, digest(plan));
@@ -572,6 +583,7 @@ if (command === 'plan') {
   await verifyIndependentIntegrity(out, plan, run, report, { replay: false });
   console.log(jsonBytes(report));
 } else if (command === 'recover') {
+  assert.equal(values.model, undefined, '--model is only valid for plan or run');
   const result = await recoverRun(out);
   console.log(jsonBytes(result.report));
   if (result.blocked) process.exitCode = 1;
@@ -579,7 +591,7 @@ if (command === 'plan') {
   throw new Error('Use plan, run, score, or recover');
 }
 
-async function makePlanFromFrozen(plan, setup) {
+async function makePlanFromFrozen(plan, setup, modelOverride) {
   assert.equal(plan.format, 'hh-eval');
   assert.equal(plan.codeArchive, 'code');
   assert.equal(plan.archiveIntegrityVersion, 2, 'Plan must declare the current archive protocol');
@@ -608,7 +620,15 @@ async function makePlanFromFrozen(plan, setup) {
   }
   assert.ok(expected.length);
   assert.deepEqual(plan.slots, expected, 'Plan does not contain every required slot');
-  const hh = await hhBuild(setup);
+  assertEvalModel(plan.build?.decisionModelId);
+  const requestedModel = explicitEvalModel(modelOverride);
+  if (requestedModel !== undefined)
+    assert.equal(
+      requestedModel,
+      plan.build.decisionModelId,
+      'Requested evaluation model differs from frozen Plan',
+    );
+  const hh = await hhBuild(setup, plan.build.decisionModelId);
   assert.deepEqual(hh.build, plan.build);
   assert.equal(hh.codex, plan.codex);
   assert.equal(hh.productIdentity, plan.productIdentity);

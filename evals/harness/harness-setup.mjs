@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 import { productIdentity } from './product-identity.mjs';
+import { resolveEvalModel } from './product-runtime.mjs';
 
 import { pathToFileURL } from 'node:url';
 const runtimeModule = 'apps/runtime-service';
@@ -35,8 +37,18 @@ export async function assertBuiltPermissionsProfile(hh) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [, , root, out] = process.argv;
-  assert.ok(out, 'Usage: node harness-setup.mjs PRODUCT_CHECKOUT SETUP_DIRECTORY');
+  const { positionals, values } = parseArgs({
+    allowPositionals: true,
+    options: {
+      model: { type: 'string' },
+    },
+  });
+  const [root, out, ...extra] = positionals;
+  assert.ok(
+    root && out && !extra.length,
+    'Usage: node harness-setup.mjs [--model MODEL] PRODUCT_CHECKOUT SETUP_DIRECTORY',
+  );
+  const decisionModelId = resolveEvalModel(values.model);
   const productRoot = await realpath(root);
   await assertBuiltPermissionsProfile(productRoot);
   const distribution = JSON.parse(await readFile(join(productRoot, 'distribution.json'), 'utf8'));
@@ -52,7 +64,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         buildSha256: artifactSha256,
         runtimeMode: 'real-hh',
         decisionProviderId: 'eval-codex-cli',
-        decisionModelId: 'gpt-6.2-sol',
+        decisionModelId,
         runtimeProfileId: 'codex',
       },
       null,

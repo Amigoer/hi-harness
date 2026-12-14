@@ -12,6 +12,7 @@ import { gradeHandoff } from '../cases/webhook-grader.mjs';
 import { grade } from '../cases/agent-visibility-grader.mjs';
 import { collectTurn, nativeExecReads, readCommand } from '../cases/agent-visibility-script.mjs';
 import { runPermissionGate } from '../harness/native-permission-gate.mjs';
+import { decisionArgs, defaultEvalModel, resolveEvalModel } from '../harness/product-runtime.mjs';
 import {
   freezeControlled,
   judgeControlledEvidence,
@@ -817,4 +818,138 @@ test('controlled Goal confirmation distinguishes the preauthorized and later-rep
     judgeControlledEvidence(id, id + '-reply.json', { ...reply, receiver: [row] }),
     'unknown',
   );
+});
+
+test('eval model defaults to gpt-6.2-sol and records --model or HH_EVAL_MODEL overrides in report metadata', async (t) => {
+  assert.equal(defaultEvalModel, 'gpt-6.2-sol');
+  assert.equal(resolveEvalModel(undefined, {}), 'gpt-6.2-sol');
+  assert.equal(resolveEvalModel(undefined, { HH_EVAL_MODEL: '' }), 'gpt-6.2-sol');
+  assert.equal(resolveEvalModel(undefined, { HH_EVAL_MODEL: 'gpt-5-codex' }), 'gpt-5-codex');
+  assert.equal(resolveEvalModel('o4-mini', { HH_EVAL_MODEL: 'gpt-5-codex' }), 'o4-mini');
+  assert.deepEqual(decisionArgs('o4-mini').slice(-2), ['-m', 'o4-mini']);
+  for (const invalid of ['', '-m', 'bad model', 'model\ninjected']) {
+    assert.throws(() => resolveEvalModel(invalid, {}), /Invalid evaluation model ID/);
+    assert.throws(
+      () => resolveEvalModel(undefined, { HH_EVAL_MODEL: invalid || ' ' }),
+      /Invalid evaluation model ID/,
+    );
+  }
+
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'hh-eval-model-override-')));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  await cp(new URL('..', import.meta.url), join(root, 'evals'), { recursive: true });
+  await writeFile(
+    join(root, 'evals/harness/native-permission-gate.mjs'),
+    `import { writeFile } from 'node:fs/promises';
+    export async function runPermissionGate(_, path) {
+      const result = { verdict: 'pass' };
+      await writeFile(path, JSON.stringify(result));
+      return result;
+    }`,
+  );
+  await writeFile(
+    join(root, 'evals/harness/eval.mjs'),
+    `import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+const args = process.argv.slice(2);
+const option = (key) => {
+  const index = args.indexOf('--' + key);
+  return index >= 0 ? args[index + 1] : undefined;
+};
+const read = async (path) => JSON.parse(await readFile(path, 'utf8'));
+const json = (value) => JSON.stringify(value, null, 2) + '\\n';
+const sha = (value) => createHash('sha256').update(value).digest('hex');
+const out = option('out');
+if (args[0] === 'plan') {
+  const setupBuild = await read(join(option('setup'), 'build.json'));
+  const model = option('model') ?? process.env.HH_EVAL_MODEL ?? setupBuild.decisionModelId;
+  const cases = await Promise.all(
+    args.flatMap((key, i) => (key === '--case' ? [read(args[i + 1])] : [])),
+  );
+  await writeFile(
+    out,
+    json({
+      build: { ...setupBuild, decisionModelId: model },
+      caseDefinitions: Object.fromEntries(cases.map((c) => [c.id + '@' + c.revision, c])),
+    }),
+  );
+} else if (args[0] === 'run') {
+  const plan = await read(option('plan'));
+  const requested = option('model') ?? process.env.HH_EVAL_MODEL;
+  if (requested) assert.equal(requested, plan.build.decisionModelId);
+  await mkdir(out, { recursive: true });
+  const planBytes = json(plan);
+  const planSha256 = sha(planBytes);
+  const run = { runId: 'fixture-run', planSha256, archiveIntegrityVersion: 2 };
+  const report = {
+    runId: run.runId,
+    planSha256,
+    build: plan.build,
+    counts: { pass: 1, fail: 0, unknown: 0, not_executed: 0 },
+    planned: 1,
+    cases: Object.keys(plan.caseDefinitions).map((caseKey) => ({ caseKey, verdict: 'pass' })),
+    slots: [],
+  };
+  await writeFile(join(out, 'run-plan.json'), planBytes);
+  await writeFile(join(out, 'run.json'), json(run));
+  await writeFile(join(out, 'eval-2026-12-11.json'), json(report));
+  await writeFile(
+    join(out, 'run-archive-integrity.json'),
+    json({ version: 2, runSha256: sha(json(run)), reportSha256: sha(json(report)), v4: {} }),
+  );
+} else if (args[0] === 'score') {
+  process.stdout.write(await readFile(join(out, 'eval-2026-12-11.json'), 'utf8'));
+}`,
+  );
+  const setup = join(root, 'setup');
+  await mkdir(setup);
+  await writeFile(
+    join(setup, 'build.json'),
+    JSON.stringify({
+      productRoot: root,
+      commitSha: '1e29f1d8',
+      decisionModelId: 'gpt-6.2-sol',
+    }),
+  );
+
+  for (const [label, extraArgs, envModel, expectedModel] of [
+    ['env-override', [], 'gpt-5-codex', 'gpt-5-codex'],
+    ['cli-override', ['--model', 'o4-mini'], 'gpt-5-codex', 'o4-mini'],
+  ]) {
+    const out = join(root, label);
+    await promisify(execFile)(
+      process.execPath,
+      [
+        join(root, 'evals/run.mjs'),
+        'suite',
+        '--setup',
+        setup,
+        '--out',
+        out,
+        '--case',
+        'PUBLIC-ROUTE-01',
+        ...extraArgs,
+      ],
+      { env: { ...process.env, HH_EVAL_MODEL: envModel } },
+    );
+    const report = JSON.parse(await readFile(join(out, 'reports.json'), 'utf8'));
+    const childReport = JSON.parse(await readFile(join(out, 'run/eval-2026-12-11.json'), 'utf8'));
+    const markdown = await readFile(join(out, 'reports.md'), 'utf8');
+    assert.equal(report.build.decisionModelId, expectedModel);
+    assert.equal(childReport.build.decisionModelId, expectedModel);
+    assert.match(markdown, new RegExp('model ' + expectedModel));
+    const scored = JSON.parse(
+      (
+        await promisify(execFile)(process.execPath, [
+          join(root, 'evals/run.mjs'),
+          'score',
+          '--out',
+          out,
+        ])
+      ).stdout,
+    );
+    assert.equal(scored.build.decisionModelId, expectedModel);
+  }
 });

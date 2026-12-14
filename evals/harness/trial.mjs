@@ -10,7 +10,7 @@ import { trialCodexHome } from './trial-integrity.mjs';
 const [inputPath, parentPid, processToken] = process.argv.slice(2);
 const input = await readJson(inputPath);
 const slotDir = dirname(inputPath);
-const { admission, variant, fixture, window, script, productRoot } = input;
+const { admission, variant, fixture, window, model, script, productRoot } = input;
 const cleanup = [];
 const logs = [];
 const trial = {
@@ -50,7 +50,7 @@ try {
   const clock = createTrialClock(trial, window);
   const { prepare } = await import(pathToFileURL(script).href);
   const prepared = await prepare({ variants: [variant] }, fixture, variant.id, {
-    environment: { directory, clock, codexHome },
+    environment: { directory, clock, codexHome, model },
     trial,
     archive,
     logs,
