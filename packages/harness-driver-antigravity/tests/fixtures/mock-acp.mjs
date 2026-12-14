@@ -1,8 +1,10 @@
+import { appendFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const configOnly = process.env.MOCK_ACP_CONFIG_ONLY === '1';
 const noHttpMcp = process.env.MOCK_ACP_NO_HTTP_MCP === '1';
+const noImage = process.env.MOCK_ACP_NO_IMAGE === '1';
 const noAgyMeta = process.env.MOCK_ACP_NO_AGY_META === '1';
 const steerMetaFalse = process.env.MOCK_ACP_STEER_META_FALSE === '1';
 const rejectSteer = process.env.MOCK_ACP_REJECT_STEER === '1';
@@ -41,6 +43,7 @@ rl.on('line', async (line) => {
             agentCapabilities: {
               loadSession: true,
               mcpCapabilities: { http: !noHttpMcp },
+              promptCapabilities: { image: !noImage },
               sessionCapabilities: { resume: {}, close: {} },
               ...(noAgyMeta
                 ? {}
@@ -148,7 +151,11 @@ rl.on('line', async (line) => {
         break;
       case 'session/prompt': {
         const sid = msg.params?.sessionId;
-        const text = msg.params?.prompt?.[0]?.text ?? '';
+        const blocks = Array.isArray(msg.params?.prompt) ? msg.params.prompt : [];
+        if (process.env.MOCK_ACP_PROMPT_LOG) {
+          appendFileSync(process.env.MOCK_ACP_PROMPT_LOG, JSON.stringify(blocks) + '\n');
+        }
+        const text = blocks.find((b) => b?.type === 'text')?.text ?? '';
         const session = sessions.get(sid);
 
         // Handle mid-turn steering when a prompt is already active on this session.
