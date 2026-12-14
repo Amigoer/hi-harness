@@ -4,6 +4,8 @@ import type {
   DeviceGrantView,
   DirectAccessSettingsUpdate,
   DirectAccessStatusView,
+  HubAccessSettingsUpdate,
+  HubAccessStatusView,
   GatewayStatus,
   PairingTicketView,
   RequestContext,
@@ -16,6 +18,8 @@ export interface GatewayOptions {
   host: string;
   publicUrl?: string;
   tls?: { certFile: string; keyFile: string };
+  /** Public issuer of the automatic Direct certificate, only on its own HTTPS listener. */
+  directRoot?: import('node:crypto').X509Certificate;
   port: number;
   allowedOrigins?: readonly string[];
   syncIntervalMs?: number;
@@ -74,6 +78,43 @@ export interface GatewayDependencies {
   sessionDevice?(token: string): Promise<DeviceGrantView | null>;
   /** Direct-access lifecycle, status, settings, and pairing ticket builder. */
   directAccess?: DirectAccessGatewayPort;
+  encryptedRoutes?(): Promise<readonly import('@hi-harness/contracts').EncryptedRoute[]>;
+  encryptedDirect?: {
+    rpc(frame: unknown, ip: string): Promise<{ status: number; body: unknown }>;
+    stream(callbacks: { send(frame: unknown): void; close(): void; clientIp: string }): {
+      onFrame(frame: unknown): Promise<void>;
+      close(): void;
+    };
+  };
+  encryptedDevices?: {
+    hubEnabled: boolean;
+    hubStatus?(): HubAccessStatusView;
+    updateHub?(input: HubAccessSettingsUpdate): Promise<void>;
+    invite(
+      owner: RequestContext,
+      transport: 'direct-e2ee' | 'hub',
+      endpoint?: string,
+    ): Promise<Pick<PairingTicketView, 'pairingUri' | 'expiresAt'>>;
+    profiles(
+      owner: RequestContext,
+    ): Promise<
+      ReadonlyMap<
+        string,
+        { deviceName: string; online: boolean; alias?: string; deviceModel?: string }
+      >
+    >;
+    rename(
+      owner: RequestContext,
+      id: string,
+      alias: string,
+    ): Promise<
+      false | Pick<DeviceGrantView, 'deviceId' | 'deviceName' | 'alias' | 'deviceModel' | 'online'>
+    >;
+  };
+  updateDeviceProfile?(
+    token: string,
+    profile: { deviceName: string; deviceModel?: string },
+  ): Promise<{ ok: true }>;
   runPluginCommandFromChat?(
     context: RequestContext,
     input: { conversationId: string; clientMessageId: string; text: string },
@@ -117,6 +158,7 @@ export interface GatewayHandle {
   refreshDirectAccess?(
     allowedHosts: readonly string[],
     allowedOrigins: readonly string[],
+    root?: GatewayOptions['directRoot'],
   ): Promise<void>;
   close(): Promise<void>;
 }

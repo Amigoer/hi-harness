@@ -526,6 +526,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       },
     };
     try {
+      deps.validateActivation?.(manifest);
       if (manifest.implementation === 'scaffold')
         throw new ApplicationError('not_implemented', 'Scaffold plugins cannot be enabled');
       if (
@@ -567,7 +568,10 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       recordEvent(entry.metrics, 'activate');
     } catch (error) {
       entry.state = 'error';
-      entry.error = 'Plugin enable failed; inspect host logs';
+      entry.error =
+        error instanceof ApplicationError && error.code === 'plugin_upgrade_required'
+          ? error.code
+          : 'Plugin enable failed; inspect host logs';
       recordEvent(entry.metrics, 'error', 'activation_failed');
       await dispose(entry).catch((cleanupError) => deps.onError?.(cleanupError, manifest.id));
       deps.onError?.(error, manifest.id);

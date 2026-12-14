@@ -3,7 +3,7 @@ import { Server as HttpsServer } from 'node:https';
 import { readLocalConfigText } from '@hi-harness/fs';
 import { validateGatewayAddress } from './address.js';
 import 'reflect-metadata';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, X509Certificate } from 'node:crypto';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -16,6 +16,7 @@ import type { GatewayDependencies, GatewayHandle, GatewayOptions } from './api.j
 import {
   ApiErrorFilter,
   AccountController,
+  EncryptedDirectController,
   AuthGuard,
   ConversationController,
   DeviceManagementController,
@@ -33,6 +34,8 @@ import { createHostStorageHandler, hostStoragePath } from './host-storage.js';
 import { createSyncHandler } from './sync.js';
 import { createApplicationHandler } from './routes.js';
 import type { GatewayServices } from './ports.js';
+
+export const directRootPath = '/v1/direct-access/root-ca.cer';
 
 export function isDirectAccessRouteAllowed(method: string, pathname: string): boolean {
   if (method === 'GET') {
@@ -62,7 +65,26 @@ export async function startGateway(
   options: GatewayOptions,
   input?: GatewayDependencies | GatewayServices,
 ): Promise<GatewayHandle> {
-  const surface = options.surface ?? 'default';
+  return startListener(options, input);
+}
+
+/** Internal Hub bridge. Its address and restricted surface cannot be overridden by configuration. */
+export function startHubLoopbackGateway(
+  dependencies: GatewayDependencies,
+  syncIntervalMs?: number,
+): Promise<GatewayHandle> {
+  return startListener(
+    { host: '127.0.0.1', port: 0, ...(syncIntervalMs ? { syncIntervalMs } : {}) },
+    dependencies,
+    true,
+  );
+}
+async function startListener(
+  options: GatewayOptions,
+  input?: GatewayDependencies | GatewayServices,
+  encryptedTransport = false,
+): Promise<GatewayHandle> {
+  const surface = encryptedTransport ? 'direct_access' : (options.surface ?? 'default');
   const isDirectAccess = surface === 'direct_access';
   const dependencies = input && 'status' in input ? (input as GatewayDependencies) : undefined;
   const services = dependencies
@@ -110,14 +132,19 @@ export async function startGateway(
     !services?.authenticate
   )
     throw new Error('Public Gateway requires service authentication');
-  async function readTls() {
+  let directRoot =
+    options.surface === 'direct_access' && !encryptedTransport ? options.directRoot : undefined;
+  async function readTls(root?: X509Certificate) {
     if (!options.tls) return undefined;
     const cert = await readLocalConfigText(options.tls.certFile);
     const key = await readLocalConfigText(options.tls.keyFile);
     if (!cert || !key) throw new Error('Missing Gateway certificate or key');
+    if (root && (!root.ca || !new X509Certificate(cert).verify(root.publicKey))) {
+      throw new Error('Direct root does not sign the active TLS certificate');
+    }
     return { cert, key, minVersion: 'TLSv1.2' as const };
   }
-  const httpsOptions = await readTls();
+  const httpsOptions = await readTls(directRoot);
   if (!Number.isInteger(options.port) || options.port < 0 || options.port > 65535)
     throw new Error('Gateway port must be an integer between 0 and 65535');
   let localOrigin = '';
@@ -195,19 +222,57 @@ export async function startGateway(
     },
   };
   const sync = dependencies ? createSyncHandler(options, dependencies) : undefined;
+  const encryptedDirect =
+    !encryptedTransport && (isDirectAccess || options.publicUrl)
+      ? dependencies?.encryptedDirect
+      : undefined;
+  const verifyClient = (info: { req: IncomingMessage }) => {
+    const accepted =
+      !context.draining && hostAllowed(info.req) && originAllowed(info.req.headers.origin);
+    if (!accepted)
+      log.warn('ws.upgrade_rejected', {
+        reason: context.draining ? 'draining' : 'origin_not_allowed',
+      });
+    return accepted;
+  };
+  const encryptedSockets = new Set<WebSocket>();
+  @WebSocketGateway({
+    path: '/v1/e2ee/stream',
+    maxPayload: 16_384,
+    perMessageDeflate: false,
+    verifyClient,
+  })
+  class EncryptedSyncGateway implements OnGatewayConnection {
+    handleConnection(client: WebSocket, request: IncomingMessage) {
+      if (!encryptedDirect || encryptedSockets.size >= (options.maxSyncConnections ?? 100))
+        return client.close();
+      encryptedSockets.add(client);
+      client.once('close', () => encryptedSockets.delete(client));
+      try {
+        const stream = encryptedDirect.stream({
+          clientIp: request.socket.remoteAddress ?? '',
+          send: (frame) => client.send(JSON.stringify(frame)),
+          close: () => client.close(),
+        });
+        client.on('message', (raw) => {
+          try {
+            void stream.onFrame(JSON.parse(String(raw))).catch(stream.close);
+          } catch {
+            stream.close();
+          }
+        });
+        client.once('error', stream.close);
+        client.once('close', stream.close);
+      } catch {
+        client.close();
+      }
+    }
+  }
   @WebSocketGateway({
     path: '/v1/sync',
     maxPayload: 16_384,
     perMessageDeflate: false,
-    verifyClient: (info: { req: IncomingMessage }) => {
-      const accepted =
-        !context.draining && hostAllowed(info.req) && originAllowed(info.req.headers.origin);
-      if (!accepted)
-        log.warn('ws.upgrade_rejected', {
-          reason: context.draining ? 'draining' : 'origin_not_allowed',
-        });
-      return accepted;
-    },
+    verifyClient,
   })
   class SyncGateway implements OnGatewayConnection {
     handleConnection(client: WebSocket) {
@@ -215,7 +280,11 @@ export async function startGateway(
     }
   }
   const controllers = isDirectAccess
-    ? [ConversationController, AccountController, DeviceOnboardingController]
+    ? [
+        ConversationController,
+        AccountController,
+        ...(encryptedTransport ? [] : [DeviceOnboardingController]),
+      ]
     : [
         HealthController,
         AccountController,
@@ -226,8 +295,13 @@ export async function startGateway(
         PetController,
       ];
   @Module({
-    controllers,
-    providers: [{ provide: GATEWAY, useValue: context }, AuthGuard, ...(sync ? [SyncGateway] : [])],
+    controllers: encryptedDirect ? [...controllers, EncryptedDirectController] : controllers,
+    providers: [
+      { provide: GATEWAY, useValue: context },
+      AuthGuard,
+      ...(sync ? [SyncGateway] : []),
+      ...(encryptedDirect ? [EncryptedSyncGateway] : []),
+    ],
   })
   class GatewayModule {}
   const app = await NestFactory.create(GatewayModule, {
@@ -289,7 +363,32 @@ export async function startGateway(
       return;
     }
     const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
-    if (isDirectAccess && !isDirectAccessRouteAllowed(request.method ?? '', pathname)) {
+    // Safari needs the public certificate before pairing. Keep it off the shared
+    // business allowlist so neither Hub nor the management listener can serve it.
+    if (
+      directRoot &&
+      request.method === 'GET' &&
+      request.url === directRootPath &&
+      !context.draining
+    ) {
+      request.routeTemplate = directRootPath;
+      const der = directRoot.raw;
+      response.writeHead(200, {
+        'Content-Type': 'application/x-x509-ca-cert',
+        'Content-Disposition': 'inline; filename="hi-harness-direct-root.cer"',
+        'Content-Length': der.byteLength,
+      });
+      response.end(der);
+      return;
+    }
+    const deviceProfile =
+      encryptedTransport && request.method === 'POST' && pathname === '/v1/client/device-profile';
+    if (
+      isDirectAccess &&
+      !deviceProfile &&
+      !(encryptedDirect && request.method === 'POST' && pathname === '/v1/e2ee/rpc') &&
+      !isDirectAccessRouteAllowed(request.method ?? '', pathname)
+    ) {
       respond(response, 404, { error: 'not_found' });
       return;
     }
@@ -463,16 +562,17 @@ export async function startGateway(
   return {
     url: serviceOrigin,
     nativeUrl,
-    async refreshDirectAccess(hosts, origins) {
+    async refreshDirectAccess(hosts, origins, nextRoot = directRoot) {
       if (!isDirectAccess || !(server instanceof HttpsServer)) {
         throw new Error('Only a Direct TLS listener can refresh addresses');
       }
       const nextHosts = normalizeHosts(hosts);
       const nextOrigins = new Set(origins);
-      const tls = await readTls();
+      const tls = await readTls(nextRoot);
       if (!tls || context.draining) throw new Error('Direct TLS listener unavailable');
       // HTTP requests and WebSocket upgrades switch together, after TLS validation succeeds.
       server.setSecureContext(tls);
+      directRoot = nextRoot;
       allowedHostSet = nextHosts;
       allowedOriginSet = nextOrigins;
     },
@@ -488,6 +588,7 @@ export async function startGateway(
         }, 10_000);
         force.unref();
         try {
+          for (const socket of encryptedSockets) socket.terminate();
           await sync?.close();
           await Promise.allSettled([...context.active]);
           await app.close();

@@ -9,15 +9,14 @@ import {
   type ReactNode,
 } from 'react';
 import { AppState, Platform, type AppStateStatus } from 'react-native';
+import { modelName } from 'expo-device';
 import NetInfo from '@react-native-community/netinfo';
-import type { AgentView, DevicePlatform } from '@hi-harness/contracts';
+import type { AgentView } from '@hi-harness/contracts';
 import {
   GatewayClientError,
   createDeviceClient,
   loginDevice,
   pairWithTicket,
-  parsePairingUri,
-  type ParsedPairingTicket,
 } from '@hi-harness/client-sdk';
 import {
   DirectTlsError,
@@ -28,19 +27,21 @@ import {
   type DirectTlsTrust,
   type MobileAuthenticatedTransport,
 } from '../transport/direct-tls';
-import { deleteDeviceToken, loadDeviceToken, saveDeviceToken } from '../storage/credentials';
+import { parseMobilePairingUri, type Identity } from '@hi-harness/secure-transport/client';
+import { createMobileEncryptedTransport, pairEncryptedMobileDevice } from '../transport/encrypted';
+import { clearLogin, commitLogin, loadCredential, retryIdentityCleanup } from '../storage/logins';
 import {
-  clearScopedStorageForAccount,
-  deleteSavedProfile,
+  bindEncryptedProfile,
   getActiveSavedProfile,
-  listSavedProfiles,
+  listSavedLogins,
+  loginId,
   profileIdFor,
   setActiveSavedProfile,
   updateProfileActiveAgent,
   upsertSavedProfile,
   type SavedRuntimeProfile,
 } from '../storage/profiles';
-import { MobileAppStateStore, type ConnectionProfileRecord } from '../state/app-state';
+import { hashPairUrl, MobileAppStateStore, type ConnectionProfileRecord } from '../state/app-state';
 
 function toProfileRecord(profile: SavedRuntimeProfile, agentId: string): ConnectionProfileRecord {
   return {
@@ -48,8 +49,25 @@ function toProfileRecord(profile: SavedRuntimeProfile, agentId: string): Connect
     runtimeId: profile.runtimeId,
     hostName: profile.hostName,
     endpoint: profile.endpoint,
-    trustMode: profile.trustMode,
-    ...(profile.tlsFingerprintSha256 ? { tlsFingerprintSha256: profile.tlsFingerprintSha256 } : {}),
+    ...('hostId' in profile
+      ? {
+          transportKind: profile.transportKind,
+          ...(profile.tlsFingerprintSha256
+            ? { tlsFingerprintSha256: profile.tlsFingerprintSha256 }
+            : {}),
+          hostId: profile.hostId,
+          ...(profile.keyId ? { keyId: profile.keyId } : {}),
+          ...(profile.encryptedRoutes ? { encryptedRoutes: profile.encryptedRoutes } : {}),
+          hostSignPublic: profile.hostSignPublic,
+          hostDhPublic: profile.hostDhPublic,
+        }
+      : {
+          transportKind: 'direct' as const,
+          trustMode: profile.trustMode,
+          ...(profile.tlsFingerprintSha256
+            ? { tlsFingerprintSha256: profile.tlsFingerprintSha256 }
+            : {}),
+        }),
     accountId: profile.accountId,
     accountEmail: profile.accountEmail,
     deviceId: profile.deviceId,
@@ -67,7 +85,7 @@ export type ConnectionPhase =
 
 export interface ActiveSessionContext {
   readonly profile: SavedRuntimeProfile;
-  readonly token: string;
+  readonly token?: string;
   readonly agentId: string;
   readonly agents: readonly AgentView[];
   readonly transport: MobileAuthenticatedTransport;
@@ -78,18 +96,19 @@ export interface ActiveSessionContext {
 export interface ConnectionFailure {
   readonly kind: 'network' | 'tls' | 'auth' | 'pairing' | 'unknown';
   readonly message: string;
+  readonly untrustedIssuer?: boolean;
   readonly endpoint?: string;
 }
 
-interface LastAttempt {
-  readonly type: 'restore' | 'pair' | 'manual';
-  readonly profileId?: string;
-  readonly uri?: string;
-  readonly baseUrl?: string;
-  readonly username?: string;
-  readonly password?: string;
-  readonly existingProfile?: SavedRuntimeProfile;
-}
+type LastAttempt =
+  | { type: 'restore'; loginId: string }
+  | {
+      type: 'manual';
+      baseUrl: string;
+      username: string;
+      password: string;
+      existingProfile?: SavedRuntimeProfile;
+    };
 
 export interface ConnectionContextValue {
   readonly phase: ConnectionPhase;
@@ -106,8 +125,9 @@ export interface ConnectionContextValue {
     password: string;
     existingProfile?: SavedRuntimeProfile | undefined;
   }): Promise<boolean>;
-  switchProfile(profileId: string): Promise<void>;
-  removeProfile(profileId: string): Promise<void>;
+  readonly canRetry: boolean;
+  switchProfile(loginId: string): Promise<void>;
+  removeProfile(loginId: string): Promise<void>;
   selectAgent(agentId: string): Promise<void>;
   refreshAgents(): Promise<void>;
   signOut(): Promise<void>;
@@ -122,12 +142,14 @@ export interface ConnectionContextValue {
 
 const ConnectionContext = createContext<ConnectionContextValue | null>(null);
 
-function detectDevicePlatform(): DevicePlatform {
+function detectDevicePlatform(): 'ios' | 'android' {
   return Platform.OS === 'ios' ? 'ios' : 'android';
 }
 
+const iosModel = Platform.OS === 'ios' ? modelName?.trim() : undefined;
+
 function defaultDeviceName(): string {
-  return Platform.OS === 'ios' ? 'iPhone' : 'Android Device';
+  return Platform.OS === 'ios' ? iosModel || 'iPhone' : 'Android Device';
 }
 
 function trustFromProfile(
@@ -137,6 +159,43 @@ function trustFromProfile(
     return { trustMode: 'pin', tlsFingerprintSha256: profile.tlsFingerprintSha256 };
   }
   return { trustMode: 'ca' };
+}
+
+function scopedTransportFor(
+  profile: SavedRuntimeProfile,
+  credential: string | Identity,
+  agentId?: string,
+  signal?: AbortSignal,
+) {
+  if ('hostId' in profile) {
+    if (typeof credential === 'string' || (profile.keyId ?? profile.deviceId) !== credential.id)
+      throw new Error('Invalid E2EE identity');
+    return createMobileEncryptedTransport(
+      {
+        ...(profile.transportKind === 'direct-e2ee'
+          ? {
+              directUrl: profile.endpoint,
+              ...(profile.tlsFingerprintSha256
+                ? { tlsFingerprintSha256: profile.tlsFingerprintSha256 }
+                : {}),
+            }
+          : { relayUrl: profile.endpoint }),
+        hostId: profile.hostId,
+        hostSignPublic: profile.hostSignPublic,
+        deviceIdentity: credential,
+        ...(agentId ? { agentId } : {}),
+      },
+      signal,
+    );
+  }
+  if (typeof credential !== 'string') throw new Error('Missing Direct credential');
+  return createAuthenticatedTransport({
+    baseUrl: profile.endpoint,
+    trust: trustFromProfile(profile),
+    token: credential,
+    ...(signal ? { signal } : {}),
+    ...(agentId ? { agentId } : {}),
+  });
 }
 
 function classifyError(error: unknown, endpoint?: string): ConnectionFailure {
@@ -155,8 +214,16 @@ function classifyError(error: unknown, endpoint?: string): ConnectionFailure {
     return { kind: 'network', message: error.message, ...(endpoint ? { endpoint } : {}) };
   }
   if (error instanceof DirectTlsError) {
+    if (error.code === 'tls_untrusted_issuer' && Platform.OS === 'ios')
+      return {
+        kind: 'tls',
+        untrustedIssuer: true,
+        message: error.message,
+        ...(endpoint ? { endpoint } : {}),
+      };
     const lower = error.message.toLowerCase();
     if (
+      error.code === 'tls_verification_failed' ||
       error.code === 'tls_config_error' ||
       error.code === 'insecure_scheme' ||
       error.code === 'redirect_blocked' ||
@@ -171,6 +238,16 @@ function classifyError(error: unknown, endpoint?: string): ConnectionFailure {
     }
     return { kind: 'network', message: error.message, ...(endpoint ? { endpoint } : {}) };
   }
+  if (
+    error instanceof Error &&
+    [
+      'invalid_or_expired_pair_code',
+      'invalid_or_expired_invite',
+      'Pairing ticket has expired',
+      'pairing_rejected',
+    ].includes(error.message)
+  )
+    return { kind: 'pairing', message: error.message };
   const message = error instanceof Error ? error.message : 'Unable to reach Runtime';
   return { kind: 'unknown', message, ...(endpoint ? { endpoint } : {}) };
 }
@@ -206,49 +283,110 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
 
   const abortRef = useRef<AbortController | null>(null);
   const attemptIdRef = useRef(0);
+  const rejectedCode = useRef<string | null>(null);
   const lastAttemptRef = useRef<LastAttempt | null>(null);
   const sessionRef = useRef<ActiveSessionContext | null>(null);
   sessionRef.current = session;
   const activeProfileRef = useRef<SavedRuntimeProfile | null>(null);
   activeProfileRef.current = activeProfile;
 
+  useEffect(
+    () => () => {
+      session?.transport.close?.();
+    },
+    [session?.transport],
+  );
   const reloadProfiles = useCallback(() => {
-    const all = listSavedProfiles();
+    const all = listSavedLogins();
     setProfiles(all);
     return all;
   }, []);
 
+  const stopAttempt = useCallback(() => {
+    attemptIdRef.current++;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    lastAttemptRef.current = null;
+  }, []);
+  useEffect(() => stopAttempt, [stopAttempt]);
+
+  const beginAttempt = useCallback(
+    (retry: LastAttempt | null, profile: SavedRuntimeProfile | null = null) => {
+      stopAttempt();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      lastAttemptRef.current = retry;
+      setActiveProfile(profile);
+      setSession(null);
+      setIsOfflineBrowsing(false);
+      setConnectingHostLabel(null);
+      setFailure(null);
+      setPhase('connecting');
+      return { attempt: attemptIdRef.current, controller };
+    },
+    [stopAttempt],
+  );
+
+  const cancelConnecting = useCallback(() => {
+    stopAttempt();
+    sessionRef.current?.transport.close?.();
+    clearAllDirectTlsSessions();
+    setActiveSavedProfile(null);
+    reloadProfiles();
+    setSession(null);
+    setActiveProfile(null);
+    setIsOfflineBrowsing(false);
+    setConnectingHostLabel(null);
+    setFailure(null);
+    setPhase('unauthenticated');
+  }, [reloadProfiles, stopAttempt]);
+
   const establishAuthenticatedSession = useCallback(
     async (
       profile: SavedRuntimeProfile,
-      token: string,
+      credential: string | Identity,
       expectedAttempt: number,
       preferredAgentId?: string,
     ): Promise<boolean> => {
-      const trust = trustFromProfile(profile);
-      const bootstrapTransport = createAuthenticatedTransport({
-        baseUrl: profile.endpoint,
-        trust,
-        token,
-      });
-
+      const signal = abortRef.current?.signal;
+      const restoring = lastAttemptRef.current?.type === 'restore';
+      const bootstrapTransport = await scopedTransportFor(profile, credential, undefined, signal);
+      if (attemptIdRef.current !== expectedAttempt) {
+        bootstrapTransport.close?.();
+        return false;
+      }
+      const close = () => bootstrapTransport.close?.();
+      signal?.addEventListener('abort', close, { once: true });
       const deviceClient = createDeviceClient(bootstrapTransport);
       const [sessionInfo, meInfo, agentsResponse] = await Promise.all([
         deviceClient.session(),
         bootstrapTransport.gateway.me(),
         bootstrapTransport.gateway.agents(),
-      ]);
-
+      ]).finally(() => {
+        signal?.removeEventListener('abort', close);
+        close();
+      });
       if (attemptIdRef.current !== expectedAttempt) return false;
 
+      const verified = 'hostId' in profile ? bindEncryptedProfile(profile, sessionInfo) : profile;
+      if (
+        verified.accountId !== (sessionInfo.account?.accountId ?? meInfo.accountId) ||
+        (sessionInfo.runtimeId && verified.runtimeId !== sessionInfo.runtimeId)
+      ) {
+        throw new Error('Runtime account mismatch');
+      }
       const agents = agentsResponse.items;
-      const chosenAgent =
-        agents.find((item) => item.agentId === (preferredAgentId ?? profile.activeAgentId)) ??
-        agents[0];
+      const selectedAgent =
+        preferredAgentId ??
+        verified.activeAgentId ??
+        listSavedLogins().find(
+          (p) => p.runtimeId === verified.runtimeId && p.accountId === verified.accountId,
+        )?.activeAgentId;
+      const chosenAgent = agents.find((item) => item.agentId === selectedAgent) ?? agents[0];
       const resolvedAgentId = chosenAgent?.agentId ?? 'default';
 
       const updatedProfile: SavedRuntimeProfile = {
-        ...profile,
+        ...verified,
         accountId: sessionInfo.account?.accountId ?? meInfo.accountId,
         accountName:
           sessionInfo.account?.displayName ||
@@ -261,16 +399,30 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         lastConnectedAt: new Date().toISOString(),
       };
 
-      upsertSavedProfile(updatedProfile);
+      const scopedTransport = await scopedTransportFor(
+        updatedProfile,
+        credential,
+        resolvedAgentId,
+        signal,
+      );
+      if (attemptIdRef.current !== expectedAttempt) {
+        scopedTransport.close?.();
+        return false;
+      }
+      try {
+        const current = () => attemptIdRef.current === expectedAttempt;
+        if (!(await commitLogin(updatedProfile, credential, current, restoring)) || !current()) {
+          scopedTransport.close?.();
+          return false;
+        }
+        abortRef.current = null;
+        lastAttemptRef.current = { type: 'restore', loginId: loginId(updatedProfile) };
+      } catch (error) {
+        scopedTransport.close?.();
+        throw error;
+      }
       reloadProfiles();
       setActiveProfile(updatedProfile);
-
-      const scopedTransport = createAuthenticatedTransport({
-        baseUrl: updatedProfile.endpoint,
-        trust,
-        token,
-        agentId: resolvedAgentId,
-      });
 
       const { epoch } = appState.activateScope(
         toProfileRecord(updatedProfile, resolvedAgentId),
@@ -280,7 +432,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
 
       setSession({
         profile: updatedProfile,
-        token,
+        ...(typeof credential === 'string' ? { token: credential } : {}),
         agentId: resolvedAgentId,
         agents,
         transport: scopedTransport,
@@ -291,6 +443,31 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       setIsOfflineBrowsing(false);
       setConnectingHostLabel(null);
       setPhase('connected');
+
+      // Older encrypted logins used a generic label. Keep the optional update off the login path.
+      if (
+        restoring &&
+        'hostId' in updatedProfile &&
+        updatedProfile.deviceName === 'iPhone' &&
+        iosModel &&
+        iosModel !== 'iPhone'
+      ) {
+        void createDeviceClient(scopedTransport)
+          .updateProfile({ deviceName: iosModel, deviceModel: iosModel })
+          .then(() => {
+            if (attemptIdRef.current !== expectedAttempt) return;
+            const active = getActiveSavedProfile();
+            if (
+              active &&
+              loginId(active) === loginId(updatedProfile) &&
+              active.deviceId === updatedProfile.deviceId
+            )
+              upsertSavedProfile({ ...active, deviceName: iosModel });
+          })
+          .catch(() => {
+            // Leave the generic label in place for a later restore.
+          });
+      }
       return true;
     },
     [appState, reloadProfiles],
@@ -303,19 +480,11 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     ) => {
       if (source.attempt !== attemptIdRef.current) return;
       const { profile } = source;
-      // A failed restore has no active epoch yet. Live requests must also own the active scope.
-      if (
-        !appState.clearAccountSession(profile.runtimeId, profile.accountId, {
-          keepProfileForRelogin: true,
-          ...(source.epoch !== undefined ? { expectedEpoch: source.epoch } : {}),
-        })
-      )
-        return;
-
-      attemptIdRef.current++;
-      abortRef.current?.abort();
+      if (source.epoch !== undefined && !appState.isEpochCurrent(source.epoch)) return;
+      stopAttempt();
+      sessionRef.current?.transport.close?.();
       clearAllDirectTlsSessions();
-      clearScopedStorageForAccount(profile.runtimeId, profile.accountId);
+      setActiveSavedProfile(null);
       setSession(null);
       setIsOfflineBrowsing(false);
       setConnectingHostLabel(null);
@@ -325,33 +494,27 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         endpoint: profile.endpoint,
       });
       setPhase('expired');
-      await deleteDeviceToken(profile.profileId);
+      await clearLogin(profile, appState, false);
     },
-    [appState],
+    [appState, stopAttempt],
   );
 
   const restoreProfile = useCallback(
     async (profile: SavedRuntimeProfile) => {
-      const attempt = ++attemptIdRef.current;
-      abortRef.current?.abort();
-      abortRef.current = new AbortController();
-      lastAttemptRef.current = { type: 'restore', profileId: profile.profileId };
-      setActiveProfile(profile);
+      const { attempt } = beginAttempt({ type: 'restore', loginId: loginId(profile) }, profile);
       setConnectingHostLabel(profile.hostName || profile.endpoint);
-      setFailure(null);
-      setPhase('connecting');
-
-      const token = await loadDeviceToken(profile.profileId);
-      if (attemptIdRef.current !== attempt) return;
-      if (!token) {
-        setSession(null);
-        setConnectingHostLabel(null);
-        setPhase('expired');
-        return;
-      }
-
       try {
-        await establishAuthenticatedSession(profile, token, attempt, profile.activeAgentId);
+        const credential = await loadCredential(profile);
+        if (attemptIdRef.current !== attempt) return;
+        if (!credential) {
+          lastAttemptRef.current = null;
+          setActiveSavedProfile(null);
+          setConnectingHostLabel(null);
+          setPhase('expired');
+          return;
+        }
+
+        await establishAuthenticatedSession(profile, credential, attempt, profile.activeAgentId);
       } catch (error) {
         if (attemptIdRef.current !== attempt) return;
         if (isAuthError(error)) {
@@ -364,14 +527,15 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         setPhase('failed');
       }
     },
-    [establishAuthenticatedSession, handleAuthInvalidated],
+    [beginAttempt, establishAuthenticatedSession, handleAuthInvalidated],
   );
 
   useEffect(() => {
-    const all = reloadProfiles();
+    reloadProfiles();
+    void retryIdentityCleanup();
     // Do not clobber a pairing/login flow already initiated during cold-start deep link handling.
     if (attemptIdRef.current > 0) return;
-    const active = getActiveSavedProfile() ?? all[0] ?? null;
+    const active = getActiveSavedProfile();
     if (!active) {
       setPhase('unauthenticated');
       return;
@@ -381,9 +545,14 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
 
   const pairWithUri = useCallback(
     async (rawUri: string): Promise<boolean> => {
-      let ticket: ParsedPairingTicket;
+      // Single-use invitations are never replayed by Retry, reachability or foreground events.
+      const { attempt, controller } = beginAttempt(null);
+      let ticket: ReturnType<typeof parseMobilePairingUri>;
+      let digest: string;
       try {
-        ticket = parsePairingUri(rawUri);
+        ticket = parseMobilePairingUri(rawUri);
+        digest = hashPairUrl('transport' in ticket ? ticket.pairCode : ticket.pairingCode);
+        if (rejectedCode.current === digest) throw new Error('invalid_or_expired_pair_code');
       } catch (error) {
         setFailure({
           kind: 'pairing',
@@ -393,11 +562,51 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         return false;
       }
 
-      const attempt = ++attemptIdRef.current;
-      abortRef.current?.abort();
-      abortRef.current = new AbortController();
-      lastAttemptRef.current = { type: 'pair', uri: rawUri };
-
+      if ('transport' in ticket) {
+        try {
+          const invite = ticket;
+          setConnectingHostLabel(invite.hostName);
+          const transportKind = invite.transport;
+          const deviceName = defaultDeviceName();
+          const paired = await pairEncryptedMobileDevice(rawUri, {
+            platform: detectDevicePlatform(),
+            deviceName,
+            ...(iosModel ? { deviceModel: iosModel } : {}),
+            signal: controller.signal,
+          });
+          if (attemptIdRef.current !== attempt) return false;
+          rejectedCode.current = digest;
+          const profile: SavedRuntimeProfile = {
+            profileId: '',
+            runtimeId: '',
+            transportKind,
+            hostId: invite.hostId,
+            hostName: invite.hostName,
+            hostSignPublic: invite.hostSignPublic,
+            hostDhPublic: invite.hostDhPublic,
+            endpoint: paired.baseUrl,
+            ...(paired.tlsFingerprintSha256
+              ? { tlsFingerprintSha256: paired.tlsFingerprintSha256 }
+              : {}),
+            deviceId: paired.deviceId,
+            deviceName,
+            accountId: '',
+            accountEmail: '',
+            accountName: '',
+            isActive: true,
+            lastConnectedAt: new Date().toISOString(),
+          };
+          return await establishAuthenticatedSession(profile, paired.deviceIdentity, attempt);
+        } catch (error) {
+          if (attemptIdRef.current !== attempt) return false;
+          setConnectingHostLabel(null);
+          const failed = classifyError(error);
+          if (failed.kind === 'pairing' || failed.kind === 'auth') rejectedCode.current = digest;
+          setFailure(failed.kind === 'auth' ? { ...failed, kind: 'pairing' } : failed);
+          setPhase('failed');
+          return false;
+        }
+      }
       setConnectingHostLabel(ticket.hostName);
       setFailure(null);
       setPhase('connecting');
@@ -411,7 +620,10 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       let lastEndpoint: string | undefined;
 
       try {
-        const pinnedFetch = createDirectTlsFetch(trust, { timeoutMs: 15_000 });
+        const pinnedFetch = createDirectTlsFetch(trust, {
+          timeoutMs: 15_000,
+          signal: controller.signal,
+        });
         let pairedResult: Awaited<ReturnType<typeof pairWithTicket>> | null = null;
         let pairedEndpoint: string | null = null;
 
@@ -452,14 +664,16 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         if (attemptIdRef.current !== attempt) return false;
         if (!pairedResult || !pairedEndpoint) {
           setConnectingHostLabel(null);
-          setFailure(classifyError(lastError, lastEndpoint));
+          const failed = classifyError(lastError, lastEndpoint);
+          if (failed.kind === 'pairing' || failed.kind === 'auth') rejectedCode.current = digest;
+          setFailure(failed.kind === 'auth' ? { ...failed, kind: 'pairing' } : failed);
           setPhase('failed');
           return false;
         }
 
         const accountId = pairedResult.account.accountId;
         const pid = profileIdFor(pairedResult.runtimeId, accountId);
-        await saveDeviceToken(pid, pairedResult.token);
+        rejectedCode.current = digest;
 
         const profile: SavedRuntimeProfile = {
           profileId: pid,
@@ -489,7 +703,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         return false;
       }
     },
-    [establishAuthenticatedSession],
+    [beginAttempt, establishAuthenticatedSession],
   );
 
   const loginManually = useCallback(
@@ -499,17 +713,15 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       password: string;
       existingProfile?: SavedRuntimeProfile | undefined;
     }): Promise<boolean> => {
+      if (input.existingProfile && 'hostId' in input.existingProfile) return false;
       const normalizedUrl = input.baseUrl.trim().replace(/\/+$/, '');
-      const attempt = ++attemptIdRef.current;
-      abortRef.current?.abort();
-      abortRef.current = new AbortController();
-      lastAttemptRef.current = {
+      const { attempt, controller } = beginAttempt({
         type: 'manual',
         baseUrl: normalizedUrl,
         username: input.username.trim(),
         password: input.password,
         ...(input.existingProfile ? { existingProfile: input.existingProfile } : {}),
-      };
+      });
 
       const existing = input.existingProfile;
       const trust: DirectTlsTrust =
@@ -529,13 +741,19 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       setPhase('connecting');
 
       try {
-        const tlsFetch = createDirectTlsFetch(trust, { timeoutMs: 15_000 });
+        const tlsFetch = createDirectTlsFetch(trust, {
+          timeoutMs: 15_000,
+          signal: controller.signal,
+        });
         const loginResult = await loginDevice(
           normalizedUrl,
           {
             username: input.username.trim(),
             password: input.password,
-            deviceName: existing?.deviceName ?? defaultDeviceName(),
+            deviceName:
+              existing?.deviceName && existing.deviceName !== 'iPhone'
+                ? existing.deviceName
+                : defaultDeviceName(),
             platform: detectDevicePlatform(),
             ...(existing?.deviceId ? { deviceId: existing.deviceId } : {}),
           },
@@ -559,7 +777,6 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
 
         const accountId = loginResult.account.accountId;
         const pid = profileIdFor(loginResult.runtimeId, accountId);
-        await saveDeviceToken(pid, loginResult.token);
 
         const profile: SavedRuntimeProfile = {
           profileId: pid,
@@ -584,7 +801,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         };
 
         // Clear raw password from memory immediately after login
-        lastAttemptRef.current = { type: 'restore', profileId: pid };
+        lastAttemptRef.current = null;
         return await establishAuthenticatedSession(profile, loginResult.token, attempt);
       } catch (error) {
         if (attemptIdRef.current !== attempt) return false;
@@ -594,52 +811,60 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         return false;
       }
     },
-    [establishAuthenticatedSession],
+    [beginAttempt, establishAuthenticatedSession],
   );
 
   const switchProfile = useCallback(
-    async (profileId: string) => {
-      const target = listSavedProfiles().find((p) => p.profileId === profileId);
+    async (id: string) => {
+      const target = listSavedLogins().find((p) => loginId(p) === id);
       if (!target) return;
+      sessionRef.current?.transport.close?.();
       clearAllDirectTlsSessions();
-      setSession(null);
-      setActiveSavedProfile(target.profileId);
-      reloadProfiles();
-      await restoreProfile({ ...target, isActive: true });
+      await restoreProfile(target);
     },
-    [reloadProfiles, restoreProfile],
+    [restoreProfile],
   );
 
   const removeProfile = useCallback(
-    async (profileId: string) => {
-      const target = listSavedProfiles().find((p) => p.profileId === profileId);
+    async (id: string) => {
+      const target = listSavedLogins().find((p) => loginId(p) === id);
       if (!target) return;
-      await deleteDeviceToken(profileId);
-      clearScopedStorageForAccount(target.runtimeId, target.accountId);
-      appState.clearAccountSession(target.runtimeId, target.accountId, {
-        keepProfileForRelogin: false,
-      });
-      deleteSavedProfile(profileId);
-      const remaining = reloadProfiles();
-      if (activeProfileRef.current?.profileId === profileId) {
-        clearAllDirectTlsSessions();
-        setSession(null);
-        setActiveProfile(remaining[0] ?? null);
-        if (remaining[0]) {
-          setActiveSavedProfile(remaining[0].profileId);
-          await restoreProfile(remaining[0]);
-        } else {
-          setPhase('unauthenticated');
-        }
-      }
+      const active = activeProfileRef.current;
+      if (active && loginId(active) === id) cancelConnecting();
+      await clearLogin(target, appState, true);
+      reloadProfiles();
     },
-    [appState, reloadProfiles, restoreProfile],
+    [appState, cancelConnecting, reloadProfiles],
   );
 
   const selectAgent = useCallback(
     async (agentId: string) => {
       const current = sessionRef.current;
       if (!current || current.agentId === agentId) return;
+      const attempt = ++attemptIdRef.current;
+      let nextTransport: MobileAuthenticatedTransport;
+      try {
+        const credential =
+          'hostId' in current.profile ? await loadCredential(current.profile) : current.token;
+        if (attempt !== attemptIdRef.current) return;
+        if (!credential) {
+          await handleAuthInvalidated({ ...current, attempt });
+          return;
+        }
+        nextTransport = await scopedTransportFor(current.profile, credential, agentId);
+        if (attempt !== attemptIdRef.current || sessionRef.current?.epoch !== current.epoch) {
+          nextTransport.close?.();
+          return;
+        }
+      } catch (error) {
+        if (attempt !== attemptIdRef.current) return;
+        if (isAuthError(error)) await handleAuthInvalidated({ ...current, attempt }, error.message);
+        else {
+          setFailure(classifyError(error, current.profile.endpoint));
+          setPhase('failed');
+        }
+        return;
+      }
       const nextEpoch = appState.switchAgent(agentId);
       updateProfileActiveAgent(current.profile.profileId, agentId);
       const updatedProfile: SavedRuntimeProfile = {
@@ -649,22 +874,16 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       setActiveProfile(updatedProfile);
       reloadProfiles();
 
-      const nextTransport = createAuthenticatedTransport({
-        baseUrl: updatedProfile.endpoint,
-        trust: trustFromProfile(updatedProfile),
-        token: current.token,
-        agentId,
-      });
-
       setSession({
         ...current,
         profile: updatedProfile,
         agentId,
         transport: nextTransport,
+        attempt,
         epoch: nextEpoch,
       });
     },
-    [appState, reloadProfiles],
+    [appState, reloadProfiles, handleAuthInvalidated],
   );
 
   const refreshAgents = useCallback(async () => {
@@ -684,70 +903,31 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     const current = sessionRef.current;
     const currentProfile = current?.profile ?? activeProfileRef.current;
-    attemptIdRef.current++;
-    abortRef.current?.abort();
-
+    stopAttempt();
+    const signingOut = attemptIdRef.current;
     if (current) {
       try {
         await createDeviceClient(current.transport).logout();
       } catch {
         // Best-effort server logout
+      } finally {
+        current.transport.close?.();
       }
     }
 
-    clearAllDirectTlsSessions();
-    setSession(null);
-    setIsOfflineBrowsing(false);
-
-    if (currentProfile) {
-      await deleteDeviceToken(currentProfile.profileId);
-      appState.clearAccountSession(currentProfile.runtimeId, currentProfile.accountId, {
-        keepProfileForRelogin: true,
-      });
-      clearScopedStorageForAccount(currentProfile.runtimeId, currentProfile.accountId);
-      setActiveSavedProfile(null);
+    try {
+      if (currentProfile) await clearLogin(currentProfile, appState, false);
+    } finally {
+      if (signingOut === attemptIdRef.current) cancelConnecting();
     }
-
-    reloadProfiles();
-    setActiveProfile(null);
-    setFailure(null);
-    setPhase('unauthenticated');
-  }, [appState, reloadProfiles]);
+  }, [appState, cancelConnecting, stopAttempt]);
 
   const retryLastConnection = useCallback(async () => {
     const last = lastAttemptRef.current;
-    if (!last) {
-      if (activeProfileRef.current) {
-        await restoreProfile(activeProfileRef.current);
-      } else {
-        setPhase('unauthenticated');
-      }
-      return;
-    }
-    if (last.type === 'pair' && last.uri) {
-      await pairWithUri(last.uri);
-      return;
-    }
-    if (last.type === 'manual' && last.baseUrl && last.username && last.password) {
-      await loginManually({
-        baseUrl: last.baseUrl,
-        username: last.username,
-        password: last.password,
-        existingProfile: last.existingProfile,
-      });
-      return;
-    }
-    if (activeProfileRef.current) {
-      await restoreProfile(activeProfileRef.current);
-    }
-  }, [loginManually, pairWithUri, restoreProfile]);
-
-  const cancelConnecting = useCallback(() => {
-    attemptIdRef.current++;
-    abortRef.current?.abort();
-    setConnectingHostLabel(null);
-    setPhase('unauthenticated');
-  }, []);
+    if (!last) return;
+    if (last.type === 'manual') await loginManually(last);
+    else await switchProfile(last.loginId);
+  }, [loginManually, switchProfile]);
 
   const enterOfflineMode = useCallback(() => {
     if (!activeProfileRef.current) return;
@@ -757,12 +937,8 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     setIsOfflineBrowsing(true);
   }, [appState]);
 
-  const phaseRef = useRef(phase);
-  phaseRef.current = phase;
   const offlineRef = useRef(isOfflineBrowsing);
   offlineRef.current = isOfflineBrowsing;
-  const failureRef = useRef(failure);
-  failureRef.current = failure;
   const networkOnlineRef = useRef(isNetworkOnline);
   networkOnlineRef.current = isNetworkOnline;
 
@@ -774,13 +950,13 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       // never show a false offline banner when connected over local Wi-Fi.
       const online = state.isConnected !== false;
       setIsNetworkOnline(online);
-      if (online && wasOffline) {
-        if (
-          offlineRef.current ||
-          (phaseRef.current === 'failed' && failureRef.current?.kind === 'network')
-        ) {
-          void retryLastConnection();
-        }
+      if (
+        online &&
+        wasOffline &&
+        offlineRef.current &&
+        lastAttemptRef.current?.type === 'restore'
+      ) {
+        void retryLastConnection();
       }
       wasOffline = !online;
     });
@@ -796,6 +972,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       previousState = nextState;
       if (!resumed) return;
 
+      void retryIdentityCleanup();
       setForegroundCount((count) => count + 1);
       const currentSession = sessionRef.current;
       if (currentSession) {
@@ -804,7 +981,11 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         void deviceClient.session().catch((err) => {
           if (isAuthError(err)) void handleAuthInvalidated(currentSession, err.message);
         });
-      } else if (offlineRef.current && networkOnlineRef.current) {
+      } else if (
+        offlineRef.current &&
+        networkOnlineRef.current &&
+        lastAttemptRef.current?.type === 'restore'
+      ) {
         void retryLastConnection();
       }
     });
@@ -814,6 +995,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
   const value = useMemo<ConnectionContextValue>(
     () => ({
       phase,
+      canRetry: phase === 'failed' && lastAttemptRef.current !== null,
       session,
       activeProfile,
       profiles,

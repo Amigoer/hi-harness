@@ -41,7 +41,13 @@ export function createPackageManager(
   lifecycle: InstanceLifecycle,
   deps: Pick<
     PluginHostDependencies,
-    'packages' | 'storage' | 'purgeChannel' | 'secrets' | 'purgeSecrets' | 'onError'
+    | 'packages'
+    | 'storage'
+    | 'purgeChannel'
+    | 'secrets'
+    | 'purgeSecrets'
+    | 'onError'
+    | 'validateActivation'
   >,
 ): Pick<PluginHost, 'install' | 'rollback' | 'update' | 'uninstall'> {
   const { mutate, entriesFor, available, reserved, activate, dispose, newInstance, save } =
@@ -193,6 +199,8 @@ export function createPackageManager(
     const id = source.manifest.id;
     if (reserved(id) || entries.get(id) !== previous)
       throw new ApplicationError('conflict', 'Unexpected or already registered plugin ID');
+    // Validate before disabling or replacing a working installation, even for a disabled upgrade.
+    deps.validateActivation?.(prepared.registration.definition.manifest);
     const oldSource = previous?.settings.source;
     if (previous?.settings.revoked?.length) {
       const required = packagePermissions(source);
@@ -350,7 +358,11 @@ export function createPackageManager(
           }
           if (entry.state !== 'enabled')
             await activate(entry, true, false, allow).catch((error) => {
-              if (error instanceof PluginPermissionError) throw error;
+              if (
+                error instanceof PluginPermissionError ||
+                (error instanceof ApplicationError && error.code === 'plugin_upgrade_required')
+              )
+                throw error;
               throw new PluginInstallError('unavailable', 'Extension activation failed', {
                 error: 'activation_failed',
               });

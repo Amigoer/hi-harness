@@ -17,6 +17,14 @@ export interface DeviceClientMetadata {
   deviceName: string;
 }
 
+/** Internal lookup after the transport has verified possession. Never a wire credential. */
+export interface DeviceKeySession {
+  hostId: string;
+  signPublic: string;
+  dhPublic: string;
+  sessionId: string;
+}
+
 export interface AuthenticatedSession {
   context: AccountRequestContext;
   device: DeviceGrantView | null;
@@ -58,7 +66,15 @@ export interface AccountAuthentication {
     input: AccountPasswordChange,
     deviceId?: string | null,
   ): Promise<{ account: AccountView; token: string; expiresAt: string }>;
-  createPairing(context: AccountRequestContext): Promise<IssuedPairingCode>;
+  createPairing(context: AccountRequestContext, keyHostId?: string): Promise<IssuedPairingCode>;
+  exchangeKeyPairing(input: {
+    pairingCode: string;
+    device: Omit<DeviceClientMetadata, 'deviceId'>;
+    key: Omit<DeviceKeySession, 'sessionId'>;
+    clientKey?: string;
+  }): Promise<{ owner: AccountRequestContext; device: DeviceGrantView; sessionId: string }>;
+  authenticateDeviceKey(key: DeviceKeySession): Promise<AuthenticatedSession>;
+  logoutDeviceKey(key: DeviceKeySession): Promise<void>;
   clearPairing(context: AccountRequestContext): Promise<void>;
   exchangePairing(input: {
     pairingCode: string;

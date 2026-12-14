@@ -429,6 +429,10 @@ public final class HhDirectTlsModule: Module {
         if let error = error as NSError? {
           if let tlsFailure {
             promise.reject("tls_verification_failed", tlsFailure)
+          } else if trustMode == "ca", error.domain == NSURLErrorDomain,
+                    error.code == NSURLErrorServerCertificateHasUnknownRoot ||
+                    error.code == NSURLErrorServerCertificateUntrusted {
+            promise.reject("tls_untrusted_issuer", "iOS does not trust the server certificate")
           } else if error.code == NSURLErrorCancelled {
             promise.reject("aborted", "Request aborted")
           } else {

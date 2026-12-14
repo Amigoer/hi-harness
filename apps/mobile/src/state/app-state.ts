@@ -8,7 +8,7 @@
  * and completely wiped on sign-out or device revocation.
  */
 
-import type { MessageQuoteInput, MessageReference } from '@hi-harness/contracts';
+import type { MessageQuoteInput, MessageReference, EncryptedRoute } from '@hi-harness/contracts';
 
 export interface RuntimeScope {
   readonly runtimeId: string;
@@ -16,18 +16,32 @@ export interface RuntimeScope {
   readonly agentId: string;
 }
 
-export interface ConnectionProfileRecord {
+export type ProfileSecurity =
+  | {
+      readonly transportKind?: 'direct';
+      readonly trustMode: 'pin' | 'ca';
+      readonly tlsFingerprintSha256?: string;
+    }
+  | {
+      readonly transportKind: 'hub' | 'direct-e2ee';
+      readonly hostId: string;
+      readonly keyId?: string;
+      readonly encryptedRoutes?: readonly EncryptedRoute[];
+      readonly hostSignPublic: string;
+      readonly hostDhPublic: string;
+      readonly trustMode?: never;
+      readonly tlsFingerprintSha256?: string;
+    };
+export type ConnectionProfileRecord = ProfileSecurity & {
   readonly profileId: string;
   readonly runtimeId: string;
   readonly hostName: string;
   readonly endpoint: string;
-  readonly trustMode: 'pin' | 'ca';
-  readonly tlsFingerprintSha256?: string;
   readonly accountId: string;
   readonly accountEmail: string;
   readonly deviceId?: string;
   readonly lastAgentId: string;
-}
+};
 
 export interface FailedSendItem {
   readonly clientMessageId: string;

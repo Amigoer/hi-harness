@@ -54,14 +54,15 @@ function pinnedHttpsRequest(baseUrl, path, { method = 'GET', headers = {}, body,
         const chunks = [];
         res.on('data', (chunk) => chunks.push(chunk));
         res.on('end', () => {
-          const text = Buffer.concat(chunks).toString('utf8');
+          const bytes = Buffer.concat(chunks);
+          const text = bytes.toString('utf8');
           let json = null;
           try {
             json = text ? JSON.parse(text) : null;
           } catch {
             json = null;
           }
-          resolve({ status: res.statusCode ?? 0, headers: res.headers, json, text });
+          resolve({ status: res.statusCode ?? 0, headers: res.headers, json, text, bytes });
         });
       },
     );
@@ -178,6 +179,10 @@ test('Phase 1 direct secure access: pairing, dual-gateway isolation, route allow
   assert.equal(initialStatus.status, 200);
   assert.equal(initialStatus.json.enabled, false);
   assert.equal(initialStatus.json.listening, false);
+  assert.equal(initialStatus.json.selfSignedRoot, undefined);
+  await assert.rejects(readFile(join(directory, 'auth', 'direct-access', 'tls-root-key.pem')), {
+    code: 'ENOENT',
+  });
 
   const guestEnable = await localApi('/v1/direct-access/settings', {
     method: 'POST',
@@ -250,18 +255,59 @@ test('Phase 1 direct secure access: pairing, dual-gateway isolation, route allow
   const certFile = join(directory, 'auth', 'direct-access', 'tls-cert.pem');
   let certPem = await readFile(certFile, 'utf8');
 
+  // The certificate QR is a public download on this listener, never a pairing ticket.
+  const { downloadPath, name, fingerprintSha256 } = directStatus.json.selfSignedRoot;
+  assert.equal(downloadPath, '/v1/direct-access/root-ca.cer');
+  const download = await pinnedHttpsRequest(directUrl, downloadPath, {
+    ca: certPem,
+    expectedFp: ticket.tlsFingerprintSha256,
+  });
+  assert.equal(download.status, 200);
+  assert.equal(download.headers['content-type'], 'application/x-x509-ca-cert');
+  assert.equal(download.headers['cache-control'], 'no-store');
+  const issuer = new X509Certificate(download.bytes);
+  assert.deepEqual(download.bytes, issuer.raw);
+  assert.equal(issuer.ca, true);
+  assert.ok(issuer.verify(issuer.publicKey));
+  assert.equal(issuer.subject, 'CN=' + name);
+  assert.equal(issuer.fingerprint256, fingerprintSha256);
+  assert.notEqual(spkiFingerprintFromRawCert(issuer.raw), ticket.tlsFingerprintSha256);
+  const ca = issuer.toString();
+  for (const [options, status] of [
+    [{ method: 'POST' }, 404],
+    [{ headers: { host: 'invalid.example' } }, 400],
+    [{ headers: { origin: 'https://invalid.example' } }, 403],
+  ]) {
+    assert.equal(
+      (await pinnedHttpsRequest(directUrl, downloadPath, { ca, ...options })).status,
+      status,
+    );
+  }
+  for (const path of [downloadPath + '?key=1', '/v1/direct-access/tls-root-key.pem']) {
+    assert.equal((await pinnedHttpsRequest(directUrl, path, { ca })).status, 404);
+  }
+  assert.notEqual((await localApi(downloadPath, { bearer: hostToken })).status, 200);
+
   // 3. Updating customEndpoints re-signs cert with new SAN while preserving identical SPKI fingerprint.
   const updated = await localApi('/v1/direct-access/settings', {
     method: 'POST',
     bearer: hostToken,
-    body: { customEndpoints: ['https://203.0.113.10:7443'] },
+    body: { customEndpoints: ['https://203.0.113.10:7443', 'https://runtime.example'] },
   });
   assert.equal(updated.status, 200);
   assert.equal(updated.json.tlsFingerprintSha256, ticket.tlsFingerprintSha256);
   certPem = await readFile(certFile, 'utf8');
   const parsedCert = new X509Certificate(certPem);
   assert.ok(parsedCert.subjectAltName?.includes('IP Address:203.0.113.10'));
+  assert.equal(parsedCert.checkHost('runtime.example'), 'runtime.example');
+  assert.equal(parsedCert.ca, false);
+  assert.ok(parsedCert.checkIssued(issuer) && parsedCert.verify(issuer.publicKey));
+  assert.deepEqual(updated.json.selfSignedRoot, directStatus.json.selfSignedRoot);
   const activeDirectUrl = updated.json.listenAddress;
+  assert.deepEqual(
+    (await pinnedHttpsRequest(activeDirectUrl, downloadPath, { ca })).bytes,
+    issuer.raw,
+  );
 
   // Reject wrong pinned fingerprint before sending credentials.
   await assert.rejects(
@@ -658,6 +704,7 @@ test('Phase 1 direct secure access: pairing, dual-gateway isolation, route allow
   assert.equal(disabled.status, 200);
   assert.equal(disabled.json.enabled, false);
   assert.equal(disabled.json.listening, false);
+  assert.equal(disabled.json.selfSignedRoot, undefined);
 
   localWs.send(JSON.stringify({ type: 'ping' }));
   assert.equal((await nextWsFrame(localWs)).type, 'pong');
@@ -944,6 +991,23 @@ test('LAN IP change before regenerating a pairing ticket resyncs cert SAN and Ho
   t.after(() => socket.terminate());
   socket.send(JSON.stringify({ type: 'auth', token: first.json.token }));
   assert.equal((await nextWsFrame(socket)).type, 'ready');
+
+  // The certificate download must work after roaming, before issuing another invitation.
+  activeIps = ['192.0.2.20'];
+  const fresh = await localApi('/v1/direct-access/status', { bearer: hostToken });
+  assert.deepEqual(fresh.json.selfSignedRoot, enabled.json.selfSignedRoot);
+  const refreshed = await readFile(certFile, 'utf8');
+  assert.ok(new X509Certificate(refreshed).checkIP(activeIps[0]));
+  const download = await pinnedHttpsRequest(
+    `https://127.0.0.1:${directPort}`,
+    fresh.json.selfSignedRoot.downloadPath,
+    { headers: { host: `${activeIps[0]}:${directPort}` }, ca: refreshed, expectedFp: fp1 },
+  );
+  assert.equal(download.status, 200);
+  assert.equal(
+    new X509Certificate(download.bytes).fingerprint256,
+    enabled.json.selfSignedRoot.fingerprintSha256,
+  );
 
   // 2. Laptop switches Wi-Fi to 192.168.2.20.
   activeIps = ['192.168.2.20'];

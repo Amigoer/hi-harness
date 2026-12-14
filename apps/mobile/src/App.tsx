@@ -30,12 +30,16 @@ import { LocaleProvider, useLocale, type MobileLanguage } from './i18n/locale';
 import { ChatCoordinatorProvider, useChatCoordinator } from './session/chat-coordinator';
 import { ConnectionProvider, useConnection } from './session/connection-manager';
 import { deletePreference, readPreference, writePreference } from './storage/profiles';
+import { isPairingLink } from '@hi-harness/secure-transport/client';
+import { ensureHubCryptoProvider } from './transport/hub-crypto';
 import { hashPairUrl } from './state/app-state';
 import { ThemeProvider, useTheme, type AppearancePreference } from './theme/theme';
 import { UiWorkbenchScreen } from './workbench/UiWorkbenchScreen';
 
 const LEGACY_PAIR_URL_PREF_KEY = 'last_initial_pair_url';
 const HASHED_PAIR_URL_PREF_KEY = 'last_initial_pair_hash';
+
+ensureHubCryptoProvider();
 
 export interface MobileAppProps {
   readonly initialLanguage?: MobileLanguage;
@@ -77,14 +81,12 @@ function AuthenticatedWorkspace({
   initialDemoMode = 'default',
   devRouteRequest,
   onClearDevRoute,
-  onOpenAddRuntime,
 }: {
   initialScreen?: 'main-chat' | 'workbench';
   initialDrawerOpen?: boolean;
   initialDemoMode?: ChatDemoMode;
   devRouteRequest?: string | null;
   onClearDevRoute?: () => void;
-  onOpenAddRuntime(): void;
 }) {
   const { session } = useConnection();
   const { t } = useLocale();
@@ -320,7 +322,7 @@ function AuthenticatedWorkspace({
           initialView={route.subview ?? 'root'}
           onOpenDrawer={openDrawer}
           onOpenActivity={() => setRoute({ kind: 'activity' })}
-          onOpenAddRuntime={onOpenAddRuntime}
+          onReturnToChat={() => setRoute({ kind: 'main-chat' })}
         />
       ) : route.kind === 'artifact' ? (
         <ArtifactPreviewScreen
@@ -415,7 +417,6 @@ function MobileShell({
     __DEV__ && initialScreen === 'workbench',
   );
   const [demoMode, setDemoMode] = useState<ChatDemoMode>(initialDemoMode);
-  const [addingRuntime, setAddingRuntime] = useState(false);
   const [devRouteRequest, setDevRouteRequest] = useState<string | null>(null);
 
   useEffect(() => {
@@ -428,20 +429,19 @@ function MobileShell({
         return;
       }
       writePreference(HASHED_PAIR_URL_PREF_KEY, digest);
-      setAddingRuntime(false);
       setWorkbenchFromAuth(false);
       void pairWithUri(pairUri);
     };
 
     const handleUrl = (url: string | null, isInitialLaunch: boolean) => {
       if (!url) return;
-      if (url.startsWith('hhpair://')) {
+      if (isPairingLink(url)) {
         recordAndPairIfFresh(url, isInitialLaunch);
         return;
       }
       if (!__DEV__) return;
       const params = parseQueryParams(url);
-      if (params.pair) {
+      if (url.startsWith('hiharness:') && params.pair && isPairingLink(params.pair)) {
         recordAndPairIfFresh(params.pair, isInitialLaunch);
         return;
       }
@@ -498,7 +498,7 @@ function MobileShell({
         translucent
         backgroundColor="transparent"
       />
-      {isAuthenticatedShell && !addingRuntime ? (
+      {isAuthenticatedShell ? (
         <ChatCoordinatorProvider>
           <AuthenticatedWorkspace
             initialScreen={initialScreen}
@@ -506,12 +506,10 @@ function MobileShell({
             initialDemoMode={demoMode}
             devRouteRequest={devRouteRequest}
             onClearDevRoute={() => setDevRouteRequest(null)}
-            onOpenAddRuntime={() => setAddingRuntime(true)}
           />
         </ChatCoordinatorProvider>
       ) : (
         <ConnectionFlowScreen
-          onCancelAdding={addingRuntime ? () => setAddingRuntime(false) : undefined}
           onOpenWorkbench={__DEV__ ? () => setWorkbenchFromAuth(true) : undefined}
         />
       )}
