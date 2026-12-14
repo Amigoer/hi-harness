@@ -42,6 +42,7 @@ const routes: Record<string, readonly string[]> = {
     '/v1/conversations/main',
     '/v1/conversations/:conversationId',
     '/v1/conversations/:conversationId/file-roots',
+    '/v1/conversations/:conversationId/approvals',
     '/v1/conversations/:conversationId/runs/:runId',
     '/v1/goals',
     '/v1/schedules',

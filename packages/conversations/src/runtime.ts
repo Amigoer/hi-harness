@@ -26,6 +26,7 @@ import {
   type RuntimeControlReceipt,
   type RequestContext,
   type RuntimeAdapter,
+  type RuntimeApproval,
   type RuntimeSession,
   type RunTrigger,
 } from '@hi-harness/contracts';
@@ -141,6 +142,21 @@ const messageSource = (ref: string | undefined): Pick<ChatMessage, 'source'> => 
     };
   return {};
 };
+
+/** Two model selections address the same native configuration. */
+function sameModelSelection(
+  left: import('@hi-harness/contracts').RuntimeModelSelection | null | undefined,
+  right: import('@hi-harness/contracts').RuntimeModelSelection | null | undefined,
+): boolean {
+  if (!left || !right) return !left && !right;
+  return (
+    left.id === right.id &&
+    left.provider === right.provider &&
+    left.configurationId === right.configurationId &&
+    left.accountProviderId === right.accountProviderId &&
+    left.reasoningEffort === right.reasoningEffort
+  );
+}
 
 /** One queue and one execution ledger. Desktop snapshots are projections of that queue. */
 export function createRuntimeConversationService(options: RuntimeConversationOptions) {
@@ -1891,6 +1907,27 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     )
       throw new ApplicationError('invalid_request', 'This profile supports ask or full permission');
     const previous = await conversations.get(context, id);
+    // OpenClaw has no in-place model update, and its native session label embeds a configuration
+    // fingerprint that includes the model, so resuming a bound side chat with a different model
+    // fails the label check before the model can be patched. Reject the switch here instead of
+    // failing on the next turn. A side chat is bound once it has a native session: either an
+    // imported history binding or the runtime session persisted after the first turn, which is
+    // the same record the resume path reads.
+    const openclawModelSwitch =
+      selectedProfile.kind === 'openclaw' &&
+      previous.purpose === 'history' &&
+      model !== undefined &&
+      !sameModelSelection(model, previous.runtimeModel);
+    if (openclawModelSwitch) {
+      const bound =
+        previous.historySession?.nativeSessionId ??
+        (await sessionHistory(context, id)).at(-1)?.nativeSessionId;
+      if (bound)
+        throw new ApplicationError(
+          'invalid_request',
+          'OpenClaw side chats cannot switch models after the first turn',
+        );
+    }
     let resolvedModel = model;
     const sidechatDefault =
       previous.purpose === 'history' &&
@@ -2257,12 +2294,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const source = sidechatSources(context).find((item) => item.profileId === profileId);
       if (!source)
         throw new ApplicationError('invalid_request', 'Runtime does not support native sidechats');
-      const draft = await conversations.create(context, {
-        clientConversationId,
-        title: '',
-        historyProfileId: profileId,
-      });
-      if (source.kind === 'pi' && !draft.runtimeModel) {
+      async function findPiModel() {
         const main = await conversations.main(context);
         const current = main.runtimeProfileId === profileId ? main.runtimeModel : undefined;
         const available =
@@ -2275,16 +2307,42 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
               model.accountProviderId === current.accountProviderId &&
               model.available !== false,
           );
-        const model = available ? current : await options.defaultModel?.(context, profileId);
-        if (model)
-          await conversations.selectProfile(
-            context,
-            draft.conversationId,
-            profileId,
-            undefined,
-            undefined,
-            model,
-          );
+        return available ? current : options.defaultModel?.(context, profileId);
+      }
+      const draft = await conversations.create(context, {
+        clientConversationId,
+        title: '',
+        historyProfileId: profileId,
+        ...(source.kind === 'pi'
+          ? {
+              async prepareHistoryModel() {
+                const model = await findPiModel();
+                if (!model)
+                  throw new ApplicationError(
+                    'sidechat_model_required',
+                    'Configure a usable Pi model',
+                  );
+                return model;
+              },
+            }
+          : {}),
+      });
+      if (source.kind === 'pi' && !draft.runtimeModel) {
+        // Model backfill is optional for a draft already saved by an older version.
+        try {
+          const model = await findPiModel();
+          if (model)
+            await conversations.selectProfile(
+              context,
+              draft.conversationId,
+              profileId,
+              undefined,
+              undefined,
+              model,
+            );
+        } catch (error) {
+          reportError(context, source.kind, 'conversation.default_model', error);
+        }
       }
       return (await snapshot(context, draft.conversationId))!;
     },
@@ -2537,7 +2595,24 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       await conversations.reconcileTurn(context, id, turn.turnId);
       return (await snapshot(context, id))!;
     },
-    async respondApproval(context, id, approvalId, decision) {
+    async pendingApprovals(context, id, runId) {
+      const record = await options.storage.transaction(context, (tx) =>
+        readRun(tx, context, runId),
+      );
+      if (
+        !record ||
+        record.detail.run.conversationId !== id ||
+        record.detail.run.status !== 'awaiting_approval'
+      )
+        return [];
+      const pending = new Map<string, RuntimeApproval>();
+      for (const event of record.detail.events) {
+        if (event.type === 'approval_required') pending.set(event.approvalRef, event.request);
+        if (event.type === 'approval_resolved') pending.delete(event.approvalRef);
+      }
+      return [...pending.values()];
+    },
+    async respondApproval(context, id, approvalId, decision, expectedRunId) {
       const { turns } = await conversations.runtimeState(context, id);
       let turn = turns.find((item) => item.state === 'awaiting_approval');
       // Narrow race-window fix: if a live run has already entered awaiting_approval before the turn
@@ -2554,7 +2629,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           if (found?.detail.run.status === 'awaiting_approval') turn = active;
         }
       }
-      if (!turn?.runId) throw new ApplicationError('conflict', 'No pending approval');
+      // Native request IDs can be reused by a subsequent run.
+      if (!turn?.runId || (expectedRunId !== undefined && turn.runId !== expectedRunId))
+        throw new ApplicationError('conflict', 'No pending approval');
       await port.respondApproval!(context, turn.runId, approvalId, decision);
     },
     async close() {

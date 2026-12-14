@@ -61,6 +61,8 @@ POST /v1/goals 只接受 title、description、rules，复用绑定当前主体�
 Computer Use 应用授权的列表与撤销接口在完整应用和独立功能服务中均经当前账号认证接入；不提供直接创建授权的 HTTP 接口。相关回归见[persistent-grants.integration.test.mjs](../../tests/policy/persistent-grants.integration.test.mjs)。
 目标动态通过 GET /v1/goal-updates 查询，沿普通账号和 PA 鉴权。动态没有客户端写入接口。
 
+`GET /v1/chat/conversations/:id/approvals?runId=…` 只返回当前身份在该会话、该执行中尚未处理的审批。向同一路径 POST 决定时可附带 `runId`，执行已变化时返回 409。
+
 GET /v1/notifications 在账号与 PA 认证后，通过 Notifications 包从已提交的会话变化更新提醒投影，包含持久游标、运行／排队数和提醒候选；不发送通知、不审批或重试。桌面以同作用域 WS 变化刷新它，通知权限、静音和原生交付属于桌面宿主。
 
 `GET /v1/runtime-profiles` 返回已授权执行器的连接状态，可用 `?kind=<runtimeKind>` 仅探测指定类型。

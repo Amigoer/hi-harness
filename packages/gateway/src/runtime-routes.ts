@@ -1329,6 +1329,12 @@ export async function routeRuntime(
     );
     return true;
   }
+  if (parts.length === 4 && parts[3] === 'approvals' && request.method === 'GET') {
+    if (!conversations.pendingApprovals) return false;
+    const runId = text(url.searchParams.get('runId'));
+    send({ runId, requests: await conversations.pendingApprovals(context, id, runId) });
+    return true;
+  }
   if (parts.length === 4 && parts[3] === 'file-roots' && request.method === 'GET') {
     const value = await conversations.get(context, id, 1);
     if (!value) {
@@ -1462,7 +1468,13 @@ export async function routeRuntime(
     const v = await input();
     if (v.decision !== 'allow' && v.decision !== 'deny' && v.decision !== 'allow-always')
       throw new ChannelError('invalid_input');
-    await conversations.respondApproval(context, id, text(v.approvalId), v.decision);
+    await conversations.respondApproval(
+      context,
+      id,
+      text(v.approvalId),
+      v.decision,
+      v.runId === undefined ? undefined : text(v.runId),
+    );
     send({ status: 'accepted' });
     return true;
   }
