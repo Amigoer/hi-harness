@@ -1,3 +1,4 @@
+import { nativeApplicationVersion, nativeBuildVersion } from 'expo-application';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -13,6 +14,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { OutputSettings } from '@hi-harness/contracts';
 import { useTheme, type AppearancePreference } from '../../theme/theme';
+import { PrivacyPolicy } from '../privacy/PrivacyPolicy';
 import { useLocale } from '../../i18n/locale';
 import { ConnectionFlowScreen } from '../connection/ConnectionFlowScreen';
 import { SavedLogins, methodLabel } from '../connection/SavedLogins';
@@ -157,6 +159,8 @@ export function SettingsScreen({
   }
 
   if (view === 'about') {
+    const version = nativeApplicationVersion;
+    const build = nativeBuildVersion;
     return (
       <SafeAreaView
         style={[styles.screen, { backgroundColor: theme.colors.canvas }]}
@@ -175,9 +179,12 @@ export function SettingsScreen({
         <View style={styles.aboutContainer}>
           <HaiAvatar size={64} />
           <Text style={[styles.aboutBrand, { color: theme.colors.inkStrong }]}>{t('brand')}</Text>
-          <Text style={[styles.aboutVersion, { color: theme.colors.inkMuted }]}>
-            {t('settings.version', { version: '1.0.0' })}
-          </Text>
+          {version && (
+            <Text selectable style={[styles.aboutVersion, { color: theme.colors.inkMuted }]}>
+              {t('settings.version', { version: build ? `${version} (${build})` : version })}
+            </Text>
+          )}
+          <PrivacyPolicy />
         </View>
       </SafeAreaView>
     );

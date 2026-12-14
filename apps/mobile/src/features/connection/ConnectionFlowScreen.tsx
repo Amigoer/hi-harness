@@ -26,6 +26,7 @@ import {
 } from '@hi-harness/secure-transport/client';
 import type { ParsedPairingTicket } from '@hi-harness/client-sdk';
 import { useTheme } from '../../theme/theme';
+import { PrivacyPolicy } from '../privacy/PrivacyPolicy';
 import { useLocale } from '../../i18n/locale';
 import { useConnection } from '../../session/connection-manager';
 import {
@@ -582,6 +583,7 @@ export function ConnectionFlowScreen({
           <Text style={[styles.brandSubtitle, { color: theme.colors.inkMuted }]}>
             {t('connect.scanIntro')}
           </Text>
+          <PrivacyPolicy />
         </View>
 
         <SavedLogins syncState={syncState} onReturnToChat={onReturnToChat} />
