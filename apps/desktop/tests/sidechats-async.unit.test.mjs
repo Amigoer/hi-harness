@@ -141,6 +141,141 @@ const workspace = (title) => ({
     : [],
 });
 
+test('New chat skips Pi without a usable model and offers it after configuration', async (t) => {
+  const pi = { kind: 'pi', profileId: 'pi' };
+  let sources = [pi];
+  let models = [];
+  const writes = [];
+  const ui = sidebar(t, {
+    sidechats: async () => ({ ...workspace(), sources }),
+    profiles: async (kind) => [{ profileId: kind, availability: 'ready' }],
+    harnessInstallation: async () => ({ pi: true }),
+    models: async (id) => {
+      assert.equal(id, 'pi');
+      return models;
+    },
+    createHistoryDraft: async (profileId, conversationId) => {
+      writes.push(profileId);
+      return { conversationId, profileId, model: { id: 'default' } };
+    },
+  });
+  const newChat = async () => {
+    ui.menu().onCreateChat({});
+    await tick();
+    ui.render();
+  };
+  ui.render();
+  await tick();
+  ui.render();
+  await newChat();
+  assert.deepEqual(writes, []);
+  assert.equal(ui.editor().runtimeStatus, 'loaded');
+  assert.deepEqual(ui.editor().edit.sources, []);
+  assert.equal(ui.editor().edit.needsPiModel, true);
+  assert.equal(typeof ui.editor().onConfigureRuntime, 'function');
+  ui.editor().onClose();
+
+  sources = [source, pi];
+  models = [{ id: 'unavailable', available: false }];
+  ui.changed();
+  await tick();
+  ui.render();
+  await newChat();
+  assert.deepEqual(writes, ['codex']);
+  assert.equal(ui.editor(), undefined);
+
+  models = [{ id: 'configured' }];
+  await newChat();
+  assert.deepEqual(writes, ['codex']);
+  assert.deepEqual(ui.editor().edit.sources, [source, pi]);
+});
+
+test('a Pi draft retry blocked by missing models shows the configuration hint', async (t) => {
+  const pi = { kind: 'pi', profileId: 'pi' };
+  const writes = [];
+  const ui = sidebar(t, {
+    sidechats: async () => ({ ...workspace(), sources: [pi] }),
+    profiles: async () => [{ profileId: 'pi', availability: 'ready' }],
+    harnessInstallation: async () => ({ pi: true }),
+    models: async () => [{ id: 'configured' }],
+    createHistoryDraft: async (profileId, id) => {
+      writes.push({ profileId, id });
+      throw new Error(writes.length === 1 ? 'connection lost' : 'sidechat_model_required');
+    },
+  });
+  ui.render();
+  await tick();
+  ui.render();
+  ui.menu().onCreateChat({});
+  await tick();
+  ui.render();
+  assert.equal(ui.editor().edit.unconfirmed, true);
+  ui.editor().onRetry();
+  await tick();
+  ui.render();
+  assert.deepEqual(writes, Array(2).fill({ profileId: 'pi', id: ui.editor().edit.id }));
+  assert.deepEqual(ui.opened, []);
+  assert.equal(ui.editor().edit.unconfirmed, undefined);
+  assert.deepEqual(ui.editor().edit.sources, []);
+  assert.equal(ui.editor().edit.needsPiModel, true);
+});
+
+for (const alternatives of [[source], [source, { kind: 'opencode', profileId: 'opencode' }]]) {
+  test(`a rejected Pi draft retry uses ${alternatives.length} newly ready runtimes`, async (t) => {
+    const pi = { kind: 'pi', profileId: 'pi' };
+    let runtimeChanged = false;
+    const writes = [];
+    const ui = sidebar(t, {
+      sidechats: async () => ({
+        ...workspace(),
+        sources: runtimeChanged ? [pi, ...alternatives] : [pi],
+      }),
+      profiles: async (kind) => [{ profileId: kind, availability: 'ready' }],
+      harnessInstallation: async () => ({ pi: true }),
+      models: async () => (runtimeChanged ? [] : [{ id: 'configured' }]),
+      createHistoryDraft: async (profileId, id) => {
+        writes.push({ profileId, id });
+        if (profileId === 'pi')
+          throw Error(runtimeChanged ? 'sidechat_model_required' : 'connection lost');
+        return { conversationId: 'saved', profileId, model: { id: 'default' } };
+      },
+    });
+    ui.render();
+    await tick();
+    ui.render();
+    ui.menu().onCreateChat({});
+    await tick();
+    ui.render();
+    assert.equal(ui.editor().edit.unconfirmed, true);
+    const originalId = ui.editor().edit.id;
+
+    runtimeChanged = true;
+    ui.editor().onRetry();
+    await tick();
+    ui.render();
+    assert.deepEqual(writes.slice(0, 2), Array(2).fill({ profileId: 'pi', id: originalId }));
+    if (alternatives.length === 1) {
+      assert.deepEqual(
+        writes.map(({ profileId }) => profileId),
+        ['pi', 'pi', 'codex'],
+      );
+      assert.notEqual(writes[2].id, originalId);
+      assert.deepEqual(
+        ui.opened.map(({ profileId }) => profileId),
+        ['codex'],
+      );
+      assert.equal(ui.editor(), undefined);
+    } else {
+      assert.equal(writes.length, 2);
+      assert.deepEqual(ui.opened, []);
+      assert.equal(ui.editor().runtimeStatus, 'loaded');
+      assert.deepEqual(ui.editor().edit.sources, alternatives);
+      assert.equal(ui.editor().edit.unconfirmed, undefined);
+      assert.notEqual(ui.editor().edit.id, originalId);
+    }
+  });
+}
+
 for (const outcome of ['one ready runtime', 'several ready runtimes', 'lookup failure']) {
   test('closing a readiness retry ignores its late ' + outcome, async (t) => {
     const lookup = deferred();

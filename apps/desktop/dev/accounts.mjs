@@ -57,6 +57,64 @@ function isSkillRoute(method, target) {
   );
 }
 
+function isGoalUpdatesV2Route(method, target) {
+  if (method !== 'GET' || target.length > 1024 || target.includes('#')) return false;
+  const queryIndex = target.indexOf('?');
+  const pathname = queryIndex === -1 ? target : target.slice(0, queryIndex);
+  const query = queryIndex === -1 ? undefined : target.slice(queryIndex + 1);
+  if (pathname === '/v1/goal-updates/v2/feed') {
+    if (query === undefined) return true;
+    const pairs = query.split('&');
+    if (pairs.length > 5) return false;
+    return pairs.every((pair) =>
+      /^(?:cursor=[a-zA-Z0-9_-]{1,512}|tz=[a-zA-Z0-9%_.+-]{1,128}|days=(?:[1-9]|1[0-4])|limit=(?:[1-9][0-9]?|100)|afterSeq=\d{1,18})$/.test(
+        pair,
+      ),
+    );
+  }
+  if (/^\/v1\/goal-updates\/v2\/items\/[a-zA-Z0-9_-]{1,128}$/.test(pathname)) {
+    return query === undefined;
+  }
+  if (
+    /^\/v1\/goal-updates\/v2\/items\/[a-zA-Z0-9_-]{1,128}\/attachments\/[a-zA-Z0-9_-]{1,64}\/preview$/.test(
+      pathname,
+    )
+  ) {
+    return query === undefined;
+  }
+  if (
+    /^\/v1\/goal-updates\/v2\/items\/[a-zA-Z0-9_-]{1,128}\/(?:cover|inline-images\/(?:0|[1-9]\d{0,4}))$/.test(
+      pathname,
+    )
+  ) {
+    return query === undefined;
+  }
+  if (/^\/v1\/tasks\/[a-zA-Z0-9_-]{1,128}\/progress$/.test(pathname)) {
+    if (query === undefined) return true;
+    const pairs = query.split('&');
+    if (pairs.length > 3) return false;
+    return pairs.every((pair) =>
+      /^(?:limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9_-]{1,512}|goalId=[a-zA-Z0-9_-]{1,128})$/.test(
+        pair,
+      ),
+    );
+  }
+  if (/^\/v1\/goals\/[a-zA-Z0-9_-]{1,128}\/tasks\/counts$/.test(pathname)) {
+    return query === undefined;
+  }
+  if (/^\/v1\/goals\/[a-zA-Z0-9_-]{1,128}\/progress$/.test(pathname)) {
+    if (query === undefined) return true;
+    const pairs = query.split('&');
+    if (pairs.length > 3) return false;
+    return pairs.every((pair) =>
+      /^(?:limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]{1,512}|scope=(?:all|goal_only|legacy_only))$/.test(
+        pair,
+      ),
+    );
+  }
+  return false;
+}
+
 export function desktopAccounts(
   connection,
   connectionFile,
@@ -571,6 +629,17 @@ export function desktopAccounts(
         }
         if (path.startsWith('/hh-api/')) {
           const target = request.url.slice('/hh-api'.length);
+          const browserRoute =
+            (target === '/v1/browser/pairing' && ['GET', 'POST'].includes(request.method)) ||
+            (request.method === 'POST' && target === '/v1/browser/revoke');
+          const approvalLookup =
+            request.method === 'GET' &&
+            /^\/v1\/chat\/conversations\/[a-zA-Z0-9_-]+\/approvals\?runId=[a-zA-Z0-9_-]+$/.test(
+              target,
+            );
+          const receiptRoute =
+            request.method === 'POST' &&
+            /^\/v1\/chat\/conversations\/[a-zA-Z0-9_-]+\/messages\?response=receipt$/.test(target);
           const activityRoute =
             (request.method === 'GET' &&
               /^\/v1\/(?:delivery|events\?limit=50(?:&cursor=[A-Za-z0-9_-]+)?|events\/[a-f0-9]{64}(?:\/request(?:\?batchId=[A-Za-z0-9_-]{1,200})?)?)$/.test(
@@ -579,6 +648,7 @@ export function desktopAccounts(
             (request.method === 'POST' &&
               /^\/v1\/events\/[a-f0-9]{64}\/(?:retry|deliver)$/.test(target));
           const skillsRoute = isSkillRoute(request.method, target);
+          const goalUpdatesV2Route = isGoalUpdatesV2Route(request.method, target);
           const goalDraftRoute =
             request.method === 'GET'
               ? /^\/v1\/goals\/[a-zA-Z0-9_-]+\/edit-draft$/.test(target)
@@ -637,9 +707,13 @@ export function desktopAccounts(
                 /^\/v1\/devices\/[a-zA-Z0-9_-]{1,128}\/revoke$/.test(target)));
           if (
             target !== '/v1/sidechat-title/settings' &&
+            !browserRoute &&
+            !receiptRoute &&
+            !approvalLookup &&
             !goalDraftRoute &&
             !tasksRoute &&
             !skillsRoute &&
+            !goalUpdatesV2Route &&
             !memoryRoute &&
             !activityRoute &&
             !modelUsageRoute &&

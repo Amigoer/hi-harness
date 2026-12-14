@@ -7,6 +7,7 @@ export {
   createChatClient,
   chatAttachmentUploadPath,
   chatAttachmentContentPath,
+  type ChatSendReceiptOptions,
   type GoalEditResult,
   type TaskPatchInput,
   type ChatTransport,

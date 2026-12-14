@@ -1,6 +1,10 @@
 const BASE64URL_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
-export function createTimeoutSignal(ms: number): { signal: AbortSignal; cleanup(): void } {
+export function createTimeoutSignal(
+  ms: number,
+  signal?: AbortSignal,
+): { signal: AbortSignal; cleanup(): void } {
+  if (signal) return { signal, cleanup() {} };
   const signalConstructor = globalThis.AbortSignal as
     | (typeof AbortSignal & { timeout?: (delay: number) => AbortSignal })
     | undefined;

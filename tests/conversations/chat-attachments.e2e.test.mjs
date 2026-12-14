@@ -9,6 +9,7 @@ import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist
 import {
   chatAttachmentContentPath,
   chatAttachmentUploadPath,
+  createChatClient,
   pairWithTicket,
   parsePairingUri,
 } from '../../packages/client-sdk/dist/index.js';
@@ -326,31 +327,33 @@ test('Generic Runtime chat attachments: upload, magic bytes, 20 MiB cap, isolati
   assert.equal(mainConv.status, 200);
   const conversationId = mainConv.json.conversationId;
 
-  // Now the previously failed draft attachment must succeed on the valid conversation
-  const recoveredSend = await pinnedHttpsRaw(
-    directBaseUrl,
-    `/v1/chat/conversations/${encodeURIComponent(conversationId)}/messages`,
-    {
-      method: 'POST',
-      headers: {
-        authorization: 'Bearer ' + deviceTokenA,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({
-        text: 'reused on valid main',
-        clientMessageId: 'attach-recovered-1',
-        attachmentIds: [retryableUpload.json.attachmentId],
-      }),
-      ca: certPem,
-      expectedFp,
+  // A receipt-only send must still bind the recovered draft in the message transaction.
+  const chat = createChatClient({
+    async request(path, method, body) {
+      const res = await pinnedHttpsRaw(directBaseUrl, path, {
+        method,
+        headers: {
+          authorization: 'Bearer ' + deviceTokenA,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(body),
+        ca: certPem,
+        expectedFp,
+      });
+      assert.equal(res.status, 200);
+      return res.json;
     },
+  });
+  const receipt = await chat.send(
+    conversationId,
+    'reused on valid main',
+    'attach-recovered-1',
+    { response: 'receipt' },
+    undefined,
+    undefined,
+    undefined,
+    [retryableUpload.json.attachmentId],
   );
-  assert.equal(recoveredSend.status, 200);
-  const recoveredMsg = recoveredSend.json.messages.find(
-    (m) => m.clientMessageId === 'attach-recovered-1',
-  );
-  assert.equal(recoveredMsg?.attachments?.length, 1);
-  assert.equal(recoveredMsg.attachments[0].attachmentId, retryableUpload.json.attachmentId);
 
   const sentDirect = await pinnedHttpsRaw(
     directBaseUrl,
@@ -371,6 +374,12 @@ test('Generic Runtime chat attachments: upload, magic bytes, 20 MiB cap, isolati
     },
   );
   assert.equal(sentDirect.status, 200);
+  const recoveredMsg = sentDirect.json.messages.find(
+    (m) => m.clientMessageId === 'attach-recovered-1',
+  );
+  assert.equal(recoveredMsg?.attachments?.length, 1);
+  assert.equal(recoveredMsg.attachments[0].attachmentId, retryableUpload.json.attachmentId);
+  assert.deepEqual(receipt, { messageId: recoveredMsg.id });
   assert.equal(sentDirect.json.fileRoots, undefined, 'direct_access must omit host fileRoots');
   const userDirectMsg = sentDirect.json.messages.find((m) => m.clientMessageId === 'attach-msg-1');
   assert.ok(userDirectMsg);
