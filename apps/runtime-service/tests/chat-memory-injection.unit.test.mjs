@@ -268,9 +268,31 @@ test('combined local and remote Top3 includes compact relative references and a 
   assert.equal(items[0].path, 'local/one');
   assert.equal(items[1].path, 'remote/memory/remote.md');
   assert.match(items[2].content, /全文见路径/);
+  assert.equal(result.recalledMemories[2].excerpt, items[2].content);
   for (const text of [result.text, result.initialText])
     assert.ok(Buffer.byteLength(text, 'utf8') + 32 <= 3000);
   assert.doesNotMatch(result.text, /memoryId|readPath|sourceUri/);
+});
+
+test('a recalled excerpt follows the budget of each prompt when a previous item is omitted', async () => {
+  const first = { content: 'a'.repeat(2000), confidence: 0.95 };
+  const previous = await compileMemoryInjection(context, {
+    query: 'q',
+    recalls: [recall([first])],
+  });
+  // The note fits the per-item limit but shares the initial prompt budget with the first item.
+  const note = { memoryId: 'note', content: '📌'.repeat(145) + 'Approved.', confidence: 0.9 };
+  const result = await compileMemoryInjection(context, {
+    query: 'q',
+    previous: previous.hashes,
+    recalls: [recall([first, note])],
+  });
+
+  const packed = parse(result.initialText).items[1].content;
+  assert.doesNotMatch(packed, /Approved/);
+  assert.equal(result.initialRecalledMemories[1].excerpt, packed);
+  assert.equal(parse(result.text).items[0].content, note.content);
+  assert.equal(result.recalledMemories[0].excerpt, note.content);
 });
 
 test('dated memories carry their age so recent matters read differently from earlier ones', async () => {
