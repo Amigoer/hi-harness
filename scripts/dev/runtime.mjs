@@ -19,7 +19,7 @@ import {
   distributionFile,
   distributionRoot,
 } from './distribution.mjs';
-import { parseLocalPluginArgs, watchLocalPlugins } from './local-plugins.mjs';
+import { localPluginChildEnv, parseLocalPluginArgs, watchLocalPlugins } from './local-plugins.mjs';
 import { root } from './workspaces.mjs';
 import { prepareLocalConfig } from './local-config.mjs';
 
@@ -27,7 +27,6 @@ await prepareLocalConfig();
 
 const log = (message) => console.info(`[runtime:dev] ${message}`);
 const { directories: localPlugins } = parseLocalPluginArgs(process.argv.slice(2), process.env);
-const localPluginsList = localPlugins.join(process.platform === 'win32' ? ';' : ':');
 const tsc = join(root, 'node_modules/typescript/bin/tsc');
 let initialBuild = true;
 let energyPidFile;
@@ -116,11 +115,7 @@ const loop = createRestartLoop({
     return startProcess(process.execPath, ['--enable-source-maps', entry], {
       env: {
         ...process.env,
-        ...(localPlugins.length
-          ? {
-              HH_DEV_LOCAL_PLUGINS: localPluginsList,
-            }
-          : {}),
+        ...localPluginChildEnv(localPlugins),
         HH_DEV_HARNESS_RESOURCES: resources,
         HH_ENERGY_DESKTOP_PID_FILE: energyPidFile,
       },

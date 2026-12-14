@@ -14,6 +14,7 @@ import {
 } from '../../scripts/dev/dev-stack.mjs';
 import {
   createDevPluginCatalog,
+  localPluginChildEnv,
   parseLocalPluginArgs,
   resolveLocalPluginTrials,
 } from '../../scripts/dev/local-plugins.mjs';
@@ -29,6 +30,25 @@ test('parseLocalPluginArgs separates --local-plugin flags and env entries from d
   );
   assert.deepEqual(parsed.remainingArgs, ['--chat-only']);
   assert.equal(parsed.directories.length, 2);
+});
+
+test('local plugin paths survive both dev process boundaries without splitting quoted flags', () => {
+  const env = { HH_DEV_LOCAL_PLUGINS: 'one,two' };
+  const paths = ['my plugin, v1', 'archive,copy.tgz', process.platform === 'win32' ? 'a;b' : 'a:b'];
+  const { directories } = parseLocalPluginArgs(
+    paths.flatMap((p) => ['--local-plugin', p]),
+    env,
+  );
+  assert.deepEqual(
+    directories,
+    ['one', 'two', ...paths].map((p) => join(process.cwd(), p)),
+  );
+  const child = { ...env, ...localPluginChildEnv(directories) };
+  assert.equal(child.HH_DEV_LOCAL_PLUGINS, undefined);
+  const watcher = parseLocalPluginArgs([], child);
+  const runtime = parseLocalPluginArgs([], localPluginChildEnv(watcher.directories));
+  assert.deepEqual(runtime.directories, directories);
+  assert.equal(env.HH_DEV_LOCAL_PLUGINS, 'one,two');
 });
 
 test('dev fingerprints follow CommonJS extensionless imports without executing them', async (t) => {

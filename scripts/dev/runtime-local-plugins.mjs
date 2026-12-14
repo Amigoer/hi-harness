@@ -53,5 +53,6 @@ export async function main(directories) {
 
 if (import.meta.main) {
   const { directories } = parseLocalPluginArgs(process.argv.slice(2), process.env);
+  delete process.env.HH_DEV_TRIAL_SOURCES;
   await main(directories);
 }

@@ -16,9 +16,22 @@ function splitDirectories(value) {
     .filter(Boolean);
 }
 
+// Preserve path boundaries between the dev coordinator, watcher and Runtime.
+// Only the original user-supplied environment variable has delimiter syntax.
+export function localPluginChildEnv(directories) {
+  return {
+    HH_DEV_LOCAL_PLUGINS: undefined,
+    HH_DEV_TRIAL_SOURCES: directories.length ? JSON.stringify(directories) : undefined,
+  };
+}
+
 /** Parse dev-only --local-plugin flags and HH_DEV_LOCAL_PLUGINS env without affecting desktop args. */
 export function parseLocalPluginArgs(argv = [], env = process.env) {
-  const directories = splitDirectories(env.HH_DEV_LOCAL_PLUGINS);
+  const directories = env.HH_DEV_TRIAL_SOURCES
+    ? JSON.parse(env.HH_DEV_TRIAL_SOURCES)
+    : splitDirectories(env.HH_DEV_LOCAL_PLUGINS);
+  if (!Array.isArray(directories) || !directories.every((path) => typeof path === 'string' && path))
+    throw new Error('Invalid local plugin paths');
   const remainingArgs = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];

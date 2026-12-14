@@ -109,6 +109,31 @@ test('validator applies loader rules for permissions, identity, exports, Runtime
   await assert.rejects(validate, /integrity.*style.css/);
 });
 
+test('spread and computed plugin factories defer validation until the Runtime loads them', async (t) => {
+  const { root, pkg, write, save, pack } = await fixture(t);
+  delete pkg.hhPlugin.ui;
+  await save();
+  for (const factory of ['[key]: base.create', '...base']) {
+    await write(
+      'index.js',
+      `
+      const base = { create() {} };
+      const key = 'create';
+      const manifest = { id: 'clock', version: '1.2.3', kind: 'extension', contractVersion: 1, implementation: 'implemented' };
+      export default { ${factory}, manifest };
+    `,
+    );
+    const result = await validatePluginPackage(root);
+    assert.match(result.warnings.join(' '), /Dynamic definition/);
+    assert.equal(result.pluginId, undefined);
+  }
+  const review = await inspectPluginTrial({
+    archive: (await readFile(await pack())).toString('base64'),
+  });
+  assert.equal(review.name, pkg.name);
+  assert.equal(review.pluginId, undefined);
+});
+
 test('public author dependencies exclude host packages, aliases, undeclared imports and internal SDK exports', async (t) => {
   const { root, pkg, entry, save, write } = await fixture(t);
   const validate = () => validatePluginPackage(root);

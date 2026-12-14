@@ -24,16 +24,20 @@ import {
   runtimeSource,
   watchSources,
 } from '../../../scripts/dev/watch.mjs';
-import { parseLocalPluginArgs, watchLocalPlugins } from '../../../scripts/dev/local-plugins.mjs';
+import {
+  localPluginChildEnv,
+  parseLocalPluginArgs,
+  watchLocalPlugins,
+} from '../../../scripts/dev/local-plugins.mjs';
 import { waitForReady } from './windows-ready.mjs';
 
 if (process.platform !== 'win32' || process.arch !== 'x64')
   throw new Error('Windows 11 x64 is required.');
 
 const { directories: localPlugins } = parseLocalPluginArgs(process.argv.slice(2), process.env);
-const localPluginsList = localPlugins.join(';');
 // Keep production desktop.js helpers clean; pass local plugins only to the dev worker wrapper.
 delete process.env.HH_DEV_LOCAL_PLUGINS;
+delete process.env.HH_DEV_TRIAL_SOURCES;
 
 const desktop = fileURLToPath(new URL('../', import.meta.url));
 const root = resolve(desktop, '../..');
@@ -113,7 +117,7 @@ async function startRuntime(data, resources) {
         nonce,
       ],
       true,
-      localPlugins.length ? { ...process.env, HH_DEV_LOCAL_PLUGINS: localPluginsList } : undefined,
+      localPlugins.length ? { ...process.env, ...localPluginChildEnv(localPlugins) } : undefined,
     );
     const worker = runtime;
     const ready = await Promise.race([worker.done, waitForReady(data, nonce, worker.child)]);
