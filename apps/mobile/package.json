@@ -27,6 +27,7 @@
     "@hi-harness/secure-transport": "workspace:*",
     "@react-native-community/netinfo": "11.4.1",
     "expo": "54.0.38",
+    "expo-application": "7.0.8",
     "expo-camera": "17.0.10",
     "expo-clipboard": "8.0.8",
     "expo-document-picker": "14.0.8",

@@ -10,6 +10,7 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": false,
+      "buildNumber": "1",
       "bundleIdentifier": "com.hiharness.mobile",
       "infoPlist": {
         "NSCameraUsageDescription": "Scan QR codes to securely pair with your hi harness Runtime.",
