@@ -29,11 +29,11 @@ string? Context(object details, string kind = "command", bool english = true, st
 var command = new { command = "pwd", cwd = "/tmp", reason = "Check location" };
 Check(Context(command) == "Run command: pwd\nDirectory: /tmp\nReason: Check location");
 Check(Context(command, english: false) == "执行命令：pwd\n目录：/tmp\n原因：Check location");
-var app = new { operation = "computer-use", appName = "Notes", appId = "example.notes", persistable = true };
-Check(Context(app, "tool") == "Allow control of Notes (example.notes) once");
-Check(Context(app, "tool", false) == "允许本次操作应用 Notes（example.notes）");
+var app = new { operation = "computer-use", appName = "Notes", appId = "example.notes", server = "cua_repl", persistable = true };
+Check(Context(app, "tool") == "Allow viewing and controlling Notes (example.notes) until this run ends");
+Check(Context(app, "tool", false) == "允许查看和操作 Notes（example.notes），直至本次执行结束");
 Check(Context(new { operation = "computer-use", appName = "Notes" }, "tool") == null);
-Check(Context(new { operation = "computer-use", appName = "Notes", appId = "example.notes", input = "x" }, "tool") == null);
+Check(Context(new { operation = "computer-use", appName = "Notes", appId = "example.notes", server = "cua_repl", persistable = false, input = "x" }, "tool") == null);
 Check(Context(command, id: "other") == null && Context(command, runId: "other") == null);
 Check(Context(command, "file-change") == null && Context(command, scope: "session") == null);
 Check(Context(command, source: "plugin") == null && Context(command, continuation: "new-run") == null);

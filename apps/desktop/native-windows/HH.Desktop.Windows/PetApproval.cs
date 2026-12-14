@@ -75,9 +75,12 @@ internal sealed record PetApproval(string ConversationId, string RunId, string A
                 return new StringInfo(context).LengthInTextElements <= 200 ? context : null;
             case "tool":
                 if (details.EnumerateObject().Any(p => p.Name is not ("operation" or "server" or "appId" or "appName" or "persistable")) ||
-                    Text(details, "operation") != "computer-use" || ShortText("appName") is not { } app ||
-                    ShortText("appId") is not { } id) return null;
-                return english ? $"Allow control of {app} ({id}) once" : $"允许本次操作应用 {app}（{id}）";
+                    Text(details, "operation") != "computer-use" || ShortText("server") == null ||
+                    !details.TryGetProperty("persistable", out var persistable) ||
+                    persistable.ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
+                    ShortText("appName") is not { } app || ShortText("appId") is not { } id) return null;
+                return english ? $"Allow viewing and controlling {app} ({id}) until this run ends" :
+                    $"允许查看和操作 {app}（{id}），直至本次执行结束";
             default: return null;
         }
     }

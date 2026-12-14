@@ -102,9 +102,10 @@ extension CompanionItem {
             return context.count <= 200 ? context : nil
         case "tool":
             guard details.keys.allSatisfy(["operation", "server", "appId", "appName", "persistable"].contains),
-                  details["operation"] as? String == "computer-use", let app = shortText("appName"),
-                  let id = shortText("appId") else { return nil }
-            return DesktopLanguage.text("允许本次操作应用 \(app)（\(id)）", "Allow control of \(app) (\(id)) once")
+                  details["operation"] as? String == "computer-use", shortText("server") != nil,
+                  let persistable = details["persistable"] as? NSNumber, CFGetTypeID(persistable) == CFBooleanGetTypeID(),
+                  let app = shortText("appName"), let id = shortText("appId") else { return nil }
+            return DesktopLanguage.text("允许查看和操作 \(app)（\(id)），直至本次执行结束", "Allow viewing and controlling \(app) (\(id)) until this run ends")
         default: return nil
         }
     }
