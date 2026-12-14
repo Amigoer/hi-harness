@@ -81,8 +81,32 @@ const COVERAGE_TOP = 10;
 const COVERAGE_LIFT = 0.3;
 /** Below this many search terms a query is a follow-up that needs its conversation context. */
 const SHORT_QUERY_TERMS = 8;
-const GTE_HYBRID_VECTOR_FLOOR = 0.75;
-const GTE_HYBRID_KEYWORD_FLOOR = 0.03;
+/** Minimum background sample count required before applying dynamic Z-score gating. */
+const VECTOR_ZSCORE_MIN_SAMPLES = 6;
+/** Standard deviations above the trimmed background mean required to pass vector gating. */
+const VECTOR_ZSCORE_K = 1.5;
+const LOCAL_ONNX_HYBRID_VECTOR_FLOOR = 0.75;
+const LOCAL_ONNX_HYBRID_KEYWORD_FLOOR = 0.03;
+
+/**
+ * Estimates the irrelevant background similarity floor from the lower 90% of scores
+ * so any embedding model or corpus scale self-calibrates without a hardcoded constant.
+ */
+export function computeDynamicVectorFloor(scores: readonly number[], k = VECTOR_ZSCORE_K): number {
+  if (scores.length < VECTOR_ZSCORE_MIN_SAMPLES) return 0;
+  const sorted = [...scores].sort((a, b) => a - b);
+  const bgCount = Math.max(4, Math.floor(sorted.length * 0.9));
+  let sum = 0;
+  for (let i = 0; i < bgCount; i++) sum += sorted[i]!;
+  const mean = sum / bgCount;
+  let sq = 0;
+  for (let i = 0; i < bgCount; i++) {
+    const diff = sorted[i]! - mean;
+    sq += diff * diff;
+  }
+  const std = Math.sqrt(sq / bgCount);
+  return mean + k * std;
+}
 
 /** Latin words and codes as written, so case still tells an acronym from an ordinary word. */
 const writtenWords =
@@ -183,16 +207,17 @@ export async function recallMemory(
   const queryTerms = searchText === input.query ? ownTerms : tokenizeMemoryText(searchText);
   const configuredVectorFloor = input.minVectorScore ?? options.config.retrieval.minVectorScore;
   const model = options.config.embedding;
-  const useGteHybridDefaults =
+  const useLocalOnnxHybridDefaults =
     input.mode === 'hybrid' &&
-    options.embedding?.model === 'towing/gte-small-zh' &&
     model?.provider === 'local-onnx' &&
     model.dtype === 'q8' &&
-    model.dimensions === 512;
+    ((options.embedding?.model === 'towing/gte-small-zh' && model.dimensions === 512) ||
+      (options.embedding?.model === 'Xenova/multilingual-e5-small' && model.dimensions === 384));
+  const useDynamicVectorGate = configuredVectorFloor === undefined;
   const minVectorScore =
-    configuredVectorFloor ?? (useGteHybridDefaults ? GTE_HYBRID_VECTOR_FLOOR : 0);
+    configuredVectorFloor ?? (useLocalOnnxHybridDefaults ? LOCAL_ONNX_HYBRID_VECTOR_FLOOR : 0);
   const minKeywordCoverage =
-    input.minKeywordCoverage ?? (useGteHybridDefaults ? GTE_HYBRID_KEYWORD_FLOOR : 0);
+    input.minKeywordCoverage ?? (useLocalOnnxHybridDefaults ? LOCAL_ONNX_HYBRID_KEYWORD_FLOOR : 0);
   const graphExpected =
     input.mode === 'graph' ||
     (input.mode === 'hybrid' &&
@@ -358,15 +383,18 @@ export async function recallMemory(
           // Only fuse once the entire scan succeeds. Periodically discard the tail using the same ordering
           // as the final ranking. A later, better segment can re-enter for its chunk.
           const best = new Map<string, { hit: StoredMemoryHit; score: number }>();
+          const scannedScores: number[] = [];
           const top = () =>
             [...best.values()]
               .sort((a, b) => b.score - a.score || hitKey(a.hit).localeCompare(hitKey(b.hit)))
               .slice(0, readLimit);
           const visit = (hit: StoredMemoryVectorHit) => {
+            if (classify(hit) === 'empty') return;
             const score = bestQuerySimilarity(vectors, hit.vector);
+            if (useDynamicVectorGate) scannedScores.push(score);
             if (!(score > minVectorScore)) return;
             const key = hitKey(hit);
-            if ((best.get(key)?.score ?? -Infinity) >= score || classify(hit) === 'empty') return;
+            if ((best.get(key)?.score ?? -Infinity) >= score) return;
             best.set(key, { hit, score });
             if (best.size >= 2 * readLimit) {
               const keep = top();
@@ -383,9 +411,14 @@ export async function recallMemory(
             visit,
           );
           for (const hit of hits) visit(hit);
+          const effectiveVectorFloor = useDynamicVectorGate
+            ? Math.max(minVectorScore, computeDynamicVectorFloor(scannedScores))
+            : minVectorScore;
           fuse(
             channel,
-            top().map((entry) => entry.hit),
+            top()
+              .filter((entry) => entry.score > effectiveVectorFloor)
+              .map((entry) => entry.hit),
           );
         } else if (channel === 'graph') {
           paths = (await rankGraph()).paths;

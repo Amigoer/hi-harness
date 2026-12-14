@@ -300,6 +300,8 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
         mode,
         ...(mode === 'hybrid' ? { includeGraph: 'stored' as const } : {}),
         rerank: false,
+        minVectorScore: 0,
+        minKeywordCoverage: 0,
         ...(goalId ? { goalId } : {}),
         topK: Math.max(1, Math.min(50, limit * 3)),
         filter: { sourceKinds: [generatedMemorySourceKind], ...(type ? { types: [type] } : {}) },
