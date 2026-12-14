@@ -1,5 +1,5 @@
-import type { AntigravityOptions } from '@hh/harness-driver-antigravity/contract';
-export type { AntigravityOptions } from '@hh/harness-driver-antigravity/contract';
+import type { AntigravityOptions } from '@hi-harness/harness-driver-antigravity/contract';
+export type { AntigravityOptions } from '@hi-harness/harness-driver-antigravity/contract';
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import type {
@@ -17,8 +17,8 @@ import type {
   RunResult,
   Snapshot,
   TokenUsage,
-} from '@hh/harness-adapter/driver';
-import { optional, traceText } from '@hh/harness-adapter/driver';
+} from '@hi-harness/harness-adapter/driver';
+import { optional, traceText } from '@hi-harness/harness-adapter/driver';
 import {
   AcpClient,
   AcpRpcError,
@@ -119,7 +119,8 @@ function isDefinitePreExecutionSteerRejection(error: AcpRpcError): boolean {
 }
 
 function mapPermissionMode(permission: Snapshot['permission']): string {
-  if (permission === 'auto' || permission === 'full') return 'auto';
+  if (permission === 'auto') throw new Error('Antigravity supports ask or full permission');
+  if (permission === 'full') return 'auto';
   return 'default';
 }
 
@@ -451,7 +452,7 @@ export class AntigravityDriver implements DriverPort {
           },
         },
         { name: 'systemPrompt', scope: 'session', schema: { type: 'string' } },
-        { name: 'permission', scope: 'session', schema: { enum: ['ask', 'auto', 'full'] } },
+        { name: 'permission', scope: 'session', schema: { enum: ['ask', 'full'] } },
       ],
     };
   }
@@ -488,6 +489,7 @@ export class AntigravityDriver implements DriverPort {
   }
 
   async resume(nativeId: string, snapshot: Snapshot): Promise<void> {
+    mapPermissionMode(snapshot.permission);
     const existing = this.sessions.get(nativeId);
     const needsReopen =
       existing &&
@@ -496,6 +498,7 @@ export class AntigravityDriver implements DriverPort {
         existing.activeSystemPrompt !== (snapshot.systemPrompt ?? '') ||
         (snapshot.tools.length > 0 && !existing.bridge));
     if (existing && !needsReopen) {
+      if (existing.snapshot.permission !== snapshot.permission) existing.allowedKinds.clear();
       existing.snapshot = snapshot;
       existing.bridge?.updateTools(snapshot.tools);
       return;
@@ -510,6 +513,7 @@ export class AntigravityDriver implements DriverPort {
 
   private async open(snapshot: Snapshot, resumeId?: string): Promise<string> {
     if (this.disposed) throw new Error('Driver disposed');
+    const permissionMode = mapPermissionMode(snapshot.permission);
     const cwd = snapshot.cwd ?? this.options.cwd;
     const bridge = snapshot.tools.length ? await McpHttpBridge.start(snapshot.tools) : undefined;
     let client: AcpClient | undefined;
@@ -568,15 +572,12 @@ export class AntigravityDriver implements DriverPort {
         activeModelId = targetModelId;
       }
 
-      let activePermission: Snapshot['permission'] | undefined;
-      if (snapshot.permission) {
-        await client.request(
-          'session/set_mode',
-          { sessionId: nativeId, modeId: mapPermissionMode(snapshot.permission) },
-          15_000,
-        );
-        activePermission = snapshot.permission;
-      }
+      const activePermission = snapshot.permission ?? 'ask';
+      await client.request(
+        'session/set_mode',
+        { sessionId: nativeId, modeId: permissionMode },
+        15_000,
+      );
 
       if (this.disposed || this.sessions.has(nativeId)) {
         await client.request('session/close', { sessionId: nativeId }, 5_000).catch(() => {});
@@ -773,31 +774,29 @@ export class AntigravityDriver implements DriverPort {
         ? (rec.options as { optionId?: string; kind?: string }[])
         : [];
       const allowOnceOption = options.find((opt) => opt.kind === 'allow_once');
-      const allowAlwaysOption = options.find((opt) => opt.kind === 'allow_always');
       const rejectOnceOption = options.find((opt) => opt.kind === 'reject_once');
-      const rejectAlwaysOption = options.find((opt) => opt.kind === 'reject_always');
       const selected = (optionId: string | undefined) =>
         optionId
           ? { outcome: { outcome: 'selected', optionId } }
           : { outcome: { outcome: 'cancelled' } };
 
+      if (run.finished || run.cancelled) return { outcome: { outcome: 'cancelled' } };
+
       const toolCall = asRecord(rec?.toolCall);
-      if (toolCall && isHhMcpToolCall(toolCall)) {
-        return selected(allowAlwaysOption?.optionId ?? allowOnceOption?.optionId);
+      if (session.bridge && toolCall && isHhMcpToolCall(toolCall)) {
+        return selected(allowOnceOption?.optionId);
       }
 
       if (session.snapshot.permission === 'full') {
-        return selected(allowAlwaysOption?.optionId ?? allowOnceOption?.optionId);
+        return selected(allowOnceOption?.optionId);
       }
 
       const approvalKind = mapApprovalKind(toolCall?.kind);
       if (session.allowedKinds.has(approvalKind)) {
-        return selected(allowAlwaysOption?.optionId ?? allowOnceOption?.optionId);
+        return selected(allowOnceOption?.optionId);
       }
 
-      if (!execution || run.finished || run.cancelled) {
-        return selected(rejectOnceOption?.optionId ?? rejectAlwaysOption?.optionId);
-      }
+      if (!execution) return selected(rejectOnceOption?.optionId);
 
       const approvalId =
         typeof toolCall?.toolCallId === 'string' && toolCall.toolCallId
@@ -820,13 +819,13 @@ export class AntigravityDriver implements DriverPort {
         });
         if (run.finished || run.cancelled) return { outcome: { outcome: 'cancelled' } };
         if (decision === 'allow-session') {
-          session.allowedKinds.add(approvalKind);
-          return selected(allowAlwaysOption?.optionId ?? allowOnceOption?.optionId);
+          if (allowOnceOption?.optionId) session.allowedKinds.add(approvalKind);
+          return selected(allowOnceOption?.optionId);
         }
         if (decision === 'allow') {
           return selected(allowOnceOption?.optionId);
         }
-        return selected(rejectOnceOption?.optionId ?? rejectAlwaysOption?.optionId);
+        return selected(rejectOnceOption?.optionId);
       } finally {
         run.approvals.delete(approvalId);
         run.activity();
@@ -840,13 +839,14 @@ export class AntigravityDriver implements DriverPort {
         session.activeModelId = targetModelId;
       }
 
-      if (session.snapshot.permission && session.snapshot.permission !== session.activePermission) {
+      const targetPermission = session.snapshot.permission ?? 'ask';
+      if (targetPermission !== session.activePermission) {
         await session.client.request(
           'session/set_mode',
-          { sessionId: nativeId, modeId: mapPermissionMode(session.snapshot.permission) },
+          { sessionId: nativeId, modeId: mapPermissionMode(targetPermission) },
           15_000,
         );
-        session.activePermission = session.snapshot.permission;
+        session.activePermission = targetPermission;
       }
 
       execution?.admitted(run.id);
