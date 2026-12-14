@@ -9,6 +9,35 @@ const iso = (ts) => new Date(ts).toISOString();
 const validId = (id) => typeof id === 'string' && /^[a-f0-9]{16,64}$/i.test(id);
 const counts = () => ({ rpcCount: 0, streamOpens: 0, bytesRelayed: 0 });
 
+// Use wall-clock fields as calendar keys only. Stored buckets remain UTC instants.
+function localHourFor(timeZone) {
+  if (timeZone === 'UTC') return hourStart;
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+    hourCycle: 'h23',
+  });
+  const cache = new Map();
+  return (ts) => {
+    const start = hourStart(ts);
+    if (!cache.has(start)) {
+      const fields = {};
+      for (const { type, value } of formatter.formatToParts(start)) {
+        if (type !== 'literal') fields[type] = Number(value);
+      }
+      cache.set(
+        start,
+        Date.UTC(fields.year, fields.month - 1, fields.day, fields.hour, fields.minute),
+      );
+    }
+    return hourStart(cache.get(start) + (ts - start));
+  };
+}
+
 // Return only fixed labels. Never retain raw User-Agent text.
 export function uaHint(ua = '') {
   if (/CFNetwork|Darwin\//i.test(ua)) return 'iOS App';
@@ -230,35 +259,57 @@ export async function createAnalytics({
     return { row, incomplete, hosts, devices: id ? [id] : group.devices.keys() };
   }
 
-  function summary(time, days, hostId, id) {
+  function summary(time, days, hostId, id, localHour) {
     let incomplete = false;
-    const today = midnight(time);
+    const today = midnight(localHour(time));
     const daily = new Set(),
       weekly = new Set(),
       hosts = new Set();
     const heatmap = [];
+
+    // Look up only the requested dates, including both occurrences of a repeated hour.
+    const byDay = new Map();
+    function bucketsForDay(day) {
+      if (byDay.has(day)) return byDay.get(day);
+      const entries = [];
+      // UTC+14 through UTC-12 covers the possible UTC hours of this local date.
+      for (let ts = day - 14 * HOUR; ts < day + DAY + 12 * HOUR; ts += HOUR) {
+        const bucket = buckets.get(ts);
+        if (!bucket) continue;
+        const local = localHour(ts);
+        if (midnight(local) === day) entries.push({ hour: (local - day) / HOUR, bucket });
+      }
+      byDay.set(day, entries);
+      return entries;
+    }
+
     for (let i = Math.max(days, 7) - 1; i >= 0; i--) {
       const start = today - i * DAY;
-      const hours = [];
-      for (let hour = 0; hour < 24; hour++) {
-        const bucket = buckets.get(start + hour * HOUR);
+      const hours = Array.from({ length: 24 }, (_, hour) => ({
+        hour,
+        ...counts(),
+        activeDevices: 0,
+        incomplete: false,
+      }));
+      const devices = new Map();
+      for (const { hour, bucket } of bucketsForDay(start)) {
         const view = scope(bucket, hostId, id);
-        const { row } = view;
+        const cell = hours[hour];
         incomplete ||= view.incomplete;
+        cell.incomplete ||= view.incomplete;
+        if (!view.row) continue;
+        cell.rpcCount += view.row.rpcCount;
+        cell.streamOpens += view.row.streamOpens;
+        cell.bytesRelayed += view.row.bytesRelayed;
+        if (!devices.has(hour)) devices.set(hour, new Set());
+        const active = devices.get(hour);
         for (const key of view.devices) {
+          active.add(key);
           if (i === 0) daily.add(key);
           if (i < 7) weekly.add(key);
         }
+        cell.activeDevices = active.size;
         if (i === 0) for (const host of view.hosts) hosts.add(host);
-        const { rpcCount, streamOpens, bytesRelayed } = row ?? counts();
-        hours.push({
-          hour,
-          rpcCount,
-          streamOpens,
-          bytesRelayed,
-          activeDevices: row ? (id ? 1 : row.devices.size) : 0,
-          incomplete: view.incomplete,
-        });
       }
       if (i < days) heatmap.push({ day: iso(start).slice(0, 10), hours });
     }
@@ -269,12 +320,11 @@ export async function createAnalytics({
       if (!cohort) return null;
       for (const [key, value] of id ? [[id, cohort.get(id)]] : cohort) {
         if (value === undefined) continue;
-        const target = midnight(hostId ? value : value.firstSeenAt) + offset * DAY;
+        const target = midnight(localHour(hostId ? value : value.firstSeenAt)) + offset * DAY;
         if (target > today) continue;
         eligible++;
-        if (!hostId && value.lastSeenAt < target) continue;
-        for (let h = 0; h < 24; h++) {
-          const bucket = buckets.get(target + h * HOUR);
+        if (!hostId && localHour(value.lastSeenAt) < target) continue;
+        for (const { bucket } of bucketsForDay(target)) {
           if ((hostId ? bucket?.byHost.get(hostId) : bucket)?.devices.has(key)) {
             returned++;
             break;
@@ -316,7 +366,17 @@ export async function createAnalytics({
     if (type === 'summary') {
       const days = Number(params.get('days') ?? 7);
       if (!Number.isInteger(days) || days < 1 || days > 365) return { error: 'invalid_days' };
-      return summary(time, days, hostId, id);
+      const zone = params.get('timeZone') ?? 'UTC';
+      if (params.getAll('timeZone').length > 1 || !zone || zone.length > 128)
+        return { error: 'invalid_time_zone' };
+      let localHour;
+      try {
+        localHour = localHourFor(zone);
+      } catch (error) {
+        if (error instanceof RangeError) return { error: 'invalid_time_zone' };
+        throw error;
+      }
+      return summary(time, days, hostId, id, localHour);
     }
     if (type === 'recent') {
       const events = [...recent.values()]

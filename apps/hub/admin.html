@@ -601,7 +601,7 @@
               <div class="metrics" id="metrics"></div>
               <p class="muted" id="retention"></p>
               <div class="scroll"><div id="heatmap"></div></div>
-              <small>近 7 日活跃度 · UTC · 颜色越深表示 RPC、开流和流量综合值越高</small>
+              <small>近 7 日活跃度 · 颜色越深表示 RPC、开流和流量综合值越高</small>
             </div>
             <div class="panel">
               <div class="row">
@@ -617,7 +617,7 @@
                 <table class="hours">
                   <thead>
                     <tr>
-                      <th>时间 (UTC)</th>
+                      <th>时间</th>
                       <th>RPC 次数</th>
                       <th>新开流</th>
                       <th>双向流量</th>
@@ -634,7 +634,7 @@
                 <table>
                   <thead>
                     <tr>
-                      <th>时间 (UTC)</th>
+                      <th>时间</th>
                       <th>类型</th>
                       <th>Host ID</th>
                       <th>设备 ID</th>
@@ -658,7 +658,7 @@
                         <th>活跃流</th>
                         <th>RPC / 帧数</th>
                         <th>流量</th>
-                        <th>接入 / 最近活跃 (UTC)</th>
+                        <th>接入 / 最近活跃</th>
                         <th>操作</th>
                       </tr>
                     </thead>
@@ -677,8 +677,8 @@
                         <th>最近关联 Host</th>
                         <th>状态</th>
                         <th>累计 RPC</th>
-                        <th>首次访问 (UTC)</th>
-                        <th>最近活跃 (UTC)</th>
+                        <th>首次访问</th>
+                        <th>最近活跃</th>
                       </tr>
                     </thead>
                     <tbody id="devices"></tbody>
@@ -707,7 +707,12 @@
           Number((n / 1024 ** unit).toFixed(1)) + ' ' + ['B', 'KiB', 'MiB', 'GiB', 'TiB'][unit]
         );
       };
-      const utc = (ts) => ts.slice(0, 19).replace('T', ' ');
+      const pad = (n) => String(n).padStart(2, '0');
+      function localTime(ts) {
+        const d = new Date(ts);
+        const date = [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join('-');
+        return date + ' ' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(pad).join(':');
+      }
       function metrics(id, items) {
         const focused = Array.from($(id).children).indexOf(document.activeElement);
         $(id).replaceChildren(
@@ -778,7 +783,7 @@
           (_, i) => new Date(Date.parse(report.currentHour) - (period - 1 - i) * 3600000),
         );
         $('overview').querySelector('.panel').hidden = false;
-        $('range').textContent = utc(hours[0].toISOString()).slice(5, 16) + ' UTC 至今';
+        $('range').textContent = localTime(hours[0]).slice(5, 16) + ' 至今';
         metrics(
           'window',
           indicators.map(([label, key]) => [
@@ -797,19 +802,16 @@
         $('bars').replaceChildren(
           ...values.map((value, i) => {
             const col = el('div');
-            col.title =
-              utc(hours[i].toISOString()).slice(0, 16) + ' UTC · ' + metric + ' ' + format(value);
+            col.title = localTime(hours[i]).slice(0, 16) + ' · ' + metric + ' ' + format(value);
             const bar = el('i');
             bar.style.height = (value ? Math.max(2, (168 * value) / max) : 0) + 'px';
             col.append(el('span', format(value)), bar);
             return col;
           }),
         );
-        $('axis').replaceChildren(
-          ...hours.map((hour) => el('span', hour.toISOString().slice(11, 13))),
-        );
+        $('axis').replaceChildren(...hours.map((hour) => el('span', pad(hour.getHours()))));
         $('caption').textContent =
-          metric + ' / 小时 · UTC' + (!report.hourly.length ? ' · 本时段暂无记录' : '');
+          metric + ' / 小时' + (!report.hourly.length ? ' · 本时段暂无记录' : '');
       }
 
       function table(id, rows, empty) {
@@ -850,8 +852,8 @@
                 showError(error);
               }
             };
-            const time = el('span', utc(h.connectedAt));
-            time.append(el('br'), utc(h.lastSeenAt));
+            const time = el('span', localTime(h.connectedAt));
+            time.append(el('br'), localTime(h.lastSeenAt));
             return [
               lookup('hostId', h.hostId),
               h.ip || '—',
@@ -873,8 +875,8 @@
             lookup('hostId', d.hostId),
             el('span', d.online ? '在线' : '空闲', d.online ? 'online' : 'muted'),
             d.rpcCount,
-            utc(d.firstSeenAt),
-            utc(d.lastSeenAt),
+            localTime(d.firstSeenAt),
+            localTime(d.lastSeenAt),
           ]),
           '暂无设备记录',
         );
@@ -884,7 +886,7 @@
         const max = Math.max(1, ...days.flatMap((day) => day.hours.map(weight)));
         const grid = $('heatmap');
         grid.replaceChildren(
-          el('span', 'UTC'),
+          el('span', '日期'),
           ...Array.from({ length: 24 }, (_, i) => el('span', i)),
         );
         for (const day of days) {
@@ -895,7 +897,7 @@
               day.day +
               ' ' +
               h.hour +
-              ':00 UTC · ' +
+              ' 时 · ' +
               h.rpcCount +
               ' RPC · ' +
               h.streamOpens +
@@ -939,7 +941,7 @@
           (hostId
             ? '按设备在此 Host 首次可归属的活动日计算，回访须在同一 Host。'
             : '按设备首次出现日计算，回访可在任一 Host。') +
-          '按 UTC 自然日统计，— 表示暂无符合条件的设备。';
+          '按本地自然日统计，— 表示暂无符合条件的设备。';
         renderHeatmap(summary.heatmap);
         const t = report.totals;
         $('total').textContent =
@@ -967,7 +969,7 @@
             .reverse()
             .map((hour) => {
               const r = rows.get(hour);
-              const label = utc(hour).slice(5, 16);
+              const label = localTime(hour).slice(5, 16);
               return r
                 ? [
                     label + (hostId && missing.has(hour) ? '（部分）' : ''),
@@ -986,7 +988,7 @@
           table(
             'events',
             recent.events.map((e) => [
-              utc(e.ts),
+              localTime(e.ts),
               e.kind,
               lookup('hostId', e.hostId),
               lookup('deviceId', e.deviceId),
@@ -1030,12 +1032,13 @@
         const { signal } = controller;
         const get = (path) => request(path, { signal });
         const analysis = isAnalysis();
+        const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
         try {
           if (analysis) {
             const params = new URLSearchParams(filter);
             const api = '/api/analytics/';
             const reports = await Promise.all([
-              get(api + 'summary?days=7&' + params),
+              get(api + 'summary?days=7&timeZone=' + encodeURIComponent(timeZone) + '&' + params),
               get(api + 'hourly?hours=' + $('history').value + '&' + params),
               $('activity').open ? get(api + 'recent?limit=200&' + params) : null,
               params.size ? null : get('/api/stats'),
@@ -1055,8 +1058,7 @@
           $('console').hidden = false;
           $('overview').hidden = analysis;
           $('analysis').hidden = !analysis;
-          $('updated').textContent =
-            '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+          $('updated').textContent = '更新于 ' + localTime(Date.now()).slice(11) + ' · ' + timeZone;
         } catch (error) {
           if (!signal.aborted) showError(error);
         } finally {

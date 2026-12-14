@@ -89,7 +89,7 @@ Hourly UTC totals have no automatic expiry. Without a data directory or stats fi
 
 ## Admin dashboard and analysis
 
-Open `/admin` for live connections, process counters and a global trend. Choose 6 or 12 UTC hour buckets (default 12), including the current partial hour. Select a metric to change the chart. The window counts each Host and device ID once. Host activity includes connections and disconnections. Online devices count distinct valid IDs with open streams. Process counters reset on restart.
+Open `/admin` for live connections, process counters and a global trend. The dashboard and analysis page follow the browser’s system time zone. Choose 6 or 12 hourly buckets (default 12), including the current partial hour. Select a metric to change the chart. The window counts each Host and device ID once. Host activity includes connections and disconnections. Online devices count distinct valid IDs with open streams. Process counters reset on restart.
 
 Use **查询分析** at `/admin/analysis` to enter a complete Host ID, device ID or both. **查看全部** restores the global analysis, online Host management and latest 100 devices. The hourly table covers 24 hours, 7 days or 30 days. Recent events have their own retention period. Preserve both admin routes on a reverse proxy. The pages share the admin token in memory during navigation. Reloading requires signing in again.
 
@@ -102,7 +102,7 @@ Existing statistics files remain readable. New hours record per-Host totals and 
 - Analytics accepts optional `hostId` and `deviceId` filters (exact match, 16–64 hexadecimal characters). Supplying both selects their intersection.
 - `GET /api/analytics/hourly?hours=24` includes bidirectional RPC and stream bytes, window `totals` and `incompleteHours` for unavailable Host attribution. For a device alone, only the Host count is affected.
 - `GET /api/analytics/recent?hours=24&limit=200` returns retained events, newest first. RPC event bytes measure incoming requests only.
-- `GET /api/analytics/summary?days=7` returns a UTC heatmap, daily and seven-day activity, and D1/D7 retention. An eligible device counts as retained if it was active on the exact target UTC day, including today once it starts. Empty cohorts return null. With a Host filter, first activity and return both use confirmed activity on that Host. Otherwise they span all Hosts. `incomplete` flags missing attribution in the activity window or heatmap cells. `legacyCohort` indicates earlier unallocated Host history that may affect retention.
+- `GET /api/analytics/summary?days=7` returns a heatmap, daily and seven-day activity, and D1/D7 retention. The optional `timeZone` parameter accepts an IANA time zone such as `Asia/Shanghai` and defaults to UTC. Each stored hour belongs to the local date and hour of its start. Repeated hours during a clock change share one heatmap cell. Retention counts activity on the exact target calendar day in that zone, including today once it starts. Empty cohorts return null. With a Host filter, first activity and return both use confirmed activity on that Host. Otherwise they span all Hosts. `incomplete` flags missing attribution in the activity window or heatmap cells. `legacyCohort` indicates earlier unallocated Host history that may affect retention.
 
 ```js
 import { startHubRelayServer } from '@hi-harness/hub';
