@@ -668,7 +668,12 @@ export class CodexDriver implements DriverPort {
   /** Per-session permission overrides the profile defaults; omission keeps them. */
   private permission(mode: Snapshot['permission']) {
     if (this.options.permissionsProfile)
-      return { approvalPolicy: 'never', permissions: this.options.permissionsProfile };
+      return {
+        permissions: this.options.permissionsProfile,
+        ...(mode
+          ? approvals(mode)
+          : { approvalPolicy: this.options.approvalPolicy ?? 'on-request' }),
+      };
     const sandbox = this.options.sandbox ?? 'read-only';
     if (mode === 'full') return { ...approvals(mode), sandbox: 'danger-full-access' };
     const access =
