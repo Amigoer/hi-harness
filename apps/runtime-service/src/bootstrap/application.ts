@@ -1,3 +1,4 @@
+import { createRemoteAccessManager, type RemoteAccessManager } from './remote-access.js';
 import { isLocalExecutableFile } from '@hi-harness/fs';
 import { homedir } from 'node:os';
 import {
@@ -50,6 +51,7 @@ import {
 } from '@hi-harness/memory';
 import { createDiagnosticService } from '@hi-harness/diagnostics';
 import { createDesktopDiagnosticReports } from './desktop-diagnostic-reports.js';
+import { createDirectAccessManager, type DirectAccessManager } from './direct-access.js';
 import {
   localDirectoryHasEntries,
   removePrivateFile,
@@ -100,6 +102,7 @@ import {
   type ToolService,
 } from '@hi-harness/tools';
 import { createWorkspaceReader } from './workspace-read.js';
+import { createChatAttachmentService } from './chat-attachments.js';
 import {
   deleteSkill,
   installSkill,
@@ -175,7 +178,11 @@ import {
   observePreparation,
   registerDebugTracing,
 } from '@hi-harness/observability';
-import { createAgentDirectory, createAccountAuthentication } from '@hi-harness/identity';
+import {
+  createAgentDirectory,
+  createAccountAuthentication,
+  type AuthenticatedSession,
+} from '@hi-harness/identity';
 import type {
   RuntimeServiceConfig,
   RuntimeServiceDependencies,
@@ -384,6 +391,7 @@ export async function startRuntimeService(
     let stopping: Promise<void> | undefined;
     return {
       url: service.url,
+      ...(service.hubAccess ? { hubAccess: service.hubAccess } : {}),
       ...(service.storage ? { storage: service.storage } : {}),
       ...(service.localRuntimes ? { localRuntimes: service.localRuntimes } : {}),
       ...(service.tryPauseForRestart ? { tryPauseForRestart: service.tryPauseForRestart } : {}),
@@ -560,14 +568,34 @@ async function startWithProvider(
       createHash('sha256').update(a).digest(),
       createHash('sha256').update(b).digest(),
     );
-  const authenticateAccount = async (
+  const authenticateAccountDetailed = async (
     token: string,
-  ): Promise<{ account: AccountRequestContext; providerId?: string }> => {
-    if (dependencies.authenticate) return { account: await dependencies.authenticate(token) };
+  ): Promise<{
+    account: AccountRequestContext;
+    providerId?: string;
+    authKind: 'local_static' | 'account_session' | 'device_session';
+    device: import('@hi-harness/contracts').DeviceGrantView | null;
+  }> => {
+    if (dependencies.authenticate) {
+      return {
+        account: await dependencies.authenticate(token),
+        authKind: 'account_session',
+        device: null,
+      };
+    }
     let selected: RuntimeServiceConfig['accounts'][number] | undefined;
     for (const account of config.accounts) if (sameToken(token, account.token)) selected = account;
-    if (selected) return { account: accountContext(await activeLocalAccount(selected)) };
-    const context = await accounts.authenticate(token);
+    if (selected) {
+      return {
+        account: accountContext(await activeLocalAccount(selected)),
+        authKind: 'local_static',
+        device: null,
+      };
+    }
+    return verifyAccountSession(await accounts.authenticateSession(token));
+  };
+  const verifyAccountSession = async (authenticatedSession: AuthenticatedSession) => {
+    const context = authenticatedSession.context;
     const account = await storage.accounts.get(context.scope.tenantId, context.scope.accountId);
     const login = dependencies.accountLoginProviders?.find(
       (provider) => provider.id === account?.externalProvider,
@@ -576,7 +604,48 @@ async function startWithProvider(
       throw new ApplicationError('unauthenticated', 'Account login provider is not installed');
     if (login?.isAuthenticated && !(await login.isAuthenticated(context)))
       throw new ApplicationError('unauthenticated', 'External account requires sign-in');
-    return { account: context, ...(login ? { providerId: login.id } : {}) };
+    return {
+      account: context,
+      ...(login ? { providerId: login.id } : {}),
+      authKind: authenticatedSession.device
+        ? ('device_session' as const)
+        : ('account_session' as const),
+      device: authenticatedSession.device,
+    };
+  };
+  const sessionDevice = async (
+    token: string,
+  ): Promise<import('@hi-harness/contracts').DeviceGrantView | null> => {
+    if (dependencies.authenticate) return null;
+    for (const account of config.accounts) if (sameToken(token, account.token)) return null;
+    try {
+      return (await accounts.authenticateSession(token)).device;
+    } catch (error) {
+      // Only a confirmed unauthenticated token is known not to be a valid device session.
+      // Any storage/infrastructure failure must propagate so Gateway fails closed (503).
+      if (error instanceof ApplicationError && error.code === 'unauthenticated') {
+        return null;
+      }
+      throw error;
+    }
+  };
+  const privateGatewayLocal =
+    !config.gateway.publicUrl &&
+    ['localhost', '127.0.0.1', '::1'].includes(config.gateway.host ?? '127.0.0.1');
+  const canManageHost = async (credential: string): Promise<boolean> => {
+    if (dependencies.authenticate) return false;
+    return config.accounts.some(
+      (account) =>
+        (account.manageHarnesses === true ||
+          (privateGatewayLocal && account.manageHarnesses !== false)) &&
+        sameToken(account.token, credential),
+    );
+  };
+  const authenticateAccount = async (
+    token: string,
+  ): Promise<{ account: AccountRequestContext; providerId?: string }> => {
+    const { account, providerId } = await authenticateAccountDetailed(token);
+    return { account, ...(providerId ? { providerId } : {}) };
   };
   const defaultSkillSync = dependencies.syncDefaultSkills;
   const defaultSkillSyncReadyAfter = new Map<string, number>();
@@ -608,8 +677,11 @@ async function startWithProvider(
       })
       .finally(() => defaultSkillSyncReadyAfter.set(key, nextRefresh));
   }
-  const authenticate = async (token: string, agentId?: string): Promise<RequestContext> => {
-    const { account, providerId } = await authenticateAccount(token);
+  const authenticateResolved = async (
+    account: AccountRequestContext,
+    providerId: string | undefined,
+    agentId?: string,
+  ): Promise<RequestContext> => {
     const context = await agents.resolve(account, agentId);
     if (defaultSkillSync && defaultSkillSync.providerId === providerId) {
       try {
@@ -627,6 +699,21 @@ async function startWithProvider(
     await resumeAgent(context);
     dependencies.monitoring?.identify(context);
     return context;
+  };
+  const authenticate = async (token: string, agentId?: string): Promise<RequestContext> => {
+    const { account, providerId } = await authenticateAccount(token);
+    return authenticateResolved(account, providerId, agentId);
+  };
+  // Direct-access Gateway accepts ONLY active device-bound sessions on both HTTP and WSS.
+  const directAuthenticate = async (
+    session: AuthenticatedSession,
+    agentId?: string,
+  ): Promise<RequestContext> => {
+    const { account, providerId, authKind } = await verifyAccountSession(session);
+    if (authKind !== 'device_session') {
+      throw new ApplicationError('unauthenticated', 'Device session required');
+    }
+    return authenticateResolved(account, providerId, agentId);
   };
   const authorizeLocal = async (context: RequestContext): Promise<void> => {
     if (
@@ -661,6 +748,13 @@ async function startWithProvider(
     dependencies.latestPluginVersion ??
     (dependencies.installPluginPackage ? undefined : latestPluginRelease);
   const plugins = createPluginHost({
+    validateActivation({ id }) {
+      if (id === 'hub-connector' || id === 'direct-lan-connector')
+        throw new ApplicationError(
+          'plugin_upgrade_required',
+          'Remote access is built into Runtime. Remove the obsolete connector and use multi-device settings.',
+        );
+    },
     packages: {
       root: resolve(config.storage.dataRoot, 'plugins', 'npm'),
       install: dependencies.installPluginPackage ?? installPluginPackage,
@@ -789,6 +883,7 @@ async function startWithProvider(
   let diagnosticReports: Awaited<ReturnType<typeof createDesktopDiagnosticReports>> | undefined;
   let recentCleanup: ReturnType<typeof startLoop> | undefined;
   let vectorCleanup: ReturnType<typeof startLoop> | undefined;
+  let attachmentCleanup: ReturnType<typeof startLoop> | undefined;
   const modelSettings = createRuntimeModelSettings({
     storage,
     modelUsage,
@@ -1019,6 +1114,8 @@ async function startWithProvider(
       )
     : undefined;
   let gateway: GatewayHandle | undefined;
+  let remoteAccessManager: RemoteAccessManager | undefined;
+  let directAccessManager: DirectAccessManager | undefined;
   const attentionReads = createAttentionReadReceipts(storage);
   const browserConnection = browser?.open(config.storage.dataRoot, {
     storage,
@@ -1091,6 +1188,10 @@ async function startWithProvider(
       goalsRoot: join(storage.databasePath, '..', '..', 'goals'),
       subagentResultsRoot: join(storage.databasePath, '..', '..', 'subagent-results'),
     }),
+  });
+  const chatAttachments = createChatAttachmentService({
+    storage,
+    workspace: async (context) => (await agents.getDefinition(context)).workspace,
   });
   const goalHooks: GoalMutationHooks = {
     async onGoalCreated(context, goalId) {
@@ -2735,7 +2836,7 @@ async function startWithProvider(
       };
     const { sidechatTitleSettings, outputReviewModels } =
       nativeRuntime ?? modelSettingsRoutes(storage, modelSettings);
-    gateway = await startGateway(config.gateway, {
+    const baseGatewayDeps: import('@hi-harness/gateway').GatewayDependencies = {
       ...(dependencies.storageControlToken && storageController
         ? {
             hostStorage: {
@@ -2767,6 +2868,9 @@ async function startWithProvider(
         ? {
             services: {
               ...desktopGoals,
+              chatAttachments,
+              workspaceRoot: async (ctx) =>
+                (await agents.getDefinition(ctx).catch(() => undefined))?.workspace,
               ...(browserConnection && { browserPairing: browserConnection }),
               ...(harnessInstallations ? { harnessInstallations } : {}),
               debugTraces,
@@ -2866,6 +2970,9 @@ async function startWithProvider(
         : {
             services: {
               ...desktopGoals,
+              chatAttachments,
+              workspaceRoot: async (ctx) =>
+                (await agents.getDefinition(ctx).catch(() => undefined))?.workspace,
               ...(browserConnection && { browserPairing: browserConnection }),
               ...(harnessInstallations ? { harnessInstallations } : {}),
               debugTraces,
@@ -2888,6 +2995,8 @@ async function startWithProvider(
             },
           }),
       authenticate,
+      sessionDevice,
+      canManageHost,
       agents,
       ...(nativeRuntime || opening
         ? {
@@ -2930,6 +3039,11 @@ async function startWithProvider(
             },
             accounts: {
               ...accounts,
+              async revokeDevice(owner, id) {
+                const revoked = await accounts.revokeDevice(owner, id);
+                await remoteAccessManager?.forget(owner, id);
+                return revoked;
+              },
               async account(context) {
                 const account = await resolveAccount(context);
                 if (!account?.providerId || account.avatarDataUrl) return account;
@@ -2985,7 +3099,91 @@ async function startWithProvider(
             ? 'external'
             : 'unconfigured',
       },
+    };
+    if (!dependencies.authenticate) {
+      const createDirectGatewayDependencies = (
+        verifiedKeySession?: (token: string) => Promise<AuthenticatedSession>,
+      ) => {
+        const {
+          hostStorage: _hostStorage,
+          pets: _pets,
+          plugins: _plugins,
+          canManageInstallations: _canManageInstallations,
+          canManageHost: _canManageHost,
+          authorizePluginManagement: _authorizePluginManagement,
+          localGuestForToken: _localGuestForToken,
+          externalLogin: _externalLogin,
+          ...directDeps
+        } = baseGatewayDeps;
+        return {
+          ...directDeps,
+          async authenticate(token: string, agentId?: string) {
+            const session = await (verifiedKeySession
+              ? verifiedKeySession(token)
+              : accounts.authenticateSession(token));
+            return directAuthenticate(session, agentId);
+          },
+          ...(verifiedKeySession
+            ? { sessionDevice: async (token: string) => (await verifiedKeySession(token)).device }
+            : {}),
+          ...(directAccessManager ? { directAccess: directAccessManager } : {}),
+          debug: false,
+        };
+      };
+      directAccessManager = await createDirectAccessManager({
+        dataRoot: config.storage.dataRoot,
+        ...(config.gateway.directAccess ? { initialConfig: config.gateway.directAccess } : {}),
+        ...(config.gateway.publicUrl ? { publicUrl: config.gateway.publicUrl } : {}),
+        ...(config.gateway.tls ? { gatewayTls: config.gateway.tls } : {}),
+        ...(config.gateway.allowedOrigins ? { allowedOrigins: config.gateway.allowedOrigins } : {}),
+        ...(config.gateway.syncIntervalMs !== undefined
+          ? { syncIntervalMs: config.gateway.syncIntervalMs }
+          : {}),
+        ...(config.gateway.heartbeatMs !== undefined
+          ? { heartbeatMs: config.gateway.heartbeatMs }
+          : {}),
+        ...(dependencies.discoverLocalIps
+          ? { discoverLocalIps: dependencies.discoverLocalIps }
+          : {}),
+        createDirectGatewayDependencies: () => ({
+          ...createDirectGatewayDependencies(),
+          ...(remoteAccessManager ? { encryptedDirect: remoteAccessManager.encryptedDirect } : {}),
+        }),
+      });
+      const hubConfig = config.gateway.hubAccess;
+      remoteAccessManager = await createRemoteAccessManager({
+        isAccountToken: (token) =>
+          config.accounts.some((account) => sameToken(token, account.token)),
+        direct: directAccessManager,
+        ...(config.gateway.publicUrl ? { publicUrl: config.gateway.publicUrl } : {}),
+        dataRoot: config.storage.dataRoot,
+        ...(hubConfig ? { config: hubConfig } : {}),
+        ...(config.gateway.syncIntervalMs ? { syncIntervalMs: config.gateway.syncIntervalMs } : {}),
+        accounts,
+        checkDeviceSession: verifyAccountSession,
+        createDirectGatewayDependencies,
+      });
+    }
+    gateway = await startGateway(config.gateway, {
+      ...baseGatewayDeps,
+      ...(remoteAccessManager
+        ? {
+            encryptedDirect: remoteAccessManager.encryptedDirect,
+            encryptedDevices: remoteAccessManager.management,
+          }
+        : {}),
+      ...(directAccessManager ? { directAccess: directAccessManager } : {}),
     });
+    if (directAccessManager) {
+      try {
+        await directAccessManager.startIfEnabled();
+      } catch (error) {
+        log.warn('direct_access.startup_failed', {
+          errorType: error instanceof Error ? error.name : 'Unknown',
+        });
+      }
+    }
+    await remoteAccessManager?.startIfEnabled();
     void browserConnection?.restore().catch((error) =>
       log.warn('browser_companion_restore_failed', {
         errorType: error instanceof Error ? error.name : 'Unknown',
@@ -2999,6 +3197,28 @@ async function startWithProvider(
       }
     }
     if (!dependencies.authenticate) {
+      attachmentCleanup = startLoop(
+        async () => {
+          for (const owner of [
+            ...(await activeLocalAccounts()).map(accountContext),
+            ...(await accounts.list()),
+          ]) {
+            for (const agent of await agents.list(owner)) {
+              try {
+                const context = await agents.resolve(owner, agent.agentId);
+                await chatAttachments.cleanupOrphans(context);
+              } catch (error) {
+                log.warn('chat_attachment_cleanup_failed', {
+                  errorType: error instanceof Error ? error.name : 'Unknown',
+                });
+              }
+            }
+          }
+        },
+        6 * 60 * 60 * 1000,
+        'after-completion',
+        'chat_attachment_cleanup',
+      );
       enterpriseContextRefresh = startLoop(
         async () => {
           for (const owner of [
@@ -3052,6 +3272,7 @@ async function startWithProvider(
     }
     return {
       url: gateway.url,
+      ...(remoteAccessManager ? { hubAccess: { getStatus: remoteAccessManager.getStatus } } : {}),
       ...(localRuntimes ? { localRuntimes } : {}),
       ...(nativeRuntime ? { tryPauseForRestart: nativeRuntime.tryPauseForRestart } : {}),
       beginStorageRestart() {
@@ -3072,6 +3293,8 @@ async function startWithProvider(
             ['external_login', () => externalLogin?.close()],
             ['dsh_setup', () => dshSetup?.dispose()],
             ['browser_companion', () => browserConnection?.close() ?? Promise.resolve()],
+            ['hub_access', () => remoteAccessManager?.close() ?? Promise.resolve()],
+            ['direct_access', () => directAccessManager?.close() ?? Promise.resolve()],
             ['gateway', () => gateway!.close()],
             ['background_local_runtimes', () => backgroundLocalStart ?? Promise.resolve()],
             ['diagnostic_reports', () => diagnosticReports?.close()],
@@ -3085,6 +3308,7 @@ async function startWithProvider(
             ['runtime', () => nativeRuntime?.close()],
             ['models', () => modelSettings.close()],
             ['enterprise_context_refresh', () => enterpriseContextRefresh?.stop()],
+            ['chat_attachment_cleanup', () => attachmentCleanup?.stop()],
             ['event_vector_cleanup', () => vectorCleanup?.stop()],
             ['recent_memory_cleanup', () => recentCleanup?.stop()],
             ['memory', () => memoryStore?.close()],
@@ -3121,6 +3345,8 @@ async function startWithProvider(
     externalLogin?.close();
     for (const close of [
       () => browserConnection?.close() ?? Promise.resolve(),
+      () => remoteAccessManager?.close() ?? Promise.resolve(),
+      () => directAccessManager?.close() ?? Promise.resolve(),
       () => gateway?.close(),
       () => backgroundLocalStart ?? Promise.resolve(),
       () => diagnosticReports?.close(),
@@ -3134,6 +3360,7 @@ async function startWithProvider(
       () => nativeRuntime?.close(),
       () => modelSettings.close(),
       () => enterpriseContextRefresh?.stop(),
+      () => attachmentCleanup?.stop(),
       () => vectorCleanup?.stop(),
       () => recentCleanup?.stop(),
       () => memoryStore?.close(),

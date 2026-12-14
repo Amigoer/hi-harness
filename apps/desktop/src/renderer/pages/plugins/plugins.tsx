@@ -150,7 +150,11 @@ export function PluginsPanel({
           ? { message: t('plugins.permissionDenied'), blocking: true }
           : {
               message: t(
-                code === 'conflict' ? 'plugins.installationChanged' : 'plugins.actionUnconfirmed',
+                code === 'plugin_upgrade_required'
+                  ? 'plugins.upgradeRequired'
+                  : code === 'conflict'
+                    ? 'plugins.installationChanged'
+                    : 'plugins.actionUnconfirmed',
               ),
             },
       );
@@ -351,6 +355,7 @@ export function PluginsPanel({
                   });
               };
               const name = manifest.name ?? manifest.id;
+              const upgradeRequired = view?.error === 'plugin_upgrade_required';
               const issue = Boolean(view?.error || entry.installation?.error);
               const note = locked
                 ? t('plugins.fileManaged')
@@ -385,9 +390,14 @@ export function PluginsPanel({
                     }
                   >
                     <p>{manifest.description || manifest.id}</p>
-                    {issue && <p className="runtime-error">{t('plugins.issue')}</p>}
+                    {issue && !upgradeRequired && (
+                      <p className="runtime-error">{t('plugins.issue')}</p>
+                    )}
                     {note && <p className="plugin-note">{note}</p>}
                   </HoverPopover>
+                  {upgradeRequired && (
+                    <p className="runtime-error">{t('plugins.upgradeRequired')}</p>
+                  )}
                   <div className="plugin-actions">
                     <span
                       className={
@@ -421,6 +431,7 @@ export function PluginsPanel({
                             disabled ||
                             locked ||
                             missingTarget ||
+                            (upgradeRequired && !enabled) ||
                             manifest.implementation === 'scaffold'
                           }
                           onClick={() =>

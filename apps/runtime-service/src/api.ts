@@ -23,6 +23,8 @@ import type {
 import type { StorageService } from '@hi-harness/storage';
 
 export interface RuntimeServiceHandle {
+  /** In-process control only. */
+  hubAccess?: Pick<import('./bootstrap/remote-access.js').RemoteAccessManager, 'getStatus'>;
   url: string;
   storage?: Pick<
     import('@hi-harness/storage').SqliteStorageHandle,
@@ -164,6 +166,8 @@ export interface RuntimeServiceDependencies {
       readSource(name: string, input: JsonValue): Promise<ToolResult>;
     },
   ): Promise<Record<string, JsonValue> | undefined>;
+  /** Optional override for local NIC IP discovery (primarily for deterministic IP-change tests). */
+  discoverLocalIps?: () => readonly string[];
   /** Install conversation tools and projections supplied by the distribution. */
   createConversationIntegration?(ports: {
     storage: StorageService;
@@ -347,6 +351,20 @@ export interface ModelProviderFileConfig {
   timeoutMs?: number;
   parameters?: Readonly<Record<string, JsonValue>>;
 }
+export interface HubAccessFileConfig {
+  enabled?: boolean;
+  relayUrl?: string;
+  relayToken?: string;
+  allowInsecureLoopbackHttp?: boolean;
+}
+export interface DirectAccessFileConfig {
+  enabled?: boolean;
+  host?: string;
+  port?: number;
+  advertisedEndpoints?: readonly string[];
+  tls?: { certFile: string; keyFile: string };
+}
+
 export interface HhConfigFile {
   version: 1;
   /** Validated and resolved by @hi-harness/memory at the configuration boundary. */
@@ -359,7 +377,10 @@ export interface HhConfigFile {
     ignoreUnknownIngestionChannels?: boolean;
   };
   logLevel?: LogThreshold;
-  gateway?: Partial<GatewayOptions>;
+  gateway?: Partial<GatewayOptions> & {
+    directAccess?: DirectAccessFileConfig;
+    hubAccess?: HubAccessFileConfig;
+  };
   databasePath?: string;
   runtimeConfigPath?: string;
   ingestionConfigPath?: string;
@@ -384,7 +405,10 @@ export interface HhConfigFile {
 export interface RuntimeServiceConfig {
   memory?: import('@hi-harness/memory').MemoryConfiguration;
   eventMaxAgeSeconds: number;
-  gateway: GatewayOptions;
+  gateway: GatewayOptions & {
+    directAccess?: DirectAccessFileConfig;
+    hubAccess?: HubAccessFileConfig;
+  };
   apiToken?: string;
   accounts: readonly LocalAccount[];
   logLevel: LogThreshold;
