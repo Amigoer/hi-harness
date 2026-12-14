@@ -3,6 +3,7 @@ import {
   candidateSchema,
   type MemoryCandidate,
   type MemoryDocument,
+  type MemoryGenerationC4bTargetTrace,
   type MemoryRequest,
   type MemorySource,
 } from './generation-api.js';
@@ -248,6 +249,7 @@ export function planOperation(
 ) {
   const changes: MemoryDocument[] = [];
   const removals: { memoryId: string; confidence: number }[] = [];
+  const targetDetails: MemoryGenerationC4bTargetTrace[] = [];
   const trusted = sources.some(
     (s) => s.role === 'user' && s.origin === 'session' && s.preferenceEligible,
   );
@@ -295,19 +297,47 @@ export function planOperation(
       throw Error('memory_untrusted_target');
     const fresh = independentSources(old, sources);
     const isNewer =
+      fresh.length > 0 &&
       Math.max(...fresh.map((s) => Date.parse(s.sourceTime))) >=
-      Math.max(...old.sources.map((s) => Date.parse(s.sourceTime)));
+        Math.max(...old.sources.map((s) => Date.parse(s.sourceTime)));
+    const prior = old.confidence ?? old.initialConfidence ?? initialConfidence(old);
     if (!fresh.length || !isNewer) {
       if (t.type === 'conflict') obsolete = true;
+      targetDetails.push({
+        targetMemoryId: old.memoryId,
+        relation: t.type,
+        priorConfidence: prior,
+        afterConfidence: prior,
+        deletedByThreshold: false,
+        isNewer,
+        obsolete: t.type === 'conflict',
+      });
       continue;
     }
-    const prior = old.confidence ?? old.initialConfidence ?? initialConfidence(old);
     const merge = t.type === 'merge';
     const confidence = merge ? prior + op.confidence * (1 - prior) : prior * (1 - op.confidence);
     if (!merge && confidence < conflictDeletionThreshold) {
       removals.push({ memoryId: old.memoryId, confidence });
+      targetDetails.push({
+        targetMemoryId: old.memoryId,
+        relation: t.type,
+        priorConfidence: prior,
+        afterConfidence: confidence,
+        deletedByThreshold: true,
+        isNewer: true,
+        obsolete: false,
+      });
       continue;
     }
+    targetDetails.push({
+      targetMemoryId: old.memoryId,
+      relation: t.type,
+      priorConfidence: prior,
+      afterConfidence: confidence,
+      deletedByThreshold: false,
+      isNewer: true,
+      obsolete: false,
+    });
     const edit = t.memory_path === op.edit_target;
     const change: MemoryDocument = {
       ...old,
@@ -341,6 +371,11 @@ export function planOperation(
     if (!merge || (edit && !result.checkScope)) delete change.checkScope;
     changes.push(change);
   }
-  if (obsolete) return { changes: [], removals: [], addition: undefined };
-  return { changes, removals, addition: op.type === 'add' && !hasMerge ? result : undefined };
+  if (obsolete) return { changes: [], removals: [], addition: undefined, targetDetails };
+  return {
+    changes,
+    removals,
+    addition: op.type === 'add' && !hasMerge ? result : undefined,
+    targetDetails,
+  };
 }
