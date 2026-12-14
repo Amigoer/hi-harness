@@ -45,9 +45,9 @@ import {
   type DevicePlatform,
   type DirectAccessSettingsUpdate,
   type DirectAccessStatusView,
+  type HubAccessSettingsUpdate,
   type ErrorCode,
   type JsonValue,
-  type PairingTicketView,
   type RequestContext,
   type AccountLoginResult,
   type SaveConversationArtifactsInput,
@@ -60,6 +60,7 @@ import {
   type GatewayRequest,
 } from './nest-context.js';
 import { redactDevicePayload } from './device-redaction.js';
+import { extractDeviceMessageAttachments } from './runtime-routes.js';
 
 const log = createLogger('gateway', { prefix: 'http' });
 /** Finish/close listeners include denied, OPTIONS and unmatched requests; exactly one RT log. */
@@ -124,6 +125,7 @@ export const statusCodes: Record<ErrorCode, number> = {
   invalid_request: 400,
   unauthenticated: 401,
   pairing_invalid: 401,
+  plugin_upgrade_required: 403,
   forbidden: 403,
   not_found: 404,
   background_target_mismatch: 404,
@@ -324,6 +326,20 @@ export class DrainInterceptor implements NestInterceptor {
     );
   }
 }
+@Controller('v1/e2ee')
+export class EncryptedDirectController {
+  constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {}
+  @Post('rpc')
+  async rpc(@Req() request: GatewayRequest, @Res() response: ServerResponse) {
+    // A 20 MiB attachment is base64-encoded twice inside the encrypted envelope.
+    const frame = await body(request, 40 * 1024 * 1024);
+    const result = await this.gateway.dependencies!.encryptedDirect!.rpc(
+      frame,
+      request.socket.remoteAddress ?? '',
+    );
+    respond(response, result.status, result.body);
+  }
+}
 @Controller('healthz')
 export class HealthController {
   constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {}
@@ -341,6 +357,21 @@ export class ConversationController {
   constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {}
   private get deps() {
     return this.gateway.dependencies!;
+  }
+  @Post('client/device-profile')
+  @HttpCode(200)
+  async deviceProfile(@Req() request: GatewayRequest) {
+    if (!this.deps.updateDeviceProfile) throw new ApplicationError('not_found', 'Route not found');
+    const profile = await body(request, 4096);
+    if (
+      typeof profile['deviceName'] !== 'string' ||
+      (profile['deviceModel'] !== undefined && typeof profile['deviceModel'] !== 'string')
+    )
+      throw new ApplicationError('invalid_request', 'Invalid device profile');
+    return this.deps.updateDeviceProfile(request.headers.authorization!.slice(7), {
+      deviceName: profile['deviceName'],
+      ...(profile['deviceModel'] !== undefined ? { deviceModel: profile['deviceModel'] } : {}),
+    });
   }
   @Get('status') status(@Req() request: GatewayRequest) {
     return { ...this.deps.status, scope: request.context.scope };
@@ -393,10 +424,10 @@ export class ConversationController {
     const def = this.deps.agents
       ? await this.deps.agents.getDefinition(request.context).catch(() => undefined)
       : undefined;
-    return redactDevicePayload(
-      value,
-      def?.workspace ? { workspaceRoots: [def.workspace] } : undefined,
-    );
+    return redactDevicePayload(value, {
+      ...(def?.workspace ? { workspaceRoots: [def.workspace] } : {}),
+      transformMessage: extractDeviceMessageAttachments,
+    });
   }
   @Get('conversations/main') async main(@Req() request: GatewayRequest) {
     return this.redactIfDevice(request, await this.deps.conversations.main(request.context));
@@ -514,6 +545,26 @@ export class ConversationController {
     return this.deps.attentionReads
       ? this.deps.attentionReads.annotate(request.context, attention)
       : attention;
+  }
+  @Post('notifications/read')
+  @HttpCode(200)
+  async markNotificationsRead(@Req() request: GatewayRequest) {
+    if (!this.deps.attentionReads)
+      throw new ApplicationError('unavailable', 'Notification read receipts unavailable');
+    const input = await body(request);
+    const conversationId = string(input, 'conversationId');
+    const rawIds = input['messageIds'];
+    if (
+      conversationId.length > 160 ||
+      !Array.isArray(rawIds) ||
+      rawIds.length === 0 ||
+      rawIds.length > 100 ||
+      rawIds.some((item) => typeof item !== 'string' || !item.trim() || item.length > 160)
+    )
+      throw new ApplicationError('invalid_request', 'Invalid notification read receipt');
+    const messageIds = [...new Set((rawIds as string[]).map((item) => item.trim()))];
+    await this.deps.attentionReads.mark(request.context, conversationId, messageIds);
+    return { ok: true };
   }
   private outputs() {
     if (!this.deps.outputs) throw new ApplicationError('unavailable', 'Output service unavailable');
@@ -721,7 +772,13 @@ export class AccountController {
     )!;
     const device = bearer && deps.sessionDevice ? await deps.sessionDevice(bearer) : null;
     deps.onAccountSession?.(request.context);
-    return { account, agent, ...(device ? { device } : {}) };
+    return {
+      account,
+      agent,
+      ...(device ? { device } : {}),
+      ...(device && deps.directAccess ? { runtimeId: deps.directAccess.runtimeId } : {}),
+      ...(device && deps.encryptedRoutes ? { encryptedRoutes: await deps.encryptedRoutes() } : {}),
+    };
   }
   @Post('session/reopen')
   @HttpCode(200)
@@ -851,65 +908,150 @@ export class DeviceOnboardingController {
   }
 }
 
+function assertLoopbackSurface(gateway: GatewayContext, request: GatewayRequest) {
+  if (gateway.draining) throw new ApplicationError('unavailable', 'Gateway is draining');
+  if (gateway.surface === 'direct_access' || !gateway.isLocalRequest(request)) {
+    throw new ApplicationError('not_found', 'Route not found');
+  }
+  const deps = gateway.dependencies;
+  if (!deps) throw new ApplicationError('not_found', 'Route not found');
+  return deps;
+}
+async function assertHostCredential(
+  deps: GatewayDependencies,
+  request: GatewayRequest,
+  allowBearerFallback: boolean,
+): Promise<void> {
+  const header =
+    request.headers['x-hh-host-credential'] ?? request.headers['x-hh-install-credential'];
+  let credential = typeof header === 'string' ? header : '';
+  if (!credential && allowBearerFallback && request.headers.authorization?.startsWith('Bearer ')) {
+    credential = request.headers.authorization.slice(7);
+  }
+  if (!credential || !(await deps.canManageHost?.(credential))) {
+    throw new ApplicationError('forbidden', 'Host management credential required');
+  }
+}
+async function rejectDeviceSession(
+  deps: GatewayDependencies,
+  request: GatewayRequest,
+): Promise<void> {
+  const bearer = request.headers.authorization?.startsWith('Bearer ')
+    ? request.headers.authorization.slice(7)
+    : '';
+  if (bearer && deps.sessionDevice && (await deps.sessionDevice(bearer))) {
+    throw new ApplicationError('forbidden', 'Device sessions cannot access host management');
+  }
+}
+
+async function requireRemoteManagement(gateway: GatewayContext, request: GatewayRequest) {
+  const deps = assertLoopbackSurface(gateway, request);
+  await rejectDeviceSession(deps, request);
+  await assertHostCredential(deps, request, false);
+  return deps;
+}
+
+function withHubStatus(deps: GatewayDependencies, status: DirectAccessStatusView) {
+  const hub = deps.encryptedDevices?.hubStatus?.();
+  return {
+    ...status,
+    ...(hub ? { hub } : {}),
+    ...(deps.encryptedDevices?.hubEnabled ? { hubEnabled: true } : {}),
+  };
+}
+
+function settingsObject(value: JsonValue): value is Record<string, JsonValue> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function hubSettings(value: JsonValue): HubAccessSettingsUpdate {
+  if (
+    !settingsObject(value) ||
+    !Object.keys(value).length ||
+    Object.keys(value).some((key) => !['enabled', 'relayUrl', 'hostToken'].includes(key)) ||
+    (value['enabled'] !== undefined && typeof value['enabled'] !== 'boolean') ||
+    (value['relayUrl'] !== undefined &&
+      (typeof value['relayUrl'] !== 'string' || value['relayUrl'].length > 2048)) ||
+    (value['hostToken'] !== undefined &&
+      (typeof value['hostToken'] !== 'string' || !/^[!-~]{1,4096}$/.test(value['hostToken'])))
+  )
+    throw new ApplicationError('invalid_request', 'Invalid Hub settings');
+  return value as HubAccessSettingsUpdate;
+}
+
+function directTls(value: JsonValue): NonNullable<DirectAccessSettingsUpdate['tls']> {
+  if (settingsObject(value)) {
+    const source = value['source'];
+    if ((source === 'configured' || source === 'self_signed') && Object.keys(value).length === 1)
+      return { source };
+    if (
+      source === 'imported' &&
+      typeof value['certPem'] === 'string' &&
+      typeof value['keyPem'] === 'string'
+    )
+      return { source, certPem: value['certPem'], keyPem: value['keyPem'] };
+  }
+  throw new ApplicationError('invalid_request', 'Invalid TLS settings');
+}
+
 @Controller('v1')
 export class DeviceManagementController {
   constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {}
-  private assertLoopbackSurface(request: GatewayRequest) {
-    if (this.gateway.draining) throw new ApplicationError('unavailable', 'Gateway is draining');
-    if (this.gateway.surface === 'direct_access' || !this.gateway.isLocalRequest(request)) {
-      throw new ApplicationError('not_found', 'Route not found');
-    }
-    const deps = this.gateway.dependencies;
-    if (!deps) throw new ApplicationError('not_found', 'Route not found');
-    return deps;
-  }
-  private async assertHostCredential(
-    request: GatewayRequest,
-    allowBearerFallback: boolean,
-  ): Promise<void> {
-    const deps = this.assertLoopbackSurface(request);
-    const header =
-      request.headers['x-hh-host-credential'] ?? request.headers['x-hh-install-credential'];
-    let credential = typeof header === 'string' ? header : '';
-    if (
-      !credential &&
-      allowBearerFallback &&
-      request.headers.authorization?.startsWith('Bearer ')
-    ) {
-      credential = request.headers.authorization.slice(7);
-    }
-    if (!credential || !(await deps.canManageHost?.(credential))) {
-      throw new ApplicationError('forbidden', 'Host management credential required');
-    }
-  }
-  private async rejectDeviceSession(request: GatewayRequest): Promise<void> {
-    const deps = this.gateway.dependencies;
-    const bearer = request.headers.authorization?.startsWith('Bearer ')
-      ? request.headers.authorization.slice(7)
-      : '';
-    if (bearer && deps?.sessionDevice && (await deps.sessionDevice(bearer))) {
-      throw new ApplicationError('forbidden', 'Device sessions cannot access host management');
-    }
-  }
   @Get('direct-access/status')
   async directAccessStatus(@Req() request: GatewayRequest): Promise<DirectAccessStatusView> {
-    const deps = this.assertLoopbackSurface(request);
-    await this.assertHostCredential(request, true);
+    const deps = assertLoopbackSurface(this.gateway, request);
+    await rejectDeviceSession(deps, request);
+    await assertHostCredential(deps, request, true);
     if (!deps.directAccess)
       throw new ApplicationError('not_implemented', 'Direct access is not configured');
-    return deps.directAccess.status();
+    const status = await deps.directAccess.status();
+    return withHubStatus(deps, status);
   }
   @Post('direct-access/settings')
   @HttpCode(200)
   async updateDirectAccessSettings(
     @Req() request: GatewayRequest,
   ): Promise<DirectAccessStatusView> {
-    const deps = this.assertLoopbackSurface(request);
-    await this.assertHostCredential(request, true);
+    const deps = assertLoopbackSurface(this.gateway, request);
+    await rejectDeviceSession(deps, request);
+    await assertHostCredential(deps, request, true);
     if (!deps.directAccess)
       throw new ApplicationError('not_implemented', 'Direct access is not configured');
-    const input = await body(request, 16 * 1024);
+    const input = await body(request);
     const update: DirectAccessSettingsUpdate = {};
+    // Legacy Direct CLI commands support a standalone host bearer. New settings also
+    // require a signed-in owner and the separate credential from the desktop bridge.
+    if (
+      input['hub'] !== undefined ||
+      input['tls'] !== undefined ||
+      input['serviceName'] !== undefined
+    ) {
+      await assertHostCredential(deps, request, false);
+      const auth = request.headers.authorization;
+      if (!auth?.startsWith('Bearer ')) throw new ApplicationError('forbidden', 'Account required');
+      const owner = await authenticated(deps, auth.slice(7), request.requestId);
+      const account = await deps.accounts?.account(owner);
+      if (!account || account.kind === 'local' || owner.principalId !== owner.scope.accountId)
+        throw new ApplicationError('forbidden', 'Signed-in account owner required');
+      if (input['hub'] !== undefined) {
+        if (!deps.encryptedDevices?.updateHub)
+          throw new ApplicationError('not_implemented', 'Hub management is unavailable');
+        if (Object.keys(input).length !== 1)
+          throw new ApplicationError('invalid_request', 'Update one connection at a time');
+        const settings = hubSettings(input['hub']);
+        if (settings.hostToken === auth.slice(7))
+          throw new ApplicationError('invalid_request', 'Use a separate Hub credential');
+        await deps.encryptedDevices.updateHub(settings);
+        return withHubStatus(deps, await deps.directAccess.status());
+      }
+      if (input['serviceName'] !== undefined) {
+        const name = string(input, 'serviceName');
+        if (name.length > 64 || /[\x00-\x1f]/.test(name))
+          throw new ApplicationError('invalid_request', 'Invalid service name');
+        update.serviceName = name.trim();
+      }
+      if (input['tls'] !== undefined) update.tls = directTls(input['tls']);
+    }
     if (input['enabled'] !== undefined) {
       if (typeof input['enabled'] !== 'boolean')
         throw new ApplicationError('invalid_request', 'enabled must be a boolean');
@@ -945,19 +1087,42 @@ export class DeviceManagementController {
         );
       update.customEndpoints = input['customEndpoints'] as string[];
     }
-    return deps.directAccess.updateSettings(update);
+    const status = await deps.directAccess.updateSettings(update);
+    return withHubStatus(deps, status);
+  }
+  @Post('devices/:deviceId/rename')
+  @HttpCode(200)
+  @UseGuards(AuthGuard)
+  async renameDevice(@Req() request: GatewayRequest, @Param('deviceId') deviceId: string) {
+    const deps = await requireRemoteManagement(this.gateway, request);
+    if (!deps.encryptedDevices)
+      throw new ApplicationError('unavailable', 'Encrypted access is inactive');
+    const input = await body(request, 4096);
+    if (typeof input['alias'] !== 'string')
+      throw new ApplicationError('invalid_request', 'Invalid alias');
+    return {
+      device: await deps.encryptedDevices.rename(request.context, deviceId, input['alias']),
+    };
   }
   @Post('devices/pairing')
   @HttpCode(200)
   @UseGuards(AuthGuard)
-  async createPairing(@Req() request: GatewayRequest): Promise<PairingTicketView> {
-    const deps = this.assertLoopbackSurface(request);
-    await this.rejectDeviceSession(request);
-    await this.assertHostCredential(request, false);
+  async createPairing(@Req() request: GatewayRequest) {
+    const deps = await requireRemoteManagement(this.gateway, request);
     if (!deps.accounts || !deps.directAccess)
       throw new ApplicationError('not_implemented', 'Device pairing is not configured');
     const input = await optionalBody(request, 4096);
     const endpoint = input['endpoint'] !== undefined ? string(input, 'endpoint') : undefined;
+    if (input['transport'] !== undefined) {
+      const transport = input['transport'];
+      if (
+        !deps.encryptedDevices ||
+        (transport !== 'direct-e2ee' && transport !== 'hub') ||
+        (transport === 'hub' && endpoint !== undefined)
+      )
+        throw new ApplicationError('invalid_request', 'Unsupported pairing transport');
+      return deps.encryptedDevices.invite(request.context, transport, endpoint);
+    }
     const issued = await deps.accounts.createPairing(request.context);
     return deps.directAccess.buildPairingTicket(issued, endpoint);
   }
@@ -965,9 +1130,7 @@ export class DeviceManagementController {
   @HttpCode(200)
   @UseGuards(AuthGuard)
   async clearPairing(@Req() request: GatewayRequest) {
-    const deps = this.assertLoopbackSurface(request);
-    await this.rejectDeviceSession(request);
-    await this.assertHostCredential(request, false);
+    const deps = await requireRemoteManagement(this.gateway, request);
     if (!deps.accounts)
       throw new ApplicationError('not_implemented', 'Device pairing is not configured');
     await deps.accounts.clearPairing(request.context);
@@ -976,20 +1139,19 @@ export class DeviceManagementController {
   @Get('devices')
   @UseGuards(AuthGuard)
   async listDevices(@Req() request: GatewayRequest) {
-    const deps = this.assertLoopbackSurface(request);
-    await this.rejectDeviceSession(request);
+    const deps = assertLoopbackSurface(this.gateway, request);
+    await rejectDeviceSession(deps, request);
     if (!deps.accounts)
       throw new ApplicationError('not_implemented', 'Device management is not configured');
-    const items = await deps.accounts.listDevices(request.context);
-    return { items };
+    const grants = await deps.accounts.listDevices(request.context);
+    const profiles = await deps.encryptedDevices?.profiles(request.context);
+    return { items: grants.map((grant) => ({ ...grant, ...profiles?.get(grant.deviceId) })) };
   }
   @Post('devices/:deviceId/revoke')
   @HttpCode(200)
   @UseGuards(AuthGuard)
   async revokeDevice(@Req() request: GatewayRequest, @Param('deviceId') deviceId: string) {
-    const deps = this.assertLoopbackSurface(request);
-    await this.rejectDeviceSession(request);
-    await this.assertHostCredential(request, false);
+    const deps = await requireRemoteManagement(this.gateway, request);
     if (!deps.accounts)
       throw new ApplicationError('not_implemented', 'Device management is not configured');
     const revoked = await deps.accounts.revokeDevice(request.context, deviceId);

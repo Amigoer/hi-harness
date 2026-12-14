@@ -144,7 +144,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         let pluginPackageRequest = post && (path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")
         let deviceManagementRequest =
             (!post && (path == "/v1/direct-access/status" || path == "/v1/devices")) ||
-            (post && (path == "/v1/direct-access/settings" || path == "/v1/devices/pairing" || path == "/v1/devices/pairing/clear" || path.range(of: #"^/v1/devices/[a-zA-Z0-9_-]{1,128}/revoke$"#, options: .regularExpression) != nil))
+            (post && (path == "/v1/direct-access/settings" || path == "/v1/devices/pairing" || path == "/v1/devices/pairing/clear" || path.range(of: #"^/v1/devices/[a-zA-Z0-9_-]{1,128}/(?:revoke|rename)$"#, options: .regularExpression) != nil))
         var selected = anonymous ? nil : try (credential ?? identity.current())
         if let active = selected, !active.local, ownsManagementTarget(config),
            (pluginPackageRequest || path == "/v1/harness-installations" || path.hasPrefix("/v1/harness-installations/")),
@@ -204,7 +204,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
                    ["harness_cli_missing", "harness_startup_failed", "not_connected", "insufficient_scope"].contains(code) {
                     throw BridgeError(code: code)
                 }
-                if let code, ["unauthenticated", "unauthorized", "pairing_invalid", "forbidden", "invalid_request", "conflict", "local_data_conflict", "codex_thread_busy", "sidechat_running", "unavailable", "unknown_outcome", "not_implemented", "cursor_expired", "rate_limited", "not_found", "too_large"].contains(code) { throw BridgeError(code: code) }
+                if let code, ["unauthenticated", "unauthorized", "pairing_invalid", "plugin_upgrade_required", "forbidden", "invalid_request", "conflict", "local_data_conflict", "codex_thread_busy", "sidechat_running", "unavailable", "unknown_outcome", "not_implemented", "cursor_expired", "rate_limited", "not_found", "too_large"].contains(code) { throw BridgeError(code: code) }
             }
             throw BridgeError(code: "gateway_http_\(response.statusCode)")
         }

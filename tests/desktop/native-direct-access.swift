@@ -93,6 +93,26 @@ enum CollectorApp {
                     exit(0)
                 }
 
+                if mode == "remote" {
+                    let owned = DesktopAccounts(config: config, requiresLogin: false, ownsManagementTarget: { _ in true })
+                    let unowned = DesktopAccounts(config: config, requiresLogin: false, ownsManagementTarget: { _ in false })
+                    var uris: [String] = []
+                    _ = try await owned.request("/v1/direct-access/settings", post: true, body: ["enabled":true,"host":"127.0.0.1","port":0])
+                    for transport in ["hub", "direct-e2ee"] {
+                        let input = ["transport":transport]
+                        do {
+                            _ = try await unowned.request("/v1/devices/pairing", post: true, body: input)
+                            preconditionFailure("Unowned desktop must not authorize pairing")
+                        } catch let err as BridgeError where err.code == "forbidden" {}
+                        let ticket = try await owned.request("/v1/devices/pairing", post: true, body: input) as? [String: Any]
+                        uris.append(ticket!["pairingUri"] as! String)
+                        _ = try await owned.request("/v1/devices/pairing/clear", post: true, body: [:])
+                    }
+                    _ = try await owned.request("/v1/direct-access/settings", post: true, body: ["enabled":false])
+                    print(String(data: try JSONSerialization.data(withJSONObject: uris), encoding: .utf8)!)
+                    exit(0)
+                }
+
                 if mode == "verify-and-revoke" {
                     let deviceId = args[5]
                     let owned = DesktopAccounts(

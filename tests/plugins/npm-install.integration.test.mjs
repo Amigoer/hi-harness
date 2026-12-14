@@ -303,6 +303,29 @@ test('chat installation records the user command and receipt without dispatching
   assert.equal((await chat.pluginRequest('test-clock', 'GET', '/status')).accountId, 'owner');
 });
 
+test('retired remote connectors are rejected by manifest ID in Settings and main chat', async (t) => {
+  const f = await runtime(t, async (name, target) => {
+    const dir = join(target, 'node_modules', name);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'package.json'), JSON.stringify(metadata(name)));
+    const id = name === 'legacy-hub' ? 'hub-connector' : 'direct-lan-connector';
+    await writeFile(join(dir, 'index.js'), extension(id));
+  });
+  const chat = f.chat();
+  await assert.rejects(chat.installPluginWithReview('legacy-hub'), {
+    status: 403,
+    code: 'plugin_upgrade_required',
+  });
+  const { conversationId } = await chat.mainConversation();
+  const result = await chat.installPluginFromChat(
+    conversationId,
+    'hh install legacy-direct',
+    'legacy',
+  );
+  assert.match(result.messages.at(-1).text, /Settings → Multi-device|设置 → 多端连接/);
+  assert.deepEqual(await readdir(join(f.root, 'plugins/npm')), []);
+});
+
 test('invalid clock assets or a replacement contribution fail before publishing the plugin', async (t) => {
   let corrupt = true;
   const f = await runtime(t, async (name, target) => {

@@ -116,7 +116,11 @@ export async function runPluginCommandFromChat(
     }
   } catch (error) {
     const code = error instanceof ApplicationError ? error.code : 'unavailable';
-    if (update) {
+    if (code === 'plugin_upgrade_required') {
+      text = zh
+        ? '请卸载旧版远程连接插件，改用「设置 → 多端连接」中的内置功能。'
+        : 'Remove the legacy connector and use Settings → Multi-device.';
+    } else if (update) {
       text = zh
         ? '插件更新请求失败（' + code + '）。'
         : 'Plugin update request failed (' + code + ').';

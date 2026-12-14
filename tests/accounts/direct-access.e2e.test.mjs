@@ -54,14 +54,15 @@ function pinnedHttpsRequest(baseUrl, path, { method = 'GET', headers = {}, body,
         const chunks = [];
         res.on('data', (chunk) => chunks.push(chunk));
         res.on('end', () => {
-          const text = Buffer.concat(chunks).toString('utf8');
+          const bytes = Buffer.concat(chunks);
+          const text = bytes.toString('utf8');
           let json = null;
           try {
             json = text ? JSON.parse(text) : null;
           } catch {
             json = null;
           }
-          resolve({ status: res.statusCode ?? 0, headers: res.headers, json, text });
+          resolve({ status: res.statusCode ?? 0, headers: res.headers, json, text, bytes });
         });
       },
     );
@@ -178,6 +179,10 @@ test('Phase 1 direct secure access: pairing, dual-gateway isolation, route allow
   assert.equal(initialStatus.status, 200);
   assert.equal(initialStatus.json.enabled, false);
   assert.equal(initialStatus.json.listening, false);
+  assert.equal(initialStatus.json.selfSignedRoot, undefined);
+  await assert.rejects(readFile(join(directory, 'auth', 'direct-access', 'tls-root-key.pem')), {
+    code: 'ENOENT',
+  });
 
   const guestEnable = await localApi('/v1/direct-access/settings', {
     method: 'POST',
@@ -250,18 +255,59 @@ test('Phase 1 direct secure access: pairing, dual-gateway isolation, route allow
   const certFile = join(directory, 'auth', 'direct-access', 'tls-cert.pem');
   let certPem = await readFile(certFile, 'utf8');
 
+  // The certificate QR is a public download on this listener, never a pairing ticket.
+  const { downloadPath, name, fingerprintSha256 } = directStatus.json.selfSignedRoot;
+  assert.equal(downloadPath, '/v1/direct-access/root-ca.cer');
+  const download = await pinnedHttpsRequest(directUrl, downloadPath, {
+    ca: certPem,
+    expectedFp: ticket.tlsFingerprintSha256,
+  });
+  assert.equal(download.status, 200);
+  assert.equal(download.headers['content-type'], 'application/x-x509-ca-cert');
+  assert.equal(download.headers['cache-control'], 'no-store');
+  const issuer = new X509Certificate(download.bytes);
+  assert.deepEqual(download.bytes, issuer.raw);
+  assert.equal(issuer.ca, true);
+  assert.ok(issuer.verify(issuer.publicKey));
+  assert.equal(issuer.subject, 'CN=' + name);
+  assert.equal(issuer.fingerprint256, fingerprintSha256);
+  assert.notEqual(spkiFingerprintFromRawCert(issuer.raw), ticket.tlsFingerprintSha256);
+  const ca = issuer.toString();
+  for (const [options, status] of [
+    [{ method: 'POST' }, 404],
+    [{ headers: { host: 'invalid.example' } }, 400],
+    [{ headers: { origin: 'https://invalid.example' } }, 403],
+  ]) {
+    assert.equal(
+      (await pinnedHttpsRequest(directUrl, downloadPath, { ca, ...options })).status,
+      status,
+    );
+  }
+  for (const path of [downloadPath + '?key=1', '/v1/direct-access/tls-root-key.pem']) {
+    assert.equal((await pinnedHttpsRequest(directUrl, path, { ca })).status, 404);
+  }
+  assert.notEqual((await localApi(downloadPath, { bearer: hostToken })).status, 200);
+
   // 3. Updating customEndpoints re-signs cert with new SAN while preserving identical SPKI fingerprint.
   const updated = await localApi('/v1/direct-access/settings', {
     method: 'POST',
     bearer: hostToken,
-    body: { customEndpoints: ['https://203.0.113.10:7443'] },
+    body: { customEndpoints: ['https://203.0.113.10:7443', 'https://runtime.example'] },
   });
   assert.equal(updated.status, 200);
   assert.equal(updated.json.tlsFingerprintSha256, ticket.tlsFingerprintSha256);
   certPem = await readFile(certFile, 'utf8');
   const parsedCert = new X509Certificate(certPem);
   assert.ok(parsedCert.subjectAltName?.includes('IP Address:203.0.113.10'));
+  assert.equal(parsedCert.checkHost('runtime.example'), 'runtime.example');
+  assert.equal(parsedCert.ca, false);
+  assert.ok(parsedCert.checkIssued(issuer) && parsedCert.verify(issuer.publicKey));
+  assert.deepEqual(updated.json.selfSignedRoot, directStatus.json.selfSignedRoot);
   const activeDirectUrl = updated.json.listenAddress;
+  assert.deepEqual(
+    (await pinnedHttpsRequest(activeDirectUrl, downloadPath, { ca })).bytes,
+    issuer.raw,
+  );
 
   // Reject wrong pinned fingerprint before sending credentials.
   await assert.rejects(
@@ -414,6 +460,19 @@ test('Phase 1 direct secure access: pairing, dual-gateway isolation, route allow
   });
   assert.equal(sessionView.status, 200);
   assert.equal(sessionView.json.device.deviceId, device1Id);
+
+  // Activity needs the account's event page without access to channel administration.
+  const readAsDevice = (path) =>
+    pinnedHttpsRequest(activeDirectUrl, path, {
+      ca: certPem,
+      expectedFp: ticket.tlsFingerprintSha256,
+      headers: { authorization: 'Bearer ' + device1Token },
+    });
+  const activity = await readAsDevice('/v1/events?limit=50');
+  assert.equal(activity.status, 200);
+  assert.ok(Array.isArray(activity.json.items));
+  assert.equal((await readAsDevice('/v1/events?limit=201')).status, 400);
+  assert.equal((await readAsDevice('/v1/connections')).status, 404);
 
   const agentsRes = await pinnedHttpsRequest(activeDirectUrl, '/v1/agents', {
     ca: certPem,
@@ -645,6 +704,7 @@ test('Phase 1 direct secure access: pairing, dual-gateway isolation, route allow
   assert.equal(disabled.status, 200);
   assert.equal(disabled.json.enabled, false);
   assert.equal(disabled.json.listening, false);
+  assert.equal(disabled.json.selfSignedRoot, undefined);
 
   localWs.send(JSON.stringify({ type: 'ping' }));
   assert.equal((await nextWsFrame(localWs)).type, 'pong');
@@ -931,6 +991,23 @@ test('LAN IP change before regenerating a pairing ticket resyncs cert SAN and Ho
   t.after(() => socket.terminate());
   socket.send(JSON.stringify({ type: 'auth', token: first.json.token }));
   assert.equal((await nextWsFrame(socket)).type, 'ready');
+
+  // The certificate download must work after roaming, before issuing another invitation.
+  activeIps = ['192.0.2.20'];
+  const fresh = await localApi('/v1/direct-access/status', { bearer: hostToken });
+  assert.deepEqual(fresh.json.selfSignedRoot, enabled.json.selfSignedRoot);
+  const refreshed = await readFile(certFile, 'utf8');
+  assert.ok(new X509Certificate(refreshed).checkIP(activeIps[0]));
+  const download = await pinnedHttpsRequest(
+    `https://127.0.0.1:${directPort}`,
+    fresh.json.selfSignedRoot.downloadPath,
+    { headers: { host: `${activeIps[0]}:${directPort}` }, ca: refreshed, expectedFp: fp1 },
+  );
+  assert.equal(download.status, 200);
+  assert.equal(
+    new X509Certificate(download.bytes).fingerprint256,
+    enabled.json.selfSignedRoot.fingerprintSha256,
+  );
 
   // 2. Laptop switches Wi-Fi to 192.168.2.20.
   activeIps = ['192.168.2.20'];
@@ -1532,4 +1609,183 @@ test('C1: device sessions receive redacted host workspace paths on both loopback
   const artifactsJson = await loopbackDeviceArtifacts.json();
   assert.equal('fileRoot' in artifactsJson[0], false);
   assert.equal(artifactsJson[0].path, 'notes/plan.md');
+});
+
+test('direct_access allows sidechat draft creation while blocking host history discovery/resume, and persists notification read receipts (B1, B6)', async (t) => {
+  const { isDirectAccessRouteAllowed, startGateway } = await import(
+    '../../packages/gateway/dist/index.js'
+  );
+  const { openSqliteStorage } = await import('../../plugins/storage/sqlite/dist/index.js');
+  const { createAttentionReadReceipts } = await import(
+    '../../packages/notifications/dist/index.js'
+  );
+  // B1: sidechat draft creation allowed; host history discovery/sources/resume remain blocked
+  assert.equal(isDirectAccessRouteAllowed('POST', '/v1/chat/history-sessions/create'), true);
+  assert.equal(isDirectAccessRouteAllowed('GET', '/v1/chat/history-sources'), false);
+  assert.equal(isDirectAccessRouteAllowed('GET', '/v1/chat/history-sessions'), false);
+  assert.equal(isDirectAccessRouteAllowed('POST', '/v1/chat/history-sessions/resume'), false);
+  // B6: notification read receipt route allowed
+  assert.equal(isDirectAccessRouteAllowed('POST', '/v1/notifications/read'), true);
+
+  const directory = await mkdtemp(join(tmpdir(), 'hh-b6-notifications-'));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 3 }));
+
+  const storage = await openSqliteStorage({ dataRoot: directory });
+  t.after(() => storage.close());
+  const scope = { tenantId: 'b6-test', accountId: 'acct-1', agentId: 'agent-1' };
+  const ownerCtx = { scope, principalId: 'principal-1', requestId: 'req-seed', traceId: 'tr-seed' };
+  const conversationId = 'conv-b6';
+  const assistantMessageId = 'msg-b6-assistant-1';
+  await storage.transaction(ownerCtx, async (tx) => {
+    await tx.put('conversation-messages', {
+      id: `${conversationId}:000001:${assistantMessageId}`,
+      expectedRevision: null,
+      value: {
+        messageId: assistantMessageId,
+        conversationId,
+        seq: 1,
+        role: 'assistant',
+        text: 'Task finished: AMBER-STEER',
+        createdAt: new Date().toISOString(),
+      },
+    });
+  });
+
+  const attentionReads = createAttentionReadReceipts(storage);
+  let notifyCount = 0;
+  const unsub = attentionReads.subscribe(ownerCtx, () => {
+    notifyCount++;
+  });
+  t.after(unsub);
+
+  const baseAttention = {
+    cursor: 'c1',
+    items: [
+      {
+        key: 'result:run-b6',
+        kind: 'result',
+        conversationId,
+        messageId: assistantMessageId,
+        title: 'Main chat',
+        summary: 'Task finished: AMBER-STEER',
+        createdAt: new Date().toISOString(),
+        requiresAction: false,
+        systemNotification: true,
+      },
+    ],
+    activeWork: [],
+    runningCount: 0,
+    queuedCount: 0,
+  };
+  const gwDeps = {
+    status: { protocolVersion: 1, persistence: 'sqlite', execution: 'debug_echo' },
+    authenticate: async (token) => {
+      if (token === 'desktop-tok' || token === 'device-tok') {
+        return { scope, principalId: 'principal-1', requestId: 'req', traceId: 'tr' };
+      }
+      throw new Error('unauthenticated');
+    },
+    sessionDevice: async (token) =>
+      token === 'device-tok'
+        ? {
+            deviceId: 'dev-b6',
+            platform: 'android',
+            deviceName: 'Pixel',
+            grantSource: 'pairing',
+            createdAt: new Date().toISOString(),
+            lastSeenAt: new Date().toISOString(),
+          }
+        : null,
+    readAttention: async () => baseAttention,
+    attentionReads,
+    conversations: {
+      main: async () => ({ conversationId }),
+      list: async () => [],
+      create: async () => ({ conversationId }),
+      get: async () => ({ conversationId }),
+      messages: async () => ({ items: [] }),
+      send: async () => ({}),
+      cancel: async () => {},
+      reconcile: async () => {},
+      snapshot: async () => ({ cursor: '0', conversations: [], messages: [], turns: [] }),
+      changes: async () => ({ items: [] }),
+    },
+  };
+
+  const { caPem, leafCertPem, leafKeyPem } = createLocalCaAndLeafCert();
+  const certFile = join(directory, 'b6-cert.pem');
+  const keyFile = join(directory, 'b6-key.pem');
+  await writeFile(certFile, leafCertPem, { mode: 0o600 });
+  await writeFile(keyFile, leafKeyPem, { mode: 0o600 });
+  const leafFp = createHash('sha256')
+    .update(new X509Certificate(leafCertPem).publicKey.export({ type: 'spki', format: 'der' }))
+    .digest('base64url');
+
+  const directGw = await startGateway(
+    {
+      surface: 'direct_access',
+      host: '127.0.0.1',
+      port: 0,
+      allowedHosts: ['127.0.0.1'],
+      tls: { certFile, keyFile },
+    },
+    gwDeps,
+  );
+  t.after(() => directGw.close());
+  const loopbackGw = await startGateway({ surface: 'default', host: '127.0.0.1', port: 0 }, gwDeps);
+  t.after(() => loopbackGw.close());
+
+  // Before opening: unread on both Desktop and Mobile
+  const before = await (
+    await fetch(loopbackGw.url + '/v1/notifications', {
+      headers: { authorization: 'Bearer desktop-tok' },
+    })
+  ).json();
+  assert.equal(Boolean(before.items[0].seen), false);
+
+  // Mobile marks read over direct_access
+  const markRes = await pinnedHttpsRequest(directGw.url, '/v1/notifications/read', {
+    method: 'POST',
+    ca: caPem,
+    expectedFp: leafFp,
+    headers: { authorization: 'Bearer device-tok' },
+    body: { conversationId, messageIds: [assistantMessageId] },
+  });
+  assert.equal(markRes.status, 200);
+  assert.deepEqual(markRes.json, { ok: true });
+  assert.equal(notifyCount, 1, 'must notify attentionReads subscribers for live sync');
+
+  // Desktop sees seen === true immediately
+  const afterDesktop = await (
+    await fetch(loopbackGw.url + '/v1/notifications', {
+      headers: { authorization: 'Bearer desktop-tok' },
+    })
+  ).json();
+  assert.equal(afterDesktop.items[0].seen, true);
+
+  // New attentionReads instance on same SQLite persists seen === true across restart
+  const restartedReads = createAttentionReadReceipts(storage);
+  const afterRestart = await restartedReads.annotate(ownerCtx, baseAttention);
+  assert.equal(afterRestart.items[0].seen, true);
+
+  // Host history discovery & resume remain 404 on direct_access
+  const blockedList = await pinnedHttpsRequest(
+    directGw.url,
+    '/v1/chat/history-sessions?profileId=codex',
+    {
+      method: 'GET',
+      ca: caPem,
+      expectedFp: leafFp,
+      headers: { authorization: 'Bearer device-tok' },
+    },
+  );
+  assert.equal(blockedList.status, 404);
+  const blockedResume = await pinnedHttpsRequest(directGw.url, '/v1/chat/history-sessions/resume', {
+    method: 'POST',
+    ca: caPem,
+    expectedFp: leafFp,
+    headers: { authorization: 'Bearer device-tok' },
+    body: { profileId: 'codex', nativeSessionId: 'fake' },
+  });
+  assert.equal(blockedResume.status, 404);
 });

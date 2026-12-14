@@ -1,4 +1,5 @@
 import { sidechatTitleGenerator } from './sidechat-title.js';
+import { extractAttachmentViews } from '@hi-harness/contracts/chat-attachment';
 import { observePreparation } from '@hi-harness/observability';
 import { traceServiceObject } from './spans.js';
 import { parseCardResult } from '@hi-harness/contracts';
@@ -1513,11 +1514,15 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
               })
               .join('\n\n');
         }
+        const extractedAttachments = text.includes('/.hh-attachments/')
+          ? extractAttachmentViews(text).attachments
+          : [];
         return {
           id: m.messageId,
           ...(m.clientMessageId ? { clientMessageId: m.clientMessageId } : {}),
           role: m.role === 'user' ? 'user' : 'assistant',
           text,
+          ...(extractedAttachments.length ? { attachments: extractedAttachments } : {}),
           ...(m.quote ? { quote: m.quote } : {}),
           ...(m.eventReference ? { eventReference: m.eventReference } : {}),
           ...((references) => (references ? { references } : {}))(messageReferenceMetadata(m)),
@@ -2232,7 +2237,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const sources = await chat.historySources(context);
       const [views, folders] = await Promise.all([
         conversations.sidechatConversations(context, page && { ...page, limit: page.limit + 1 }),
-        page ? [] : conversations.sidechatFolders(context),
+        page?.before || page?.archived ? [] : conversations.sidechatFolders(context),
       ]);
       const sessions: import('@hi-harness/contracts').SidechatSummary[] = [];
       let pendingOrigins = 0;
@@ -2645,10 +2650,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         throw new ApplicationError('conflict', 'No pending approval');
       await port.respondApproval!(context, turn.runId, approvalId, decision);
     },
-    async close() {
-      await conversations.close();
-      await execution.close();
-    },
+    close: () => conversations.close(),
   });
   return {
     conversations,

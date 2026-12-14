@@ -8,7 +8,16 @@
       "path": "./apps/desktop"
     },
     {
+      "path": "./apps/hub"
+    },
+    {
+      "path": "./apps/mobile"
+    },
+    {
       "path": "./apps/runtime-service"
+    },
+    {
+      "path": "./apps/web"
     },
     {
       "path": "./apps/website"
@@ -124,7 +133,9 @@
     {
       "path": "./plugins/decisions/llm"
     },
-    { "path": "./plugins/extensions/hi-harness-chrome" },
+    {
+      "path": "./plugins/extensions/hi-harness-chrome"
+    },
     {
       "path": "./plugins/extensions/devtools"
     },
@@ -190,6 +201,9 @@
     },
     {
       "path": "./plugins/storage/sqlite"
+    },
+    {
+      "path": "./packages/secure-transport"
     }
   ]
 }
