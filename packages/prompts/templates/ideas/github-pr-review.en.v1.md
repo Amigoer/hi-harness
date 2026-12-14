@@ -1,6 +1,6 @@
 Set up a scheduled Goal called “hi-harness PR Review”. These defaults can be replaced before sending or changed during setup:
 Repository: https://github.com/hi-harness/hi-harness
-Schedule: :20 and :50 every hour in Asia/Shanghai.
+Schedule: :20 and :50 every hour in my local time zone at setup; confirm the time zone before saving.
 Update an existing review Goal for the same repository instead of creating a duplicate. After saving, give me the Goal link and next run time.
 
 1. By default review only open PRs with a current explicit GitHub review request to the GitHub account used by this Goal, according to Requested reviewers. Do not review if the account or request cannot be confirmed.
