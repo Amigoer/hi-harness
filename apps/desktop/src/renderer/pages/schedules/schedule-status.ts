@@ -1,4 +1,4 @@
-import type { Schedule } from '@hh/contracts';
+import type { Schedule } from '@hi-harness/contracts';
 
 export function scheduleDisplayState(schedule: Pick<Schedule, 'state' | 'rule' | 'lastFiredAt'>) {
   if (schedule.state === 'completed' && schedule.rule.kind === 'once') {
