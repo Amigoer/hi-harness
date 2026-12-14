@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { Harness } from '@hi-harness/harness-adapter';
 import { CodexDriver } from '@hi-harness/harness-driver-codex';
 
-async function fixture(t, computerUseAllowed, recordCleanup = false) {
+async function fixture(t, computerUseAllowed, unsubscribeDelayMs) {
   const root = await mkdtemp(tmpdir() + '/hh-cua-approval-');
   const command = root + '/codex.mjs';
   const cleanup = join(root, 'turn-ended');
@@ -40,8 +40,12 @@ createInterface({input:process.stdin}).on('line',line=>{
  }else if(m.method==='turn/interrupt'){
   reply({});notify('turn/completed',{turn:{id:'turn-'+turn,status:'interrupted'}});
  }else if(m.method==='thread/unsubscribe'){
-  reply({});
-  if (${recordCleanup}) setTimeout(() => writeFileSync(${JSON.stringify(cleanup)},'turn-ended'), 200);
+  const unsubscribeDelay = ${JSON.stringify(unsubscribeDelayMs ?? null)};
+  if (unsubscribeDelay === null) reply({});
+  else setTimeout(() => {
+   reply({});
+   setTimeout(() => writeFileSync(${JSON.stringify(cleanup)},'turn-ended'), 200);
+  }, unsubscribeDelay);
  }
 });
 `,
@@ -82,15 +86,20 @@ test('Codex Computer Use reuses a host-owned application grant but still request
   assert.deepEqual(JSON.parse((await run.result).text), ['accept', 'accept', 'decline']);
 });
 
-test(
-  'disposing a macOS connection after a Computer Use turn allows native cleanup to finish',
-  { skip: process.platform !== 'darwin' },
-  async (t) => {
-    const { harness, session, cleanup } = await fixture(t, async () => true, true);
-    const run = harness.startRun(session.id, 'Click the test button');
-    assert.deepEqual(JSON.parse((await run.result).text), ['accept', 'accept', 'accept']);
-    await harness.closeSession(session.id);
-    await harness.dispose();
-    assert.equal(await readFile(cleanup, 'utf8'), 'turn-ended');
-  },
-);
+for (const [label, unsubscribeDelayMs] of [
+  ['an immediate unsubscribe', 0],
+  ['a slow unsubscribe', 650],
+]) {
+  test(
+    `disposing a macOS connection after ${label} allows Computer Use cleanup to finish`,
+    { skip: process.platform !== 'darwin' },
+    async (t) => {
+      const { harness, session, cleanup } = await fixture(t, async () => true, unsubscribeDelayMs);
+      const run = harness.startRun(session.id, 'Click the test button');
+      assert.deepEqual(JSON.parse((await run.result).text), ['accept', 'accept', 'accept']);
+      await harness.closeSession(session.id);
+      await harness.dispose();
+      assert.equal(await readFile(cleanup, 'utf8'), 'turn-ended');
+    },
+  );
+}

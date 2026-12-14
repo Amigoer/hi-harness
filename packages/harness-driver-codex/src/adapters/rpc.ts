@@ -14,6 +14,8 @@ type Message = {
   result?: unknown;
   error?: unknown;
 };
+const COMPUTER_USE_CLEANUP_MS = 750;
+
 export class NativeRpcError extends Error {
   constructor(
     readonly code: number | undefined,
@@ -41,6 +43,7 @@ export class Rpc {
   >();
   private readonly listeners = new Set<(message: Message) => void>();
   private readonly exits = new Set<() => void>();
+  private readonly computerUseThreads = new Map<string, number>();
   private sequence = 0;
   private stopped = false;
   private disposing?: Promise<void>;
@@ -226,10 +229,23 @@ export class Rpc {
   get closed(): boolean {
     return this.stopped;
   }
-  finishComputerUseTurn(): void {
+  finishComputerUseTurn(threadId: string): void {
+    if (process.platform !== 'darwin') return;
     // The macOS Computer Use client can send turn-ended after app-server reports completion.
     // Leave a bounded drain window on this process because the notification has no RPC receipt.
-    if (process.platform === 'darwin') this.computerUseCleanupUntil = performance.now() + 750;
+    const now = performance.now();
+    for (const [id, until] of this.computerUseThreads) {
+      if (until <= now) this.computerUseThreads.delete(id);
+    }
+    this.computerUseCleanupUntil = now + COMPUTER_USE_CLEANUP_MS;
+    this.computerUseThreads.set(threadId, this.computerUseCleanupUntil);
+  }
+  async unsubscribe(threadId: string): Promise<void> {
+    const draining = (this.computerUseThreads.get(threadId) ?? 0) > performance.now();
+    await this.request('thread/unsubscribe', { threadId });
+    this.computerUseThreads.delete(threadId);
+    // A slow unsubscribe can consume the original grace period while native cleanup is still pending.
+    if (draining) this.computerUseCleanupUntil = performance.now() + COMPUTER_USE_CLEANUP_MS;
   }
   dispose(): Promise<void> {
     return (this.disposing ??= this.disposeChild());

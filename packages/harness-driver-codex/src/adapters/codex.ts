@@ -1440,7 +1440,7 @@ export class CodexDriver implements DriverPort {
     const attachment = this.attachments.get(nativeId);
     if (!attachment || (attachment.rpc === this.rpc && !this.rpc.closed)) {
       await this.ready;
-      await this.rpc.request('thread/unsubscribe', { threadId: nativeId });
+      await this.rpc.unsubscribe(nativeId);
     }
     this.attachments.delete(nativeId);
     this.sessionSettings.delete(nativeId);
@@ -1752,7 +1752,7 @@ export class CodexDriver implements DriverPort {
       if (message.method === 'turn/completed') {
         const turn = p.turn as { id: string; status: string; error?: TurnError | null };
         if (active.id && turn.id !== active.id) return;
-        if (hasComputerUse) rpc.finishComputerUseTurn();
+        if (hasComputerUse) rpc.finishComputerUseTurn(nativeId);
         turnId = active.id = turn.id;
         accepted = true;
         clearTimeout(timer);
