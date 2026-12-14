@@ -259,7 +259,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const selectedProfile = options.runtimes.list(context).find((p) => p.profileId === profileId);
       const userPermission =
         selectedProfile &&
-        ['codex', 'pi', 'claude-code', 'antigravity'].includes(selectedProfile.kind)
+        ['codex', 'pi', 'claude-code', 'antigravity', 'gemini'].includes(selectedProfile.kind)
           ? input.conversation.runtimePermission
           : undefined;
       if (input.conversation.purpose === 'history') {
@@ -1475,7 +1475,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const configuredProfile = options.runtimes.list(context).find((p) => p.profileId === profileId);
     const kind = configuredProfile?.kind ?? session?.kind ?? profile(context, profileId).kind;
     const codexSidechat = conversation.purpose === 'history' && kind === 'codex';
-    const selectedPermission = ['codex', 'pi', 'claude-code', 'antigravity'].includes(kind)
+    const selectedPermission = ['codex', 'pi', 'claude-code', 'antigravity', 'gemini'].includes(
+      kind,
+    )
       ? (conversation.runtimePermission ??
         (codexSidechat ? undefined : configuredProfile?.defaultPermission))
       : undefined;
@@ -1926,11 +1928,11 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const selectedProfile = profile(context, profileId);
     if (
       permission != null &&
-      !['codex', 'pi', 'claude-code', 'antigravity'].includes(selectedProfile.kind)
+      !['codex', 'pi', 'claude-code', 'antigravity', 'gemini'].includes(selectedProfile.kind)
     )
       throw new ApplicationError(
         'invalid_request',
-        'Session permissions require a Codex, Pi, Claude Code, or Antigravity profile',
+        'Session permissions require a Codex, Pi, Claude Code, Antigravity, or Gemini profile',
       );
     if (
       (selectedProfile.kind === 'pi' || selectedProfile.kind === 'antigravity') &&
@@ -1977,7 +1979,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         resolvedModel = await options.defaultModel?.(context, profileId);
       } catch (error) {
         if (
-          selectedProfile.kind !== 'pi' ||
+          (selectedProfile.kind !== 'pi' && selectedProfile.kind !== 'gemini') ||
           !(error instanceof ApplicationError || error instanceof ChannelError) ||
           error.code !== 'unavailable'
         )
@@ -2074,7 +2076,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         id,
         profileId,
         resolvedModel,
-        ['codex', 'pi', 'claude-code', 'antigravity'].includes(selectedProfile.kind)
+        ['codex', 'pi', 'claude-code', 'antigravity', 'gemini'].includes(selectedProfile.kind)
           ? permission
           : null,
         sidechatDefault,
@@ -2144,7 +2146,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       current.view.model?.reasoningEffort === selected.runtimeModel?.reasoningEffort &&
       current.view.permission === (selected.runtimePermission ?? selectedProfile.defaultPermission);
     // ACP session creation can require CLI credentials. Open the session on the first turn.
-    if (sameSelection || selectedProfile.kind === 'dsh') return (await snapshot(context, id))!;
+    if (sameSelection || selectedProfile.kind === 'dsh' || selectedProfile.kind === 'gemini')
+      return (await snapshot(context, id))!;
     const state = await conversations.runtimeState(context, id);
     if (!state.turns.length) {
       const conversation = state.conversations[0]!;

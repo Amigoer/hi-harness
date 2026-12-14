@@ -15,6 +15,7 @@ import {
 } from '../../host/desktop-bridge.js';
 import { CodexAccount } from './codex-account.js';
 import { DshSetupCard } from './dsh-setup-card.js';
+import { GeminiSetupCard } from './gemini-setup-card.js';
 import { CliCode } from '../../ui/cli-code.js';
 import { ModelSettingsPanel } from '../models/model-settings.js';
 import { t } from '../../i18n/locale.js';
@@ -63,6 +64,7 @@ export const harnessLabels = {
   openclaw: 'OpenClaw',
   opencode: 'OpenCode',
   antigravity: 'Antigravity',
+  gemini: 'Gemini CLI',
 };
 
 export const runtimeIcons = {
@@ -73,6 +75,7 @@ export const runtimeIcons = {
   openclaw: './source-openclaw.svg',
   opencode: './source-opencode.png',
   antigravity: './source-antigravity.svg',
+  gemini: './source-gemini.svg',
 };
 
 const descriptions = {
@@ -81,6 +84,7 @@ const descriptions = {
   openclaw: 'settings.harnessSettings.startsADedicatedGatewayWith',
   opencode: 'settings.harnessSettings.startsADedicatedServiceWith',
   antigravity: 'settings.harnessSettings.usesYourConfiguredAntigravity',
+  gemini: 'settings.harnessSettings.usesYourConfiguredGemini',
 } as const;
 export type CodexCliStatus = {
   accountManageable?: boolean;
@@ -284,6 +288,7 @@ export function HarnessSettingsPanel({
   );
   const [revision, setRevision] = useState(0);
   const [dshRevision, setDshRevision] = useState(0);
+  const [geminiRevision, setGeminiRevision] = useState(0);
   const setup = useHarnessSetup();
   const [feedback, setFeedback] = useState<Partial<Record<InstallableHarnessKind, Feedback>>>({});
   const [localHarnesses, setLocalHarnesses] = useState<
@@ -592,7 +597,7 @@ export function HarnessSettingsPanel({
     setSelectedKind('codex');
   }
 
-  async function recheckCli(kind: 'dsh' | 'antigravity' | 'claude-code') {
+  async function recheckCli(kind: 'dsh' | 'antigravity' | 'claude-code' | 'gemini') {
     const local = cache.local;
     const profile: SettingsRead<ChatProfile[]> = { value: cache.profiles[kind]?.value };
     cache.profiles[kind] = profile;
@@ -615,6 +620,7 @@ export function HarnessSettingsPanel({
       setLocalError(false);
       setProfiles((previous) => ({ ...previous, [kind]: items }));
       if (kind === 'dsh') setDshRevision((value) => value + 1);
+      if (kind === 'gemini') setGeminiRevision((value) => value + 1);
       onProfilesChanged?.();
     } catch {
       if (!current()) return;
@@ -632,7 +638,7 @@ export function HarnessSettingsPanel({
       const result = await setupHarness(kind, !!localHarnesses?.[kind]);
       const [items, status] = await Promise.all([
         client.profiles(kind),
-        kind === 'dsh' || kind === 'antigravity' || kind === 'claude-code'
+        kind === 'dsh' || kind === 'antigravity' || kind === 'claude-code' || kind === 'gemini'
           ? client.harnessInstallation(kind).catch(() => undefined)
           : undefined,
       ]);
@@ -651,7 +657,7 @@ export function HarnessSettingsPanel({
         throw new Error('harness_start_failed');
       report(
         'success',
-        (kind === 'dsh' || kind === 'antigravity') &&
+        (kind === 'dsh' || kind === 'antigravity' || kind === 'gemini') &&
           !items.some((item) => item.availability === 'ready')
           ? 'settings.harnessSettings.cliInstalled'
           : 'settings.harnessSettings.connectedYouCanNowSelect',
@@ -738,6 +744,7 @@ export function HarnessSettingsPanel({
               : undefined;
           const local = isInstallableHarnessKind(kind);
           const isAntigravity = kind === 'antigravity';
+          const isGemini = kind === 'gemini';
           const installed = local ? localHarnesses?.[kind] : undefined;
           const activity = local ? feedback[kind] : undefined;
           const progress = setup.active[kind];
@@ -1335,6 +1342,28 @@ export function HarnessSettingsPanel({
                           variant="secondary"
                           isDisabled={reconnecting || result === undefined}
                           onPress={() => void recheckCli('antigravity')}
+                        >
+                          {t('settings.connections.checkAgain')}
+                        </Button>
+                      )}
+                      {isGemini && (ready || localHarnesses?.[kind]) && !progress && (
+                        <GeminiSetupCard
+                          kind={kind}
+                          revision={revision + geminiRevision}
+                          canManage={localHarnesses?.canManage === true}
+                          disabled={reconnecting || switching || result === undefined}
+                          onRefreshed={() => {
+                            void recheckCli(kind);
+                            onModelsChanged();
+                            onProfilesChanged?.();
+                          }}
+                        />
+                      )}
+                      {isGemini && !progress && (
+                        <Button
+                          variant="secondary"
+                          isDisabled={reconnecting || switching || result === undefined}
+                          onPress={() => void recheckCli('gemini')}
                         >
                           {t('settings.connections.checkAgain')}
                         </Button>

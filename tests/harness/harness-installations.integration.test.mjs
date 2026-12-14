@@ -9,6 +9,11 @@ import {
   probeHarness,
   probeHarnessVersion,
 } from '../../apps/runtime-service/dist/install/harness-tools.js';
+import {
+  applyGeminiAuthEnvironment,
+  createGeminiSetupManager,
+  readSavedGeminiApiKey,
+} from '../../apps/runtime-service/dist/install/gemini-setup.js';
 import { provisionBundledCodex } from '../../apps/runtime-service/dist/install/codex.js';
 import { piCli } from '../fixtures/pi-cli.mjs';
 import { cliFixture, cliName } from '../support/cli-fixture.mjs';
@@ -257,6 +262,22 @@ test('Antigravity discovery requires an ACP peer handshake', async (t) => {
   );
 });
 
+test('Gemini discovery requires an ACP peer handshake', async (t) => {
+  const dir = await temporary(t);
+  const impostor = join(dir, cliName('gemini'));
+  await writeFile(impostor, await cliFixture("console.log('0.73.0')"), { mode: 0o700 });
+  assert.equal(await probeHarness('gemini', { command: impostor, args: [] }), undefined);
+
+  const mockAcp = join(
+    dirname(fileURLToPath(import.meta.url)),
+    '../../packages/harness-driver-gemini/tests/fixtures/mock-acp.mjs',
+  );
+  assert.equal(
+    await probeHarness('gemini', { command: process.execPath, args: [mockAcp, '--acp'] }),
+    '0.73.0',
+  );
+});
+
 test('Claude Code discovery requires a stream-json control handshake', async (t) => {
   const dir = await temporary(t);
   const impostor = join(dir, cliName('claude'));
@@ -273,4 +294,194 @@ test('Claude Code discovery requires a stream-json control handshake', async (t)
     await probeHarness('claude-code', { command: process.execPath, args: [mockClaude] }),
     '2.1.337',
   );
+});
+
+test('Gemini setup stores credentials in SecretStore, prioritizes saved key over env, enforces canManage, and caches probes', async (t) => {
+  const dir = await temporary(t);
+  const countFile = join(dir, 'acp-invocations.txt');
+  const mockAcp = join(
+    dirname(fileURLToPath(import.meta.url)),
+    '../../packages/harness-driver-gemini/tests/fixtures/mock-acp.mjs',
+  );
+  const countingWrapper = join(dir, 'counting-gemini.mjs');
+  await writeFile(
+    countingWrapper,
+    `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(countFile)}, process.env.GEMINI_API_KEY + '|' + (process.env.GEMINI_CLI_AUTH_OVERRIDE ?? '') + '\\n');\nawait import(${JSON.stringify('file://' + mockAcp)});\n`,
+  );
+
+  const merged = applyGeminiAuthEnvironment(
+    { GEMINI_API_KEY: 'AIza-ambient-old' },
+    'AIza-saved-new',
+  );
+  assert.equal(merged.GEMINI_API_KEY, 'AIza-saved-new');
+  assert.equal(merged.GEMINI_CLI_AUTH_OVERRIDE, 'gemini-api-key');
+
+  const untouched = applyGeminiAuthEnvironment({ GEMINI_API_KEY: 'AIza-ambient-old' }, undefined);
+  assert.equal(untouched.GEMINI_API_KEY, 'AIza-ambient-old');
+  assert.equal(untouched.GEMINI_CLI_AUTH_OVERRIDE, undefined);
+
+  let invalidated = 0;
+  const manager = createGeminiSetupManager({
+    directory: dir,
+    discover: async () => ({
+      command: process.execPath,
+      args: [countingWrapper, '--acp'],
+      version: '0.73.0',
+    }),
+    localRuntime: true,
+    invalidate: async () => {
+      invalidated += 1;
+    },
+  });
+
+  await assert.rejects(() => manager.status('gemini', false), { code: 'forbidden' });
+  await assert.rejects(() => manager.configure({ apiKey: 'AIza-test-123456' }, false), {
+    code: 'forbidden',
+  });
+
+  const configured = await manager.configure({ apiKey: 'AIza-saved-secret-9999' }, true);
+  assert.equal(configured.status, 'completed');
+  assert.equal(configured.setup.modelReady, true);
+  assert.equal(configured.setup.maskedCredential, 'AIza••••9999');
+  assert.equal(invalidated, 1);
+  assert.equal(await readSavedGeminiApiKey(dir), 'AIza-saved-secret-9999');
+  await assert.rejects(() => stat(join(dir, 'harnesses', 'gemini-credentials.json')));
+
+  // Repeated GET status calls reuse the cached probe without spawning another ACP process.
+  const s1 = await manager.status('gemini', true);
+  const s2 = await manager.status('gemini', true);
+  assert.equal(s1.modelReady, true);
+  assert.equal(s2.modelReady, true);
+  const lines = (await readFile(countFile, 'utf8')).trim().split('\n');
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0], 'AIza-saved-secret-9999|gemini-api-key');
+
+  const cleared = await manager.configure({ clear: true }, true);
+  assert.equal(cleared.status, 'completed');
+  assert.equal(await readSavedGeminiApiKey(dir), undefined);
+  assert.equal(invalidated, 2);
+});
+
+test('Gemini setup caches failed probes only briefly so transient errors recover automatically', async (t) => {
+  const dir = await temporary(t);
+  const countFile = join(dir, 'probe-count.txt');
+  const failFlag = join(dir, 'fail-flag');
+  await writeFile(failFlag, 'fail');
+  const mockAcp = join(
+    dirname(fileURLToPath(import.meta.url)),
+    '../../packages/harness-driver-gemini/tests/fixtures/mock-acp.mjs',
+  );
+  const flakyWrapper = join(dir, 'flaky-gemini.mjs');
+  await writeFile(
+    flakyWrapper,
+    `import { appendFileSync, existsSync } from 'node:fs';\nappendFileSync(${JSON.stringify(countFile)}, '1\\n');\nif (existsSync(${JSON.stringify(failFlag)})) process.exit(1);\nawait import(${JSON.stringify('file://' + mockAcp)});\n`,
+  );
+
+  let currentTime = 1_000;
+  const previousKey = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'AIza-transient-test-key';
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = previousKey;
+  });
+
+  const manager = createGeminiSetupManager({
+    directory: dir,
+    discover: async () => ({
+      command: process.execPath,
+      args: [flakyWrapper, '--acp'],
+      version: '0.73.0',
+    }),
+    localRuntime: true,
+    invalidate: async () => {},
+    failureProbeTtlMs: 10_000,
+    now: () => currentTime,
+  });
+
+  // Initial failure returns modelReady: false and caches briefly within the failure TTL.
+  assert.equal((await manager.status('gemini', true)).modelReady, false);
+  currentTime += 5_000;
+  assert.equal((await manager.status('gemini', true)).modelReady, false);
+  assert.equal((await readFile(countFile, 'utf8')).trim().split('\n').length, 1);
+
+  // Once the transient error clears and the failure TTL expires, the next status recovers cleanly.
+  await rm(failFlag, { force: true });
+  currentTime += 5_000;
+  assert.equal((await manager.status('gemini', true)).modelReady, true);
+  assert.equal((await readFile(countFile, 'utf8')).trim().split('\n').length, 2);
+
+  // Successful probes remain cached afterwards.
+  currentTime += 60_000;
+  assert.equal((await manager.status('gemini', true)).modelReady, true);
+  assert.equal((await readFile(countFile, 'utf8')).trim().split('\n').length, 2);
+});
+
+test('Gemini setup rejected API key preserves prior OAuth config and saved credentials', async (t) => {
+  const dir = await temporary(t);
+  const fakeHome = join(dir, 'home');
+  const geminiDir = join(fakeHome, '.gemini');
+  const settingsPath = join(geminiDir, 'settings.json');
+  await mkdir(geminiDir, { recursive: true });
+  const initialSettings =
+    JSON.stringify({ security: { auth: { selectedType: 'oauth-personal' } } }, null, 2) + '\n';
+  await writeFile(settingsPath, initialSettings);
+
+  const prevHome = process.env.HOME;
+  const prevKey = process.env.GEMINI_API_KEY;
+  process.env.HOME = fakeHome;
+  delete process.env.GEMINI_API_KEY;
+  t.after(() => {
+    process.env.HOME = prevHome;
+    if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevKey;
+  });
+
+  const envLog = join(dir, 'env-log.txt');
+  const mockAcp = join(
+    dirname(fileURLToPath(import.meta.url)),
+    '../../packages/harness-driver-gemini/tests/fixtures/mock-acp.mjs',
+  );
+  const authCheckWrapper = join(dir, 'auth-check-gemini.mjs');
+  await writeFile(
+    authCheckWrapper,
+    `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(envLog)}, (process.env.GEMINI_API_KEY ?? '') + '|' + (process.env.GEMINI_CLI_AUTH_OVERRIDE ?? '') + '\\n');\nif (process.env.GEMINI_API_KEY === 'AIza-rejected-key') process.env.MOCK_ACP_AUTH_ERROR = '1';\nawait import(${JSON.stringify('file://' + mockAcp)});\n`,
+  );
+
+  const manager = createGeminiSetupManager({
+    directory: dir,
+    discover: async () => ({
+      command: process.execPath,
+      args: [authCheckWrapper, '--acp'],
+      version: '0.73.0',
+    }),
+    localRuntime: true,
+    invalidate: async () => {},
+  });
+
+  // Rejected key when unconfigured fails cleanly and leaves ~/.gemini/settings.json untouched.
+  const firstReject = await manager.configure({ apiKey: 'AIza-rejected-key' }, true);
+  assert.equal(firstReject.status, 'failed');
+  assert.equal(firstReject.setup.providerConfigured, false);
+  assert.equal(firstReject.setup.modelReady, false);
+  assert.equal(await readSavedGeminiApiKey(dir), undefined);
+  assert.equal(await readFile(settingsPath, 'utf8'), initialSettings);
+
+  // Saving a valid key succeeds, and a later rejected key preserves both the saved key and OAuth settings.
+  const validSave = await manager.configure({ apiKey: 'AIza-valid-existing-9999' }, true);
+  assert.equal(validSave.status, 'completed');
+  assert.equal(validSave.setup.modelReady, true);
+
+  const secondReject = await manager.configure({ apiKey: 'AIza-rejected-key' }, true);
+  assert.equal(secondReject.status, 'failed');
+  assert.equal(secondReject.setup.modelReady, true);
+  assert.equal(await readSavedGeminiApiKey(dir), 'AIza-valid-existing-9999');
+  assert.equal(await readFile(settingsPath, 'utf8'), initialSettings);
+  assert.equal(
+    JSON.parse(await readFile(settingsPath, 'utf8')).security.auth.selectedType,
+    'oauth-personal',
+  );
+
+  const logLines = (await readFile(envLog, 'utf8')).trim().split('\n');
+  assert.ok(logLines.includes('AIza-rejected-key|gemini-api-key'));
+  assert.ok(logLines.includes('AIza-valid-existing-9999|gemini-api-key'));
 });

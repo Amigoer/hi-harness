@@ -20,5 +20,6 @@ Codex 可以复用本机已就绪的环境。Pi 驱动连接服务主机上兼�
 | OpenCode    | 正常工作的 OpenCode 运行时及其配置档对应的连接信息。   | `packages/harness-driver-opencode`    |
 | Antigravity | 本机已安装的 Antigravity CLI（`agy`）及已登录账号。    | `packages/harness-driver-antigravity` |
 | Claude Code | 本机已安装的 Claude Code CLI（`claude`）及已登录账号。 | `packages/harness-driver-claude-code` |
+| Gemini CLI  | 本机已安装的 Gemini CLI（`gemini`）及已登录账号。      | `packages/harness-driver-gemini`      |
 
 构建选择见 `distributions/public/harness.build.json`。针对实际使用的会话和运行时版本，检查当前驱动的能力响应。

@@ -156,6 +156,16 @@ export async function routeRuntime(
         'forbidden',
         'Runtime installation management requires an administrator credential',
       );
+    if (
+      parts.length === 4 &&
+      parts[3] === 'setup' &&
+      request.method === 'GET' &&
+      kind === 'gemini' &&
+      service.setupStatus
+    ) {
+      send(await service.setupStatus(kind, true));
+      return true;
+    }
     if (parts.length === 3 && kind === 'codex' && request.method === 'GET') {
       send(await service.codexStatus(context, url.searchParams.get('view') === 'selected'));
       return true;
@@ -169,6 +179,25 @@ export async function routeRuntime(
     if (parts.length === 4 && request.method === 'POST') {
       if (kind === 'dsh' && parts[3] === 'configure' && service.startConfigure) {
         send(await service.startConfigure('dsh'));
+        return true;
+      }
+      if (kind === 'gemini' && parts[3] === 'configure' && service.configureGemini) {
+        const value = await input();
+        const apiKey = typeof value.apiKey === 'string' ? value.apiKey : undefined;
+        const clear = value.clear === true;
+        if (
+          (!clear && (!apiKey || apiKey.length > 4096)) ||
+          (value.apiKey !== undefined && typeof value.apiKey !== 'string') ||
+          (value.clear !== undefined && typeof value.clear !== 'boolean')
+        ) {
+          throw new ChannelError('invalid_input');
+        }
+        send(
+          await service.configureGemini({
+            ...(apiKey ? { apiKey } : {}),
+            ...(clear ? { clear } : {}),
+          }),
+        );
         return true;
       }
       if (kind === 'codex' && (parts[3] === 'select' || parts[3] === 'update')) {

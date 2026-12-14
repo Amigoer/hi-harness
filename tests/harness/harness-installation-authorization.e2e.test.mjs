@@ -91,10 +91,12 @@ test('zero-profile Runtime separates installation privileges from account-scoped
     openclaw: false,
     'claude-code': false,
     antigravity: false,
+    gemini: false,
     dsh: false,
     canManage: false,
   });
   assert.equal((await request(member.token, '/codex')).status, 403);
+  assert.equal((await request(member.token, '/gemini/setup')).status, 403);
   for (const kind of ['dsh']) {
     const before = probes.length;
     assert.deepEqual(await request(member.token, '/' + kind + '/status'), {

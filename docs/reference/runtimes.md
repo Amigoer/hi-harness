@@ -20,5 +20,6 @@ Driver selection makes a runtime available for configuration. Its live capabilit
 | OpenCode    | A working OpenCode runtime and the connection information for its profile.     | `packages/harness-driver-opencode`    |
 | Antigravity | An installed Antigravity CLI (`agy`) and an authenticated local session.       | `packages/harness-driver-antigravity` |
 | Claude Code | An installed Claude Code CLI (`claude`) and an authenticated local session.    | `packages/harness-driver-claude-code` |
+| Gemini CLI  | An installed Gemini CLI (`gemini`) and an authenticated local session.         | `packages/harness-driver-gemini`      |
 
 The build selection is in `distributions/public/harness.build.json`. Check the active driver’s capability response for the session and runtime version you actually use.

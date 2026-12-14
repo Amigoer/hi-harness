@@ -501,6 +501,7 @@ function AgentSelection({
     (item) =>
       !checkingKind(item.kind) &&
       (item.kind === 'antigravity' ||
+        item.kind === 'gemini' ||
         item.kind === 'claude-code' ||
         item.kind === 'dsh' ||
         installed[item.kind] !== false) &&
@@ -603,6 +604,7 @@ function AgentSelection({
             'openclaw',
             'opencode',
             'antigravity',
+            'gemini',
             'claude-code',
             'dsh',
           ]);
