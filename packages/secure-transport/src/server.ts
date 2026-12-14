@@ -221,7 +221,9 @@ export async function createSecureHost({
           sendSeq: 0,
         });
         return { status: 200, body: accepted.serverHello };
-      } catch {
+      } catch (error) {
+        if ((error as { status?: number })?.status === 503)
+          return { status: 503, body: { error: 'device_session_unavailable' } };
         recordFailure(clientIp);
         return { status: 401, body: { error: 'handshake_failed' } };
       }

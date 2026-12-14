@@ -39,6 +39,7 @@ export function IconButton({
 
 export function AppBar({
   title,
+  titleLeading,
   titleDropdown = false,
   onTitlePress,
   left,
@@ -46,6 +47,7 @@ export function AppBar({
   showDivider = true,
 }: {
   title: string;
+  titleLeading?: ReactNode;
   titleDropdown?: boolean;
   onTitlePress?: () => void;
   left?: ReactNode;
@@ -72,9 +74,10 @@ export function AppBar({
           onPress={onTitlePress}
           style={({ pressed }) => [styles.titleButton, pressed && { opacity: 0.65 }]}
         >
+          {titleLeading}
           <Text
             numberOfLines={1}
-            style={[theme.typography.title, { color: theme.colors.inkStrong }]}
+            style={[theme.typography.title, { color: theme.colors.inkStrong, flexShrink: 1 }]}
           >
             {title}
           </Text>
@@ -84,9 +87,10 @@ export function AppBar({
         </Pressable>
       ) : (
         <View style={styles.titleButton}>
+          {titleLeading}
           <Text
             numberOfLines={1}
-            style={[theme.typography.title, { color: theme.colors.inkStrong }]}
+            style={[theme.typography.title, { color: theme.colors.inkStrong, flexShrink: 1 }]}
           >
             {title}
           </Text>

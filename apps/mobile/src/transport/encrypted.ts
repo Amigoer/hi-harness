@@ -16,10 +16,17 @@ export function pairEncryptedMobileDevice(uri: string, options?: Parameters<type
   return pair(uri, { ...options, directChannel });
 }
 
-export function createMobileEncryptedTransport(config: MobileEncryptedConnection) {
+export function createMobileEncryptedTransport(
+  config: MobileEncryptedConnection,
+  signal?: AbortSignal,
+) {
   ensureHubCryptoProvider();
   return createTransport(
-    { ...config, directChannel },
+    {
+      ...config,
+      directChannel: (url, hostId, deviceId, pin) =>
+        createDirectE2eeChannel(getNativeDirectTlsModule(), url, hostId, deviceId, pin, signal),
+    },
     {
       readBase64: (uri) => new File(uri).base64(),
       async writeBase64(uri, data) {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,6 +14,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { OutputSettings } from '@hi-harness/contracts';
 import { useTheme, type AppearancePreference } from '../../theme/theme';
 import { useLocale } from '../../i18n/locale';
+import { ConnectionFlowScreen } from '../connection/ConnectionFlowScreen';
+import { SavedLogins, methodLabel } from '../connection/SavedLogins';
 import { useConnection } from '../../session/connection-manager';
 import { useChatCoordinator } from '../../session/chat-coordinator';
 import {
@@ -54,18 +57,20 @@ export function SettingsScreen({
   initialView = 'root',
   onOpenDrawer,
   onOpenActivity,
-  onOpenAddRuntime,
+  onReturnToChat,
 }: {
   initialView?: SettingsView;
   onOpenDrawer(): void;
   onOpenActivity(): void;
-  onOpenAddRuntime(): void;
+  onReturnToChat(): void;
 }) {
   const { theme, preference, setPreference } = useTheme();
   const { language, setLanguage, t } = useLocale();
   const isZh = language === 'zh-CN';
-  const { session, profiles, switchProfile, selectAgent, signOut } = useConnection();
-  const { client } = useChatCoordinator();
+  const { session, activeProfile, selectAgent, signOut } = useConnection();
+  const profile = session?.profile ?? activeProfile;
+  const [adding, setAdding] = useState(false);
+  const { client, syncState } = useChatCoordinator();
 
   const [view, setView] = useState<SettingsView>(initialView);
   const [assistantSheetOpen, setAssistantSheetOpen] = useState(false);
@@ -120,7 +125,7 @@ export function SettingsScreen({
 
   const activeAgent = session?.agents.find((a) => a.agentId === session.agentId);
   const assistantName = activeAgent?.name || t('assistantName');
-  const displayName = session?.profile.accountName || session?.profile.accountEmail || 'Account';
+  const displayName = profile?.accountName || profile?.accountEmail || 'Account';
 
   const appearanceLabel =
     preference === 'light'
@@ -130,6 +135,16 @@ export function SettingsScreen({
         : t('settings.appearanceSystem');
 
   const languageLabel = language === 'zh-CN' ? t('settings.langZh') : t('settings.langEn');
+
+  if (adding) {
+    return (
+      <ConnectionFlowScreen
+        onCancelAdding={() => setAdding(false)}
+        syncState={syncState}
+        onReturnToChat={onReturnToChat}
+      />
+    );
+  }
 
   if (view === 'about') {
     return (
@@ -159,7 +174,6 @@ export function SettingsScreen({
   }
 
   if (view === 'account') {
-    const otherProfiles = profiles.filter((p) => p.profileId !== session?.profile.profileId);
     return (
       <SafeAreaView
         style={[styles.screen, { backgroundColor: theme.colors.canvas }]}
@@ -182,9 +196,9 @@ export function SettingsScreen({
               <Text style={[styles.accountName, { color: theme.colors.inkStrong }]}>
                 {displayName}
               </Text>
-              {session?.profile.accountEmail && session.profile.accountEmail !== displayName ? (
+              {profile?.accountEmail && profile.accountEmail !== displayName ? (
                 <Text style={[styles.accountEmail, { color: theme.colors.inkMuted }]}>
-                  {session.profile.accountEmail}
+                  {profile.accountEmail}
                 </Text>
               ) : null}
             </View>
@@ -196,26 +210,24 @@ export function SettingsScreen({
                 {t('settings.runtime')}
               </Text>
               <Text style={[styles.metaVal, { color: theme.colors.inkStrong }]} numberOfLines={1}>
-                {session?.profile.endpoint ?? '—'}
+                {profile?.hostName || profile?.endpoint || '—'}
               </Text>
             </View>
             <View style={[styles.metaRow, { borderBottomColor: theme.colors.border }]}>
               <Text style={[styles.metaKey, { color: theme.colors.inkMuted }]}>
                 {t('settings.trust')}
               </Text>
-              {session && 'hostId' in session.profile ? (
+              {profile && 'hostId' in profile ? (
                 <StatusLabel
                   tone="success"
                   icon="shield-check"
                   label={t(
-                    session.profile.transportKind === 'hub'
-                      ? 'connect.hubE2ee'
-                      : 'connect.directE2ee',
+                    profile.transportKind === 'hub' ? 'connect.hubE2ee' : 'connect.directE2ee',
                   )}
                 />
               ) : (
                 <Text style={[styles.metaVal, { color: theme.colors.inkStrong }]}>
-                  {session?.profile.trustMode === 'pin'
+                  {profile?.trustMode === 'pin'
                     ? t('connect.pasteTrustPin')
                     : t('connect.pasteTrustCa')}
                 </Text>
@@ -231,29 +243,14 @@ export function SettingsScreen({
             onPress={() => setAssistantSheetOpen(true)}
           />
 
-          {otherProfiles.length > 0 ? (
-            <>
-              <SectionHeader label={t('connect.savedRuntimes')} />
-              {otherProfiles.map((p, idx) => (
-                <ListRow
-                  key={p.profileId}
-                  title={p.hostName}
-                  subtitle={`${p.accountEmail} · ${p.endpoint}`}
-                  icon="server"
-                  showChevron
-                  showDivider={idx < otherProfiles.length - 1}
-                  onPress={() => void switchProfile(p.profileId)}
-                />
-              ))}
-            </>
-          ) : null}
+          <SavedLogins syncState={syncState} onReturnToChat={onReturnToChat} />
 
           <ListRow
             title={t('connect.addRuntime')}
             icon="plus"
             showChevron
             showDivider
-            onPress={onOpenAddRuntime}
+            onPress={() => setAdding(true)}
           />
 
           <Pressable
@@ -293,6 +290,10 @@ export function SettingsScreen({
         >
           <View style={styles.confirmSheetBody}>
             <Text style={[styles.confirmSheetCopy, { color: theme.colors.inkSecondary }]}>
+              {profile
+                ? [profile.hostName, profile.accountEmail, t(methodLabel(profile))].join(' · ') +
+                  '\n\n'
+                : ''}
               {t('settings.signOutConfirmBody')}
             </Text>
             <View style={styles.confirmSheetRow}>
@@ -311,7 +312,7 @@ export function SettingsScreen({
                   fullWidth
                   onPress={() => {
                     setSignOutSheetOpen(false);
-                    void signOut();
+                    void signOut().catch(() => Alert.alert(t('connect.cleanupError')));
                   }}
                 />
               </View>

@@ -482,6 +482,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
       }
 
       const epoch = activeSession.epoch;
+      setSyncState('connecting');
       setLoading(true);
       try {
         let initialSnap: ChatSnapshot;
@@ -559,6 +560,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         if (!scopeGuardRef.current.isTargetRequestCurrent(epoch, reqSeq)) return;
         checkError(error);
+        setSyncState('disconnected');
         setChatError(error instanceof Error ? error.message : 'Unable to load conversation');
       } finally {
         if (scopeGuardRef.current.isTargetRequestCurrent(epoch, reqSeq)) setLoading(false);

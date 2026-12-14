@@ -23,6 +23,8 @@ import {
   Screen,
   UnderlineTabs,
 } from '../../ui';
+import { SwitchLoginButton } from '../connection/SwitchLoginButton';
+import { RemoteStatusDot } from '../connection/RemoteStatusDot';
 import { Composer, type PendingAttachmentChip } from './Composer';
 import { MessageList, type MessageListHandle } from './MessageList';
 import { PermissionPickerSheet } from './PermissionPickerSheet';
@@ -331,6 +333,11 @@ export function LiveChatScreen({
     <>
       <AppBar
         title={headerTitle}
+        titleLeading={
+          <RemoteStatusDot
+            state={isNetworkOnline && !isOfflineBrowsing ? syncState : 'disconnected'}
+          />
+        }
         titleDropdown
         onTitlePress={() => setOptionsSheetOpen(true)}
         left={
@@ -367,12 +374,15 @@ export function LiveChatScreen({
             </Pressable>
           ) : null}
         </View>
-      ) : syncState === 'reconnecting' ? (
+      ) : syncState === 'reconnecting' || (syncState === 'disconnected' && chatError) ? (
         <View style={[styles.banner, { backgroundColor: theme.colors.surfaceSubtle }]}>
-          <ActivityIndicator size="small" color={theme.colors.inkMuted} />
-          <Text style={[theme.typography.meta, { color: theme.colors.inkMuted }]}>
-            {t('connect.reconnectingBanner')}
+          {syncState === 'reconnecting' && (
+            <ActivityIndicator size="small" color={theme.colors.inkMuted} />
+          )}
+          <Text style={[theme.typography.meta, styles.flex, { color: theme.colors.inkMuted }]}>
+            {t(syncState === 'reconnecting' ? 'connect.reconnectingBanner' : 'connect.offline')}
           </Text>
+          <SwitchLoginButton compact />
         </View>
       ) : null}
     </>

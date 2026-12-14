@@ -34,7 +34,7 @@ export function getNativeDirectTlsModule(): NativeDirectTlsModule {
 
 export function createDirectTlsFetch(
   trust: DirectTlsTrust,
-  options?: { timeoutMs?: number; allowInsecureLoopbackHttp?: boolean },
+  options?: { signal?: AbortSignal; timeoutMs?: number; allowInsecureLoopbackHttp?: boolean },
 ): typeof fetch {
   return createDirectTlsFetchWithNative(getNativeDirectTlsModule(), trust, options);
 }
@@ -59,6 +59,7 @@ export function createDirectTlsSyncTransport(
 
 export function createAuthenticatedTransport(config: {
   baseUrl: string;
+  signal?: AbortSignal;
   trust: DirectTlsTrust;
   token: string;
   agentId?: string;

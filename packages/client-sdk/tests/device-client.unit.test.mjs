@@ -386,6 +386,8 @@ test('GatewayClient and device onboarding work without AbortSignal.timeout or cr
     });
     await devClient.directAccessStatus();
     await devClient.updateDirectAccess({ enabled: true });
+    await devClient.updateHubAccess({ enabled: false });
+    assert.deepEqual(calls.at(-1).body, { hub: { enabled: false } });
     await devClient.createPairing({ endpoint: 'https://203.0.113.10:7443' });
     await devClient.clearPairing();
     await devClient.listDevices();
@@ -395,6 +397,7 @@ test('GatewayClient and device onboarding work without AbortSignal.timeout or cr
       calls.map((c) => `${c.method} ${c.path}`),
       [
         'GET /v1/direct-access/status',
+        'POST /v1/direct-access/settings',
         'POST /v1/direct-access/settings',
         'POST /v1/devices/pairing',
         'POST /v1/devices/pairing/clear',

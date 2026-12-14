@@ -84,15 +84,41 @@ export interface PairingTicketView {
   expiresAt: string;
 }
 
+export interface HubAccessStatusView {
+  enabled: boolean;
+  relayUrl: string;
+  tokenConfigured: boolean;
+  state: 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
+  hostId?: string;
+}
+
+export interface HubAccessSettingsUpdate {
+  enabled?: boolean;
+  relayUrl?: string;
+  /** Write-only. Omit to retain the token for the same origin. */
+  hostToken?: string;
+}
+
 export interface DirectAccessStatusView {
   hubEnabled?: boolean;
+  hub?: HubAccessStatusView;
+  serviceName?: string;
+  computerName?: string;
   enabled: boolean;
   listening: boolean;
   listenAddress?: string;
+  publicUrl?: string;
+  host?: string;
+  configuredPort?: number;
   port: number;
   runtimeId: string;
   hostName: string;
   tlsMode: 'self_signed' | 'custom_cert';
+  tlsSource?: 'self_signed' | 'configured' | 'imported';
+  hasConfiguredTls?: boolean;
+  certificateExpiresAt?: string;
+  /** The active Direct listener's public CA. This SHA-256 identifies the certificate, not the pairing SPKI. */
+  selfSignedRoot?: { name: string; downloadPath: string; fingerprintSha256: string };
   trustMode: DirectAccessTrustMode;
   tlsFingerprintSha256?: string;
   discoveredEndpoints: readonly string[];
@@ -102,10 +128,14 @@ export interface DirectAccessStatusView {
 }
 
 export interface DirectAccessSettingsUpdate {
+  serviceName?: string;
   enabled?: boolean;
   port?: number;
   host?: string;
   customEndpoints?: readonly string[];
+  tls?:
+    | { source: 'self_signed' | 'configured' }
+    | { source: 'imported'; certPem: string; keyPem: string };
 }
 
 /** Authenticated endpoints for the same Runtime key. No business credentials. */

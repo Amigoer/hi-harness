@@ -314,6 +314,7 @@ export function createDirectTlsFetchWithNative(
   trust: DirectTlsTrust,
   options?: {
     timeoutMs?: number;
+    signal?: AbortSignal;
     allowInsecureLoopbackHttp?: boolean;
   },
 ): typeof fetch {
@@ -331,7 +332,7 @@ export function createDirectTlsFetchWithNative(
     assertSecureDirectUrl(url, 'https:', allowLoopback);
 
     const signal = init?.signal;
-    if (signal?.aborted) {
+    if (signal?.aborted || options?.signal?.aborted) {
       throw new DirectTlsError('aborted', 'Request aborted');
     }
 
@@ -353,6 +354,7 @@ export function createDirectTlsFetchWithNative(
       }
     };
     signal?.addEventListener('abort', onAbort, { once: true });
+    options?.signal?.addEventListener('abort', onAbort, { once: true });
 
     try {
       const nativeRes = await nativeModule.request({
@@ -377,12 +379,18 @@ export function createDirectTlsFetchWithNative(
     } catch (error) {
       const failure = extractNativeError(error);
       // iOS may cancel a server-trust challenge at the URLSession level, without a task ID.
-      if (trust.trustMode === 'pin' && !signal?.aborted && failure.code === 'aborted') {
+      if (
+        trust.trustMode === 'pin' &&
+        !signal?.aborted &&
+        !options?.signal?.aborted &&
+        failure.code === 'aborted'
+      ) {
         throw new DirectTlsError('tls_interrupted', 'Pinned TLS connection interrupted');
       }
       throw failure;
     } finally {
       signal?.removeEventListener('abort', onAbort);
+      options?.signal?.removeEventListener('abort', onAbort);
     }
   }) as typeof fetch;
 }
@@ -440,6 +448,7 @@ export function createDirectE2eeChannel(
   hostId: string,
   deviceId: string,
   tlsFingerprintSha256?: string,
+  signal?: AbortSignal,
 ): WireChannel {
   const trust: DirectTlsTrust = tlsFingerprintSha256
     ? { trustMode: 'pin', tlsFingerprintSha256 }
@@ -448,7 +457,7 @@ export function createDirectE2eeChannel(
     directUrl,
     hostId,
     deviceId,
-    fetchImpl: createDirectTlsFetchWithNative(nativeModule, trust),
+    fetchImpl: createDirectTlsFetchWithNative(nativeModule, trust, signal ? { signal } : {}),
   });
   const url = directUrl.replace(/^https:/, 'wss:') + '/v1/e2ee/stream';
   return {
@@ -587,6 +596,7 @@ export function createAuthenticatedTransportWithNative(
   nativeModule: NativeDirectTlsModule,
   config: {
     baseUrl: string;
+    signal?: AbortSignal;
     trust: DirectTlsTrust;
     token: string;
     agentId?: string;
@@ -601,6 +611,7 @@ export function createAuthenticatedTransportWithNative(
   ).origin;
 
   const pinnedFetch = createDirectTlsFetchWithNative(nativeModule, config.trust, {
+    ...(config.signal ? { signal: config.signal } : {}),
     ...(config.allowInsecureLoopbackHttp !== undefined
       ? { allowInsecureLoopbackHttp: config.allowInsecureLoopbackHttp }
       : {}),
