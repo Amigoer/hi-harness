@@ -14,11 +14,13 @@ import { MobileIcon } from './Icon';
 function PresentedBottomSheet({
   title,
   onClose,
+  onClosing,
   onBack,
   children,
 }: {
   title: string;
   onClose: () => void;
+  onClosing?: (() => void) | undefined;
   onBack?: (() => void) | undefined;
   children: ReactNode;
 }) {
@@ -65,6 +67,9 @@ function PresentedBottomSheet({
       enableDynamicSizing
       enablePanDownToClose
       maxDynamicContentSize={620}
+      onAnimate={(_from, to) => {
+        if (to === -1) onClosing?.();
+      }}
       onDismiss={onClose}
       backdropComponent={renderBackdrop}
       backgroundStyle={{
@@ -129,18 +134,20 @@ export function AppBottomSheet({
   visible,
   title,
   onClose,
+  onClosing,
   onBack,
   children,
 }: {
   visible: boolean;
   title: string;
   onClose: () => void;
+  onClosing?: (() => void) | undefined;
   onBack?: (() => void) | undefined;
   children: ReactNode;
 }) {
   if (!visible) return null;
   return (
-    <PresentedBottomSheet title={title} onClose={onClose} onBack={onBack}>
+    <PresentedBottomSheet title={title} onClose={onClose} onClosing={onClosing} onBack={onBack}>
       {children}
     </PresentedBottomSheet>
   );

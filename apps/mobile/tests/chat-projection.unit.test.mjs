@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { cacheImage, cachedImage } from '../dist/features/chat/image-preview-cache.js';
+import { safeExportFilename } from '../dist/features/artifacts/export-filename.js';
 import {
   derivePendingApprovals,
   deriveRunHistory,
@@ -549,4 +551,31 @@ test('visibleChatMessages filters internal event/session triggers and mergeEarli
   assert.equal(steps.length, 3);
   assert.equal(steps[1].status, 'done');
   assert.equal(steps[1].output, 'ok');
+});
+
+test('image previews stay within a per-transport budget and skip oversized images', () => {
+  const a = {};
+  const b = {};
+  const large = 'a'.repeat(3 * 1024 * 1024);
+  cacheImage(a, 'first', large);
+  assert.equal(cachedImage(b, 'first'), undefined);
+  cacheImage(a, 'second', large);
+  assert.equal(cachedImage(a, 'first'), undefined);
+  assert.equal(cachedImage(a, 'second'), large);
+  cacheImage(a, 'too-large', large + large);
+  assert.equal(cachedImage(a, 'too-large'), undefined);
+  assert.equal(cachedImage(a, 'second'), large);
+  for (let i = 0; i < 64; i++) cacheImage(a, String(i), 'uri');
+  assert.equal(cachedImage(a, 'second'), undefined);
+  assert.equal(cachedImage(a, '63'), 'uri');
+});
+
+test('sharing an SVG uses the image MIME type without duplicating the extension', () => {
+  const svg = { kind: 'image', mimeType: 'image/svg+xml', base64: '' };
+  assert.equal(safeExportFilename({ title: 'Diagram' }, svg), 'Diagram.svg');
+  assert.equal(safeExportFilename({ title: 'Diagram.SVG' }, svg), 'Diagram.SVG');
+  assert.equal(
+    safeExportFilename({ title: 'Photo' }, { ...svg, mimeType: 'image/jpeg' }),
+    'Photo.jpg',
+  );
 });

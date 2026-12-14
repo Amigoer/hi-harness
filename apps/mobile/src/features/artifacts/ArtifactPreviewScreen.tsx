@@ -18,33 +18,7 @@ import { useLocale } from '../../i18n/locale';
 import { useChatCoordinator } from '../../session/chat-coordinator';
 import { AppBar, Button, IconButton, MobileIcon } from '../../ui';
 import { MarkdownView } from '../../ui/MarkdownView';
-
-function safeExportFilename(artifact: ConversationArtifact, preview: ArtifactPreview): string {
-  const base =
-    artifact.title
-      .replace(/[^a-zA-Z0-9._-]+/g, '_')
-      .replace(/^_+|_+$/g, '')
-      .slice(0, 64) || 'artifact';
-  const ext =
-    preview.kind === 'markdown'
-      ? '.md'
-      : preview.kind === 'html'
-        ? '.html'
-        : preview.kind === 'audio'
-          ? '.wav'
-          : preview.kind === 'image'
-            ? preview.mimeType === 'image/png'
-              ? '.png'
-              : preview.mimeType === 'image/webp'
-                ? '.webp'
-                : preview.mimeType === 'image/gif'
-                  ? '.gif'
-                  : '.jpg'
-            : artifact.subtype
-              ? '.' + artifact.subtype
-              : '.txt';
-  return base.toLowerCase().endsWith(ext) ? base : base + ext;
-}
+import { safeExportFilename } from './export-filename';
 
 export function ArtifactPreviewScreen({
   conversationId,

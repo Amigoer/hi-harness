@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type {
   ChatProfile,
@@ -131,18 +131,54 @@ export function SidechatActionsSheet({
   onToggleArchive(conversationId: string, archived: boolean): Promise<void>;
 }) {
   const { t } = useLocale();
+  const { theme } = useTheme();
   const [mode, setMode] = useState<'menu' | 'rename' | 'move'>('menu');
   const [nameInput, setNameInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const action = useRef<symbol | null>(null);
 
-  useEffect(() => {
-    if (session) {
-      setMode('menu');
-      setNameInput(session.title);
-    }
+  useLayoutEffect(() => {
+    setMode('menu');
+    setNameInput(session?.title ?? '');
+    setFailed(false);
+    setBusy(false);
+    return () => {
+      action.current = null;
+    };
   }, [session]);
 
   if (!session) return null;
+
+  const dismiss = () => {
+    action.current = null;
+    onClose();
+  };
+  const runAction = async (save: () => Promise<void>) => {
+    if (action.current) return;
+    const request = Symbol();
+    action.current = request;
+    setBusy(true);
+    setFailed(false);
+    try {
+      await save();
+    } catch {
+      if (action.current === request) {
+        action.current = null;
+        setBusy(false);
+        setFailed(true);
+      }
+      return;
+    }
+    if (action.current === request) dismiss();
+  };
+
+  const openEditor = (editor: 'rename' | 'move') => {
+    setFailed(false);
+    setMode(editor);
+  };
+  const move = (folderId: string | null) =>
+    runAction(() => onMoveToFolder(session.conversationId, folderId));
 
   const currentFolderName =
     folders.find((f) => f.id === session.folderId)?.name ?? t('chat.sidechat.rootFolder');
@@ -155,7 +191,15 @@ export function SidechatActionsSheet({
         : session.title;
 
   return (
-    <AppBottomSheet visible={Boolean(session)} title={sheetTitle} onClose={onClose}>
+    <AppBottomSheet visible title={sheetTitle} onClose={dismiss}>
+      {failed ? (
+        <Text
+          accessibilityRole="alert"
+          style={[theme.typography.meta, { color: theme.colors.danger }]}
+        >
+          {t('common.saveFailed')}
+        </Text>
+      ) : null}
       {mode === 'menu' ? (
         <View style={styles.menuList}>
           <ListRow
@@ -163,7 +207,7 @@ export function SidechatActionsSheet({
             icon="edit"
             showChevron
             showDivider
-            onPress={() => setMode('rename')}
+            onPress={busy ? undefined : () => openEditor('rename')}
           />
           <ListRow
             title={t('chat.sidechat.moveToFolder')}
@@ -171,24 +215,24 @@ export function SidechatActionsSheet({
             icon="folder"
             showChevron
             showDivider
-            onPress={() => setMode('move')}
+            onPress={busy ? undefined : () => openEditor('move')}
           />
           <ListRow
             title={session.archived ? t('chat.sidechat.unarchive') : t('chat.sidechat.archive')}
             icon="archive"
-            onPress={() => {
-              setBusy(true);
-              void onToggleArchive(session.conversationId, !session.archived).finally(() => {
-                setBusy(false);
-                onClose();
-              });
-            }}
+            onPress={
+              busy
+                ? undefined
+                : () =>
+                    void runAction(() => onToggleArchive(session.conversationId, !session.archived))
+            }
           />
         </View>
       ) : mode === 'rename' ? (
         <View style={styles.content}>
           <TextField
             label={t('chat.sidechat.nameLabel')}
+            disabled={busy}
             value={nameInput}
             onChangeText={setNameInput}
             autoFocus
@@ -199,13 +243,9 @@ export function SidechatActionsSheet({
               variant="primary"
               fullWidth
               disabled={!nameInput.trim() || busy}
-              onPress={() => {
-                setBusy(true);
-                void onRename(session.conversationId, nameInput.trim()).finally(() => {
-                  setBusy(false);
-                  onClose();
-                });
-              }}
+              onPress={() =>
+                void runAction(() => onRename(session.conversationId, nameInput.trim()))
+              }
             />
           </View>
         </View>
@@ -216,9 +256,7 @@ export function SidechatActionsSheet({
             icon="folder"
             selected={session.folderId === null}
             showDivider={folders.length > 0}
-            onPress={() => {
-              void onMoveToFolder(session.conversationId, null).finally(onClose);
-            }}
+            onPress={busy ? undefined : () => void move(null)}
           />
           {folders.map((folder, idx) => (
             <ListRow
@@ -227,9 +265,7 @@ export function SidechatActionsSheet({
               icon="folder"
               selected={session.folderId === folder.id}
               showDivider={idx < folders.length - 1}
-              onPress={() => {
-                void onMoveToFolder(session.conversationId, folder.id).finally(onClose);
-              }}
+              onPress={busy ? undefined : () => void move(folder.id)}
             />
           ))}
         </View>
@@ -268,83 +304,115 @@ export function ReferenceChatSheet({
   } | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
 
+  const selection = useRef<symbol | null>(null);
+
+  useLayoutEffect(() => {
+    setPreparingId(null);
+    setPrepareError(null);
+    return () => {
+      selection.current = null;
+    };
+  }, [visible, activeSourceId, query]);
+
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      setSources([]);
+      setActiveSourceId('');
+      setItems([]);
+      setQuery('');
+      return;
+    }
+    if (activeSourceId) return;
     let active = true;
     setLoading(true);
     setLoadError(null);
-    setPrepareError(null);
     void loadSources()
       .then((list) => {
-        if (!active) return null;
+        if (!active) return;
         setSources(list);
-        const first = list[0]?.id ?? '';
-        setActiveSourceId(first);
-        if (first) return listSessions(first);
-        return [];
+        setActiveSourceId(list[0]?.id ?? '');
+        if (!list.length) setLoading(false);
       })
-      .then((sessions) => {
-        if (active && sessions) setItems(sessions);
-      })
-      .catch((error) => {
-        if (active) {
-          setLoadError(error instanceof Error ? error.message : t('common.loadError'));
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+      .catch(() => {
+        if (!active) return;
+        setLoadError(t('common.loadError'));
+        setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [listSessions, loadSources, reloadNonce, t, visible]);
+  }, [activeSourceId, loadSources, reloadNonce, t, visible]);
 
-  useEffect(() => {
+  // One owner for both the initial list and searches. A source or query change
+  // retires the previous request before the next debounce interval starts.
+  useLayoutEffect(() => {
     if (!visible || !activeSourceId) return;
     let active = true;
-    const timer = setTimeout(() => {
-      setLoading(true);
-      setLoadError(null);
-      void listSessions(activeSourceId, query)
-        .then((nextItems) => {
-          if (active) setItems(nextItems);
-        })
-        .catch((error) => {
-          if (active) {
-            setLoadError(error instanceof Error ? error.message : t('common.loadError'));
-          }
-        })
-        .finally(() => {
-          if (active) setLoading(false);
-        });
-    }, 220);
+    setItems([]);
+    setLoading(true);
+    setLoadError(null);
+    const timer = setTimeout(
+      () => {
+        void listSessions(activeSourceId, query)
+          .then((nextItems) => {
+            if (active) setItems(nextItems);
+          })
+          .catch(() => {
+            if (active) setLoadError(t('common.loadError'));
+          })
+          .finally(() => {
+            if (active) setLoading(false);
+          });
+      },
+      query ? 220 : 0,
+    );
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [activeSourceId, listSessions, query, t, visible]);
+  }, [activeSourceId, listSessions, query, reloadNonce, t, visible]);
 
+  const cancelSelection = () => {
+    selection.current = null;
+  };
+  const dismiss = () => {
+    cancelSelection();
+    onClose();
+  };
   const handleSelect = async (item: SessionReferenceItem) => {
-    if (!activeSourceId || preparingId) return;
+    if (!visible || !activeSourceId || selection.current) return;
+    const request = Symbol();
+    selection.current = request;
     setPreparingId(item.id);
     setPrepareError(null);
     try {
       const prepared = await prepareReference(activeSourceId, item.id);
+      if (selection.current !== request) return;
       if (prepared) {
         onPickReference(prepared);
-        onClose();
+        dismiss();
       } else {
         setPrepareError({ item, message: t('chat.reference.prepareFailed') });
       }
     } catch {
-      setPrepareError({ item, message: t('chat.reference.prepareFailed') });
+      if (selection.current === request) {
+        setPrepareError({ item, message: t('chat.reference.prepareFailed') });
+      }
     } finally {
-      setPreparingId(null);
+      if (selection.current === request) {
+        selection.current = null;
+        setPreparingId(null);
+      }
     }
   };
 
   return (
-    <AppBottomSheet visible={visible} title={t('chat.sheet.referenceChat')} onClose={onClose}>
+    <AppBottomSheet
+      visible={visible}
+      title={t('chat.sheet.referenceChat')}
+      onClosing={cancelSelection}
+      onClose={dismiss}
+    >
       <View style={styles.content}>
         <SearchField
           value={query}
@@ -359,10 +427,7 @@ export function ReferenceChatSheet({
                 label={src.label}
                 size="pill-sm"
                 variant={activeSourceId === src.id ? 'primary' : 'secondary'}
-                onPress={() => {
-                  setActiveSourceId(src.id);
-                  setPrepareError(null);
-                }}
+                onPress={() => setActiveSourceId(src.id)}
               />
             ))}
           </View>

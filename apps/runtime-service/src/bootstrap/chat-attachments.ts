@@ -271,13 +271,11 @@ export function createChatAttachmentService(options: {
       const attachmentsRoot = path.join(workspace, '.hh-attachments');
       const targetDir = path.join(attachmentsRoot, attachmentId);
       await ensurePrivateDirectory(attachmentsRoot);
-      await ensurePrivateDirectory(targetDir);
       const relativePath = path.posix.join('.hh-attachments', attachmentId, safeName);
       const targetPath = path.join(targetDir, safeName);
-      await updatePrivateBytesFile(targetPath, CHAT_ATTACHMENT_MAX_BYTES, async () => input.bytes);
-      // Verify canonical containment inside workspace via @hi-harness/fs before indexing.
-      await resolveWorkspaceFile(workspace, relativePath, CHAT_ATTACHMENT_MAX_BYTES);
-
+      // Reserve a recoverable orphan before writing any payload. No ID reaches the
+      // caller until the workspace file is verified. An interrupted write stays
+      // eligible for the existing sweep, which never scans Desktop directories.
       const record: StoredChatAttachment = {
         attachmentId,
         relativePath,
@@ -295,6 +293,10 @@ export function createChatAttachmentService(options: {
           value: record,
         });
       });
+
+      await ensurePrivateDirectory(targetDir);
+      await updatePrivateBytesFile(targetPath, CHAT_ATTACHMENT_MAX_BYTES, async () => input.bytes);
+      await resolveWorkspaceFile(workspace, relativePath, CHAT_ATTACHMENT_MAX_BYTES);
 
       const scopeKey = dataScopeKey(context.scope);
       const lastCleanup = lastCleanupByScope.get(scopeKey) ?? 0;

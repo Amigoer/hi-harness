@@ -250,7 +250,8 @@ public final class HhDirectTlsModule: Module {
   private var trustSessions: [String: TrustContextSession] = [:]
   private var activeRequests: [String: URLSessionTask] = [:]
   private var activeSockets: [String: URLSessionWebSocketTask] = [:]
-  private var socketIdsByTask: [Int: String] = [:]
+  // Different trust sessions can issue the same numeric task identifier.
+  private var socketIdsByTask: [ObjectIdentifier: String] = [:]
 
   private func getOrCreateTrustSession(trustMode: String, pinnedFingerprint: String?) throws -> TrustContextSession {
     if trustMode == "pin" {
@@ -303,13 +304,13 @@ public final class HhDirectTlsModule: Module {
   private func lookupSocketId(for task: URLSessionWebSocketTask) -> String? {
     lock.lock()
     defer { lock.unlock() }
-    return socketIdsByTask[task.taskIdentifier]
+    return socketIdsByTask[ObjectIdentifier(task)]
   }
 
   private func removeSocket(task: URLSessionWebSocketTask) -> String? {
     lock.lock()
     defer { lock.unlock() }
-    guard let socketId = socketIdsByTask.removeValue(forKey: task.taskIdentifier) else { return nil }
+    guard let socketId = socketIdsByTask.removeValue(forKey: ObjectIdentifier(task)) else { return nil }
     activeSockets.removeValue(forKey: socketId)
     return socketId
   }
@@ -319,6 +320,7 @@ public final class HhDirectTlsModule: Module {
       guard let self else { return }
       switch result {
       case .success(let message):
+        guard self.lookupSocketId(for: task) == socketId else { return }
         switch message {
         case .string(let text):
           self.sendEvent("onSocketMessage", ["socketId": socketId, "data": text])
@@ -550,10 +552,10 @@ public final class HhDirectTlsModule: Module {
       self.lock.lock()
       let previous = self.activeSockets.removeValue(forKey: socketId)
       if let prev = previous {
-        self.socketIdsByTask.removeValue(forKey: prev.taskIdentifier)
+        self.socketIdsByTask.removeValue(forKey: ObjectIdentifier(prev))
       }
       self.activeSockets[socketId] = task
-      self.socketIdsByTask[task.taskIdentifier] = socketId
+      self.socketIdsByTask[ObjectIdentifier(task)] = socketId
       self.lock.unlock()
       previous?.cancel(with: .normalClosure, reason: nil)
 
@@ -582,7 +584,7 @@ public final class HhDirectTlsModule: Module {
       self.lock.lock()
       let task = self.activeSockets.removeValue(forKey: socketId)
       if let t = task {
-        self.socketIdsByTask.removeValue(forKey: t.taskIdentifier)
+        self.socketIdsByTask.removeValue(forKey: ObjectIdentifier(t))
       }
       self.lock.unlock()
       let closeCode = URLSessionWebSocketTask.CloseCode(rawValue: code ?? 1000) ?? .normalClosure

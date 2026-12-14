@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { Server as HttpsServer } from 'node:https';
 import { readLocalConfigText } from '@hi-harness/fs';
 import { validateGatewayAddress } from './address.js';
 import 'reflect-metadata';
@@ -131,29 +132,25 @@ async function startListener(
     !services?.authenticate
   )
     throw new Error('Public Gateway requires service authentication');
-  const httpsOptions = options.tls
-    ? {
-        cert: await readLocalConfigText(options.tls.certFile),
-        key: await readLocalConfigText(options.tls.keyFile),
-        minVersion: 'TLSv1.2' as const,
-      }
-    : undefined;
-  const directRoot =
+  let directRoot =
     options.surface === 'direct_access' && !encryptedTransport ? options.directRoot : undefined;
-  if (
-    directRoot &&
-    (!httpsOptions?.cert ||
-      !directRoot.ca ||
-      !new X509Certificate(httpsOptions.cert).verify(directRoot.publicKey))
-  ) {
-    throw new Error('Direct root does not sign the active TLS certificate');
+  async function readTls(root?: X509Certificate) {
+    if (!options.tls) return undefined;
+    const cert = await readLocalConfigText(options.tls.certFile);
+    const key = await readLocalConfigText(options.tls.keyFile);
+    if (!cert || !key) throw new Error('Missing Gateway certificate or key');
+    if (root && (!root.ca || !new X509Certificate(cert).verify(root.publicKey))) {
+      throw new Error('Direct root does not sign the active TLS certificate');
+    }
+    return { cert, key, minVersion: 'TLSv1.2' as const };
   }
+  const httpsOptions = await readTls(directRoot);
   if (!Number.isInteger(options.port) || options.port < 0 || options.port > 65535)
     throw new Error('Gateway port must be an integer between 0 and 65535');
   let localOrigin = '';
-  const allowedHostSet = new Set(
-    (options.allowedHosts ?? []).map((entry) => entry.trim().toLowerCase()).filter(Boolean),
-  );
+  const normalizeHosts = (hosts: readonly string[]) =>
+    new Set(hosts.map((entry) => entry.trim().toLowerCase()).filter(Boolean));
+  let allowedHostSet = normalizeHosts(options.allowedHosts ?? []);
   const isLoopbackAddress = (address: string | undefined) =>
     address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
   const isLocalHost = (request: IncomingMessage) =>
@@ -183,7 +180,7 @@ async function startListener(
     return isLocalHost(request);
   };
   const log = createLogger('gateway');
-  const allowedOriginSet = new Set(options.allowedOrigins ?? []);
+  let allowedOriginSet = new Set(options.allowedOrigins ?? []);
   const originAllowed = (origin: string | undefined) => {
     if (!origin) return true;
     if (serviceOrigin && origin === serviceOrigin) return true;
@@ -565,6 +562,20 @@ async function startListener(
   return {
     url: serviceOrigin,
     nativeUrl,
+    async refreshDirectAccess(hosts, origins, nextRoot = directRoot) {
+      if (!isDirectAccess || !(server instanceof HttpsServer)) {
+        throw new Error('Only a Direct TLS listener can refresh addresses');
+      }
+      const nextHosts = normalizeHosts(hosts);
+      const nextOrigins = new Set(origins);
+      const tls = await readTls(nextRoot);
+      if (!tls || context.draining) throw new Error('Direct TLS listener unavailable');
+      // HTTP requests and WebSocket upgrades switch together, after TLS validation succeeds.
+      server.setSecureContext(tls);
+      directRoot = nextRoot;
+      allowedHostSet = nextHosts;
+      allowedOriginSet = nextOrigins;
+    },
     close() {
       closing ??= (async () => {
         context.draining = true;

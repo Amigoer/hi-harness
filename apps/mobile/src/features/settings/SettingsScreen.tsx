@@ -81,6 +81,7 @@ export function SettingsScreen({
   const [outputSettings, setOutputSettings] = useState<OutputSettings | null>(null);
   const [loadingOutput, setLoadingOutput] = useState(false);
   const [savingOutput, setSavingOutput] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   const [quietSheetOpen, setQuietSheetOpen] = useState(false);
   const [startDraft, setStartDraft] = useState('22:00');
   const [endDraft, setEndDraft] = useState('08:00');
@@ -113,11 +114,20 @@ export function SettingsScreen({
   }, [loadOutputSettings, view]);
 
   const updateOutput = async (patch: Partial<OutputSettings>) => {
-    if (!client || savingOutput) return;
+    if (savingOutput) return false;
+    if (!client) {
+      setSaveFailed(true);
+      return false;
+    }
     setSavingOutput(true);
+    setSaveFailed(false);
     try {
       const next = await client.saveOutputSettings(patch);
       setOutputSettings(next);
+      return true;
+    } catch {
+      setSaveFailed(true);
+      return false;
     } finally {
       setSavingOutput(false);
     }
@@ -340,6 +350,16 @@ export function SettingsScreen({
     const intervalLabel =
       cooldown <= 0 ? t('settings.noInterval') : t('settings.minutes', { count: String(cooldown) });
 
+    const saveError = saveFailed ? (
+      <Text accessibilityRole="alert" style={[styles.quietError, { color: theme.colors.danger }]}>
+        {t('common.saveFailed')}
+      </Text>
+    ) : null;
+    const editQuietHours = () => {
+      setQuietError(null);
+      setSaveFailed(false);
+      setQuietSheetOpen(true);
+    };
     const saveQuietHours = async () => {
       const parsedStart = parseHm(startDraft);
       const parsedEnd = parseHm(endDraft);
@@ -350,13 +370,13 @@ export function SettingsScreen({
         return;
       }
       setQuietError(null);
-      await updateOutput({
+      const saved = await updateOutput({
         quietStart: parsedStart.hour,
         quietStartMinute: parsedStart.minute,
         quietEnd: parsedEnd.hour,
         quietEndMinute: parsedEnd.minute,
       });
-      setQuietSheetOpen(false);
+      if (saved) setQuietSheetOpen(false);
     };
 
     return (
@@ -381,6 +401,7 @@ export function SettingsScreen({
         ) : (
           <ScrollView contentContainerStyle={styles.scrollPadded}>
             <SectionHeader label={t('settings.delivery')} />
+            {!quietSheetOpen && !intervalSheetOpen ? saveError : null}
             <View style={[styles.switchRow, { borderBottomColor: theme.colors.border }]}>
               <Text style={[styles.switchLabel, { color: theme.colors.inkStrong }]}>
                 {t('settings.quietHours')}
@@ -398,19 +419,13 @@ export function SettingsScreen({
               trailingText={startStr}
               showChevron
               showDivider
-              onPress={() => {
-                setQuietError(null);
-                setQuietSheetOpen(true);
-              }}
+              onPress={savingOutput ? undefined : editQuietHours}
             />
             <ListRow
               title={t('settings.end')}
               trailingText={endDisplay}
               showChevron
-              onPress={() => {
-                setQuietError(null);
-                setQuietSheetOpen(true);
-              }}
+              onPress={savingOutput ? undefined : editQuietHours}
             />
             <Text style={[styles.hintText, { color: theme.colors.inkMuted }]}>
               {t('settings.quietHoursHint')}
@@ -421,7 +436,14 @@ export function SettingsScreen({
               title={t('settings.reminderInterval')}
               trailingText={intervalLabel}
               showChevron
-              onPress={() => setIntervalSheetOpen(true)}
+              onPress={
+                savingOutput
+                  ? undefined
+                  : () => {
+                      setSaveFailed(false);
+                      setIntervalSheetOpen(true);
+                    }
+              }
             />
           </ScrollView>
         )}
@@ -429,7 +451,10 @@ export function SettingsScreen({
         <AppBottomSheet
           visible={quietSheetOpen}
           title={t('settings.quietHours')}
-          onClose={() => setQuietSheetOpen(false)}
+          onClose={() => {
+            setQuietSheetOpen(false);
+            setSaveFailed(false);
+          }}
         >
           <View style={styles.quietSheetBody}>
             <View style={styles.quietRow}>
@@ -438,6 +463,7 @@ export function SettingsScreen({
                   {t('settings.start')}
                 </Text>
                 <TextInput
+                  editable={!savingOutput}
                   value={startDraft}
                   onChangeText={setStartDraft}
                   placeholder="22:00"
@@ -458,6 +484,7 @@ export function SettingsScreen({
                   {t('settings.end')}
                 </Text>
                 <TextInput
+                  editable={!savingOutput}
                   value={endDraft}
                   onChangeText={setEndDraft}
                   placeholder="08:00"
@@ -476,7 +503,9 @@ export function SettingsScreen({
             </View>
             {quietError ? (
               <Text style={[styles.quietError, { color: theme.colors.danger }]}>{quietError}</Text>
-            ) : null}
+            ) : (
+              saveError
+            )}
             <Button
               label={t('common.save')}
               variant="primary"
@@ -490,8 +519,12 @@ export function SettingsScreen({
         <AppBottomSheet
           visible={intervalSheetOpen}
           title={t('settings.reminderInterval')}
-          onClose={() => setIntervalSheetOpen(false)}
+          onClose={() => {
+            setIntervalSheetOpen(false);
+            setSaveFailed(false);
+          }}
         >
+          {saveError}
           {REMINDER_INTERVALS.map((minutes, idx) => (
             <ListRow
               key={minutes}
@@ -502,10 +535,14 @@ export function SettingsScreen({
               }
               selected={cooldown === minutes}
               showDivider={idx < REMINDER_INTERVALS.length - 1}
-              onPress={() => {
-                setIntervalSheetOpen(false);
-                void updateOutput({ cooldownMinutes: minutes });
-              }}
+              onPress={
+                savingOutput
+                  ? undefined
+                  : async () => {
+                      if (await updateOutput({ cooldownMinutes: minutes }))
+                        setIntervalSheetOpen(false);
+                    }
+              }
             />
           ))}
         </AppBottomSheet>
