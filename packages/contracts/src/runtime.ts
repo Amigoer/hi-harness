@@ -58,6 +58,8 @@ export interface RuntimeCapabilities {
   kind: RuntimeKind;
   version: string;
   supportsResume: boolean;
+  /** The native runtime can start a turn (e.g. OpenClaw `chat.send` with observable `chat` events). Missing means unsupported. */
+  supportsTurnStart?: boolean;
   supportsSteer: boolean;
   /** Safe to append without creating an unobserved native follow-up. Missing means unsupported. */
   supportsCurrentRunSteer?: boolean;
@@ -203,6 +205,12 @@ export type RuntimeEvent = {
   | { type: 'approval_required'; approvalRef: string; request: RuntimeApproval }
   | { type: 'approval_resolved'; approvalRef: string; decision: 'allow' | 'deny' | 'expired' }
   | {
+      type: 'steer_updated';
+      inputId: string;
+      attemptId?: string;
+      receipt: RuntimeControlReceipt;
+    }
+  | {
       type: 'terminal';
       state: 'succeeded' | 'failed' | 'cancelled' | 'unknown_outcome';
       failureReason?: RuntimeFailureReason;
@@ -219,6 +227,11 @@ export type RuntimeControlReceipt = {
   nativeInputId?: string;
   reason?: string;
 };
+
+export interface RuntimeSteerOptions {
+  inputId?: string;
+  attemptId?: string;
+}
 
 export type RuntimeApprovalDecision = 'allow' | 'deny' | 'allow-always';
 export interface ComputerUseAppGrant {
@@ -298,7 +311,11 @@ export interface RuntimeAdapter {
   updateSessionSystemPrompt?(session: RuntimeSession, context: ContextPack): Promise<void>;
   send(input: RuntimeRunInput): Promise<RuntimeRunHandle>;
   observe(handle: RuntimeRunHandle, afterSequence?: number): AsyncIterable<RuntimeEvent>;
-  steer(handle: RuntimeRunHandle, instruction: string): Promise<RuntimeControlReceipt>;
+  steer(
+    handle: RuntimeRunHandle,
+    instruction: string,
+    options?: RuntimeSteerOptions,
+  ): Promise<RuntimeControlReceipt>;
   interrupt(handle: RuntimeRunHandle): Promise<RuntimeControlReceipt>;
   respondUserInput?(
     handle: RuntimeRunHandle,

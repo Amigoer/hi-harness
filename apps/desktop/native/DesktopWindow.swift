@@ -139,6 +139,9 @@ private final class DesktopTitlebarDragView: NSView {
     private let config: CollectorConfig
     private var window: NSWindow!
     private var titlebarDragHeight: NSLayoutConstraint?
+    private weak var compactPetButton: NSButton?
+    private var chatMessageFrames: [NSRect] = []
+    private var petDock = CompanionPetDock()
     private var windowButtonBounds: [ObjectIdentifier: NSRect] = [:]
     private var developerToolsWindow: NSWindow?
     private weak var developerToolsWebView: WKWebView?
@@ -357,6 +360,21 @@ private final class DesktopTitlebarDragView: NSView {
             topDrag.topAnchor.constraint(equalTo: content.topAnchor),
             dragHeight,
         ])
+        let petButton = NSButton(title: "", target: self, action: #selector(expandDockedPet))
+        petButton.image = NSImage(systemSymbolName: "pawprint.fill", accessibilityDescription: nil)
+        petButton.imagePosition = .imageOnly
+        petButton.isBordered = false
+        petButton.isHidden = true
+        petButton.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(petButton, positioned: .above, relativeTo: topDrag)
+        NSLayoutConstraint.activate([
+            petButton.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            petButton.topAnchor.constraint(equalTo: content.topAnchor, constant: 3),
+            petButton.widthAnchor.constraint(equalToConstant: 26),
+            petButton.heightAnchor.constraint(equalToConstant: 24),
+        ])
+        compactPetButton = petButton
+        updatePetButtonLabel()
         content.layoutSubtreeIfNeeded()
         let inset = nativeTitlebarInset()
         dragHeight.constant = inset
@@ -456,9 +474,12 @@ private final class DesktopTitlebarDragView: NSView {
         companion.onUnreadChanged = { [weak self] in self?.publishUnread() }
         pets.onChanged = { [weak self] in self?.publishPetChanged() }
         companion.onPetVisibilityChanged = { [weak self] visible in
-            guard let self, let web = self.webView, self.location.allows(web.url) else { return }
+            guard let self else { return }
+            self.updatePetDock()
+            guard let web = self.webView, self.location.allows(web.url) else { return }
             web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('hh-pet-visibility-changed', {detail: visible}));", arguments: ["visible": visible], in: nil, in: .page, completionHandler: nil)
         }
+        companion.onPetFrameChanged = { [weak self] in self?.updatePetDock() }
         companion.onManagePets = { [weak self] in
             guard let self else { return }
             self.window.makeKeyAndOrderFront(nil); NSApplication.shared.activate(ignoringOtherApps: true)
@@ -482,8 +503,41 @@ private final class DesktopTitlebarDragView: NSView {
     var isUpdateWindowActive: Bool {
         NSApp.isActive && window?.isKeyWindow == true && window?.isMiniaturized == false
     }
-    func windowDidBecomeKey(_ notification: Notification) { updates?.windowOpened(); queuePresence() }
-    func windowDidResignKey(_ notification: Notification) { queuePresence() }
+    func windowDidBecomeKey(_ notification: Notification) { updates?.windowOpened(); queuePresence(); updatePetDock() }
+    func windowDidResignKey(_ notification: Notification) { queuePresence(); updatePetDock() }
+    func windowDidMove(_ notification: Notification) { updatePetDock() }
+
+    @objc private func expandDockedPet() {
+        petDock.expand()
+        updatePetDock()
+    }
+
+    private func updatePetButtonLabel() {
+        let label = DesktopLanguage.text("展开桌宠", "Expand desktop pet")
+        compactPetButton?.toolTip = label
+        compactPetButton?.setAccessibilityLabel(label)
+    }
+
+    private func updatePetDock() {
+        guard let window, let web = webView, let button = compactPetButton,
+              let content = button.superview else { return }
+        let frames = chatMessageFrames.map { frame in
+            let bounds = web.bounds
+            let y = web.isFlipped ? bounds.minY + frame.minY : bounds.maxY - frame.maxY
+            let rect = NSRect(x: bounds.minX + frame.minX, y: y, width: frame.width, height: frame.height)
+            return window.convertToScreen(web.convert(rect, to: nil))
+        }
+        let dockFrame = window.convertToScreen(content.convert(button.frame, to: nil))
+        let canDock = isUpdateWindowActive && !dockFrame.isEmpty && !frames.contains { $0.intersects(dockFrame) }
+        let compact = petDock.isCompact(pet: companion.visiblePetFrame, messages: frames, canDock: canDock)
+        button.isHidden = !compact
+        companion.setPetCompacted(compact)
+    }
+
+    private func clearChatPetFrames() {
+        chatMessageFrames = []
+        updatePetDock()
+    }
     @objc private func toggleDeveloperTools() {
         if let tools = developerToolsWindow {
             if tools.isKeyWindow {
@@ -555,6 +609,7 @@ private final class DesktopTitlebarDragView: NSView {
     private func updateNativeTitlebar(_ notification: Notification) {
         guard let changed = notification.object as? NSWindow, changed === window else { return }
         positionWindowButtons()
+        updatePetDock()
         let inset = nativeTitlebarInset()
         titlebarDragHeight?.constant = inset
         webView?.callAsyncJavaScript(
@@ -603,6 +658,7 @@ private final class DesktopTitlebarDragView: NSView {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         guard webView === self.webView else { return }
         cancelSpeechCapture()
+        clearChatPetFrames()
         companionPageReady = false; visibleTaskId = nil; visibleConversationId = nil; sync.close(); cancelAssets()
     }
     /// WKWebView only opens a file picker for `<input type="file">` through this delegate.
@@ -616,6 +672,7 @@ private final class DesktopTitlebarDragView: NSView {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         if webView === developerToolsWebView { closeDeveloperTools(); return }
         guard webView === self.webView else { return }
+        clearChatPetFrames()
         onMonitoring?(["kind": "native_incident", "code": "web_content_process_terminated", "message": "WKWebView content process terminated"]); companionPageReady = false; visibleTaskId = nil; visibleConversationId = nil; sync.close(); cancelAssets() }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if onLaunchContentReady == nil {
@@ -1009,6 +1066,7 @@ private final class DesktopTitlebarDragView: NSView {
         if method == "setDesktopLanguage" {
             guard let value = input["locale"] as? String, let language = DesktopLanguage(rawValue: value) else { throw BridgeError(code: "invalid_request") }
             language.save()
+            updatePetButtonLabel()
             if let webView { DesktopLanguage.install(in: webView.configuration) }
             return NSNull()
         }
@@ -1087,6 +1145,21 @@ private final class DesktopTitlebarDragView: NSView {
             guard id == nil || id!.range(of: "^[A-Za-z0-9_-]{1,160}$", options: .regularExpression) != nil else { throw BridgeError(code: "invalid_request") }
             visibleConversationId = id
             companion.viewingDidChange()
+            return NSNull()
+        case "chatPetOverlap":
+            guard let frames = input["frames"] as? [[String: Double]], frames.count <= 128 else {
+                throw BridgeError(code: "invalid_request")
+            }
+            chatMessageFrames = try frames.map { frame in
+                guard let left = frame["left"], let top = frame["top"],
+                      let right = frame["right"], let bottom = frame["bottom"],
+                      [left, top, right, bottom].allSatisfy({ $0.isFinite }),
+                      left >= 0, top >= 0, right > left, bottom > top else {
+                    throw BridgeError(code: "invalid_request")
+                }
+                return NSRect(x: left, y: top, width: right - left, height: bottom - top)
+            }
+            updatePetDock()
             return NSNull()
         case "companionOpen":
             guard let key = input["key"] as? String, key.count <= 600 else { throw BridgeError(code: "invalid_request") }
@@ -1419,6 +1492,8 @@ private final class DesktopTitlebarDragView: NSView {
                   DesktopLocation.allowsGoalUpdatesV2Route(verb: verb, path: path) ||
                   (path.count < 600 && (
                       (verb == "POST" && (path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")) ||
+                      (verb == "GET" && (path == "/v1/direct-access/status" || path == "/v1/devices")) ||
+                      (verb == "POST" && (path == "/v1/direct-access/settings" || path == "/v1/devices/pairing" || path == "/v1/devices/pairing/clear" || path.range(of: #"^/v1/devices/[a-zA-Z0-9_-]{1,128}/(?:revoke|rename)$"#, options: .regularExpression) != nil)) ||
                       path == "/v1/sidechat-title/settings" || path == "/v1/browser/pairing" || (verb == "POST" && path == "/v1/browser/revoke") ||
                       path.range(of: #"^/v1/(outputs/(?:settings|review-models)|debug/traces|memory-store/(?:status|maintenance|embedding/settings|graph/(?:retry|settings)|recent/(?:ingest|recall|list|jsonl/(?:import|recall|delete)|windows/(?:claim|finish)))|memories(?:/(?:recall|list|graph)|/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:/delete|/conflicts)?)?|diagnostics/upload|pets(?:\?petApiVersion=1|/[a-z][a-z0-9-]{0,63}/delete)|plugins(?:/catalog|/ui\?platform=desktop&uiApiVersion=1|/[a-z][a-z0-9-]{0,63}/(?:config|enable|disable|ideas/[a-z][a-z0-9-]{0,63}/(?:start|status)|http(?:/[a-zA-Z0-9_-]+)+))?|agents(?:/[a-zA-Z0-9_-]+/name)?|me(?:/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:/catalog|/[a-zA-Z0-9_-]+/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization/[a-zA-Z0-9_-]+|tasks/counts|goals/[a-zA-Z0-9_-]+/tasks/counts|goals-tasks/version|goal-updates(?:\?(?:cursor=[a-zA-Z0-9_-]+(?:&notified=true)?|notified=true))?|decision-settings(?:/(providers|test|ollama-models))?|background-budget|model-usage/(?:operations|prompt-settings|prompts/[a-f0-9-]{36})|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:/(?:discover-gpt|import-gpt|[a-f0-9-]{36}/delete))?|model-providers(?:/[a-z][a-z0-9-]{0,63}/models)?|harness-installations(?:/codex(?:\?view=selected|/(?:select|update))?|/(?:pi|codex|openclaw|opencode|antigravity)/(?:install|connect|status)|/claude-code/status|/dsh/(?:install|status|setup|configure(?:/cancel)?))?|runtime-profiles(?:/codex/default-connection|/[a-zA-Z0-9_-]+/(?:models|sidechat-permission)|\?view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?|\?kind=codex&view=selection|\?kind=(?:pi|codex|openclaw|opencode|claude-code|antigravity|dsh)(?:&view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?)?|computer-use/apps(?:/[a-f0-9]{64}/revoke)?|conversations/[a-zA-Z0-9_-]+/artifacts(?:/[a-f0-9-]{36}/preview)?|chat/sidechats|chat/history-sources|chat/history-sessions(?:/(?:create|resume)|\?profileId=[a-zA-Z0-9_-]{1,100}(?:&(?:cursor|query|limit)=[^&#\s]{0,512}){0,3})|chat/references(?:/(list|prepare|projects|[a-f0-9]{64}))?|chat/memory/(agent|user)|chat/memory-documents(?:\?[^|)]+)?(?:/[^|)]+)?|events/(?:batches/[a-zA-Z0-9_-]+|[a-f0-9]{64}(?:/request(?:\?batchId=[a-zA-Z0-9_-]{1,200})?)?)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|tasks(?:/[a-zA-Z0-9_-]+(?:/(?:complete|confirm|state))?|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)|goals(?:/[a-zA-Z0-9_-]+(?:/(tasks|progress|conversation|state|rules|edit-draft|attention))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|chat/conversations(?:/[a-zA-Z0-9_-]+(?:/(messages(?:\?response=receipt)?|steer|card-response|interrupt|reconcile|runtime|approvals|user-input|runs/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$"#, options: .regularExpression) != nil
                   )) else { throw BridgeError(code: "invalid_request") }

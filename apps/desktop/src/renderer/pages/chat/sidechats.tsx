@@ -36,6 +36,8 @@ type Edit = (
       id: string;
       sources?: SidechatWorkspace['sources'];
       needsPiModel?: boolean;
+      /** Some registered profile is installed/connected, even when none can start a side chat. */
+      anyAvailable?: boolean;
       unconfirmed?: true;
     }
   | { kind: 'folder-create'; id: string }
@@ -95,6 +97,7 @@ export function Sidechats({
         id: string;
         profileId: string;
         sources: SidechatWorkspace['sources'];
+        anyAvailable: boolean;
       }
     | undefined
   >(undefined);
@@ -217,7 +220,7 @@ export function Sidechats({
     const currentRequest = () => mounted.current && request === createVersion.current;
     creatingRef.current = request;
     setCreating(true);
-    const edit: Extract<Edit, { kind: 'create' }> = {
+    let edit: Extract<Edit, { kind: 'create' }> = {
       kind: 'create',
       id: pendingDraft.current?.id ?? id ?? crypto.randomUUID(),
       anchor,
@@ -227,6 +230,7 @@ export function Sidechats({
     try {
       let sources = pendingDraft.current?.sources;
       let needsPiModel = false;
+      let anyAvailable = pendingDraft.current?.anyAvailable ?? false;
       if (!sources) {
         try {
           const current = await (workspaceRequest.current ??
@@ -236,7 +240,10 @@ export function Sidechats({
             setEdit(edit);
             return;
           }
-          ({ sources, needsPiModel } = await readySidechatSources(client, current.sources));
+          ({ sources, needsPiModel, anyAvailable } = await readySidechatSources(
+            client,
+            current.sources,
+          ));
         } catch {
           if (currentRequest()) setEdit(edit);
           return;
@@ -245,36 +252,62 @@ export function Sidechats({
 
       if (!currentRequest()) return;
       setError(undefined);
-      if (sources.length !== 1) {
-        setEdit({ ...edit, sources, needsPiModel });
-        return;
-      }
-
-      try {
-        createWrite.current = request;
+      const rejectedProfiles = new Set<string>();
+      while (currentRequest()) {
+        if (sources.length !== 1) {
+          setEdit({ ...edit, sources, needsPiModel, anyAvailable });
+          return;
+        }
         // Reuse both keys until confirmed: the service deduplicates clientConversationId.
         // A sidebar refresh cannot resolve this key to its server-generated conversation ID.
         const draft = (pendingDraft.current ??= {
           id: edit.id,
           profileId: sources[0]!.profileId,
           sources,
+          anyAvailable,
         });
-        const chat = await createSidechatDraft(client, draft.profileId, draft.id);
-        pendingDraft.current = undefined;
-        if (currentRequest()) {
-          setEdit(undefined);
-          created(chat);
-        } else if (mounted.current) {
-          void refresh(true);
-        }
-      } catch (error) {
-        if (isSidechatModelRequired(error)) {
+        try {
+          createWrite.current = request;
+          const chat = await createSidechatDraft(client, draft.profileId, draft.id);
           pendingDraft.current = undefined;
-          if (currentRequest()) setEdit({ ...edit, sources: [], needsPiModel: true });
+          if (currentRequest()) {
+            setEdit(undefined);
+            created(chat);
+          } else if (mounted.current) {
+            void refresh(true);
+          }
           return;
+        } catch (error) {
+          if (!isSidechatModelRequired(error)) {
+            // Keep the pending identity even if closing the editor invalidated this request.
+            if (currentRequest()) setEdit({ ...edit, sources, anyAvailable, unconfirmed: true });
+            return;
+          }
+          pendingDraft.current = undefined;
+          createWrite.current = 0;
+          if (!currentRequest()) return;
+
+          rejectedProfiles.add(draft.profileId);
+          needsPiModel = true;
+          sources = [];
+          try {
+            // An in-flight list may predate the rejection. Wait before reading current sources.
+            await workspaceRequest.current;
+            if (!currentRequest()) return;
+            const current = await refresh();
+            if (!currentRequest()) return;
+            if (current) {
+              // A catalog read can still list a model after the service rejected the draft.
+              ({ sources, anyAvailable } = await readySidechatSources(
+                client,
+                current.sources.filter((source) => !rejectedProfiles.has(source.profileId)),
+              ));
+            }
+          } catch {
+            // The Pi configuration hint is still valid when discovery fails.
+          }
+          if (sources.length) edit = { ...edit, id: crypto.randomUUID() };
         }
-        // Keep the pending identity even if closing the editor invalidated this request.
-        if (currentRequest()) setEdit({ ...edit, sources, unconfirmed: true });
       }
     } finally {
       if (creatingRef.current === request) {
@@ -777,6 +810,9 @@ function SidechatEditor({
     runtimeStatus,
     chosenProfileId,
   );
+  // A connected runtime that cannot start a side chat still exists, so reserve the
+  // "install a CLI" guidance for when nothing is installed or connected at all.
+  const anyAvailable = edit.kind === 'create' && edit.anyAvailable === true;
   const [folderId, setFolderId] = useState(
     edit.kind === 'session'
       ? (edit.session.folderId ?? '')
@@ -966,7 +1002,9 @@ function SidechatEditor({
                       ? 'desktop.sidechats.loadFailed'
                       : needsPiModel
                         ? 'desktop.chat.noModels'
-                        : 'desktop.sidechats.noRuntime',
+                        : anyAvailable
+                          ? 'desktop.sidechats.runtimeNotSidechatReady'
+                          : 'desktop.sidechats.noRuntime',
                 )}
               />
             </label>
@@ -976,7 +1014,9 @@ function SidechatEditor({
                   {t(
                     needsPiModel
                       ? 'desktop.sidechats.configurePiModel'
-                      : 'settings.harnessSettings.installACompatibleCliThen',
+                      : anyAvailable
+                        ? 'desktop.sidechats.runtimeNotSidechatReadyHint'
+                        : 'settings.harnessSettings.installACompatibleCliThen',
                   )}
                 </p>
                 <button type="button" className="pill" onClick={onConfigureRuntime}>

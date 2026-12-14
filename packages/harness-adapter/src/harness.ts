@@ -39,6 +39,7 @@ import type {
   Session,
   SessionOptions,
   Snapshot,
+  SteerOptions,
   HarnessModel,
   Tool,
   AtomicCapability,
@@ -753,6 +754,7 @@ export class Harness {
     return this.observer.sync('api.run.release', { 'hh.run.id': id }, () => {
       const execution = this.execution(id);
       if (!execution.ended) throw new Error('Run still observed');
+      execution.releaseSteers();
       this.executions.delete(id);
     });
   }
@@ -784,29 +786,58 @@ export class Harness {
     execution.controller.abort();
     return { status: 'accepted' }; // Native cancellation terminal is a separate event.
   }
-  steer(id: string, input: string): Promise<ControlReceipt> {
+  steer(id: string, input: string, options?: SteerOptions): Promise<ControlReceipt> {
+    const identity = options && { ...options };
     return this.observer.async(
       'api.run.steer',
       { 'hh.run.id': id },
-      () => this.steerInternal(id, input),
+      () => this.steerInternal(id, input, identity),
       (receipt) => (receipt.status === 'unknown' ? 'unknown' : 'completed'),
       undefined,
       (receipt) => ({ 'hh.control.status': receipt.status }),
     );
   }
-  private async steerInternal(id: string, input: string): Promise<ControlReceipt> {
+  private async steerInternal(
+    id: string,
+    input: string,
+    options?: SteerOptions,
+  ): Promise<ControlReceipt> {
     if (typeof input !== 'string' || !input.trim()) throw new Error('Steering input required');
     const execution = this.execution(id);
-    if (execution.ended) throw new RunNotActiveError();
+    const { inputId, attemptId } = options ?? {};
+    if (!execution.ended && this.driver.steer) await execution.accepted;
+    if (execution.ended) {
+      // A duplicate can race the terminal event. Preserve its original delivery
+      // evidence before Runtime interprets an inactive run as safe to retry.
+      const receipt = inputId !== undefined && execution.steerReceipt(inputId, attemptId);
+      if (receipt) return receipt;
+      throw new RunNotActiveError();
+    }
     if (!this.driver.steer) return { status: 'not_supported', disposition: 'next-turn' };
-    await execution.accepted;
     if (!execution.nativeRunId) return { status: 'unknown' };
-    if (execution.ended) throw new RunNotActiveError();
-    return (
-      (await this.driver.steer(execution.nativeSessionId, execution.nativeRunId, input)) ?? {
-        status: 'accepted',
+    if (inputId !== undefined) {
+      const existing = execution.beginSteer(inputId, attemptId);
+      if (existing) return existing;
+    }
+    try {
+      const raw = await this.driver.steer(
+        execution.nativeSessionId,
+        execution.nativeRunId,
+        input,
+        options,
+      );
+      const receipt: ControlReceipt =
+        raw ?? (inputId !== undefined ? { status: 'unknown' } : { status: 'accepted' });
+      return inputId !== undefined ? execution.completeSteer(inputId, attemptId, receipt) : receipt;
+    } catch (error) {
+      if (inputId !== undefined) {
+        const confirmed = execution.completeSteer(inputId, attemptId, {
+          status: 'unknown',
+        });
+        if (confirmed.status !== 'unknown') return confirmed;
       }
-    );
+      throw error;
+    }
   }
   /** Caller is the trusted Policy boundary. Replies are once-only, never a new dispatch. */
   respondApproval(
@@ -1308,6 +1339,7 @@ export class Harness {
     if ([...this.bindings.values()].some((b) => b.busy || b.pendingTools))
       throw new Error('Session busy');
     await this.observer.async('native.dispose', {}, () => this.driver.dispose());
+    for (const execution of this.executions.values()) execution.releaseSteers();
     this.executions.clear();
     this.disposed = true;
   }

@@ -29,6 +29,8 @@ export interface ExternalMessageInput {
 export interface DeliverMessageInput {
   /** Trusted host operations that neither wake nor steer the model. */
   transcriptOnly?: true;
+  /** Host-only. Commit attachment ownership in the message transaction, before dispatch. */
+  bindAttachments?: (tx: import('@hi-harness/storage').StorageTransaction) => Promise<void>;
   /** Trusted Event receiver's admission token, revalidated atomically before enqueuing. */
   eventAdmission?: { runId: string | null };
   /** 仅控制聊天展示：省略显示 text，非空替换文案，空串隐藏无引用消息；模型仍使用 text。 */
@@ -70,7 +72,7 @@ export interface ConversationModelUpgrade {
 export interface ConversationService {
   sidechatConversations(
     context: RequestContext,
-    page?: { limit: number; before?: string; onlyId?: string },
+    page?: { limit: number; before?: string; onlyId?: string; archived?: boolean },
   ): Promise<ConversationView[]>;
   setSidechatOrigin(
     context: RequestContext,
@@ -204,6 +206,16 @@ export interface ConversationService {
     },
   ): Promise<MessageView>;
   steer(context: RequestContext, input: SendMessageInput & { runId: string }): Promise<MessageView>;
+  applySteerReceipt?(
+    context: RequestContext,
+    input: {
+      conversationId: string;
+      runId: string;
+      inputId: string;
+      attemptId?: string;
+      receipt: import('@hi-harness/contracts').RuntimeControlReceipt;
+    },
+  ): Promise<void>;
   /** Consistent notification facts: all on a cold read, affected turns on an available cursor. */
   attentionInput(
     context: RequestContext,

@@ -170,11 +170,11 @@ function matchesConversationRowPredicate(
       if (!obj) return false;
       const purpose = typeof obj['purpose'] === 'string' ? obj['purpose'] : 'main';
       if (query.recentSidechats) {
-        const { before, onlyId } = query.recentSidechats;
+        const { before, onlyId, archived } = query.recentSidechats;
+        const isArchived = obj['sidechatArchived'] === true || obj['sidechatArchived'] === 1;
         if (
           obj['purpose'] !== 'history' ||
-          obj['sidechatArchived'] === true ||
-          obj['sidechatArchived'] === 1 ||
+          (archived === true ? !isArchived : isArchived) ||
           obj['sidechatOrigin'] === 'external'
         ) {
           return false;
@@ -657,6 +657,23 @@ export class TransactionRecorder implements StorageService {
       };
 
       const tx: RecorderTransaction = {
+        async *channelGroupIds(collection, principalId, connectionId) {
+          if (collection !== 'channel_checkpoints' && collection !== 'channel_sync')
+            throw new ApplicationError('invalid_request', 'Invalid channel group collection');
+          // Bound the scan to [principal, connection, "..."] including retired groups. Use the
+          // recorder's list so pending writes and read-set validation stay in this transaction.
+          const prefix = JSON.stringify([principalId, connectionId, '']).slice(0, -2);
+          let cursor = prefix;
+          for (;;) {
+            const page = await tx.list(collection, { cursor, limit: 100 });
+            for (const { id } of page.items) {
+              if (!id.startsWith(prefix)) return;
+              yield id;
+            }
+            if (!page.nextCursor) return;
+            cursor = page.nextCursor;
+          }
+        },
         eventInboxTargets: async (query) => {
           check();
           recordStreamReadVersion('event_inbox');

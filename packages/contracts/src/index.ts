@@ -10,8 +10,13 @@ export {
   pluginLocaleTagSchema,
   pluginInstallCommand,
   pluginInstallOptions,
+  PluginInstallationChangedError,
   PluginPermissionError,
+  PluginInstallError,
   pluginPermissionsSchema,
+  pluginGrantsSchema,
+  isBasicPluginPermission,
+  pluginCommandSchemas,
   pluginPermissionSchema,
   pluginUpdateCommand,
   pluginUninstallOptions,
@@ -34,6 +39,12 @@ export * from './event-search.js';
 export * from './decision.js';
 export type * from './event-record.js';
 export type * from './chat.js';
+export type { ChatAttachmentView } from './chat-attachment.js';
+export {
+  CHAT_ATTACHMENT_MAX_BYTES,
+  CHAT_ATTACHMENT_MAX_PER_MESSAGE,
+  CHAT_ATTACHMENT_ID_PATTERN,
+} from './chat-attachment.js';
 export * from './sidechats.js';
 export type * from './diagnostics.js';
 export type * from './tool.js';

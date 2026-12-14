@@ -33,3 +33,5 @@ DSH 可通过 ACP 资源链接读取文件。在输入框添加或拖入 PNG 后
 ## 选择参考模块
 
 调用方 API 见 `packages/harness-adapter/api.html`，实现驱动见 `packages/harness-adapter/driver-api.html`，两份手册都提供英文视图。同目录的 `examples/` 有可运行示例，README 说明如何从源码打包。各驱动的配置在对应的 `packages/harness-driver-*/src/contract.ts` 中定义，构建选项见 `distributions/public/harness.build.json`。
+
+如需跟踪运行中的追加指令，调用 `harness.steer(runId, instruction, { inputId, attemptId })`。交付结果未知时继续观察原 Run，等待同一输入和尝试对应的 `steer.updated` 事件。重试时保留原输入 ID，仅在确认未交付后使用新的尝试 ID。Run 的成功或失败与追加回执分别判断。

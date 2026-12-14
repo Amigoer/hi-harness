@@ -287,7 +287,25 @@ test('Nest HTTP and WS project one durable queue through Runtime tools, approval
   await eventually(() => desktopSnapshots.at(-1)?.status === 'awaiting_approval');
   assert.ok(desktopSnapshots.at(-1).events.some((row) => row.event.type === 'tool_started'));
   assert.equal(runtimes.calls.length, 1);
-  await request('/v1/chat/conversations/' + chat.conversationId + '/approvals', 'POST', {
+  const approvalsPath = '/v1/chat/conversations/' + chat.conversationId + '/approvals';
+  const runId = desktopSnapshots.at(-1).runId;
+  const pending = await request(approvalsPath + '?runId=' + runId);
+  assert.deepEqual(
+    pending.requests.map((item) => item.id),
+    ['approval'],
+  );
+  assert.deepEqual(
+    (await request('/v1/chat/conversations/other/approvals?runId=' + runId)).requests,
+    [],
+  );
+  const stale = await fetch(gateway.url + approvalsPath, {
+    method: 'POST',
+    headers: { authorization: 'Bearer test', 'content-type': 'application/json' },
+    body: JSON.stringify({ runId: 'stale', approvalId: 'approval', decision: 'allow' }),
+  });
+  assert.equal(stale.status, 409);
+  await request(approvalsPath, 'POST', {
+    runId,
     approvalId: 'approval',
     decision: 'allow',
   });
@@ -295,6 +313,7 @@ test('Nest HTTP and WS project one durable queue through Runtime tools, approval
     (await bundle.conversations.snapshot(owner)).turns.every((turn) => turn.state === 'succeeded'),
   );
   assert.equal(runtimes.calls.length, 2);
+  assert.deepEqual((await request(approvalsPath + '?runId=' + runId)).requests, []);
   const snapshot = await bundle.conversations.snapshot(owner);
   assert.deepEqual(
     snapshot.messages
@@ -563,6 +582,25 @@ test('a failed opening turn can receive a title without an assistant reply', asy
   await eventually(async () => (await side.title()) === 'Deployment failure');
 });
 
+test('shutdown drains execution once while final conversation reads are still available', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  t.after(() => storage.close());
+  const reads = [];
+  const service = createConversationService({
+    storage,
+    runtimeProfileId: 'codex',
+    execution: {
+      async close() {
+        reads.push((await service.get(owner, conversationId)).conversationId);
+      },
+    },
+  });
+  const { conversationId } = await service.main(owner);
+  await Promise.all([service.close(), service.close()]);
+  assert.deepEqual(reads, [conversationId]);
+  await assert.rejects(service.get(owner, conversationId), { code: 'unavailable' });
+});
+
 test('a queued opening message freezes its owner and model and is attempted once across restart', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   const budget = Promise.withResolvers();
@@ -812,4 +850,51 @@ test('selectRuntime session initialization does not compile historical non-user 
   assert.equal(compileInputs[0].messages.length, 0);
   assert.equal(compileInputs[0].continuationOnly, true);
   assert.equal(runtimes.sessions.at(-1)?.context.runtime?.model?.id, 'model-b');
+});
+
+test('rejects a model switch on an OpenClaw side chat bound by its first turn', async (t) => {
+  const runtimes = fakeRuntimes();
+  const openclaw = { profileId: 'openclaw', kind: 'openclaw', hostId: 'local' };
+  runtimes.list = () => [openclaw];
+  runtimes.historySources = () => [openclaw];
+  runtimes.sidechatSources = () => [openclaw];
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'openclaw',
+    pollIntervalMs: 15,
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+
+  // A normal side chat has no imported historySession; the first turn persists the native
+  // binding in conversation-runtime-sessions, which is what the resume path reads.
+  const draft = await bundle.chat.createHistoryDraft(owner, 'openclaw', randomUUID());
+  const id = draft.conversationId;
+  const { turn } = await bundle.conversations.send(owner, {
+    conversationId: id,
+    clientMessageId: randomUUID(),
+    text: 'first turn',
+  });
+  await eventually(async () =>
+    (await bundle.conversations.snapshot(owner, id)).turns.some(
+      (entry) => entry.turnId === turn.turnId && entry.state === 'succeeded',
+    ),
+  );
+
+  // The persisted binding, not historySession, must make the switch a rejection (issue #312).
+  await assert.rejects(
+    bundle.chat.selectRuntime(owner, id, {
+      profileId: 'openclaw',
+      model: { id: 'other-model', provider: 'other-provider' },
+    }),
+    (error) => {
+      assert.equal(error.code, 'invalid_request');
+      assert.match(error.message, /cannot switch models/i);
+      return true;
+    },
+  );
 });

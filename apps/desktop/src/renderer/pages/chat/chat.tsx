@@ -1113,6 +1113,7 @@ export function ChatView({
     !chat || !chat.canSend,
     () => void chooseFilesFromMention(),
     invalidatePendingSubmit,
+    () => onOpenSettings('runtime'),
   );
   const [petGreeting, setPetGreeting] = useState(0);
   const submittedDraft = useRef('');
@@ -3119,6 +3120,7 @@ export function ChatView({
         ref={messageList}
         composerActions={composerActions}
         hasEarlier={!!chat?.hasEarlier}
+        petOverlapComposer={desktopMain && !hidden && !attention ? chatFooter : null}
         onReachTop={() => {
           if (!chat) return;
           const loaded = historyLimit.current;

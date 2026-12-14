@@ -61,13 +61,15 @@ function messageText(message) {
     : String(content ?? '');
 }
 
-async function startMainHarness(t, { name, plugins, onCompletion }) {
+async function startMainHarness(t, { name, plugins, onCompletion, profileIds = ['pi'] }) {
   const dataRoot = await testDirectory(name);
   const runtimeConfigPath = join(dataRoot, 'runtime.json');
   const pluginCatalog = join(dataRoot, 'plugins.json');
   await writeFile(
     runtimeConfigPath,
-    JSON.stringify({ profiles: [{ kind: 'pi', profileId: 'pi', cwd: dataRoot }] }),
+    JSON.stringify({
+      profiles: profileIds.map((profileId) => ({ kind: 'pi', profileId, cwd: dataRoot })),
+    }),
   );
   await writeCatalog(pluginCatalog, plugins);
 
@@ -345,6 +347,125 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
   assert.match(finalReply?.text ?? '', /gross GMV minus cancellations and refunds/);
 
   await t.waitFor(async () => assert.equal(await harness.service.tryPauseForRestart(), true), {
+    timeout: 10_000,
+  });
+});
+
+test('Main completes the original follow-up once after switching to a new Pi session', async (t) => {
+  const request = 'Tell me when the dispatch date for the test shipment is confirmed.';
+  const taskTitle = 'Report the confirmed dispatch date';
+  const confirmation = 'The warehouse confirmed that the test shipment leaves on Friday.';
+  const result = 'The test shipment is scheduled to leave on Friday.';
+  let recoveredTask;
+
+  const harness = await startMainHarness(t, {
+    name: 'hh-main-cross-session-followup-',
+    plugins: ['storage-sqlite'],
+    profileIds: ['pi', 'pi-followup'],
+    onCompletion({ model, messages }, res) {
+      const latest = messages.at(-1);
+      if (latest?.role === 'user') {
+        const input = messageText(latest);
+        if (input.includes(confirmation)) {
+          return writeSseTurn(res, model, ['list-followups', 'tasks_list', { scope: 'current' }]);
+        }
+        if (input.includes(request)) {
+          return writeSseTurn(res, model, [
+            'create-dispatch-followup',
+            'tasks_create',
+            {
+              worker: 'agent',
+              title: taskTitle,
+              description: 'Wait for the warehouse to confirm the dispatch date.',
+              doneWhen: ['Report the confirmed dispatch date to the user'],
+              checkAt: null,
+              dueAt: null,
+            },
+          ]);
+        }
+      }
+      if (latest?.tool_call_id === 'create-dispatch-followup') {
+        return writeSseTurn(res, model, [
+          'ack-dispatch-followup',
+          'request_output',
+          {
+            reason: 'direct_reply',
+            content: {
+              type: 'text',
+              text: 'I will follow up once the dispatch date is confirmed.',
+            },
+          },
+        ]);
+      }
+      if (latest?.tool_call_id === 'list-followups') {
+        const list = JSON.parse(messageText(latest));
+        recoveredTask = list.items?.find((task) => task.title === taskTitle);
+        if (recoveredTask?.state === 'open') {
+          return writeSseTurn(res, model, [
+            'complete-dispatch-followup',
+            'tasks_edit',
+            {
+              taskId: recoveredTask.taskId,
+              expectedRevision: recoveredTask.revision,
+              patch: { state: 'done' },
+            },
+          ]);
+        }
+      }
+      if (latest?.tool_call_id === 'complete-dispatch-followup') {
+        const receipt = JSON.parse(messageText(latest));
+        if (receipt.state === 'done') {
+          return writeSseTurn(res, model, [
+            'report-dispatch-date',
+            'request_output',
+            { reason: 'direct_reply', content: { type: 'text', text: result } },
+          ]);
+        }
+      }
+      return writeSseTurn(res, model);
+    },
+  });
+
+  const { chat, conversationId, gateway, sendAndWait, service } = harness;
+  await sendAndWait(request, 'ask-date');
+  const before = await chat.get(conversationId);
+  assert.ok(before.nativeSessionId);
+  const { items: pending } = await gateway.request('GET', '/v1/tasks?limit=100');
+  assert.equal(pending.length, 1);
+  const [original] = pending;
+  assert.equal(original.title, taskTitle);
+  assert.equal(original.state, 'open');
+  assert.equal(original.conversationId, conversationId);
+  const deliveries = (snapshot) =>
+    snapshot.messages.filter((message) => message.role === 'assistant' && message.text === result);
+  assert.equal(deliveries(before).length, 0);
+
+  await chat.selectRuntime(conversationId, {
+    profileId: 'pi-followup',
+    model: { provider: 'hh-local', id: 'replay-fixture' },
+    permission: 'ask',
+  });
+  await sendAndWait(confirmation, 'confirm-date');
+  const resumed = await chat.get(conversationId);
+  assert.equal(resumed.profileId, 'pi-followup');
+  assert.ok(resumed.nativeSessionId);
+  assert.notEqual(resumed.nativeSessionId, before.nativeSessionId);
+  assert.equal(recoveredTask?.taskId, original.taskId);
+  assert.equal(recoveredTask.revision, original.revision);
+  const completed = await chat.task(original.taskId);
+  assert.equal(completed.state, 'done');
+  assert.equal(completed.conversationId, conversationId);
+  assert.equal(deliveries(resumed).length, 1);
+
+  await sendAndWait(confirmation, 'confirm-date');
+  const { items: afterRetry } = await gateway.request('GET', '/v1/tasks?limit=100');
+  assert.deepEqual(
+    afterRetry.map(({ taskId, revision }) => ({ taskId, revision })),
+    [{ taskId: original.taskId, revision: completed.revision }],
+  );
+  assert.equal(deliveries(await chat.get(conversationId)).length, 1);
+
+  await t.waitFor(async () => assert.equal(await service.tryPauseForRestart(), true), {
     timeout: 10_000,
   });
 });
