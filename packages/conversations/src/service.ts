@@ -1268,6 +1268,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
                       to: trigger.createdAt,
                       throughSeq: trigger.seq - 1,
                       latest: true,
+                      excludeTranscriptOnly: true,
                       limit: recentMainMessageLimit,
                     });
                     recentMainMessages = (await visibleMessages(rows)).filter(

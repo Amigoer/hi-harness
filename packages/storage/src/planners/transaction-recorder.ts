@@ -227,8 +227,9 @@ function matchesConversationRowPredicate(
           return false;
         }
       }
+      if ((query.eventDecision || query.excludeTranscriptOnly) && obj['transcriptOnly'] === true)
+        return false;
       if (query.eventDecision) {
-        if (obj['transcriptOnly'] === true) return false;
         const sourceRef = typeof obj['sourceRef'] === 'string' ? obj['sourceRef'] : '';
         const allowed =
           obj['role'] !== 'system' ||
