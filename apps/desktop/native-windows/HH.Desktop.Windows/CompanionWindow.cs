@@ -6,6 +6,8 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -41,6 +43,12 @@ internal sealed class CompanionWindow : Window
     private readonly Border labelPill;
     private readonly Popup panel = new() { Placement = PlacementMode.Top, StaysOpen = false, AllowsTransparency = true };
     private readonly StackPanel rows = new();
+    private sealed record ApprovalRow(PetApproval Approval, TextBlock Caption, Button Allow);
+    private readonly List<ApprovalRow> approvalRows = new();
+    private readonly Dictionary<PetApproval, string> decisions = new();
+    private CancellationTokenSource? lookup;
+    private PetApproval? confirming;
+    private string? snapshotIdentity;
     private bool covered;
     internal bool Reading => panel.IsOpen;
     private HwndSource? panelSource;
@@ -131,6 +139,7 @@ internal sealed class CompanionWindow : Window
         panel.Closed += (_, _) => {
             if (panelSource is { IsDisposed: false }) panelSource.RemoveHook(PanelMouse);
             panelSource = null;
+            ClearPanel();
             lastClickAt = null;
             RefreshLabel();
         };
@@ -316,6 +325,11 @@ internal sealed class CompanionWindow : Window
         Width = size;
         Height = size + Math.Max(17, 24 * textScale);
         if (appearance != pets.Appearance) { appearance = pets.Appearance; Restart(); }
+        if (snapshotIdentity != pets.Identity) {
+            decisions.Clear();
+            confirming = null;
+            Update(null);
+        }
         RefreshLabel();
         if (handle != IntPtr.Zero && !dragging) Dispatcher.BeginInvoke(Place);
     }
@@ -333,9 +347,61 @@ internal sealed class CompanionWindow : Window
         labelPill.Visibility = pets.LabelAutoHide && !hovered ? Visibility.Hidden : Visibility.Visible;
     }
 
+    private void ClearPanel()
+    {
+        lookup?.Cancel();
+        lookup?.Dispose();
+        lookup = null;
+        approvalRows.Clear();
+        rows.Children.Clear();
+    }
+
+    private async Task LoadApprovals(string identity, CancellationToken token)
+    {
+        // Do not put request details in notification previews or the read ledger.
+        foreach (var group in approvalRows.GroupBy(row => row.Approval.Lookup)) {
+            if (token.IsCancellationRequested) return;
+            JsonElement result;
+            try { result = await pets.ApprovalRequest(group.First().Approval, identity, token); }
+            catch (Exception) { continue; } // Older gateways retain the review action.
+            if (token.IsCancellationRequested || pets.Identity != identity) return;
+            foreach (var row in group) {
+                if (row.Approval.Context(result, main.PetLanguage == "en") is not { } context) continue;
+                row.Caption.Text = context;
+                row.Caption.Foreground = PanelInk;
+                row.Allow.Visibility = Visibility.Visible;
+                row.Allow.IsEnabled = confirming == null;
+                row.Allow.Click += async (_, _) => await ConfirmOnce(row, identity, token);
+            }
+        }
+    }
+
+    private async Task ConfirmOnce(ApprovalRow row, string identity, CancellationToken view)
+    {
+        var approval = row.Approval;
+        if (view.IsCancellationRequested || !panel.IsOpen || pets.Identity != identity ||
+            confirming != null || decisions.ContainsKey(approval)) return;
+        confirming = approval;
+        foreach (var other in approvalRows) other.Allow.IsEnabled = false;
+        row.Allow.Content = main.PetText("pet.approving");
+        var accepted = false;
+        try {
+            // Closing the popup cancels lookups, not a decision that has already been sent.
+            var result = await pets.ApprovalRequest(approval, identity, CancellationToken.None, confirm: true);
+            accepted = result.TryGetProperty("status", out var status) && status.GetString() == "accepted";
+        } catch (Exception) { /* Never retry an uncertain outcome. */ }
+        if (identity != pets.Identity || confirming != approval) return;
+        confirming = null;
+        if (snapshot == null || snapshot.Value.GetProperty("items").EnumerateArray().Any(i => PetApproval.FromItem(i) == approval))
+            decisions[approval] = accepted ? "pet.submitted" : "pet.unconfirmed";
+        // Only the next attention snapshot can remove the request or change the badge.
+        if (panel.IsOpen) RenderPanel();
+        main.RefreshPetAttention();
+    }
+
     private void RenderPanel()
     {
-        rows.Children.Clear();
+        ClearPanel();
         void Empty(string message, string icon) {
             var state = new StackPanel { Margin = new Thickness(0, 38, 0, 0) };
             var glyph = PanelText(icon, 24, FontWeights.Light, Brushes.SteelBlue);
@@ -369,9 +435,11 @@ internal sealed class CompanionWindow : Window
             foreach (var item in group) {
                 var content = new StackPanel { Margin = new Thickness(0, 10, 0, 10) };
                 var (title, summary) = InstalledRuntime.AttentionCopy(item, main.PetLanguage);
+                var isApproval = item.TryGetProperty("kind", out var kind) && kind.GetString() == "approval";
+                if (isApproval) content.Children.Add(PanelText(PetApproval.Source(item, main.PetLanguage == "en"), 11, FontWeights.Normal, PanelMuted));
                 content.Children.Add(PanelText(title, 13, FontWeights.Medium));
-                if (!string.IsNullOrWhiteSpace(summary)) {
-                    var caption = PanelText(summary, 12, FontWeights.Normal, PanelMuted);
+                var caption = PanelText(summary ?? "", 12, FontWeights.Normal, PanelMuted);
+                if (isApproval || !string.IsNullOrWhiteSpace(summary)) {
                     caption.Margin = new Thickness(0, 4, 0, 0);
                     content.Children.Add(caption);
                 }
@@ -384,8 +452,31 @@ internal sealed class CompanionWindow : Window
                     if (pets.MarkResultsRead([item])) Update(snapshot);
                     OpenMainWindow(PetPage.MainChat, item, identity);
                 };
-                rows.Children.Add(message);
+                if (!isApproval) { rows.Children.Add(message); continue; }
+                var card = new StackPanel();
+                var review = PanelText(main.PetText("pet.review") + " ↗", 12, FontWeights.Medium, Brushes.SteelBlue);
+                review.Margin = new Thickness(0, 6, 0, 0);
+                content.Children.Add(review);
+                System.Windows.Automation.AutomationProperties.SetName(message, title + " " + review.Text);
+                card.Children.Add(message);
+                if (identity != null && PetApproval.FromItem(item) is { } approval) {
+                    if (decisions.TryGetValue(approval, out var status) || approval == confirming) {
+                        card.Children.Add(PanelText(main.PetText(status ?? "pet.approving"), 12, FontWeights.Medium,
+                            status == "pet.unconfirmed" ? Brushes.Firebrick : PanelMuted));
+                    } else {
+                        var allow = new Button { Content = main.PetText("pet.approve"), Visibility = Visibility.Collapsed,
+                            HorizontalAlignment = HorizontalAlignment.Right, Padding = new Thickness(12, 5, 12, 5),
+                            Background = Brushes.SteelBlue, Foreground = Brushes.White, BorderThickness = new Thickness(0) };
+                        approvalRows.Add(new(approval, caption, allow));
+                        card.Children.Add(allow);
+                    }
+                }
+                rows.Children.Add(ItemCard(card));
             }
+        }
+        if (identity != null && approvalRows.Count > 0) {
+            lookup = new();
+            _ = LoadApprovals(identity, lookup.Token);
         }
         if (running > 0 || work.Length > 0 || queued > 0) {
             var content = new StackPanel();
@@ -547,7 +638,12 @@ internal sealed class CompanionWindow : Window
     internal void Update(JsonElement? next)
     {
         var changed = snapshot?.GetProperty("cursor").GetString() != next?.GetProperty("cursor").GetString();
+        snapshotIdentity = pets.Identity;
         snapshot = next;
+        if (next is { } live && decisions.Count > 0) {
+            var pending = live.GetProperty("items").EnumerateArray().Select(PetApproval.FromItem).ToHashSet();
+            foreach (var key in decisions.Keys.Where(key => !pending.Contains(key)).ToArray()) decisions.Remove(key);
+        }
         if (covered && IsVisible && !Covered()) Restart();
         var items = next?.GetProperty("items");
         if (items is { } values && main.ViewedCompanionConversation is { } conversation) {

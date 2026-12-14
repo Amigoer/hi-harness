@@ -152,7 +152,10 @@ internal sealed class WindowsNotifications : IDisposable
     private bool IsConnected(JsonElement catalog) => catalog.EnumerateArray().Any(c =>
         c.GetProperty("connectionId").GetString() == runtime.PairedConnection && c.GetProperty("state").GetString() == "connected");
 
-    private async void Tick()
+    private void Tick() => Sync(false);
+    internal void RefreshAttention() => Sync(true);
+
+    private async void Sync(bool attentionOnly)
     {
         if (disposed || !serial.Wait(0)) return;
         var token = epoch.Token;
@@ -160,7 +163,8 @@ internal sealed class WindowsNotifications : IDisposable
         {
             await Bind(token);
             if (revision == null) return;
-            await Task.WhenAll(SyncCapture(token), SyncAttention(token));
+            if (attentionOnly) await SyncAttention(token);
+            else await Task.WhenAll(SyncCapture(token), SyncAttention(token));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (HttpRequestException error) when (error.StatusCode is System.Net.HttpStatusCode.Unauthorized

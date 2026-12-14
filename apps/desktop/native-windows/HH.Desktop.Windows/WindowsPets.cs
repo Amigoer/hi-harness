@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
@@ -80,10 +81,11 @@ internal sealed class WindowsPets : IDisposable
         if (runtime == null && (requested == null || requested != identity)) Reset(false);
     }
 
-    private async Task<byte[]> Read(string path, string? expected, int limit, CancellationToken token)
+    private async Task<byte[]> Read(string path, string? expected, int limit, CancellationToken token, object? body = null)
     {
         var address = new Uri(runtime == null ? owner.PetOrigin : InstalledRuntime.Backend, path);
-        using var request = new HttpRequestMessage(HttpMethod.Get, address);
+        using var request = new HttpRequestMessage(body == null ? HttpMethod.Get : HttpMethod.Post, address);
+        if (body != null) request.Content = JsonContent.Create(body);
         if (expected != null) request.Headers.Add("x-hh-identity", expected);
         if (runtime != null) request.Headers.TryAddWithoutValidation("Cookie", runtime.Cookies.GetCookieHeader(address));
         using var response = runtime != null
@@ -102,9 +104,22 @@ internal sealed class WindowsPets : IDisposable
         return output.ToArray();
     }
 
-    private async Task<JsonElement> Request(string path, string? expected, CancellationToken token) =>
-        runtime != null ? await runtime.Request(path, expected, null, token) :
-            JsonSerializer.Deserialize<JsonElement>(await Read(path, expected, 4 * 1024 * 1024, token));
+    private async Task<JsonElement> Request(string path, string? expected, CancellationToken token, object? body = null) =>
+        runtime != null ? await runtime.Request(path, expected, body, token) :
+            JsonSerializer.Deserialize<JsonElement>(await Read(path, expected, 4 * 1024 * 1024, token, body));
+
+    internal async Task<JsonElement> ApprovalRequest(PetApproval approval, string expected,
+        CancellationToken token, bool confirm = false)
+    {
+        if (disposed || identity != expected) throw new OperationCanceledException();
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(scope.Token, token);
+        request.CancelAfter(TimeSpan.FromSeconds(8));
+        var path = confirm ? approval.Path : approval.Lookup;
+        var body = confirm ? approval.AllowOnce : null;
+        var result = await Request(path, expected, request.Token, body);
+        request.Token.ThrowIfCancellationRequested();
+        return result;
+    }
 
     private void Reset(bool disconnected)
     {
@@ -216,7 +231,7 @@ internal sealed class WindowsPets : IDisposable
         finally { serial.Release(); }
     }
 
-    private async void RefreshDevAttention()
+    internal async void RefreshDevAttention()
     {
         if (disposed || readingAttention || identity == null || !owner.PetVisible || owner.PetCore == null) return;
         readingAttention = true;

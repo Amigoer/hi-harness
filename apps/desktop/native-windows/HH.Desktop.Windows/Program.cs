@@ -462,6 +462,11 @@ internal sealed class DesktopWindow : Window
             ? companionConversation : null;
 
     internal bool PetVisible => pet?.IsVisible == true;
+    internal void RefreshPetAttention()
+    {
+        if (notifications != null) notifications.RefreshAttention();
+        else Pets?.RefreshDevAttention();
+    }
     internal bool PetReading => pet?.Reading == true;
     internal void SetPetVisibility(bool visible)
     {
