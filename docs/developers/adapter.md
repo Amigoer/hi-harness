@@ -33,3 +33,5 @@ A lost connection can leave the caller uncertain whether a tool produced a side 
 ## Choose a reference module
 
 Read `packages/harness-adapter/api.html` for the caller API and `packages/harness-adapter/driver-api.html` to implement a driver. Both manuals include an English view. In the same directory, `examples/` contains runnable examples and the README explains how to pack the adapter from a checkout. Driver-specific configuration is owned by the relevant `packages/harness-driver-*/src/contract.ts`. The public driver selection is in `distributions/public/harness.build.json`.
+
+To track a mid-turn instruction, call `harness.steer(runId, instruction, { inputId, attemptId })`. Keep observing that run for a matching `steer.updated` event if delivery is unknown. Keep the same input identity across retries. Use a new attempt ID only after confirmed non-delivery. The run can finish successfully or fail independently of the input receipt.

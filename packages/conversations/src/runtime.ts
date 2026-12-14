@@ -697,6 +697,17 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     storage: options.storage,
     runtimes: options.runtimes,
     async onEvent(context, owner, runId, event) {
+      if (event.type === 'steer_updated' && owner.kind === 'conversation') {
+        // Persist delivery before recording the event's sequence. A replay can safely apply
+        // the same receipt again if the transcript write was interrupted.
+        await conversations.applySteerReceipt?.(context, {
+          conversationId: owner.conversationId,
+          runId,
+          inputId: event.inputId,
+          ...(event.attemptId !== undefined ? { attemptId: event.attemptId } : {}),
+          receipt: event.receipt,
+        });
+      }
       const recorded = await options.storage.transaction(context, async (tx) => {
         const found = await readRun(tx, context, runId);
         if (!found) throw new Error('run_record_missing');
@@ -1222,7 +1233,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     },
     reconcile: update,
     canSteerCurrent: (context, runId) => execution.canSteerCurrent(context, runId),
-    async steer(context, runId, instruction, pack) {
+    async steer(context, runId, instruction, pack, steerOptions) {
       const sent = pack && steeringBaselines.get(pack);
       const entry = sent?.entry;
       const baseline = sent?.baseline;
@@ -1248,7 +1259,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       let receipt: RuntimeControlReceipt;
       const submittedAt = new Date().toISOString();
       try {
-        receipt = await execution.steer(context, runId, instruction);
+        receipt = await execution.steer(context, runId, instruction, steerOptions);
       } catch (error) {
         // A thrown transport call is uncertain; never advance or retain its diff baseline.
         invalidate();

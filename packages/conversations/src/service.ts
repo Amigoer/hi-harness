@@ -33,6 +33,7 @@ import {
   type RequestContext,
   type TurnView,
   type RuntimeModelSelection,
+  type RuntimeControlReceipt,
   type RunTrigger,
 } from '@hi-harness/contracts';
 import type {
@@ -66,7 +67,13 @@ import {
 } from './runtime-selection.js';
 import { deleteWorkRequest, getWorkRequest, putWorkRequest } from './work-requests.js';
 
-import { ConversationRows, type Control, type Work } from './conversation-rows.js';
+import {
+  activeSteeringCollection,
+  ConversationRows,
+  type ActiveSteering,
+  type Control,
+  type Work,
+} from './conversation-rows.js';
 import type { StorageTransaction } from '@hi-harness/storage';
 
 const backgroundWorkLog = createLogger('background-work');
@@ -376,6 +383,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
       const control =
         (await tx.get<Control>('conversation-control', 'main')) ?? (await createControl(tx));
       let initialQueue: Work[] | undefined;
+      let recoveredSteerPending = false;
       if (!pending.has(scope)) {
         const state = new ConversationRows(tx, control, true);
         initialQueue = await state.work({ unfinished: true });
@@ -385,6 +393,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
           else if (work.requestRef && (work.phase === 'submitted' || work.phase === 'dispatching'))
             work.recoveringAfterRestart = true;
         }
+        recoveredSteerPending = await recoverSteering(state);
         state.control.revision = await state.flush();
       }
       const state = new ConversationRows(tx, control, writable);
@@ -395,7 +404,9 @@ export function createConversationService(deps: ConversationDependencies): Conve
       const heads = new Map<string, Work>();
       const expires: Record<string, number> = {};
       const queue =
-        !writable && initialQueue ? initialQueue : await state.work({ unfinished: true });
+        !writable && !recoveredSteerPending && initialQueue
+          ? initialQueue
+          : await state.work({ unfinished: true });
       for (const work of queue) {
         if (work.phase === 'settled') continue;
         const id = work.view.conversationId;
@@ -407,6 +418,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
       return {
         result,
         sidechatTitle: state.sidechatTitle,
+        recoveredSteerPending,
         queue: {
           revision,
           expires,
@@ -416,6 +428,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
     });
     if (committed.queue && committed.queue.revision >= (pending.get(scope)?.revision ?? 0))
       pending.set(scope, committed.queue);
+    if (committed.recoveredSteerPending) wake(context);
     if (committed.sidechatTitle && !stopping)
       void suggestTitle(structuredClone(context), committed.sidechatTitle).catch(() => {
         // The fallback title was saved with the message. Optional inference is attempted once.
@@ -429,8 +442,154 @@ export function createConversationService(deps: ConversationDependencies): Conve
     return transaction(context, operation, false);
   }
   function wake(context: RequestContext) {
+    if (stopping) return;
     contexts.set(key(context), structuredClone(context));
     tick();
+  }
+  async function admitSteer(
+    state: ConversationRows,
+    requestKey: string,
+    principalId: string,
+    message: MessageView,
+    runId: string,
+  ) {
+    await state.insert(activeSteeringCollection, requestKey, {
+      conversationId: message.conversationId,
+      runId,
+      inputId: message.messageId,
+      seq: message.seq,
+    });
+    await state.insert('conversation-steering', requestKey, {
+      messageId: message.messageId,
+      principalId,
+      runId,
+      phase: 'pending',
+    });
+  }
+
+  function markSending(context: RequestContext, requestKey: string, attemptId: string) {
+    return transaction(context, async (state) => {
+      const steering = await state.get('conversation-steering', requestKey);
+      if (steering?.phase !== 'pending') return false;
+      steering.phase = 'sending';
+      steering.attemptId = attemptId;
+      return true;
+    });
+  }
+
+  async function recoverSteering(state: ConversationRows): Promise<boolean> {
+    let queued = false;
+    let cursor: string | undefined;
+    // The index is keyed by a digest. Restore message order before queueing
+    // multiple pending follow-ups from the same conversation across pages.
+    const active: (ActiveSteering & { requestKey: string })[] = [];
+    do {
+      const page = await state.tx.list<ActiveSteering>(activeSteeringCollection, {
+        limit: 100,
+        ...(cursor !== undefined ? { cursor } : {}),
+      });
+      for (const { id, value } of page.items) {
+        active.push({ ...value, requestKey: id });
+      }
+      cursor = page.nextCursor;
+    } while (cursor !== undefined);
+    for (const value of active.sort((a, b) => a.seq - b.seq)) {
+      const id = value.requestKey;
+      const steering = await state.get('conversation-steering', id);
+      if (steering?.phase === 'pending' || steering?.phase === 'sending') {
+        const result = await applySteerReceiptInTx(
+          state,
+          {
+            ...value,
+            ...(steering.attemptId !== undefined ? { attemptId: steering.attemptId } : {}),
+            receipt:
+              steering.phase === 'sending'
+                ? { status: 'unknown' }
+                : {
+                    status: 'not_supported',
+                    disposition: 'next-turn',
+                    reason: 'runtime_restarted_before_send',
+                  },
+          },
+          true,
+        );
+        queued ||= result.shouldWake;
+      }
+      await state.tx.delete(activeSteeringCollection, id);
+    }
+    return queued;
+  }
+
+  async function applySteerReceiptInTx(
+    state: ConversationRows,
+    input: Omit<ActiveSteering, 'seq'> & {
+      attemptId?: string;
+      requestKey?: string;
+      principalId?: string;
+      receipt: RuntimeControlReceipt;
+    },
+    recovering = false,
+  ): Promise<{ shouldWake: boolean; message?: MessageView }> {
+    const message = await state.message(input.conversationId, input.inputId);
+    if (!message?.steering || message.steering.runId !== input.runId)
+      return { shouldWake: false, ...(message ? { message } : {}) };
+    let requestKey = input.requestKey;
+    if (!requestKey) {
+      const clientMessageId =
+        message.clientMessageId ??
+        (await state.deliveries({ messageIds: [input.inputId], limit: 1 }))[0]?.steer
+          ?.clientMessageId;
+      if (!clientMessageId) return { shouldWake: false, message };
+      requestKey = digest([input.conversationId, clientMessageId]);
+    }
+
+    const steering = await state.get('conversation-steering', requestKey);
+    if (
+      steering?.messageId !== input.inputId ||
+      steering.runId !== input.runId ||
+      (input.principalId !== undefined && steering.principalId !== input.principalId) ||
+      steering.attemptId !== input.attemptId ||
+      steering.phase === 'accepted' ||
+      steering.phase === 'not_delivered' ||
+      (steering.phase === 'pending' &&
+        (!input.requestKey || input.receipt.status !== 'not_supported')) ||
+      (steering.phase === 'unknown' && input.receipt.status === 'unknown')
+    )
+      return { shouldWake: false, message };
+
+    const { receipt } = input;
+    steering.phase =
+      receipt.status === 'accepted'
+        ? 'accepted'
+        : receipt.status === 'not_supported'
+          ? 'not_delivered'
+          : 'unknown';
+    if (!recovering) await state.tx.delete(activeSteeringCollection, requestKey);
+    const delivery = await state.get('conversation-deliveries', requestKey);
+    if (delivery) delivery.receipt = receipt;
+    let shouldWake = false;
+    if (receipt.status === 'not_supported' && delivery?.steer) {
+      delete message.steering;
+      await state.deleteSteering(requestKey);
+      delivery.status = delivery.steer.wake === 'now' ? 'queued' : 'held';
+      shouldWake = delivery.status === 'queued';
+      if (shouldWake) {
+        await enqueue(
+          state,
+          delivery.origin,
+          {
+            conversationId: input.conversationId,
+            clientMessageId: delivery.steer.clientMessageId,
+            ...(delivery.steer.trigger ? { trigger: delivery.steer.trigger } : {}),
+          },
+          message,
+        );
+      }
+    } else {
+      message.steering.receipt = receipt;
+    }
+    await change(state, { type: 'message.updated', message: structuredClone(message) });
+    return { shouldWake, message };
   }
   type ReplyFallback = {
     context: RequestContext;
@@ -2406,16 +2565,21 @@ export function createConversationService(deps: ConversationDependencies): Conve
           origin: structuredClone(context),
           messageId: message.messageId,
           status,
+          ...(runId
+            ? {
+                steer: {
+                  wake: input.wake,
+                  clientMessageId: input.clientMessageId,
+                  ...(input.trigger ? { trigger: structuredClone(input.trigger) } : {}),
+                },
+              }
+            : {}),
         });
         const turn =
           status === 'queued'
             ? await enqueue(state, context, input, message, undefined, pause)
             : undefined;
-        if (runId)
-          await state.insert('conversation-steering', requestKey, {
-            messageId: message.messageId,
-            principalId: context.principalId,
-          });
+        if (runId) await admitSteer(state, requestKey, context.principalId, message, runId);
         return {
           duplicate: false,
           queryMessage: message,
@@ -2442,7 +2606,8 @@ export function createConversationService(deps: ConversationDependencies): Conve
       if ('runId' in admitted && admitted.runId)
         await orderedInput(context, input.conversationId, async () => {
           const runId = admitted.runId!;
-          let receipt: import('@hi-harness/contracts').RuntimeControlReceipt;
+          const attemptId = randomUUID();
+          let receipt: RuntimeControlReceipt;
           let dispatched = false;
           let stage = '检查当前轮追加能力';
           try {
@@ -2485,6 +2650,8 @@ export function createConversationService(deps: ConversationDependencies): Conve
                   pack.owner.conversationId !== input.conversationId)
               )
                 throw new ApplicationError('conflict', 'Context owner mismatch');
+              stage = 'persisting steering attempt';
+              if (!(await markSending(context, requestKey, attemptId))) return;
               dispatched = true;
               stage = '调用执行控制';
               receipt = await execution.steer(
@@ -2492,10 +2659,11 @@ export function createConversationService(deps: ConversationDependencies): Conve
                 runId,
                 pack?.continuation ?? input.text,
                 pack,
+                { inputId: admitted.messageId!, attemptId },
               );
             }
           } catch (error) {
-            // 准备失败可确认未发送；调用执行控制后的异常仍沿用保守的未知回执。
+            // Only a failure before dispatch proves that the input was never sent.
             receipt = dispatched
               ? { status: 'unknown' }
               : { status: 'not_supported', reason: 'input_preparation_failed' };
@@ -2512,16 +2680,14 @@ export function createConversationService(deps: ConversationDependencies): Conve
             );
           }
           await transaction(context, async (state) => {
-            const delivery = (await state.get('conversation-deliveries', requestKey))!;
-            const message = (await state.message(input.conversationId, delivery.messageId))!;
-            delivery.receipt = receipt;
-            if (receipt.status === 'not_supported') {
-              delete message.steering;
-              await state.deleteSteering(requestKey);
-              delivery.status = input.wake === 'now' ? 'queued' : 'held';
-              if (delivery.status === 'queued') await enqueue(state, context, input, message);
-            } else message.steering!.receipt = receipt;
-            await change(state, { type: 'message.updated', message: structuredClone(message) });
+            await applySteerReceiptInTx(state, {
+              conversationId: input.conversationId,
+              runId,
+              inputId: admitted.messageId!,
+              ...(dispatched ? { attemptId } : {}),
+              requestKey,
+              receipt,
+            });
           });
         });
       wake(context);
@@ -2941,7 +3107,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
       });
       if (!admitted.dispatch) return admitted.message;
       return orderedInput(context, input.conversationId, async () => {
-        let receipt: import('@hi-harness/contracts').RuntimeControlReceipt;
+        let receipt: RuntimeControlReceipt;
         try {
           if (!deps.execution?.respondUserInput) throw new Error('User input not supported');
           await deps.execution.respondUserInput(
@@ -3005,7 +3171,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
             message.steering?.runId !== input.runId
           )
             throw new ApplicationError('conflict', 'Steering key reused');
-          return { message, dispatch: false };
+          return { message, dispatch: false as const };
         }
         if (
           (
@@ -3035,6 +3201,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
           throw new ApplicationError('forbidden', 'Run owner mismatch');
         const message = await append(state, {
           conversationId: input.conversationId,
+          clientMessageId: input.clientMessageId,
           role: 'user',
           text: input.text,
           ...(input.displayText === undefined ? {} : { displayText: input.displayText }),
@@ -3045,31 +3212,62 @@ export function createConversationService(deps: ConversationDependencies): Conve
           ...(input.quote ? { quote: input.quote } : {}),
           steering: { runId: input.runId, receipt: { status: 'unknown' } },
         });
-        await state.insert('conversation-steering', requestKey, {
-          messageId: message.messageId,
-          principalId: context.principalId,
-        });
-        return { message, dispatch: true };
+        await admitSteer(state, requestKey, context.principalId, message, input.runId);
+        return { message, dispatch: true as const, requestKey };
       });
       if (!admitted.dispatch) return admitted.message;
       return orderedInput(context, input.conversationId, async () => {
-        let receipt: import('@hi-harness/contracts').RuntimeControlReceipt;
+        const attemptId = randomUUID();
+        let receipt: RuntimeControlReceipt;
+        let dispatched = false;
         try {
           observeQuery(context, admitted.message);
-          receipt = deps.execution?.steer
-            ? await deps.execution.steer(context, input.runId, input.text)
-            : { status: 'not_supported', disposition: 'next-turn' };
+          if (!deps.execution?.steer) {
+            receipt = { status: 'not_supported', disposition: 'next-turn' };
+          } else {
+            if (!(await markSending(context, admitted.requestKey, attemptId))) {
+              return (await read(context, (state) =>
+                state.message(input.conversationId, admitted.message.messageId),
+              ))!;
+            }
+            dispatched = true;
+            receipt = await deps.execution.steer(context, input.runId, input.text, undefined, {
+              inputId: admitted.message.messageId,
+              attemptId,
+            });
+          }
         } catch {
-          // The request may already be owned by the runtime. Persist uncertainty, never enqueue it.
-          receipt = { status: 'unknown' };
+          // The request may already be owned by the runtime if dispatched. Persist uncertainty, never enqueue it.
+          receipt = dispatched
+            ? { status: 'unknown' }
+            : {
+                status: 'not_supported',
+                disposition: 'next-turn',
+                reason: 'input_preparation_failed',
+              };
         }
         return transaction(context, async (state) => {
-          const message = (await state.message(input.conversationId, admitted.message.messageId))!;
-          message.steering!.receipt = receipt;
-          await change(state, { type: 'message.updated', message: structuredClone(message) });
-          return message;
+          const applied = await applySteerReceiptInTx(state, {
+            conversationId: input.conversationId,
+            runId: input.runId,
+            inputId: admitted.message.messageId,
+            ...(dispatched ? { attemptId } : {}),
+            requestKey: admitted.requestKey,
+            receipt,
+          });
+          return (
+            applied.message ??
+            (await state.message(input.conversationId, admitted.message.messageId))!
+          );
         });
       });
+    },
+    async applySteerReceipt(context, input) {
+      if (!input.attemptId || !['accepted', 'not_supported'].includes(input.receipt.status)) return;
+      const result = await transaction(context, (state) =>
+        applySteerReceiptInTx(state, { ...input, principalId: context.principalId }),
+      );
+      if (result.shouldWake) wake(context);
     },
     findExternalMessage(context, conversationId, messageKey) {
       return transaction(context, async (state) => {
