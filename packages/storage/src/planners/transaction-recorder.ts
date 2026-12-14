@@ -228,6 +228,7 @@ function matchesConversationRowPredicate(
         }
       }
       if (query.eventDecision) {
+        if (obj['transcriptOnly'] === true) return false;
         const sourceRef = typeof obj['sourceRef'] === 'string' ? obj['sourceRef'] : '';
         const allowed =
           obj['role'] !== 'system' ||

@@ -2759,14 +2759,12 @@ export function createConversationService(deps: ConversationDependencies): Conve
         const goalConversations = (await state.views()).flatMap((c) =>
           c.goalId ? [{ goalId: c.goalId, conversationId: c.conversationId }] : [],
         );
-        const recent = (
-          await state.messages({
-            conversationId: mainConversationId,
-            eventDecision: true,
-            latest: true,
-            limit: 20,
-          })
-        ).filter((message) => !message.transcriptOnly);
+        const recent = await state.messages({
+          conversationId: mainConversationId,
+          eventDecision: true,
+          latest: true,
+          limit: 20,
+        });
         const turns = recent.length
           ? await state.work({
               conversationId: mainConversationId,

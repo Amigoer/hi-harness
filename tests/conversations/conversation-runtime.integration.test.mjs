@@ -743,6 +743,23 @@ test('plugin commands and receipts stay in chat but never enter initial or conti
   }
   assert.equal(runtimes.calls.length, 2);
   assert.equal(inputs.at(-1).continuationOnly, true);
+
+  const before = await conversations.decisionState(owner, conversationId);
+  assert.ok(
+    before.recentMessages.some((message) => message.text === 'Tell me a joke after update'),
+  );
+  for (let i = 0; i < 20; i++) {
+    await runPluginCommandFromChat(
+      owner,
+      { conversationId, clientMessageId: randomUUID(), text: 'hh update test-clock' },
+      'update',
+      conversations,
+      plugins,
+      'en',
+    );
+  }
+  const after = await conversations.decisionState(owner, conversationId);
+  assert.deepEqual(after.recentMessages, before.recentMessages);
 });
 
 test('selectRuntime session initialization does not compile historical non-user messages as queued inputs', async (t) => {
