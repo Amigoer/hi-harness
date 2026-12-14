@@ -14,6 +14,7 @@ import { profiles } from './storage';
 import { Brand, Shell } from './Shell';
 import './style.css';
 import { deviceProfile } from './device-info';
+import { PairingScanner } from './PairingScanner';
 import { DeviceField, StatusPill } from './Connection';
 
 let invite = /^#\/pair\?d=/.test(location.hash) ? location.hash : '';
@@ -154,8 +155,8 @@ function Connect({
         <h1>{t('连接你的主机', 'Connect to a host')}</h1>
         <p>
           {t(
-            '在 Runtime 中生成配对链接，粘贴到下方，或用手机扫描配对二维码。',
-            'Create a pairing link in Runtime and paste it below, or scan its QR code on your phone.',
+            '在桌面端「设置 → 多端连接」生成 Hub 或加密直连配对码，扫码或粘贴链接连接。',
+            'On desktop, open Settings → Multi-device. Scan the Hub or encrypted Direct pairing code, or paste its link.',
           )}
         </p>
         <ConnectionStatusBanner
@@ -179,6 +180,13 @@ function Connect({
           }}
         >
           <DeviceField name={name} setName={setName} />
+          <PairingScanner
+            disabled={busy}
+            onPair={(value) => {
+              setUri('');
+              void open(value, name);
+            }}
+          />
           <label htmlFor="uri">{t('配对链接', 'Pairing link')}</label>
           <input
             id="uri"

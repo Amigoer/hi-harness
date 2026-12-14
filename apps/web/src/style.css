@@ -199,6 +199,42 @@ header {
   font-weight: 400;
   padding: 0 13px;
 }
+.pair .scan-pair {
+  min-height: 48px;
+  border: 1px solid var(--borderStrong);
+  border-radius: 13px;
+  margin: 4px 0;
+}
+.scanner {
+  width: min(430px, 94vw);
+  padding: 20px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  text-align: center;
+}
+.scanner::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+.scanner h2 {
+  margin: 0 0 16px;
+}
+.scanner video {
+  width: min(100%, 54dvh);
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 12px;
+  background: #111;
+}
+.scanner p {
+  margin: 12px 0;
+}
+.scanner button {
+  width: 100%;
+  background: var(--secondaryButton);
+  color: var(--secondaryButtonText);
+}
 .demo {
   color: var(--inkSecondary);
   justify-self: center;
