@@ -2327,17 +2327,21 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           : {}),
       });
       if (source.kind === 'pi' && !draft.runtimeModel) {
-        // Older drafts may have been saved before model selection succeeded.
-        const model = await findPiModel();
-        if (model)
-          await conversations.selectProfile(
-            context,
-            draft.conversationId,
-            profileId,
-            undefined,
-            undefined,
-            model,
-          );
+        // Model backfill is optional for a draft already saved by an older version.
+        try {
+          const model = await findPiModel();
+          if (model)
+            await conversations.selectProfile(
+              context,
+              draft.conversationId,
+              profileId,
+              undefined,
+              undefined,
+              model,
+            );
+        } catch (error) {
+          reportError(context, source.kind, 'conversation.default_model', error);
+        }
       }
       return (await snapshot(context, draft.conversationId))!;
     },

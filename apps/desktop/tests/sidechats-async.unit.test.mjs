@@ -220,6 +220,62 @@ test('a Pi draft retry blocked by missing models shows the configuration hint', 
   assert.equal(ui.editor().edit.needsPiModel, true);
 });
 
+for (const alternatives of [[source], [source, { kind: 'opencode', profileId: 'opencode' }]]) {
+  test(`a rejected Pi draft retry uses ${alternatives.length} newly ready runtimes`, async (t) => {
+    const pi = { kind: 'pi', profileId: 'pi' };
+    let runtimeChanged = false;
+    const writes = [];
+    const ui = sidebar(t, {
+      sidechats: async () => ({
+        ...workspace(),
+        sources: runtimeChanged ? [pi, ...alternatives] : [pi],
+      }),
+      profiles: async (kind) => [{ profileId: kind, availability: 'ready' }],
+      harnessInstallation: async () => ({ pi: true }),
+      models: async () => (runtimeChanged ? [] : [{ id: 'configured' }]),
+      createHistoryDraft: async (profileId, id) => {
+        writes.push({ profileId, id });
+        if (profileId === 'pi')
+          throw Error(runtimeChanged ? 'sidechat_model_required' : 'connection lost');
+        return { conversationId: 'saved', profileId, model: { id: 'default' } };
+      },
+    });
+    ui.render();
+    await tick();
+    ui.render();
+    ui.menu().onCreateChat({});
+    await tick();
+    ui.render();
+    assert.equal(ui.editor().edit.unconfirmed, true);
+    const originalId = ui.editor().edit.id;
+
+    runtimeChanged = true;
+    ui.editor().onRetry();
+    await tick();
+    ui.render();
+    assert.deepEqual(writes.slice(0, 2), Array(2).fill({ profileId: 'pi', id: originalId }));
+    if (alternatives.length === 1) {
+      assert.deepEqual(
+        writes.map(({ profileId }) => profileId),
+        ['pi', 'pi', 'codex'],
+      );
+      assert.notEqual(writes[2].id, originalId);
+      assert.deepEqual(
+        ui.opened.map(({ profileId }) => profileId),
+        ['codex'],
+      );
+      assert.equal(ui.editor(), undefined);
+    } else {
+      assert.equal(writes.length, 2);
+      assert.deepEqual(ui.opened, []);
+      assert.equal(ui.editor().runtimeStatus, 'loaded');
+      assert.deepEqual(ui.editor().edit.sources, alternatives);
+      assert.equal(ui.editor().edit.unconfirmed, undefined);
+      assert.notEqual(ui.editor().edit.id, originalId);
+    }
+  });
+}
+
 for (const outcome of ['one ready runtime', 'several ready runtimes', 'lookup failure']) {
   test('closing a readiness retry ignores its late ' + outcome, async (t) => {
     const lookup = deferred();
