@@ -19,3 +19,5 @@ Review the provider account and the requested scopes when connecting a source. D
 ## Review a runtime request
 
 Read the tool, command or file target before approving. Pi’s ask mode can request approval for commands and file writes. A task confirmation answers a workflow question; the runtime can still ask separately for permission to perform the underlying operation.
+
+On macOS, open the pet panel to review a short command or an app control request. Choose **Approve once** to allow only that operation. Choose **Review request** to open the conversation for details, other permission options, or a request that needs more input.

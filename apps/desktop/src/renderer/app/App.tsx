@@ -1271,35 +1271,22 @@ function PersonalAgentApp({
   const [chatsPinned, setChatsPinned] = useState(
     () => localStorage.getItem('hh.sessionListPinned') === 'true',
   );
-  const [compactChats, setCompactChats] = useState(() => matchMedia('(max-width: 900px)').matches);
-  const [chatsOpen, setChatsOpen] = useState(() => chatsPinned && !compactChats);
-  useEffect(() => {
-    const media = matchMedia('(max-width: 900px)');
-    const update = () => {
-      if (sessionDrawerRef.current?.contains(document.activeElement))
-        sessionToggleRef.current?.focus();
-      setChatsOpen(false);
-      setChatsResizing(false);
-      setCompactChats(media.matches);
-    };
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
-  }, []);
-  const pinnedSessions = page === 'chat' && chatsPinned && !compactChats;
-  const showChatSessions = page === 'chat' && (chatsOpen || chatsResizing);
+  // A late session load must use the current pin, not the value captured when it started.
+  const [drawerOverride, setDrawerOverride] = useState<boolean>();
+  const showChatSessions = page === 'chat' && ((drawerOverride ?? chatsPinned) || chatsResizing);
   function handleSessionEscape(event: React.KeyboardEvent<HTMLElement>) {
     if (event.key !== 'Escape' || event.defaultPrevented || !showChatSessions) return;
     event.preventDefault();
-    setChatsOpen(false);
+    setDrawerOverride(false);
     sessionToggleRef.current?.focus();
   }
   function setSessionPinned(pinned: boolean) {
     localStorage.setItem('hh.sessionListPinned', String(pinned));
     setChatsPinned(pinned);
+    if (!pinned) setDrawerOverride(showChatSessions);
     if (pinned) {
       show('chat');
       setMainChatOpened(true);
-      setChatsOpen(true);
     }
   }
 
@@ -1466,7 +1453,7 @@ function PersonalAgentApp({
   ]);
 
   function show(next: Page) {
-    if (!pinnedSessions && sessionDrawerRef.current?.contains(document.activeElement)) {
+    if (!chatsPinned && sessionDrawerRef.current?.contains(document.activeElement)) {
       sessionToggleRef.current?.focus();
     }
     attentionVersion.current++;
@@ -1476,7 +1463,7 @@ function PersonalAgentApp({
     setPage(next);
     if (next === 'todo') setItemsOpened(true);
     history.replaceState(null, '', '#' + next);
-    setChatsOpen(next === 'chat' && chatsPinned && !compactChats);
+    setDrawerOverride(undefined);
     setSelectedId('');
   }
   function navigate(next: Page, message?: string, submit = true, contextText?: string) {
@@ -1495,7 +1482,7 @@ function PersonalAgentApp({
       if (next === 'runtime' || (next === 'models' && !configuringGoalModel))
         setMainChatOpened(true);
       setSettingsPage(next);
-      if (!pinnedSessions) setChatsOpen(false);
+      setDrawerOverride(undefined);
       history.replaceState(null, '', '#' + next);
       return;
     }
@@ -2223,7 +2210,7 @@ function PersonalAgentApp({
                           show('chat');
                           setMainChatOpened(true);
                         }
-                        setChatsOpen(!showChatSessions);
+                        setDrawerOverride(!showChatSessions);
                         if (!showChatSessions && event.detail === 0)
                           requestAnimationFrame(() =>
                             sessionDrawerRef.current
@@ -2235,20 +2222,16 @@ function PersonalAgentApp({
                       <NavigationIcon name="rail-chat" active={page === 'chat'} />
                       {unreadLabel && <span className="unread-dot" aria-hidden="true" />}
                     </button>
-                    {!compactChats && (
-                      <div className="session-pin-menu">
-                        <button
-                          type="button"
-                          aria-pressed={chatsPinned}
-                          onClick={() => setSessionPinned(!chatsPinned)}
-                        >
-                          <Icon name="pin" />
-                          {t(
-                            chatsPinned ? 'settings.App.unpinSessions' : 'settings.App.pinSessions',
-                          )}
-                        </button>
-                      </div>
-                    )}
+                    <div className="session-pin-menu">
+                      <button
+                        type="button"
+                        aria-pressed={chatsPinned}
+                        onClick={() => setSessionPinned(!chatsPinned)}
+                      >
+                        <Icon name="pin" />
+                        {t(chatsPinned ? 'settings.App.unpinSessions' : 'settings.App.pinSessions')}
+                      </button>
+                    </div>
                   </div>
                 );
               }

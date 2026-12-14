@@ -65,6 +65,51 @@ struct CompanionItem: Codable, Identifiable, Equatable {
         }
     }
 }
+extension CompanionItem {
+    var approvalPath: String? {
+        guard kind == "approval", requiresAction, approvalId?.isEmpty == false, let runId,
+              [conversationId, runId].allSatisfy({ $0.range(of: #"^[a-zA-Z0-9_-]+$"#, options: .regularExpression) != nil })
+        else { return nil }
+        return "/v1/chat/conversations/\(conversationId)/approvals"
+    }
+
+    // Never offer a one-click decision for a truncated command or an unrecognized permission.
+    func confirmationContext(_ request: [String: Any]) -> String? {
+        guard request["id"] as? String == approvalId, request["scope"] as? String == "run",
+              approvalId != nil, request["source"] as? String == "native", request["continuation"] as? String == "same-run",
+              let details = request["details"] as? [String: Any] else { return nil }
+        func shortText(_ key: String) -> String? {
+            guard let text = details[key] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  text.utf8.count <= 160,
+                  !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) })
+            else { return nil }
+            return text
+        }
+        switch request["kind"] as? String {
+        case "command":
+            guard details.keys.allSatisfy(["command", "cwd", "reason"].contains),
+                  let command = shortText("command") else { return nil }
+            var lines = [DesktopLanguage.text("执行命令：", "Run command: ") + command]
+            if details["cwd"] != nil {
+                guard let cwd = shortText("cwd") else { return nil }
+                lines.append(DesktopLanguage.text("目录：", "Directory: ") + cwd)
+            }
+            if details["reason"] != nil {
+                guard let reason = shortText("reason") else { return nil }
+                lines.append(DesktopLanguage.text("原因：", "Reason: ") + reason)
+            }
+            let context = lines.joined(separator: "\n")
+            return context.count <= 200 ? context : nil
+        case "tool":
+            guard details.keys.allSatisfy(["operation", "server", "appId", "appName", "persistable"].contains),
+                  details["operation"] as? String == "computer-use", let app = shortText("appName"),
+                  let id = shortText("appId") else { return nil }
+            return DesktopLanguage.text("允许本次操作应用 \(app)（\(id)）", "Allow control of \(app) (\(id)) once")
+        default: return nil
+        }
+    }
+}
+
 struct CompanionWork: Decodable, Identifiable {
     let id: String
     let title: String
