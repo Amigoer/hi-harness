@@ -205,6 +205,12 @@ export type RuntimeEvent = {
   | { type: 'approval_required'; approvalRef: string; request: RuntimeApproval }
   | { type: 'approval_resolved'; approvalRef: string; decision: 'allow' | 'deny' | 'expired' }
   | {
+      type: 'steer_updated';
+      inputId: string;
+      attemptId?: string;
+      receipt: RuntimeControlReceipt;
+    }
+  | {
       type: 'terminal';
       state: 'succeeded' | 'failed' | 'cancelled' | 'unknown_outcome';
       failureReason?: RuntimeFailureReason;
@@ -221,6 +227,11 @@ export type RuntimeControlReceipt = {
   nativeInputId?: string;
   reason?: string;
 };
+
+export interface RuntimeSteerOptions {
+  inputId?: string;
+  attemptId?: string;
+}
 
 export type RuntimeApprovalDecision = 'allow' | 'deny' | 'allow-always';
 export interface ComputerUseAppGrant {
@@ -300,7 +311,11 @@ export interface RuntimeAdapter {
   updateSessionSystemPrompt?(session: RuntimeSession, context: ContextPack): Promise<void>;
   send(input: RuntimeRunInput): Promise<RuntimeRunHandle>;
   observe(handle: RuntimeRunHandle, afterSequence?: number): AsyncIterable<RuntimeEvent>;
-  steer(handle: RuntimeRunHandle, instruction: string): Promise<RuntimeControlReceipt>;
+  steer(
+    handle: RuntimeRunHandle,
+    instruction: string,
+    options?: RuntimeSteerOptions,
+  ): Promise<RuntimeControlReceipt>;
   interrupt(handle: RuntimeRunHandle): Promise<RuntimeControlReceipt>;
   respondUserInput?(
     handle: RuntimeRunHandle,

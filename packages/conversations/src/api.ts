@@ -201,6 +201,16 @@ export interface ConversationService {
     },
   ): Promise<MessageView>;
   steer(context: RequestContext, input: SendMessageInput & { runId: string }): Promise<MessageView>;
+  applySteerReceipt?(
+    context: RequestContext,
+    input: {
+      conversationId: string;
+      runId: string;
+      inputId: string;
+      attemptId?: string;
+      receipt: import('@hi-harness/contracts').RuntimeControlReceipt;
+    },
+  ): Promise<void>;
   /** Consistent notification facts: all on a cold read, affected turns on an available cursor. */
   attentionInput(
     context: RequestContext,
