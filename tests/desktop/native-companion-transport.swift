@@ -188,6 +188,18 @@ enum CollectorApp {
                 model.resetIdentity()
                 try await until { model.connection == "connected" && model.pendingCount == 3 }
                 precondition(model.unreadCount == 0 && !model.items.contains { $0.canDismiss })
+                let request = model.items.first { $0.key == "second-approval" }!
+                let reviewOnly: [String: Any] = ["id": "a2", "source": "native", "scope": "run", "continuation": "same-run", "kind": "command", "details": ["command": "pwd", "grantRoot": "/"]]
+                precondition(request.confirmationContext(reviewOnly) == nil)
+                precondition(model.confirmationContexts.isEmpty)
+                model.togglePanel()
+                try await until { model.confirmationContexts[request.key] != nil }
+                precondition(model.confirmationContexts[request.key] == (english ? "Run command: pwd\nDirectory: /tmp" : "执行命令：pwd\n目录：/tmp"))
+                let previous = opened
+                model.confirmOnce(request)
+                model.confirmOnce(request)
+                try await until { model.pendingCount == 2 && model.confirming == nil }
+                precondition(!model.items.contains(request) && opened == previous)
                 model.close()
                 print("native companion transport passed (\(DesktopLanguage.languageTag))")
                 exit(0)

@@ -623,6 +623,11 @@ export function desktopAccounts(
           const browserRoute =
             (target === '/v1/browser/pairing' && ['GET', 'POST'].includes(request.method)) ||
             (request.method === 'POST' && target === '/v1/browser/revoke');
+          const approvalLookup =
+            request.method === 'GET' &&
+            /^\/v1\/chat\/conversations\/[a-zA-Z0-9_-]+\/approvals\?runId=[a-zA-Z0-9_-]+$/.test(
+              target,
+            );
           const receiptRoute =
             request.method === 'POST' &&
             /^\/v1\/chat\/conversations\/[a-zA-Z0-9_-]+\/messages\?response=receipt$/.test(target);
@@ -687,6 +692,7 @@ export function desktopAccounts(
             target !== '/v1/sidechat-title/settings' &&
             !browserRoute &&
             !receiptRoute &&
+            !approvalLookup &&
             !goalDraftRoute &&
             !tasksRoute &&
             !skillsRoute &&

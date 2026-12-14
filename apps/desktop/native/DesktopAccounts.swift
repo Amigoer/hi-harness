@@ -133,8 +133,8 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         return (data, mime)
     }
 
-    func request(_ path: String, post: Bool = false, body: Any? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false) async throws -> Any {
-        let (data, _) = try await requestData(path, post: post, body: body, credential: credential, anonymous: anonymous)
+    func request(_ path: String, post: Bool = false, body: Any? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false, timeout: TimeInterval? = nil) async throws -> Any {
+        let (data, _) = try await requestData(path, post: post, body: body, credential: credential, anonymous: anonymous, timeout: timeout)
         return try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
     }
 
