@@ -997,6 +997,11 @@ button .hh-loading {
   font-size: 14px;
   line-height: 1.6;
 }
+.message-markdown .katex-display {
+  overflow-x: auto;
+  padding-block: 0.25em;
+}
+
 .message-markdown > :first-child {
   margin-top: 0;
 }
