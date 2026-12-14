@@ -362,6 +362,7 @@ internal sealed class DesktopWindow : Window
                 if (runtime.PairedDevice != null) notifications = new WindowsNotifications(runtime, this);
             }
             Pets = new WindowsPets(runtime, this, petData, petAssets);
+            if (notifications != null) notifications.Attention += Pets.UpdateAttention;
             Pets.SelectionChanged += identity => PetCore?.PostWebMessageAsJson(JsonSerializer.Serialize(new { petChanged = identity }));
             ready = true;
             InitializeWebView();
@@ -474,12 +475,7 @@ internal sealed class DesktopWindow : Window
         var file = Path.Combine(petData, "pet-hidden");
         if (visible)
         {
-            if (pet == null)
-            {
-                pet = new CompanionWindow(petData, this, Pets);
-                if (notifications != null) notifications.Attention += pet.Update;
-                else Pets.DevAttention += pet.Update;
-            }
+            pet ??= new CompanionWindow(petData, this, Pets);
             pet.Show();
             File.Delete(file);
         }
@@ -487,8 +483,6 @@ internal sealed class DesktopWindow : Window
         {
             if (pet != null)
             {
-                if (notifications != null) notifications.Attention -= pet.Update;
-                else Pets.DevAttention -= pet.Update;
                 pet.Close();
                 pet = null;
             }
@@ -774,6 +768,7 @@ internal sealed class DesktopWindow : Window
         releaseTimer.Stop();
         if (runtime != null) runtime.ScopeChanged -= ClearHiddenDraft;
         hiddenDraft = null;
+        if (notifications != null && Pets != null) notifications.Attention -= Pets.UpdateAttention;
         notifications?.Dispose();
         pet?.Close();
         Pets?.Dispose();
