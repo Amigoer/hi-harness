@@ -217,3 +217,18 @@ packaging and deployment. Open a separate draft PR. Do not merge.
   The receipt matched the saved message and its attachment in the next snapshot.
 - The Swift bridge passed a syntax check. No app packaging, device UI or public
   relay run was performed for this sync. GitHub CI is tracked on the PRs.
+
+## Plugin management sync · 2026-12-14
+
+- #305 · 1b511987 integrates main 1b823639 including #326. Plugin CLI commands
+  coexist with Runtime account and device commands.
+- #309 · b8ac31b2 keeps both locked parser versions. No mobile source changed.
+  In isolated callback checks, late goal and reference responses were ignored,
+  and failed side chat and output saves could be retried.
+- #346 retains #355 and #356. The Runtime still rejects retired connectors on
+  activation. The new package manager also checks before replacing an installed
+  version. The desktop and main chat continue to direct users to Multi-device.
+- All three branches passed pnpm check. Focused test counts were 4, 39 and 64
+  respectively, with some overlap. The Phase 3 tests include both legacy
+  connector IDs, plugin trials, permissions, rollback and Direct and Hub access.
+  No native device UI, installer builds or public relay tests in this sync.

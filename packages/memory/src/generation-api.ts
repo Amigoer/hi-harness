@@ -310,3 +310,47 @@ export interface MemoryExistingContext {
   attentionSources?: MemorySource[];
   ignoreSources?: string[];
 }
+
+export interface MemoryGenerationC4aTrace {
+  stage: 'C4a';
+  batchId: string;
+  preRecallMode: 'keyword' | 'hybrid';
+  preRecallLimit: number;
+  query: string;
+  preRecallIds: string[];
+  snapshotPoolSize: number;
+  snapshotMemoryIds: string[];
+  compactedMemoryIds: string[];
+  compactedBytes: number;
+  compactedElapsedMs: number;
+  droppedByBudgetCount: number;
+  hasForgetting: boolean;
+  sourceIds: string[];
+}
+
+export interface MemoryGenerationC4bTargetTrace {
+  targetMemoryId: string;
+  relation: 'conflict' | 'merge' | 'contradict' | 'correct' | 'support' | 'forget';
+  priorConfidence: number | null;
+  afterConfidence: number | null;
+  deletedByThreshold: boolean;
+  isNewer: boolean;
+  obsolete: boolean;
+}
+
+export interface MemoryGenerationC4bTrace {
+  stage: 'C4b';
+  batchId: string;
+  candidateKey: string;
+  opType: 'add' | 'edit' | 'delete' | 'keep' | 'merge' | 'supersede' | 'conflict' | 'skip';
+  memoryType?: MemoryType;
+  title?: string;
+  content?: string;
+  evidence?: { sourceId: string; quote: string }[];
+  editTarget?: string | null;
+  createdMemoryId?: string | null;
+  targetResults: MemoryGenerationC4bTargetTrace[];
+  deletedIds: string[];
+}
+
+export type MemoryGenerationTraceEvent = MemoryGenerationC4aTrace | MemoryGenerationC4bTrace;

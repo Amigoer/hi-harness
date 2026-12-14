@@ -367,8 +367,10 @@ function facts(
     const entity = entitySchema.safeParse(value);
     if (!entity.success || !Object.hasOwn(memoryEntitySubtypes, entity.data.type)) continue;
     const type = entity.data.type as MemoryEntityType;
-    if (!(memoryEntitySubtypes[type] as readonly string[]).includes(entity.data.subtype)) continue;
-    if (!entities.has(entity.data.id)) entities.set(entity.data.id, { ...entity.data, type });
+    const subtype =
+      entity.data.subtype.trim().toLowerCase().replace(/\s+/g, '_').slice(0, 64) || 'other';
+    if (!entities.has(entity.data.id))
+      entities.set(entity.data.id, { ...entity.data, type, subtype });
   }
   type GroundedFact = Omit<z.infer<typeof factSchema>, 'evidenceRanges'> & {
     quotes: { start: number; end: number; text: string }[];

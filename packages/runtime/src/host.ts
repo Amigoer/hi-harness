@@ -756,7 +756,7 @@ export function createRuntimeHost(
       async *observe(handle, afterSequence) {
         yield* byRun(handle).observe(handle, afterSequence);
       },
-      steer: (handle, instruction) => byRun(handle).steer(handle, instruction),
+      steer: (handle, instruction, options) => byRun(handle).steer(handle, instruction, options),
       interrupt: (handle) => byRun(handle).interrupt(handle),
       respondUserInput: (handle, id, answers) =>
         byRun(handle).respondUserInput!(handle, id, answers),

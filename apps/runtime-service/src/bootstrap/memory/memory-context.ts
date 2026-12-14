@@ -261,7 +261,7 @@ export async function compileMemoryInjection(
           ...(raw.readPath ? { path: raw.readPath } : {}),
           ...(raw.title ? { title: raw.title } : {}),
           ...(raw.occurredAt ? { occurredAt: raw.occurredAt } : {}),
-          excerpt: memoryExcerpt(raw.content),
+          excerpt: memoryExcerpt(candidate.content),
         });
       }
     }
