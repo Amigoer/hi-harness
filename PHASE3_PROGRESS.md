@@ -173,3 +173,29 @@ packaging and deployment. Open a separate draft PR. Do not merge.
 - Evidence is under `.cache/phase3-review/final/`. The review archive includes
   source, baseline diffs, test logs and screenshots. Temporary services and both
   test simulators were stopped. No routine Desktop installation or data was changed.
+
+## Review follow-up · 2026-12-14
+
+- Starting heads for #305, #309 and #346 were 5b3946da, 96bafd2b and bf758f1b.
+  Keep each change on its owning branch and carry it forward without rewriting history.
+- #305 · d51bcbe9 refreshes the TLS context and host/origin lists together on
+  address changes. An authenticated WSS connection survived a simulated interface
+  change. Fresh requests with previous Host and Origin values were rejected.
+- #309 · dfb219a8 reserves attachment metadata before writing file contents.
+  b62169ff scopes iOS socket callbacks by task object. 73b2aead bounds image
+  previews per transport and corrects SVG export names. cd74a88f discards stale
+  reference requests and retains failed side chat and output rule edits for retry.
+  The earlier goal selection and Android response fixes remain in place.
+- #346 · dadb09a7 carries the changes forward with root certificate verification.
+  13485e9e saves the retired SecureStore reference in the profile transaction.
+  Cleanup runs separately and can retry on startup or foreground. No private key
+  material enters SQLite. The failure case kept the replacement login, the other
+  method and the draft, and cleared the old identity on retry.
+- Targeted checks on the Phase 3 stack passed 34 mobile tests and 7 service
+  scenarios covering Direct, Hub, WSS, file rollback and Desktop interop. Phase 2a
+  also passed its 25 mobile and 5 service cases. Counts overlap across branches.
+  A macOS Foundation probe used the Swift registry methods with distinct
+  URLSessions issuing identical numeric task IDs. Both late-removal cases passed.
+- Limits · SecureStore failure was injected with a test adapter. No native app
+  rebuild, device UI run, real Wi-Fi handoff or full CI run in this follow-up.
+  Review conversations remain available for reviewer confirmation.
