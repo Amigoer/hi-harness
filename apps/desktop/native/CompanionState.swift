@@ -73,6 +73,12 @@ extension CompanionItem {
         return "/v1/chat/conversations/\(conversationId)/approvals"
     }
 
+    // Titles and timestamps can change while the same approval is being answered.
+    func matchesApproval(_ other: CompanionItem) -> Bool {
+        key == other.key && conversationId == other.conversationId && runId == other.runId &&
+            approvalId == other.approvalId && kind == "approval" && requiresAction
+    }
+
     // Never offer a one-click decision for a truncated command or an unrecognized permission.
     func confirmationContext(_ request: [String: Any]) -> String? {
         guard request["id"] as? String == approvalId, request["scope"] as? String == "run",

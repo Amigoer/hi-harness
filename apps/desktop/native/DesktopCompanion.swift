@@ -59,7 +59,7 @@ private final class CompanionSpeechPanel: NSPanel {
     @Published private(set) var submittedApprovals = Set<String>()
     private var approvalLookup: Task<Void, Never>?
     private var approvalDecision: Task<Void, Never>?
-    private var approvalItems: [CompanionItem] = []
+    private var approvalItems: [CompanionItem]?
     private var approvalIdentity: String?
     @Published var runningCount = 0
     @Published var queuedCount = 0
@@ -283,6 +283,7 @@ private final class CompanionSpeechPanel: NSPanel {
                 let raw = try await accounts.request("/v1/notifications")
                 let snapshot = try JSONDecoder().decode(CompanionSnapshot.self, from: JSONSerialization.data(withJSONObject: raw))
                 guard self.generation == current, !Task.isCancelled else { return }
+                if self.connection != "connected" { self.clearApprovalContexts() }
                 self.connection = "connected"; self.retry = 0
                 self.runningCount = snapshot.runningCount; self.queuedCount = snapshot.queuedCount
                 self.activeWork = snapshot.activeWork ?? []
@@ -644,14 +645,16 @@ private final class CompanionSpeechPanel: NSPanel {
 
     private func clearApprovalContexts() {
         approvalLookup?.cancel(); approvalLookup = nil
-        approvalItems = []; approvalIdentity = nil; confirmationContexts = [:]
+        approvalItems = nil; approvalIdentity = nil; confirmationContexts = [:]
     }
 
     // Only the open panel needs details. Keep them out of the ledger and notification previews.
     private func loadApprovalContexts() {
         guard panel?.isVisible == true, !preview, let accounts else { return }
+        guard connection == "connected" else { clearApprovalContexts(); return }
         let pending = items.filter { $0.approvalPath != nil }
-        guard pending != approvalItems else { return }
+        if let approvalItems, approvalIdentity == accounts.identity.revision,
+           pending.elementsEqual(approvalItems, by: { $0.matchesApproval($1) }) { return }
         clearApprovalContexts()
         guard !pending.isEmpty else { return }
         approvalItems = pending
@@ -659,22 +662,34 @@ private final class CompanionSpeechPanel: NSPanel {
         approvalIdentity = identity
         approvalLookup = Task { [weak self] in
             var loaded = Set<String>()
+            var retryOnRefresh = false
             for item in pending {
                 guard !Task.isCancelled, identity == accounts.identity.revision,
                       let path = item.approvalPath, let runId = item.runId else { return }
                 let url = path + "?runId=" + runId
                 guard loaded.insert(url).inserted else { continue }
-                // Older gateways and unsupported approvals retain the review-only action.
-                guard let result = try? await accounts.request(url) as? [String: Any],
-                      !Task.isCancelled, identity == accounts.identity.revision,
-                      result["runId"] as? String == runId,
-                      let requests = result["requests"] as? [[String: Any]] else { continue }
+                let result: [String: Any]?
+                do {
+                    result = try await accounts.request(url, timeout: 8) as? [String: Any]
+                } catch let error as BridgeError where ["not_found", "not_implemented", "gateway_http_404"].contains(error.code) {
+                    continue // Older gateways retain the review-only action.
+                } catch {
+                    retryOnRefresh = true
+                    continue
+                }
+                guard !Task.isCancelled, identity == accounts.identity.revision else { return }
+                guard result?["runId"] as? String == runId,
+                      let requests = result?["requests"] as? [[String: Any]] else { continue }
                 for row in pending where row.runId == runId && row.conversationId == item.conversationId {
                     if let request = requests.first(where: { $0["id"] as? String == row.approvalId }),
                        let context = row.confirmationContext(request) {
                         self?.confirmationContexts[row.key] = context
                     }
                 }
+            }
+            // A transient GET failure must not cache a missing context across snapshots.
+            if retryOnRefresh, !Task.isCancelled, identity == accounts.identity.revision {
+                self?.approvalItems = nil
             }
         }
     }
@@ -684,7 +699,7 @@ private final class CompanionSpeechPanel: NSPanel {
               let path = item.approvalPath, let runId = item.runId, let approvalId = item.approvalId,
               let identity = approvalIdentity, accounts.identity.revision == identity,
               !submittedApprovals.contains(item.key), !confirmationFailures.contains(item.key),
-              items.contains(item), confirmationContexts[item.key] != nil else { return }
+              items.contains(where: { $0.matchesApproval(item) }), confirmationContexts[item.key] != nil else { return }
         confirming = item.key
         let current = generation
         approvalDecision = Task { [weak self] in
@@ -692,22 +707,16 @@ private final class CompanionSpeechPanel: NSPanel {
             defer {
                 if self.generation == current { self.confirming = nil; self.approvalDecision = nil }
             }
-            guard accounts.identity.revision == identity else { return }
-            do {
-                let body = ["runId": runId, "approvalId": approvalId, "decision": "allow"]
-                let result = try await accounts.request(path, post: true, body: body) as? [String: Any]
-                guard result?["status"] as? String == "accepted" else { throw BridgeError(code: "unknown_outcome") }
-                guard self.generation == current else { return }
-                if self.items.contains(item) { self.submittedApprovals.insert(item.key) }
-            } catch {
-                guard self.generation == current else { return }
-                if self.items.contains(item) { self.confirmationFailures.insert(item.key) }
+            guard accounts.identity.revision == identity, self.items.contains(where: { $0.matchesApproval(item) }) else { return }
+            let body = ["runId": runId, "approvalId": approvalId, "decision": "allow"]
+            let result = try? await accounts.request(path, post: true, body: body, timeout: 8) as? [String: Any]
+            guard !Task.isCancelled, self.generation == current, accounts.identity.revision == identity else { return }
+            if self.items.contains(where: { $0.matchesApproval(item) }) {
+                if result?["status"] as? String == "accepted" { self.submittedApprovals.insert(item.key) }
+                else { self.confirmationFailures.insert(item.key) }
             }
-            // The server owns resolution. Do not mark a request read or remove it on HTTP success.
-            if let pending = self.refreshTask { await pending.value }
-            guard self.generation == current else { return }
-            self.refresh()
-            await self.refreshTask?.value
+            // Let the server resolve the item without holding the submit lock through a refresh.
+            if self.refreshTask == nil { self.refresh() } else { self.scheduleRefresh() }
         }
     }
 
