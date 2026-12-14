@@ -410,6 +410,7 @@ test('pairing encrypts and normalizes the submitted device metadata', async (t) 
 
 test('managed host rejects failed enrollment and gates existing sessions, profile and new handshakes', async (t) => {
   let allowed = false;
+  let unavailable = false;
   let registered;
   const authority = {
     getDevice: (id) => (registered?.deviceId === id ? registered : undefined),
@@ -419,6 +420,8 @@ test('managed host rejects failed enrollment and gates existing sessions, profil
       return true;
     },
     async authorize() {
+      if (unavailable)
+        throw Object.assign(new Error('device_session_unavailable'), { status: 503 });
       if (!allowed) throw Object.assign(new Error('revoked'), { status: 401 });
     },
   };
@@ -432,11 +435,19 @@ test('managed host rejects failed enrollment and gates existing sessions, profil
   const client = await createSecureTransport(options);
   t.after(() => client.close());
   await client.chat.request('/v1/me');
+  host.disconnectDevice(options.deviceIdentity.id);
+  unavailable = true;
+  await assert.rejects(client.chat.request('/v1/me'), {
+    status: 503,
+    code: 'device_session_unavailable',
+  });
+  unavailable = false;
+  await client.chat.request('/v1/me');
   allowed = false;
   await assert.rejects(
     client.chat.request('/v1/client/device-profile', 'POST', { deviceName: 'forbidden' }),
   );
-  await assert.rejects(createSecureTransport(options));
+  await assert.rejects(createSecureTransport(options), { status: 401, code: 'handshake_failed' });
   assert.equal(registered.deviceName, 'Unknown Device');
 });
 
