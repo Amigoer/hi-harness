@@ -7,44 +7,44 @@ import { chatAttachmentContentPath } from '@hi-harness/client-sdk';
 import { useTheme } from '../../theme/theme';
 import { useConnection } from '../../session/connection-manager';
 import { MobileIcon } from '../../ui';
-
-const imageDataUriCache = new Map<string, string>();
+import { cacheImage, cachedImage } from './image-preview-cache';
 
 function ImageAttachmentTile({ attachment }: { attachment: ChatAttachmentView }) {
   const { theme } = useTheme();
   const { session } = useConnection();
-  const cacheKey = `${session?.profile.runtimeId ?? ''}:${attachment.attachmentId}`;
-  const [dataUri, setDataUri] = useState<string | null>(
-    () => imageDataUriCache.get(cacheKey) ?? null,
-  );
-  const [loading, setLoading] = useState(!dataUri);
+  const transport = session?.transport;
+  const [dataUri, setDataUri] = useState<string | undefined>();
+  const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
-    if (dataUri || !session) {
+    const cached = transport && cachedImage(transport, attachment.attachmentId);
+    setDataUri(cached);
+    if (cached || !transport) {
       setLoading(false);
       return;
     }
-    let active = true;
+    const controller = new AbortController();
     setLoading(true);
-    void session.transport
-      .fetchBinaryBase64(chatAttachmentContentPath(attachment.attachmentId))
+    void transport
+      .fetchBinaryBase64(chatAttachmentContentPath(attachment.attachmentId), {
+        signal: controller.signal,
+      })
       .then((res) => {
-        if (!active || res.status < 200 || res.status >= 300 || !res.bodyBase64) return;
+        if (controller.signal.aborted || res.status < 200 || res.status >= 300 || !res.bodyBase64)
+          return;
         const mime =
           res.headers['content-type']?.split(';')[0]?.trim() || attachment.mimeType || 'image/png';
         const uri = `data:${mime};base64,${res.bodyBase64}`;
-        imageDataUriCache.set(cacheKey, uri);
+        cacheImage(transport, attachment.attachmentId, uri);
         setDataUri(uri);
       })
       .catch(() => {})
       .finally(() => {
-        if (active) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
-    return () => {
-      active = false;
-    };
-  }, [attachment.attachmentId, attachment.mimeType, cacheKey, dataUri, session]);
+    return () => controller.abort();
+  }, [attachment.attachmentId, attachment.mimeType, transport]);
 
   const handleOpenOrShare = async () => {
     if (!session || downloading) return;
