@@ -782,6 +782,20 @@ export const promptManifest = [
     variables: [],
   },
   {
+    id: 'ideas.github-pr-review.en',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/ideas/github-pr-review.en.v1.md',
+    variables: [],
+  },
+  {
+    id: 'ideas.github-pr-review',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/ideas/github-pr-review.v1.md',
+    variables: [],
+  },
+  {
     id: 'ideas.projects.en',
     version: '1.0.0',
     status: 'draft',

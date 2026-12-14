@@ -48,6 +48,7 @@ test('Ideas use the requesting desktop language through draft rendering and Main
     'connect-apps',
     'daily-plan',
     'deadlines',
+    'github-pr-review',
     'industry-watch',
     'intro-work',
     'meetings',

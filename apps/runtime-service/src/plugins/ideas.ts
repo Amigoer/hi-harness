@@ -81,6 +81,28 @@ const builtInSpecs: readonly BuiltInIdeaSpec[] = [
   // Projects and tracking
   {
     definition: {
+      id: 'github-pr-review',
+      group: 'projects',
+      placements: ['ideas', 'inspiration'],
+      order: 105,
+      icon: 'checklist',
+      defaultLocale: 'zh-CN',
+      copy: {
+        title: '定时评审 GitHub PR',
+        description: '按指定仓库和时间检查请求我评审的 PR，只发布有依据的行内意见。',
+      },
+      translations: {
+        en: {
+          title: 'Review GitHub PRs on a schedule',
+          description:
+            'Check review requests in a chosen repository on a schedule and post evidence-backed inline feedback.',
+        },
+      },
+    },
+    prompt: { id: 'ideas.github-pr-review', version: '1.0.0' },
+  },
+  {
+    definition: {
       id: 'projects',
       group: 'projects',
       placements: ['ideas', 'inspiration', 'starters'],

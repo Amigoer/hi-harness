@@ -1,3 +1,5 @@
+import githubPrReview from '../templates/ideas/github-pr-review.v1.md?raw';
+import githubPrReviewEn from '../templates/ideas/github-pr-review.en.v1.md?raw';
 import syncMemory from '../templates/ideas/sync-memory.v1.md?raw';
 import introWork from '../templates/ideas/intro-work.v1.md?raw';
 import projects from '../templates/ideas/projects.v1.md?raw';
@@ -34,6 +36,7 @@ import approvalsEn from '../templates/ideas/approvals.en.v1.md?raw';
 export const ideaPrompts = {
   'sync-memory': syncMemory.trim(),
   'intro-work': introWork.trim(),
+  'github-pr-review': githubPrReview.trim(),
   projects: projects.trim(),
   messages: messages.trim(),
   meetings: meetings.trim(),
@@ -54,6 +57,7 @@ export const ideaPromptsByLocale = {
   en: {
     'sync-memory': syncMemoryEn.trim(),
     'intro-work': introWorkEn.trim(),
+    'github-pr-review': githubPrReviewEn.trim(),
     projects: projectsEn.trim(),
     messages: messagesEn.trim(),
     meetings: meetingsEn.trim(),
