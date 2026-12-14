@@ -27,6 +27,7 @@ import type {
   GraphExtractor,
   KnownMemoryEntity,
   MemoryConfiguration,
+  MemoryRecallC4cTrace,
   MemoryReranker,
 } from './ports.js';
 import { chunkMemory } from './chunking.js';
@@ -69,6 +70,7 @@ export interface CreateMemoryServiceOptions {
   authorizeGoal?: (context: RequestContext, goalId: string) => Promise<void>;
   recentMemory?: Pick<RecentMemoryService, 'recall'>;
   onError?: (error: unknown) => void;
+  onRecallTrace?: (trace: MemoryRecallC4cTrace) => void;
 }
 export interface ManagedMemoryService extends MemoryService {
   replaceEmbedding(selection: MemoryEmbeddingSelection): Promise<void>;
@@ -726,6 +728,7 @@ export async function createMemoryService(
               rerankEnabled,
               rerankUnavailableReason: rerankReason,
               ...(options.authorizeGoal ? { authorizeGoal: options.authorizeGoal } : {}),
+              ...(options.onRecallTrace ? { onRecallTrace: options.onRecallTrace } : {}),
             },
             context,
             input,
