@@ -4,7 +4,6 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type PointerEvent,
   type ReactNode,
 } from 'react';
 import { t } from '../i18n/locale.js';
@@ -176,69 +175,6 @@ export function useResizableColumn<T extends HTMLElement>({
     />
   );
   return { column, handle, width, resizing };
-}
-
-type DrawerMode = 'hover' | 'open' | 'closed' | undefined;
-
-export function useSessionDrawer(active: boolean, pinned: boolean) {
-  // Navigation clears the temporary mode so even a late chat load uses the current pin.
-  const [mode, setMode] = useState<DrawerMode>();
-  const timer = useRef<number | undefined>(undefined);
-  const open = mode === undefined ? pinned : mode !== 'closed';
-
-  function cancelTimer() {
-    window.clearTimeout(timer.current);
-    timer.current = undefined;
-  }
-  function change(next: DrawerMode) {
-    cancelTimer();
-    setMode(next);
-  }
-  function enter(event: PointerEvent<HTMLElement>) {
-    if (!active || pinned || event.pointerType !== 'mouse' || event.buttons) return;
-    cancelTimer();
-    if (!open) timer.current = window.setTimeout(() => change('hover'), 160);
-  }
-  function dismissPreview() {
-    cancelTimer();
-    // A click or focus may have made the preview explicit before the leave timer runs.
-    setMode((current) => (current === 'hover' ? undefined : current));
-  }
-  function leave(event: PointerEvent<HTMLElement>) {
-    if (event.pointerType !== 'mouse') return;
-    cancelTimer();
-    // Allow crossing the gap between the rail and the expanding column.
-    if (mode === 'hover') timer.current = window.setTimeout(dismissPreview, 220);
-  }
-  function keepOpen() {
-    if (mode === 'hover') change('open');
-  }
-  useEffect(() => {
-    if (!active || pinned) return;
-    function escape(event: KeyboardEvent) {
-      if (event.key === 'Escape') dismissPreview();
-    }
-    window.addEventListener('blur', dismissPreview);
-    window.addEventListener('keydown', escape);
-    return () => {
-      cancelTimer();
-      window.removeEventListener('blur', dismissPreview);
-      window.removeEventListener('keydown', escape);
-    };
-  }, [active, pinned]);
-
-  return {
-    open,
-    change,
-    previewing: mode === 'hover',
-    trigger: { onPointerEnter: enter, onPointerLeave: leave },
-    panel: {
-      onPointerEnter: cancelTimer,
-      onPointerLeave: leave,
-      onFocusCapture: keepOpen,
-      onPointerDownCapture: keepOpen,
-    },
-  };
 }
 
 export function SessionColumn({

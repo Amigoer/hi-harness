@@ -16,7 +16,7 @@ import { AccountAvatar, accountDisplayName } from '../pages/accounts/account-ava
 import { OverlayPresence } from '../ui/overlay-presence.js';
 import { isModelUsagePage } from '../pages/models/model-usage-navigation.js';
 import { LoadingLabel } from '../ui/loading.js';
-import { SessionColumn, useSessionDrawer } from './session-column.js';
+import { SessionColumn } from './session-column.js';
 import { NavigationIcon } from './navigation-icon.js';
 import { AssistantStyleSettings } from '../pages/settings/assistant-style.js';
 import { OnboardingGate, OnboardingCard } from '../pages/onboarding/onboarding.js';
@@ -1271,18 +1271,19 @@ function PersonalAgentApp({
   const [chatsPinned, setChatsPinned] = useState(
     () => localStorage.getItem('hh.sessionListPinned') === 'true',
   );
-  const drawer = useSessionDrawer(page === 'chat' && !settingsPage, chatsPinned);
-  const showChatSessions = page === 'chat' && (drawer.open || chatsResizing);
+  // A late session load must use the current pin, not the value captured when it started.
+  const [drawerOverride, setDrawerOverride] = useState<boolean>();
+  const showChatSessions = page === 'chat' && ((drawerOverride ?? chatsPinned) || chatsResizing);
   function handleSessionEscape(event: React.KeyboardEvent<HTMLElement>) {
     if (event.key !== 'Escape' || event.defaultPrevented || !showChatSessions) return;
     event.preventDefault();
-    drawer.change('closed');
+    setDrawerOverride(false);
     sessionToggleRef.current?.focus();
   }
-  function setSessionPinned(pinned: boolean, pointer: boolean) {
+  function setSessionPinned(pinned: boolean) {
     localStorage.setItem('hh.sessionListPinned', String(pinned));
     setChatsPinned(pinned);
-    if (!pinned) drawer.change(showChatSessions ? (pointer ? 'hover' : 'open') : undefined);
+    if (!pinned) setDrawerOverride(showChatSessions);
     if (pinned) {
       show('chat');
       setMainChatOpened(true);
@@ -1462,7 +1463,7 @@ function PersonalAgentApp({
     setPage(next);
     if (next === 'todo') setItemsOpened(true);
     history.replaceState(null, '', '#' + next);
-    drawer.change(undefined);
+    setDrawerOverride(undefined);
     setSelectedId('');
   }
   function navigate(next: Page, message?: string, submit = true, contextText?: string) {
@@ -1481,7 +1482,7 @@ function PersonalAgentApp({
       if (next === 'runtime' || (next === 'models' && !configuringGoalModel))
         setMainChatOpened(true);
       setSettingsPage(next);
-      drawer.change(undefined);
+      setDrawerOverride(undefined);
       history.replaceState(null, '', '#' + next);
       return;
     }
@@ -2195,7 +2196,7 @@ function PersonalAgentApp({
                     : '';
               if (id === 'chat') {
                 return (
-                  <div className="chat-nav-entry" key={id} {...drawer.trigger}>
+                  <div className="chat-nav-entry" key={id}>
                     <button
                       ref={sessionToggleRef}
                       className={`nav-button ${page === 'chat' ? 'active' : ''}`}
@@ -2209,9 +2210,8 @@ function PersonalAgentApp({
                           show('chat');
                           setMainChatOpened(true);
                         }
-                        const opening = !showChatSessions || drawer.previewing;
-                        drawer.change(opening ? 'open' : 'closed');
-                        if (opening && event.detail === 0)
+                        setDrawerOverride(!showChatSessions);
+                        if (!showChatSessions && event.detail === 0)
                           requestAnimationFrame(() =>
                             sessionDrawerRef.current
                               ?.querySelector<HTMLInputElement>('input[type="search"]')
@@ -2226,7 +2226,7 @@ function PersonalAgentApp({
                       <button
                         type="button"
                         aria-pressed={chatsPinned}
-                        onClick={(event) => setSessionPinned(!chatsPinned, event.detail > 0)}
+                        onClick={() => setSessionPinned(!chatsPinned)}
                       >
                         <Icon name="pin" />
                         {t(chatsPinned ? 'settings.App.unpinSessions' : 'settings.App.pinSessions')}
@@ -2265,7 +2265,7 @@ function PersonalAgentApp({
         onInteractingChange={setChatsResizing}
         hidden={page !== 'chat'}
       >
-        <div className="chat-drawer-clip" key={scopeKey} {...drawer.panel}>
+        <div className="chat-drawer-clip" key={scopeKey}>
           <aside
             id="session-list"
             ref={sessionDrawerRef}
