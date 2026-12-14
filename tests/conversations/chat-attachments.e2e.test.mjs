@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID, X509Certificate } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import https from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -479,6 +479,28 @@ test('B8: orphan attachment cleanup deletes disk before SQLite index and retries
     traceId: 'tr-b8',
   };
 
+  const root = join(workspaceDir, '.hh-attachments');
+  const desktopId = randomUUID();
+  await mkdir(root, { mode: 0o700 });
+  await mkdir(join(root, desktopId), { mode: 0o700 });
+  await writeFile(join(root, desktopId, 'desktop.txt'), 'desktop');
+  const rollback = createChatAttachmentService({
+    workspace: async () => workspaceDir,
+    storage: {
+      transaction: (context, operation) =>
+        storage.transaction(context, async (tx) => {
+          await operation(tx);
+          throw new Error('metadata rollback');
+        }),
+    },
+  });
+  await assert.rejects(
+    rollback.upload(ctx, { name: 'draft.txt', bytes: Buffer.from('unsaved') }),
+    /metadata rollback/,
+  );
+  assert.deepEqual(await readdir(root), [desktopId]);
+  assert.equal(await readFile(join(root, desktopId, 'desktop.txt'), 'utf8'), 'desktop');
+
   let fakeNow = Date.parse('2026-12-01T00:00:00.000Z');
   let failDiskDelete = true;
   let beforeCleanup;
@@ -501,6 +523,8 @@ test('B8: orphan attachment cleanup deletes disk before SQLite index and retries
       await rm(target, { recursive: true, force: true });
     },
   });
+
+  assert.equal((await service.read(ctx, desktopId)).name, 'desktop.txt');
 
   // Upload one expired orphan and one bound attachment at T0
   const expiredOrphan = await service.upload(ctx, {
