@@ -302,3 +302,20 @@ test('dated memories carry their age so recent matters read differently from ear
   assert.equal(parse(undated.text).items[0].when, undefined);
   assert.doesNotMatch(undated.text, /一周内的事/);
 });
+
+test('compileMemoryInjection forwards now and candidate occurredAt to assessor', async () => {
+  let seen;
+  await compileMemoryInjection(context, {
+    query: 'What did I do last Saturday?',
+    now: '2026-12-08T10:00:00Z',
+    recalls: [recall([{ content: 'Visited museum', occurredAt: '2026-12-05T14:00:00Z' }])],
+    assessor: {
+      async assess(_ctx, input) {
+        seen = input;
+        return [{ id: '0', confidence: 0.9 }];
+      },
+    },
+  });
+  assert.equal(seen.now, '2026-12-08T10:00:00Z');
+  assert.equal(seen.candidates[0].snippets[0].occurredAt, '2026-12-05T14:00:00Z');
+});

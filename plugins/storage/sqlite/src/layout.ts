@@ -16,6 +16,7 @@ import {
   DEVICE_GRANTS_INDEX_STATEMENTS,
   DEVICE_GRANTS_TABLE_SQL,
   PA_EVENTS_SCHEMA_SQL,
+  PA_MAIN_RUNTIME_INDEX_STATEMENTS,
   PA_MAIN_SCHEMA_SQL,
   ORIGINAL_CONVERSATION_INDEX_SQL,
   PA_MEMORY_SCHEMA_SQL,
@@ -495,6 +496,9 @@ export class SqliteV2Layout {
         initializeSchemaAtomically(rw, physicalDomain, slot.schemaSql);
         // Existing split databases already have the current table layout.
         if (physicalDomain === 'memory') rw.exec(ORIGINAL_CONVERSATION_INDEX_SQL);
+        if (physicalDomain === 'main') {
+          for (const sql of PA_MAIN_RUNTIME_INDEX_STATEMENTS) rw.exec(sql);
+        }
       } catch (error) {
         closeQuietly(rw);
         throw error;

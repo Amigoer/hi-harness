@@ -270,7 +270,8 @@ function deviceClient(options: { requireAccountToken?: boolean; requireHostCrede
   const gateway = createGatewayClient({ baseUrl, token: bearer });
   const extraHeaders = hostToken ? { 'X-HH-Host-Credential': hostToken } : undefined;
   return createDeviceClient({
-    request: (path, method = 'GET', body) => gateway.request(method, path, body, extraHeaders),
+    request: (path, method = 'GET', body) =>
+      gateway.request(method, path, body, undefined, extraHeaders),
   });
 }
 

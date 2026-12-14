@@ -906,6 +906,9 @@ importers:
       '@hi-harness/storage':
         specifier: workspace:*
         version: link:../storage
+      chrono-node:
+        specifier: 2.10.3
+        version: 2.10.3
       gpt-tokenizer:
         specifier: 4.1.2
         version: 4.1.2
@@ -977,6 +980,15 @@ importers:
       '@hi-harness/storage':
         specifier: workspace:*
         version: link:../storage
+      mdast-util-from-markdown:
+        specifier: 2.0.2
+        version: 2.0.2
+      mdast-util-gfm:
+        specifier: 3.1.0
+        version: 3.1.0
+      micromark-extension-gfm:
+        specifier: 3.0.0
+        version: 3.0.0
     devDependencies:
       '@types/node':
         specifier: 22.20.5
@@ -1415,9 +1427,6 @@ importers:
       '@hi-harness/credentials':
         specifier: workspace:*
         version: link:../../../packages/credentials
-      '@hi-harness/events':
-        specifier: workspace:*
-        version: link:../../../packages/events
       '@hi-harness/fs':
         specifier: workspace:*
         version: link:../../../packages/fs
@@ -3178,6 +3187,10 @@ packages:
   chownr@3.0.0:
     resolution: {integrity: sha1-mFXmTs0kCpzEJnzopKpdJKHaFeQ=}
     engines: {node: '>=18'}
+
+  chrono-node@2.10.3:
+    resolution: {integrity: sha512-MOfrzXgSMZTH4SZ5gyRKQCVwiCrCKY+uYkSJiWoRLXS88DA6WGJm8UjgS+VVEuUQeew/UUXaxrO+SeDn/WCisg==}
+    engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
 
   client-only@0.0.1:
     resolution: {integrity: sha512-IV3Ou0jSMzZrd3pZ48nLkT9DA7Ag1pnPzaiQhpW7c3RbcqqzvzzVu+L8gfqMp/8IM2MQtSiqaCxrrcfu8I8rMA==}
@@ -6342,6 +6355,8 @@ snapshots:
   character-reference-invalid@2.0.1: {}
 
   chownr@3.0.0: {}
+
+  chrono-node@2.10.3: {}
 
   client-only@0.0.1: {}
 

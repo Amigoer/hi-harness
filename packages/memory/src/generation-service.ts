@@ -5,7 +5,7 @@ import {
   updatePrivateTextFile,
   writePrivateTextFile,
 } from '@hi-harness/fs';
-import { ApplicationError, type RequestContext } from '@hi-harness/contracts';
+import { ApplicationError, type EventRecord, type RequestContext } from '@hi-harness/contracts';
 import { createLogger } from '@hi-harness/observability';
 import { createPromptService } from '@hi-harness/prompts';
 import { randomUUID } from 'node:crypto';
@@ -152,6 +152,47 @@ function recentUserSources(sources: readonly MemorySource[]): MemorySource[] {
     if (selected.length === 40) break;
   }
   return selected;
+}
+
+/** Mixed evidence can carry private or Goal-only context into an otherwise public fact. */
+function followupSource(
+  memory: MemoryDocument,
+  state: MemoryState,
+  now: number,
+  direct: (source: MemorySource) => boolean,
+) {
+  if (
+    (memory.type !== 'observation' && memory.type !== 'user') ||
+    memory.origin !== 'memory-compress' ||
+    memory.applicability !== 'user' ||
+    memory.certainty !== 'confirmed' ||
+    (memory.confidence !== undefined && memory.confidence < 0.8) ||
+    memory.uncertainty ||
+    (memory.validFrom && Date.parse(memory.validFrom) > now) ||
+    (memory.validTo && Date.parse(memory.validTo) <= now) ||
+    state.removed[memory.memoryId] ||
+    state.superseded[memory.memoryId] ||
+    state.conflicts.some(({ memoryIds }) => memoryIds.includes(memory.memoryId)) ||
+    !memory.sources.every((source) =>
+      memory.type === 'user'
+        ? direct(source) && source.sourceId.startsWith('message:')
+        : source.role === 'event' &&
+          source.origin === 'event' &&
+          source.sourceId.startsWith('event:') &&
+          !source.goalId &&
+          !source.conversationId &&
+          source.sourceConversation?.kind !== 'direct',
+    )
+  )
+    return;
+
+  let last: MemorySource | undefined;
+  for (const { sourceId, quote } of memory.evidence) {
+    const source = memory.sources.find((item) => item.sourceId === sourceId);
+    if (!source || !quote.trim()) return;
+    if (!last || Date.parse(source.sourceTime) > Date.parse(last.sourceTime)) last = source;
+  }
+  return last;
 }
 
 function compactExistingContext(
@@ -839,6 +880,86 @@ export function createMemoryService(
       } finally {
         await flushWiki(context);
       }
+    },
+    async recentFollowupSources(context, conversationId) {
+      return storage.transaction(context, async (tx) => {
+        const state = (await tx.get<MemoryState>('memory-state', 'current'))?.value ?? emptyState();
+        const direct = (source: MemorySource) =>
+          source.conversationId === conversationId &&
+          !source.goalId &&
+          source.role === 'user' &&
+          source.origin === 'session' &&
+          source.preferenceEligible === true &&
+          !state.retiredPreferenceSources?.includes(source.sourceId) &&
+          !state.retiredPreferenceEvidence?.includes(fingerprint([source.sourceId, source.text]));
+        const messages = (state.attentionSources ?? [])
+          .filter(direct)
+          .map(({ sourceId, text, sourceTime }) => ({ sourceId, text, createdAt: sourceTime }));
+
+        // A missing index must never turn an event into a full document scan.
+        if (!tx.wikiPage) return messages;
+        const query = {
+          limit: 8,
+          offset: 0,
+          includeCounts: false,
+          superseded: Object.keys(state.superseded),
+        };
+        const observationsPage = await tx.wikiPage({ ...query, type: 'observation' });
+        const userPage = await tx.wikiPage({ ...query, type: 'user' });
+        const documents = await tx.getMany<MemoryDocument>('memory-documents', [
+          ...observationsPage.ids,
+          ...userPage.ids,
+        ]);
+        const now = Date.now();
+        const covered = new Set<string>();
+        const checks = [];
+        const candidates = [];
+        for (const { value: memory } of documents) {
+          const source = followupSource(memory, state, now, direct);
+          if (memory.type === 'user') {
+            // Use a check once, with its current wording. Earlier quotes remain in the Wiki.
+            if (!memory.checkScope) continue;
+            for (const ref of memory.evidence) covered.add(ref.sourceId);
+            if (source)
+              checks.push({
+                checkScope: memory.checkScope,
+                sourceId: source.sourceId,
+                text: memory.content,
+                createdAt: source.sourceTime,
+                memoryId: memory.memoryId,
+              });
+          } else if (source) candidates.push({ source, memory });
+        }
+        const personal = [...messages.filter((m) => !covered.has(m.sourceId)), ...checks];
+        if (!candidates.length) return personal;
+
+        // Older event memories do not retain routing targets. Check every contributing event.
+        const ids = candidates.flatMap(({ memory }) =>
+          memory.sources.map(({ sourceId }) => sourceId.slice('event:'.length)),
+        );
+        const events = await tx.getMany<EventRecord>('events', [...new Set(ids)]);
+        const originals = new Map(events.map(({ id, value }) => ['event:' + id, value]));
+        const observations = candidates
+          .filter(({ memory }) =>
+            memory.sources.every(({ sourceId, sourceConversation }) => {
+              const record = originals.get(sourceId);
+              if (!record) return sourceConversation?.kind === 'group';
+              const target = record.received.event.target;
+              if (target && (target.type !== 'main_session' || target.id !== conversationId))
+                return false;
+              return !record.evaluation?.decisions.some(
+                (d) => d.target.type === 'goal_session' && (d.tag === 'do' || d.tag === 'wait'),
+              );
+            }),
+          )
+          .map(({ memory, source }) => ({
+            sourceId: source.sourceId,
+            text: memory.content,
+            createdAt: source.sourceTime,
+            memoryId: memory.memoryId,
+          }));
+        return [...personal, ...observations];
+      });
     },
     async scopedPreferences(context, triggerText) {
       return storage.transaction(context, async (tx) => {

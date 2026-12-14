@@ -222,6 +222,7 @@ export function createManagedHarnesses(
     if (harness.kind === 'opencode') {
       profile = {
         ...common,
+        sidechat: true,
         kind: 'opencode',
         driver: {
           kind: 'opencode',
@@ -268,6 +269,7 @@ export function createManagedHarnesses(
       }
       profile = {
         ...common,
+        sidechat: true,
         kind: 'openclaw',
         driver: {
           kind: 'openclaw',

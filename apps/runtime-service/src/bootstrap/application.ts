@@ -118,6 +118,7 @@ import {
   liveDecisionSnapshot,
   withEventContext,
 } from './events/event-routing.js';
+import { mainEventFollowup, type ReadFollowupSources } from './events/main-followups.js';
 import { startConfiguredIngestionService } from './events/local-ingestion.js';
 import {
   compileConversationContext,
@@ -955,10 +956,12 @@ async function startWithProvider(
         }
       : undefined);
   type ConversationCompileInput = Parameters<ConversationContextPort['compile']>[1];
+  let readFollowupSources: ReadFollowupSources | undefined;
   let recallLocalMemory:
     | ((
         context: RequestContext,
         input: ConversationCompileInput,
+        eventQuery?: string,
       ) => Promise<PromptMemoryRecall | undefined>)
     | undefined;
   let scopedPreferenceRules:
@@ -972,11 +975,17 @@ async function startWithProvider(
           async compile(context, input) {
             return observeForConversation(context, input.conversation, async () => {
               const isMain = (input.conversation.purpose ?? 'main') === 'main';
+              const followup =
+                readFollowupSources && input.eventBatch
+                  ? await mainEventFollowup(readFollowupSources, context, input)
+                  : undefined;
               const recall = recallLocalMemory;
               const memoryRecall =
                 input.background || !recall
                   ? undefined
-                  : observePreparation('context.recall_memory', () => recall(context, input));
+                  : observePreparation('context.recall_memory', () =>
+                      recall(context, input, followup?.query),
+                    );
               const compileAndTransform = async () => {
                 const [agentDefinition, identity, scopedPreferences, replyStyleText, currentTime] =
                   await Promise.all([
@@ -1040,6 +1049,7 @@ async function startWithProvider(
                       ? undefined
                       : {
                           local: memoryRecall,
+                          followup,
                           assessor: chatMemoryAssessor ?? memoryAssessor,
                         },
                     backgroundBudget.executionPolicy,
@@ -1069,15 +1079,22 @@ async function startWithProvider(
     },
     selectionTurns: (ctx, id) => conversations.activeTurns(ctx, id),
     mainConversation: (ctx) => conversations.main(ctx),
-    deliverMessage: (ctx, message) => conversations.deliver(ctx, { ...message, wake: 'now' }),
+    async appendToolMessage(ctx, message) {
+      if (nativeRuntime) {
+        await nativeRuntime.conversations.append(ctx, message, 'receipt');
+        return;
+      }
+      await conversations.deliver(ctx, { ...message, wake: 'now' });
+    },
     markViewed: attentionReads.mark,
     previewRuntimeImage: (root, filename, snapshot) =>
       nativeRuntime?.previewRuntimeFile(root, filename, snapshot),
     url: () => gateway!.nativeUrl,
     authenticate,
     workspace: async (context) => (await agents.getDefinition(context)).workspace,
-    events: () => processing?.events,
+    channels: () => ingestion?.channels,
     conversation: (ctx, id) => conversations.get(ctx, id),
+    ...(dependencies.bundledResources ? { resourcesDir: dependencies.bundledResources } : {}),
     hasPendingWork: (ctx) =>
       storage.transaction(
         ctx,
@@ -1149,10 +1166,8 @@ async function startWithProvider(
         throw error;
       }
     },
-    async onTaskChanged(context, taskId, edit) {
+    async onTaskChanged(context, taskId) {
       try {
-        if (edit && nativeRuntime)
-          browserConnection?.taskEdited(context, edit, nativeRuntime.outputs);
         await taskNudge?.changed(context, taskId);
       } catch (error) {
         log.error('trigger.registration_failed', {
@@ -1257,7 +1272,6 @@ async function startWithProvider(
             environmentTool,
           ],
           ...(browser && { sidechatBrowserTool: browser.toolName }),
-          ...(browserConnection && { taskReceiptKey: browserConnection.taskReceiptKey }),
           registry,
           authorizeDispatch: dependencies.authorizeDispatch ?? authorizeLocal,
         },
@@ -1545,7 +1559,7 @@ async function startWithProvider(
           return `<memory source="USER.md">${escape(user.text)}</memory>\n<enterprise>${escape(enterprise)}</enterprise>`;
         },
 
-        snapshot: async (context) => {
+        snapshot: async (context, received, mainEvents) => {
           const source = dependencies.ingestion?.context;
           const sameOwner =
             source &&
@@ -1566,6 +1580,9 @@ async function startWithProvider(
               user_profile: [configured?.user_profile, user.text].filter(Boolean).join('\n\n'),
             },
             await defaultScheduleIds(hookedStorage, context),
+            readFollowupSources
+              ? { read: readFollowupSources, events: mainEvents ?? [received] }
+              : undefined,
           );
         },
         receiver:
@@ -1604,21 +1621,34 @@ async function startWithProvider(
         )
           continue;
         try {
-          discoveredDeployments.push(
-            await factory.configure(
-              {},
-              {
-                baseDirectory: config.agent.baseDirectory,
-                dataDirectory: config.storage.dataRoot,
-                request: {
-                  scope,
-                  principalId: scope.accountId,
-                  requestId: randomUUID(),
-                  traceId: randomUUID(),
-                },
+          const deployment = await factory.configure(
+            {},
+            {
+              baseDirectory: config.agent.baseDirectory,
+              dataDirectory: config.storage.dataRoot,
+              request: {
+                scope,
+                principalId: scope.accountId,
+                requestId: randomUUID(),
+                traceId: randomUUID(),
               },
-            ),
+            },
           );
+          const registration = deployment.registration;
+          if (
+            registration &&
+            discoveredDeployments.some(
+              (entry) => entry.registration?.connectionId === registration.connectionId,
+            )
+          ) {
+            await deployment.close();
+            log.warn('channel.installation.connection_id_in_use', {
+              pluginId: factory.pluginId ?? factory.id,
+              connectionId: registration.connectionId,
+            });
+            continue;
+          }
+          discoveredDeployments.push(deployment);
         } catch {
           log.warn('channel.installation.unavailable', {
             pluginId: factory.pluginId ?? factory.id,
@@ -2345,6 +2375,16 @@ async function startWithProvider(
       ...(projection ? { recallProjection: projection } : {}),
     });
     if (publishedMemoryStore && projection) {
+      readFollowupSources = async (context, conversationId) => {
+        try {
+          return await memoryWikiReader.recentFollowupSources(context, conversationId);
+        } catch (error) {
+          log.warn('memory.followup_read_failed', {
+            errorType: error instanceof Error ? error.name : 'Unknown',
+          });
+          return [];
+        }
+      };
       memoryWriter = memoryWikiService;
       localMemoryReader = {
         store: publishedMemoryStore,
@@ -2469,8 +2509,10 @@ async function startWithProvider(
         return describeGenerationConfig(context, saved);
       },
     };
-    recallLocalMemory = async (context, input) => {
-      const query = Array.from(input.trigger.text.trim()).slice(0, 4096).join('');
+    recallLocalMemory = async (context, input, eventQuery) => {
+      const query = Array.from((eventQuery ?? input.trigger.text).trim())
+        .slice(0, 4096)
+        .join('');
       if (!query || !publishedMemoryStore) return undefined;
       const mode = embedding ? 'hybrid' : 'keyword';
       try {

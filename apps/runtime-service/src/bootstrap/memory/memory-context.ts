@@ -123,12 +123,14 @@ export async function compileMemoryInjection(
           {
             query: input.query,
             ...(input.context ? { context: input.context } : {}),
+            ...(input.now === undefined ? {} : { now: input.now }),
             candidates: unscored.map((item, index) => ({
               id: String(index),
               snippets: [
                 {
                   memoryId: item.readPath ?? String(index),
                   type: null,
+                  ...(item.occurredAt ? { occurredAt: item.occurredAt } : {}),
                   ...(item.title ? { title: item.title } : {}),
                   headingPath: [],
                   content: item.content,

@@ -9,6 +9,7 @@ import type {
   InstallableHarnessKind,
   ComputerUseAppGrant,
   AgentView,
+  ChatSendReceipt,
   ChatSnapshot,
   ConversationRun,
   ConversationView,
@@ -57,8 +58,17 @@ export type TaskPatchInput = Omit<TaskPatch, 'checkAt' | 'dueAt'> & {
 };
 
 export interface ChatTransport {
-  request(path: string, method?: 'GET' | 'POST', body?: unknown): Promise<unknown>;
+  request(
+    path: string,
+    method?: 'GET' | 'POST',
+    body?: unknown,
+    options?: { signal?: AbortSignal },
+  ): Promise<unknown>;
   connect?(options: SyncOptions): SyncConnection;
+}
+export interface ChatSendReceiptOptions {
+  response: 'receipt';
+  displayText?: string;
 }
 /** updatedAt 缺省表示文件尚未写入，text 为默认模板。 */
 export interface MemoryDocument {
@@ -163,9 +173,14 @@ type MemoryEntryPage<T> = Page<T> & {
 export function createChatClient(transport: ChatTransport, options?: { includeEvents?: boolean }) {
   const subscriptions = new Set<ChatSubscription>();
   let closed = false;
-  const request = async <T>(path: string, method: 'GET' | 'POST' = 'GET', body?: unknown) => {
+  const request = async <T>(
+    path: string,
+    method: 'GET' | 'POST' = 'GET',
+    body?: unknown,
+    reqOptions?: { signal?: AbortSignal },
+  ) => {
     if (closed) throw new Error('Chat client is closed');
-    return (await transport.request(path, method, body)) as T;
+    return (await transport.request(path, method, body, reqOptions)) as T;
   };
   const path = (id: string) => '/v1/chat/conversations/' + encodeURIComponent(id);
   const goalPath = (id: string) => '/v1/goals/' + encodeURIComponent(id);
@@ -186,6 +201,48 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     }
     return request<ChatSnapshot>(path(id) + (query.size ? '?' + query : ''));
   };
+  function send(
+    id: string,
+    text: string,
+    clientMessageId: string,
+    options: ChatSendReceiptOptions,
+    references?: import('@hi-harness/contracts').MessageReference[],
+    quote?: import('@hi-harness/contracts').MessageQuoteInput,
+    eventReference?: import('@hi-harness/contracts').MessageEventReference,
+  ): Promise<ChatSendReceipt>;
+  function send(
+    id: string,
+    text: string,
+    clientMessageId: string,
+    displayText?: string,
+    references?: import('@hi-harness/contracts').MessageReference[],
+    quote?: import('@hi-harness/contracts').MessageQuoteInput,
+    eventReference?: import('@hi-harness/contracts').MessageEventReference,
+  ): Promise<ChatSnapshot>;
+  function send(
+    id: string,
+    text: string,
+    clientMessageId: string,
+    display?: string | ChatSendReceiptOptions,
+    references?: import('@hi-harness/contracts').MessageReference[],
+    quote?: import('@hi-harness/contracts').MessageQuoteInput,
+    eventReference?: import('@hi-harness/contracts').MessageEventReference,
+  ) {
+    const receipt = display !== null && typeof display === 'object';
+    const displayText = receipt ? display.displayText : display;
+    return request<ChatSnapshot | ChatSendReceipt>(
+      path(id) + '/messages' + (receipt ? '?response=receipt' : ''),
+      'POST',
+      {
+        text,
+        clientMessageId,
+        ...(displayText == null ? {} : { displayText }),
+        ...(eventReference === undefined ? {} : { eventReference }),
+        ...(references === undefined ? {} : { references }),
+        ...(quote ? { quote } : {}),
+      },
+    );
+  }
   return {
     goalDraft: (id: string) => request<{ text: string }>(goalPath(id) + '/edit-draft'),
     goalAttentionDraft: (
@@ -487,6 +544,57 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       const search = query.toString();
       return request<Page<GoalUpdate>>('/v1/goal-updates' + (search ? '?' + search : ''));
     },
+    goalUpdatesFeedV2: (options?: {
+      cursor?: string;
+      timezone?: string;
+      days?: number;
+      limit?: number;
+      afterSeq?: number;
+    }) => {
+      const query = new URLSearchParams();
+      if (options?.cursor) query.set('cursor', options.cursor);
+      if (options?.timezone) query.set('tz', options.timezone);
+      if (options?.days !== undefined) query.set('days', String(options.days));
+      if (options?.limit !== undefined) query.set('limit', String(options.limit));
+      if (options?.afterSeq !== undefined) query.set('afterSeq', String(options.afterSeq));
+      const search = query.toString();
+      return request<import('@hi-harness/contracts').GoalUpdateV2FeedPage>(
+        '/v1/goal-updates/v2/feed' + (search ? '?' + search : ''),
+      );
+    },
+    goalUpdateDetailV2: (progressId: string) =>
+      request<import('@hi-harness/contracts').GoalUpdateV2Detail>(
+        '/v1/goal-updates/v2/items/' + encodeURIComponent(progressId),
+      ),
+    goalUpdateAttachmentPreview: (
+      progressId: string,
+      ref: string,
+      options?: { signal?: AbortSignal },
+    ) =>
+      request<import('@hi-harness/contracts').ArtifactPreview>(
+        `/v1/goal-updates/v2/items/${encodeURIComponent(progressId)}/attachments/${encodeURIComponent(ref)}/preview`,
+        'GET',
+        undefined,
+        options?.signal ? { signal: options.signal } : undefined,
+      ),
+    goalUpdateCover: (progressId: string) =>
+      request<{ kind: 'image'; mimeType: string; base64: string }>(
+        `/v1/goal-updates/v2/items/${encodeURIComponent(progressId)}/cover`,
+      ),
+    goalUpdateInlineImage: (progressId: string, index: number) =>
+      request<{ kind: 'image'; mimeType: string; base64: string }>(
+        `/v1/goal-updates/v2/items/${encodeURIComponent(progressId)}/inline-images/${index}`,
+      ),
+    taskProgress: (taskId: string, cursor?: string, limit?: number, goalId?: string) => {
+      const query = new URLSearchParams();
+      if (cursor) query.set('cursor', cursor);
+      if (limit !== undefined) query.set('limit', String(limit));
+      if (goalId) query.set('goalId', goalId);
+      const search = query.toString();
+      return request<Page<import('@hi-harness/contracts').GoalUpdateV2FeedItem>>(
+        `/v1/tasks/${encodeURIComponent(taskId)}/progress` + (search ? '?' + search : ''),
+      );
+    },
     installPlugin: (spec: string, allow?: string[]) =>
       request<import('@hi-harness/contracts').PluginInstallation>('/v1/plugins/install', 'POST', {
         spec,
@@ -623,6 +731,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         connected: boolean;
         authorized?: boolean;
         ready: boolean;
+        extensionPath?: string;
       }>('/v1/browser/pairing'),
     pairBrowser: (language: 'en' | 'zh-CN') =>
       request<{ state: 'connected' | 'ready' }>('/v1/browser/pairing', 'POST', { language }),
@@ -644,23 +753,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     get,
     run: (id: string, runId: string) =>
       request<ConversationRun>(path(id) + '/runs/' + encodeURIComponent(runId)),
-    send: (
-      id: string,
-      text: string,
-      clientMessageId: string,
-      displayText?: string,
-      references?: import('@hi-harness/contracts').MessageReference[],
-      quote?: import('@hi-harness/contracts').MessageQuoteInput,
-      eventReference?: import('@hi-harness/contracts').MessageEventReference,
-    ) =>
-      request<ChatSnapshot>(path(id) + '/messages', 'POST', {
-        text,
-        clientMessageId,
-        ...(displayText === undefined ? {} : { displayText }),
-        ...(eventReference === undefined ? {} : { eventReference }),
-        ...(references === undefined ? {} : { references }),
-        ...(quote ? { quote } : {}),
-      }),
+    send,
     submitCard: (id: string, response: import('@hi-harness/contracts').CardResponse) =>
       request<ChatSnapshot>(path(id) + '/card-response', 'POST', response),
     respondUserInput: (
@@ -825,8 +918,24 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
           limit +
           (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''),
       ),
-    progress: (goalId: string) =>
-      request<Page<GoalProgress>>(goalPath(goalId) + '/progress?limit=50'),
+    progress: (
+      goalId: string,
+      cursor?: string,
+      limit = 50,
+      scope?: 'all' | 'goal_only' | 'legacy_only',
+    ) =>
+      request<
+        Page<GoalProgress> & {
+          scopeApplied?: 'all' | 'goal_only' | 'legacy_only';
+          hasLegacy?: boolean;
+        }
+      >(
+        goalPath(goalId) +
+          '/progress?limit=' +
+          limit +
+          (cursor ? '&cursor=' + encodeURIComponent(cursor) : '') +
+          (scope ? '&scope=' + encodeURIComponent(scope) : ''),
+      ),
     /** The decided events that started an event-triggered Run. */
     eventBatch: (batchId: string) =>
       request<{

@@ -24,6 +24,8 @@ GET /v1/diagnostics/upload 返回当前身份的上传能力和最近任务；PO
 
 GET /v1/chat/conversations/main 返回主聊元数据及已选 Runtime，POST 同路径打开指定 Runtime 的主聊；完整应用与独立采集服务共用这组桌面接口。
 
+`POST /v1/chat/conversations/:id/messages?response=receipt` 与默认发送接口共用身份、请求体和交付语义，仅返回 `messageId` 和可选的 `steering`；省略该查询参数时返回 ChatSnapshot。
+
 POST /v1/chat/conversations/:id/reconcile 请求核对该会话结果未知的执行并返回当前 ChatSnapshot；受理不代表结果已确定，最终状态沿已有同步更新。没有未知执行时返回 409，不创建新消息或执行。
 
 POST /v1/chat/conversations/:id/steer 接受 runId/clientMessageId/text，沿可信身份调用会话服务及 Execution，返回含持久交付回执的 ChatSnapshot；原执行已结束或身份不匹配拒绝，不降级到 messages。该路由与现有聊天 API 共用认证、日志模板及同步。
@@ -52,6 +54,8 @@ POST /v1/goals 只接受 title、description、rules，复用绑定当前主体�
 
 Computer Use 应用授权的列表与撤销接口在完整应用和独立功能服务中均经当前账号认证接入；不提供直接创建授权的 HTTP 接口。相关回归见[persistent-grants.integration.test.mjs](../../tests/policy/persistent-grants.integration.test.mjs)。
 目标动态通过 GET /v1/goal-updates 查询，沿普通账号和 PA 鉴权。动态没有客户端写入接口。
+
+`GET /v1/chat/conversations/:id/approvals?runId=…` 只返回当前身份在该会话、该执行中尚未处理的审批。向同一路径 POST 决定时可附带 `runId`，执行已变化时返回 409。
 
 GET /v1/notifications 在账号与 PA 认证后，通过 Notifications 包从已提交的会话变化更新提醒投影，包含持久游标、运行／排队数和提醒候选；不发送通知、不审批或重试。桌面以同作用域 WS 变化刷新它，通知权限、静音和原生交付属于桌面宿主。
 
