@@ -112,11 +112,15 @@ export async function assessRecallWithDecision(
   const state = JSON.stringify({
     query: input.query,
     conversation: input.context,
+    ...(input.now === undefined ? {} : { now: input.now }),
+    ...(input.timeWindow === undefined ? {} : { timeWindow: input.timeWindow }),
     candidates: input.candidates.map(({ snippets }, index) => ({
       id: memoryQuestions[index]!.id,
-      snippets: snippets.map(({ title, headingPath, content }) => ({
+      snippets: snippets.map(({ title, headingPath, occurredAt, factOccurredAt, content }) => ({
         title,
         headingPath,
+        ...(occurredAt ? { occurredAt } : {}),
+        ...(factOccurredAt ? { factOccurredAt } : {}),
         content,
       })),
     })),
