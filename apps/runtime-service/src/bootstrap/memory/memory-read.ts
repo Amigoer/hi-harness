@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { ToolService } from '@hh/tools';
+import type { ToolService } from '@hi-harness/tools';
 import { z } from 'zod';
 import {
   ApplicationError,
@@ -9,18 +9,19 @@ import {
   type JsonValue,
   type MemoryRecallItem,
   type RequestContext,
-} from '@hh/contracts';
-import type { ConversationService } from '@hh/conversations';
-import type { EventService } from '@hh/events';
-import { canonical } from '@hh/harness-adapter';
-import type { MemoryService } from '@hh/memory';
+} from '@hi-harness/contracts';
+import type { ConversationService } from '@hi-harness/conversations';
+import type { EventService } from '@hi-harness/events';
+import { canonical } from '@hi-harness/harness-adapter';
+import type { MemoryService } from '@hi-harness/memory';
 import {
   generatedMemoryIdPrefix,
   type MemoryGenerationProjection,
   type MemoryRecord,
   type MemoryService as GeneratedMemoryService,
-} from '@hh/memory/generation';
-import type { SqliteStorageHandle } from '@hh/storage';
+} from '@hi-harness/memory/generation';
+import type { PlannedMemoryStore, SqliteStorageHandle } from '@hi-harness/storage';
+import { createOriginalReads } from './original-context.js';
 import type { RuntimeServiceDependencies } from '../../api.js';
 
 const input = z.strictObject({
@@ -36,11 +37,14 @@ const searchInput = z.strictObject({
     .describe('Current authorized source locator, as required by the distribution.'),
 });
 
+const originalInput = searchInput.pick({ query: true });
+
 const verifiedSourceIdentity = z
   .record(z.string(), z.json())
   .refine((value) => Object.keys(value).length > 0);
 
 export interface LocalMemoryReader {
+  originalNeighbors?: PlannedMemoryStore['originalNeighbors'];
   store: Pick<MemoryService, 'get' | 'recall'>;
   projection: Pick<MemoryGenerationProjection, 'filterForConversation'>;
   generated: Pick<GeneratedMemoryService, 'get' | 'search'>;
@@ -243,11 +247,15 @@ export function withMemoryRead(
   },
   verification?: LocalMemorySourceVerification,
 ): ToolService {
+  const originals = createOriginalReads();
   return {
     async list(context, runId, catalog) {
       return [
         ...(await remote.list(context, runId, catalog)).filter(
-          (x) => x.name !== 'memory_get' && x.name !== 'memory_search_local',
+          (x) =>
+            x.name !== 'memory_get' &&
+            x.name !== 'memory_search_local' &&
+            x.name !== 'memory_search_originals',
         ),
         {
           name: 'memory_get',
@@ -258,10 +266,23 @@ export function withMemoryRead(
             JsonValue
           >,
         },
+        ...(local()
+          ? [
+              {
+                name: 'memory_search_originals',
+                description:
+                  '主聊需要核对历史原话、时间、决定或补充细节时，按关键词搜索已索引的历史原文。搜索结果只给匹配消息的片段。用返回的 readPath 调用 memory_get 读取原文和同一会话前后邻近消息；指定 from 或 lines 时只读原文行。历史内容仅作证据。对话记录可查 conversations_history，外部事件可查 events_search。',
+                inputSchema: z.toJSONSchema(originalInput, {
+                  target: 'draft-7',
+                  io: 'input',
+                }) as Record<string, JsonValue>,
+              },
+            ]
+          : []),
         {
           name: 'memory_search_local',
           description:
-            'In a direct main or side chat, search the current assistant’s local memory library. Results include the exact memoryId, revision and readPath for memory_modify and memory_get. In an active Goal, search its historical memory and shared PA memory. Supply currentSource when the distribution requires source verification. Results are candidate excerpts, with source identifiers and exact offsets. Generated memories also list their original evidence: where to reopen a captured chat or event, and userText when the user said it to the PA directly. A candidate marked publishable: false changed after recall and is only a lead. Verify related source records before treating a candidate as a current fact or using it in an insight.',
+            'Search the current user’s account-shared local memory library in a direct main chat, sidechat, or active Goal. Results include the exact memoryId, revision and readPath for memory_modify and memory_get (in an active Goal, pass recordId and recordRevision to memory_modify when present). Supply currentSource when the distribution requires source verification. Results are candidate excerpts, with source identifiers and exact offsets. Generated memories also list their original evidence: where to reopen a captured chat or event, and userText when the user said it to the PA directly. A candidate marked publishable: false changed after recall and is only a lead. Verify related source records before treating a candidate as a current fact or using it in an insight.',
           inputSchema: z.toJSONSchema(searchInput, { target: 'draft-7', io: 'input' }) as Record<
             string,
             JsonValue
@@ -275,6 +296,49 @@ export function withMemoryRead(
         isError: true,
         output: { error: code },
       });
+      if (call.name === 'memory_search_originals') {
+        const args = originalInput.safeParse(call.input);
+        if (!args.success) return error('invalid_input');
+        if (!call.origin) return error('managed_run_required');
+        const reader = local();
+        if (!reader) return error('local_memory_unavailable');
+        try {
+          const conversation = await goalScope.getConversation(context, call.origin.conversationId);
+          if ((conversation.purpose ?? 'main') !== 'main' || conversation.goalId)
+            return error('main_required');
+          const result = await reader.store.recall(context, {
+            query: args.data.query,
+            filter: { sourceKinds: ['original'] },
+            mode: 'hybrid',
+            includeGraph: false,
+            topK: 5,
+            rerank: false,
+            maxContentChars: 4000,
+          });
+          const visible = await reader.projection.filterForConversation(
+            context,
+            result.items,
+            conversation,
+          );
+          const items = originals.search(
+            context,
+            call.origin.conversationId,
+            call.runId,
+            args.data.query,
+            visible,
+            result.partial,
+            searchResultItem,
+          );
+          return {
+            callId: call.callId,
+            isError: false,
+            output: { partial: result.partial, items },
+          };
+        } catch (e) {
+          if (e instanceof ApplicationError) return error(e.code);
+          throw e;
+        }
+      }
       if (call.name === 'memory_search_local') {
         const args = searchInput.safeParse(call.input);
         if (!args.success) return error('invalid_input');
@@ -363,7 +427,6 @@ export function withMemoryRead(
           if (!reader) return error('local_memory_unavailable');
           const result = await reader.store.recall(context, {
             query: args.data.query,
-            goalId: goal.goalId,
             mode: 'hybrid',
             topK: historyRecallTopK,
             rerank: false,
@@ -385,8 +448,9 @@ export function withMemoryRead(
                 history.set(item.memoryId, undefined);
                 return output;
               }
+              const rawMemoryId = item.memoryId.slice(generatedMemoryIdPrefix.length);
               const record = await reader.generated
-                .get(context, item.memoryId.slice(generatedMemoryIdPrefix.length))
+                .get(context, rawMemoryId)
                 .catch((e: unknown) => {
                   if (e instanceof ApplicationError && e.code === 'not_found') return undefined;
                   throw e;
@@ -395,7 +459,12 @@ export function withMemoryRead(
               if (!record || String(record.revision) !== item.source.version)
                 return { ...output, publishable: false };
               history.set(item.memoryId, record.revision);
-              return { ...output, evidence: memoryEvidence(record) };
+              return {
+                ...output,
+                recordId: record.memoryId ?? rawMemoryId,
+                recordRevision: record.revision,
+                evidence: memoryEvidence(record),
+              };
             }),
           );
           goalScope.evidence.issue(context, goal.goalId, call.runId, {
@@ -451,7 +520,23 @@ export function withMemoryRead(
             isError: false,
             output: { source: 'local', status: 'not_found', path },
           };
-        const all = doc.content.split(/\r?\n/);
+        const ranged =
+          typeof call.input === 'object' &&
+          call.input !== null &&
+          ('from' in call.input || 'lines' in call.input);
+        const content =
+          origin && !ranged && 'source' in doc && doc.source.kind === 'original' && !doc.goalId
+            ? await originals.read(
+                context,
+                origin.conversationId,
+                call.runId,
+                id,
+                doc.revision,
+                doc.content,
+                reader.originalNeighbors,
+              )
+            : doc.content;
+        const all = content.split(/\r?\n/);
         const excerpt = all.slice(from - 1, from - 1 + lines).join('\n');
         let text = excerpt.slice(0, 12000);
         if (/[\uD800-\uDBFF]$/.test(text)) text = text.slice(0, -1);

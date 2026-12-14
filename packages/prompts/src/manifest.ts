@@ -2,6 +2,13 @@ import type { PromptDescriptor } from './api.js';
 
 export const promptManifest = [
   {
+    id: 'conversation.sidechat-title',
+    version: '1.1.0',
+    status: 'draft',
+    templatePath: 'templates/conversation/sidechat-title.v1.1.md',
+    variables: ['message'],
+  },
+  {
     id: 'conversation.reply-style',
     version: '1.0.0',
     status: 'draft',
@@ -98,6 +105,20 @@ export const promptManifest = [
     status: 'draft',
     templatePath: 'templates/decision/memory-answers.v1.md',
     variables: ['criteria'],
+  },
+  {
+    id: 'memory.global-index',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/memory/global-index.v1.md',
+    variables: [],
+  },
+  {
+    id: 'memory.organize',
+    version: '1.21.0',
+    status: 'draft',
+    templatePath: 'templates/memory/organize.v1.21.md',
+    variables: [],
   },
   {
     id: 'memory.organize',
@@ -327,6 +348,13 @@ export const promptManifest = [
   },
   {
     id: 'memory.adjudicate',
+    version: '1.13.0',
+    status: 'draft',
+    templatePath: 'templates/memory/adjudicate.v1.13.md',
+    variables: [],
+  },
+  {
+    id: 'memory.adjudicate',
     version: '1.0.0',
     status: 'draft',
     templatePath: 'templates/memory/adjudicate.v1.md',
@@ -472,13 +500,6 @@ export const promptManifest = [
     status: 'draft',
     templatePath: 'templates/decision/main-event.v1.2.md',
     variables: ['event_path', 'rule_path'],
-  },
-  {
-    id: 'goal.progress-reminder',
-    version: '1.1.0',
-    status: 'draft',
-    templatePath: 'templates/goal/progress-reminder.v1.1.md',
-    variables: [],
   },
   {
     id: 'goal.delta',
@@ -697,10 +718,24 @@ export const promptManifest = [
     variables: ['cwd'],
   },
   {
-    id: 'conversation.events',
-    version: '1.2.0',
+    id: 'conversation.event-checks',
+    version: '1.0.0',
     status: 'draft',
-    templatePath: 'templates/conversation/events.v1.2.md',
+    templatePath: 'templates/conversation/event-checks.v1.md',
+    variables: [],
+  },
+  {
+    id: 'conversation.event-followups',
+    version: '1.1.0',
+    status: 'draft',
+    templatePath: 'templates/conversation/event-followups.v1.1.md',
+    variables: ['checks', 'evidence'],
+  },
+  {
+    id: 'conversation.events',
+    version: '1.3.0',
+    status: 'draft',
+    templatePath: 'templates/conversation/events.v1.3.md',
     variables: ['events'],
   },
   {
@@ -957,6 +992,20 @@ export const promptManifest = [
     variables: ['criteria'],
   },
   {
+    id: 'decision.main-checks',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/decision/main-checks.v1.md',
+    variables: [],
+  },
+  {
+    id: 'decision.main-followups',
+    version: '1.1.0',
+    status: 'draft',
+    templatePath: 'templates/decision/main-followups.v1.1.md',
+    variables: ['checks'],
+  },
+  {
     id: 'decision.main-routing',
     version: '1.2.0',
     status: 'draft',
@@ -987,9 +1036,9 @@ export const promptManifest = [
 
   {
     id: 'goal.updates',
-    version: '1.4.0',
+    version: '1.5.0',
     status: 'draft',
-    templatePath: 'templates/goal/updates.v1.4.md',
+    templatePath: 'templates/goal/updates.v1.5.md',
     variables: [],
   },
 
@@ -1051,9 +1100,9 @@ export const promptManifest = [
   },
   {
     id: 'conversation.system',
-    version: '1.26.1',
+    version: '1.27.0',
     status: 'draft',
-    templatePath: 'templates/conversation/system.v1.26.1.md',
+    templatePath: 'templates/conversation/system.v1.27.0.md',
     variables: [],
   },
   {
@@ -1080,9 +1129,9 @@ export const promptManifest = [
   },
   {
     id: 'runtime.artifacts',
-    version: '1.2.3',
+    version: '1.2.4',
     status: 'draft',
-    templatePath: 'templates/runtime/artifacts.v1.2.3.md',
+    templatePath: 'templates/runtime/artifacts.v1.2.4.md',
     variables: [],
   },
   {

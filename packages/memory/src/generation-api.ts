@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import type { RequestContext, Page, PageQuery } from '@hh/contracts';
-import { SourceConversationSchema } from '@hh/contracts';
+import type { RequestContext, Page, PageQuery } from '@hi-harness/contracts';
+import { SourceConversationSchema } from '@hi-harness/contracts';
 
 const time = z.iso.datetime({ offset: true });
 export const sourceSchema = z.strictObject({
@@ -47,6 +47,7 @@ export const candidateSchema = z.strictObject({
     .array(z.strictObject({ sourceId: z.string().min(1), quote: z.string().min(1) }))
     .min(1),
   certainty: z.enum(['reported', 'confirmed', 'inferred']),
+  confidence: z.number().min(0).max(1).optional(),
   applicability: z.enum(['user', 'workspace', 'session']),
   preferenceScope: z.enum(['general', 'situational']).nullish(),
   originalTime: z.string().nullable(),
@@ -84,12 +85,20 @@ export interface MemoryDocument extends MemoryCandidate {
   sources: MemorySource[];
   review?: { conflictsWith: string[]; promoted: boolean };
   importance?: MemoryImportance;
+  initialConfidence?: number;
+  description?: string;
+  global?: boolean;
+  occurDate?: string | null;
+  validToDate?: string | null;
+  updateTime?: string;
   profileReason?: string;
   automaticPreference?: AutomaticPreference;
+  /** Literal subject of a reusable check in the user's own words. */
+  checkScope?: string;
   changes?: { at: string; previousTitle: string; previousContent: string }[];
 }
 export function isMemoryRecallEligible(record: MemoryDocument): boolean {
-  return record.origin === 'user' || record.type !== 'observation' || record.importance != null;
+  return record.origin === 'user' || record.evidence.length > 0;
 }
 
 /** 存储记录附带的乐观并发版本；update/remove 按它做 CAS。 */
@@ -137,6 +146,13 @@ export interface MemoryRequest {
   sessions: MemorySource[];
   outputSchema: Record<string, unknown>;
   existingContext?: MemoryExistingContext;
+  globalMemories?: {
+    memory_path: string;
+    title: string;
+    content: string;
+    type: MemoryType;
+    confidence?: number | undefined;
+  }[];
   /** Optional second-pass adjudication for one new candidate and its similar live memories. */
   adjudication?: {
     candidate: MemoryCandidate & { key: string };
@@ -152,8 +168,7 @@ export const importanceSchema = z.strictObject({
   reason: z.string().min(1).max(1000),
 });
 export type MemoryImportance = z.infer<typeof importanceSchema> & { value: number };
-/** Observation admission requires a score above 50 on the 100-point scale. */
-export const observationValueThreshold = 70;
+
 const preferenceAssessmentSchema = z.strictObject({
   confidence: z.enum(['high', 'medium', 'low']),
   scope: z.enum(['general', 'task', 'project']),
@@ -171,7 +186,12 @@ export interface AutomaticPreference {
 }
 export const adjudicationResultSchema = z.strictObject({
   decision: z.enum(['keep', 'skip', 'merge', 'supersede', 'conflict']),
-  importance: importanceSchema.nullable(),
+  importance: importanceSchema.nullable().optional(),
+  relation: z
+    .enum(['new', 'repeat', 'support', 'refine', 'contradict', 'correct', 'forget'])
+    .optional(),
+  strength: z.number().min(0).max(1).optional(),
+  revisedContent: candidateSchema.shape.content.nullable().optional(),
   previousId: z.string().nullable(),
   conflictMemoryIds: z.array(z.string()).max(5),
   reason: z.string().min(1).max(1000),
@@ -181,7 +201,7 @@ export const adjudicationResultSchema = z.strictObject({
       conditions: z.string().min(1).max(300),
       alternativeExplanation: z.string().min(1).max(300),
       counterEvidence: z.string().min(1).max(300).nullable(),
-      independentSourceIds: z.array(z.string()).min(3).max(8),
+      independentSourceIds: z.array(z.string()).min(1).max(8),
     })
     .nullable()
     .optional(),
@@ -218,7 +238,20 @@ export interface MemoryModel {
   }>;
 }
 export interface MemoryService {
-  flushProfileProjections(context: RequestContext): Promise<void>;
+  flushProfileProjections(context: RequestContext, allowOrganization?: boolean): Promise<void>;
+  /** Direct Main inputs, current personal checks and confirmed external observations. */
+  recentFollowupSources(
+    context: RequestContext,
+    conversationId: string,
+  ): Promise<
+    readonly {
+      sourceId: string;
+      text: string;
+      createdAt: string;
+      memoryId?: string;
+      checkScope?: string;
+    }[]
+  >;
   scopedPreferences(
     context: RequestContext,
     triggerText: string,
@@ -277,3 +310,47 @@ export interface MemoryExistingContext {
   attentionSources?: MemorySource[];
   ignoreSources?: string[];
 }
+
+export interface MemoryGenerationC4aTrace {
+  stage: 'C4a';
+  batchId: string;
+  preRecallMode: 'keyword' | 'hybrid';
+  preRecallLimit: number;
+  query: string;
+  preRecallIds: string[];
+  snapshotPoolSize: number;
+  snapshotMemoryIds: string[];
+  compactedMemoryIds: string[];
+  compactedBytes: number;
+  compactedElapsedMs: number;
+  droppedByBudgetCount: number;
+  hasForgetting: boolean;
+  sourceIds: string[];
+}
+
+export interface MemoryGenerationC4bTargetTrace {
+  targetMemoryId: string;
+  relation: 'conflict' | 'merge' | 'contradict' | 'correct' | 'support' | 'forget';
+  priorConfidence: number | null;
+  afterConfidence: number | null;
+  deletedByThreshold: boolean;
+  isNewer: boolean;
+  obsolete: boolean;
+}
+
+export interface MemoryGenerationC4bTrace {
+  stage: 'C4b';
+  batchId: string;
+  candidateKey: string;
+  opType: 'add' | 'edit' | 'delete' | 'keep' | 'merge' | 'supersede' | 'conflict' | 'skip';
+  memoryType?: MemoryType;
+  title?: string;
+  content?: string;
+  evidence?: { sourceId: string; quote: string }[];
+  editTarget?: string | null;
+  createdMemoryId?: string | null;
+  targetResults: MemoryGenerationC4bTargetTrace[];
+  deletedIds: string[];
+}
+
+export type MemoryGenerationTraceEvent = MemoryGenerationC4aTrace | MemoryGenerationC4bTrace;

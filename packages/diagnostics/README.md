@@ -1,4 +1,4 @@
-# @hh/diagnostics
+# @hi-harness/diagnostics
 
 按用户选择的时间段生成问题诊断 ZIP。负责证据筛选、流式压缩和后台任务状态；不调用判断服务或执行工具。上传由可信发行注入的适配器完成，HTTP 入口归 Gateway，本地保存归桌面宿主。
 
@@ -6,7 +6,7 @@
 
 ZIP 固定包含 runtime.log、decisions.jsonl、executions.jsonl、manifest.json。宿主提供渠道快照时另含 channels.json，按当前账号/PA 导出连接及采集组的当前阶段、起止时间、最近进展、最近成功和最近异常；即使本轮开始早于所选时间范围也保留。快照不等待采集队列、不读取来源正文或凭据。后者说明时间范围、当前构建、当前判断服务、记录数和缺失项。运行日志是应用进程级日志，无时间戳续行跟随前条日志；旧日志不存在时明确提示。日志和入选记录按原样打包，反馈界面提示用户其中可能包含聊天原文。
 
-只读固定集合，不扫描附件、工作区、缓存或全部原生会话文件；执行记录取已持久化的公共 Run/Session/事件。运行日志按分片首尾和边界采样近似定位，从文件快照把选区内的原始字节直接送入 ZIP。乱序时边界允许少量偏差。判断和执行证据按索引读取，以 JSONL 分块写入 0700 临时目录下的 0600 文件，压缩通过 yazl／Node zlib 异步分块写盘，超过 ZIP32 边界时使用 ZIP64；不按条目数、原始总字节数或日志总字节数拒绝导出。ZIP 最多 200 MiB，超过时返回 too_large，不截断材料。成功或失败后清理临时文件；空间不足等文件错误会明确失败。单次同时仅允许一项导出或上传。
+只读固定集合，不扫描附件、工作区、缓存或全部原生会话文件；执行记录取已持久化的公共 Run/Session/事件。运行日志按分片首尾和边界采样近似定位，从文件快照把选区内的原始字节直接送入 ZIP。乱序时边界允许少量偏差。判断和执行证据按索引读取，关联执行账本按有界批次读取，按原记录顺序以 JSONL 分块写入 0700 临时目录下的 0600 文件，压缩通过 yazl／Node zlib 异步分块写盘，超过 ZIP32 边界时使用 ZIP64；不按条目数、原始总字节数或日志总字节数拒绝导出。ZIP 最多 200 MiB，超过时返回 too_large，不截断材料。成功或失败后清理临时文件；空间不足等文件错误会明确失败。单次同时仅允许一项导出或上传。
 
 发行装配 upload 后，startUpload 立即返回任务，Runtime 在后台收集、压缩并调用上传适配器。status 只返回当前 tenant/account/Agent/主体的最近任务，包含 preparing、uploading、succeeded、failed 和已上传／总字节数。状态不包含本机路径、凭据或签名 URL。关闭抽屉不影响任务，重新打开可继续查看；退出应用会中断任务，本版本不支持跨重启恢复。网络结果未知时不自动重试。未装配上传时保留本地导出。
 
@@ -20,4 +20,4 @@ ZIP 固定包含 runtime.log、decisions.jsonl、executions.jsonl、manifest.jso
 
 安装版内置 Codex 默认连接的启动记录通过现有 `runtime.log` 入包。按 `runtime.codex.default_startup` 和 `attemptId` 可串联工具目录、子进程启动、`initialize` 写入与响应、宿主登录读取与注入、连接就绪及回收。每个阶段使用单调时钟，附带固定结果类别、PID、原生管道字节计数和传输代次。Gateway 对启动及重试请求记录路由、HTTP 状态、业务结果、稳定错误码及请求耗时；首个请求的 ID 可和 Runtime 的启动记录关联。记录不包含 RPC 正文、原生输出原文、命令参数或登录资料。
 
-自动诊断的发行接口为本包导出的 `DesktopDiagnosticReporter`，输入类型 `DesktopDiagnosticReport` 由 `@hh/contracts` 导出。文件 hook 需要按原账号、安装和事故 ID 幂等写入，详细报告可以升级同一文件。可选通知 hook 仅准备发送函数；普通通知的实际发送由 Runtime 在持久记录尝试后调用，本次明确无需通知返回 `null`，身份暂不可用返回 `undefined`。自动诊断与手动反馈分别注册。
+自动诊断的发行接口为本包导出的 `DesktopDiagnosticReporter`，输入类型 `DesktopDiagnosticReport` 由 `@hi-harness/contracts` 导出。文件 hook 需要按原账号、安装和事故 ID 幂等写入，详细报告可以升级同一文件。可选通知 hook 仅准备发送函数；普通通知的实际发送由 Runtime 在持久记录尝试后调用，本次明确无需通知返回 `null`，身份暂不可用返回 `undefined`。自动诊断与手动反馈分别注册。

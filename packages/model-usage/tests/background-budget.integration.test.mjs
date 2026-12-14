@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { openSqliteStorage } from '../../../plugins/storage/sqlite/dist/index.js';
-import { createBackgroundBudgetService, createModelUsageService } from '@hh/model-usage';
+import { createBackgroundBudgetService, createModelUsageService } from '@hi-harness/model-usage';
 
 const context = {
   scope: { tenantId: 't', accountId: 'a', agentId: 'g' },
@@ -168,6 +168,41 @@ test('pause notification requires a denied admission and is claimed once per acc
   );
 });
 
+test('a user pause holds every admission until resumed, across Agents, restarts and cycle resets', async (t) => {
+  const f = await fixture(t);
+  const paused = await f.budget.update(context, { paused: true });
+  assert.equal(paused.pausedByUser, true);
+  assert.equal(paused.allowed, true, 'the budget itself still allows background work');
+  const held = { allowed: false, reason: 'background_paused_by_user' };
+  const otherAgent = { ...context, scope: { ...context.scope, agentId: 'other' } };
+  for (const agent of [context, otherAgent])
+    assert.deepEqual(await f.budget.checkAdmission(agent), held);
+  assert.equal(await f.budget.canStart(context), false);
+  assert.equal(await f.budget.claimPauseNotification(context, paused.cycleStart), false);
+
+  await f.budget.update(context, { limit: null });
+  assert.deepEqual(await f.budget.checkAdmission(context), held);
+  await f.budget.update(context, { limit: 100_000_000 });
+  const unreadableUsage = createBackgroundBudgetService({
+    storage: f.storage,
+    usage: {
+      async accountTotals() {
+        throw new Error('usage query failed');
+      },
+    },
+    now: () => Date.parse('2026-11-25T00:00:00Z'),
+  });
+  assert.deepEqual(await unreadableUsage.checkAdmission(context), held);
+
+  await f.restart();
+  f.setTime('2026-11-26T00:00:00Z');
+  assert.equal((await f.budget.snapshot(context)).pausedByUser, true);
+  assert.deepEqual(await f.budget.checkAdmission(context), held);
+  const resumed = await f.budget.update(context, { paused: false });
+  assert.equal(resumed.pausedByUser, false);
+  assert.deepEqual(await f.budget.checkAdmission(context), { allowed: true });
+});
+
 test('switching to unlimited resumes admission and uses normal execution policy during a usage query failure', async (t) => {
   const f = await fixture(t);
   await f.record(100_000_000);
@@ -199,4 +234,65 @@ test('switching to unlimited resumes admission and uses normal execution policy 
   await f.budget.update(context, { limit: 100_000_000 });
   await assert.rejects(budget.checkAdmission(context), /usage query failed/);
   assert.equal((await f.budget.checkAdmission(context)).allowed, false);
+});
+
+test('a time zone change keeps the old boundary and starts a shortened transition cycle', async (t) => {
+  const f = await fixture(t, '2026-11-25T12:00:00Z', 'UTC');
+  await f.record(60_000_000);
+  const queued = await f.budget.update(context, { timezone: 'Asia/Shanghai' });
+  assert.equal(queued.timezone, 'UTC');
+  assert.equal(queued.pendingTimezone, 'Asia/Shanghai');
+  assert.equal(queued.cycleStart, '2026-11-25T08:00:00.000Z');
+  assert.equal(queued.cycleEnd, '2026-11-26T08:00:00.000Z');
+  assert.equal(queued.usedTokens, 60_000_000);
+  assert.equal(queued.timeProgress, 4 / 15);
+
+  await f.restart();
+  f.setTime(queued.cycleEnd);
+  const transition = await f.budget.snapshot(context);
+  assert.equal(transition.timezone, 'Asia/Shanghai');
+  assert.equal(transition.pendingTimezone, null);
+  assert.equal(transition.cycleStart, queued.cycleEnd);
+  assert.equal(transition.cycleEnd, '2026-11-27T00:00:00.000Z');
+  assert.equal(transition.usedTokens, 0);
+  assert.equal(transition.timeProgress, 0);
+
+  f.setTime('2026-11-26T12:00:00Z');
+  await f.record(70_000_000);
+  const observed = await f.budget.snapshot(context);
+  assert.equal(observed.timeProgress, 4 / 7);
+  assert.equal(observed.usedTokens, 70_000_000);
+  assert.equal(observed.mergeLevel, 'restrained');
+
+  f.setTime(transition.cycleEnd);
+  const normal = await f.budget.snapshot(context);
+  assert.equal(normal.cycleStart, transition.cycleEnd);
+  assert.equal(normal.cycleEnd, '2026-11-28T00:00:00.000Z');
+  assert.equal(normal.usedTokens, 0);
+  assert.equal(normal.timeProgress, 0);
+  assert.equal(normal.mergeLevel, 'normal');
+});
+
+test('rescheduling the reset recalculates progress without moving the cycle start or spend', async (t) => {
+  const f = await fixture(t, '2026-11-25T12:00:00Z', 'UTC');
+  await f.record(60_000_000);
+  const observed = await f.budget.snapshot(context);
+  assert.equal(observed.timeProgress, 4 / 15);
+  assert.equal(observed.mergeLevel, 'conservative');
+
+  const saved = await f.budget.update(context, { resetTime: '13:00' });
+  assert.equal(saved.cycleStart, observed.cycleStart);
+  assert.equal(saved.cycleEnd, '2026-11-25T13:00:00.000Z');
+  assert.equal(saved.usedTokens, observed.usedTokens);
+  assert.equal(saved.timeProgress, 4 / 5);
+
+  await f.restart();
+  assert.deepEqual(await f.budget.snapshot(context), saved);
+  f.setTime(saved.cycleEnd);
+  const next = await f.budget.snapshot(context);
+  assert.equal(next.cycleStart, saved.cycleEnd);
+  assert.equal(next.cycleEnd, '2026-11-26T13:00:00.000Z');
+  assert.equal(next.usedTokens, 0);
+  assert.equal(next.timeProgress, 0);
+  assert.equal(next.mergeLevel, 'normal');
 });

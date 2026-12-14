@@ -13,7 +13,7 @@ import type {
   MemoryDeleteReceipt,
   MemoryServiceStatus,
   MemoryGraphRetryResult,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 
 export type {
   BrowseMemoriesInput,
@@ -41,19 +41,22 @@ export type {
   CapabilityState,
   MemoryServiceStatus,
   MemoryEvidenceGroup,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 
 export interface MemoryService {
   conflicts(
     context: RequestContext,
     memoryId: string,
-  ): Promise<import('@hh/contracts').MemoryConflictResult>;
+  ): Promise<import('@hi-harness/contracts').MemoryConflictResult>;
   list(context: RequestContext, input: BrowseMemoriesInput): Promise<MemoryListResult>;
   graph(
     context: RequestContext,
     input: Omit<BrowseMemoriesInput, 'cursor'>,
   ): Promise<MemoryGraphResult>;
-  upsert(context: RequestContext, input: UpsertMemoryInput): Promise<MemoryWriteReceipt>;
+  upsert(
+    context: RequestContext,
+    input: UpsertMemoryInput & { evidenceConfidence?: number },
+  ): Promise<MemoryWriteReceipt>;
   recall(context: RequestContext, input: RecallMemoryInput): Promise<MemoryRecallResult>;
   get(context: RequestContext, memoryId: string): Promise<MemoryDocument | MemoryTombstone | null>;
   remove(context: RequestContext, input: DeleteMemoryInput): Promise<MemoryDeleteReceipt>;
@@ -64,7 +67,11 @@ export interface MemoryService {
   ): Promise<{ enabled: boolean }>;
   retryGraph(context: RequestContext): Promise<MemoryGraphRetryResult>;
   /** Start graph maintenance in the background; at most one run per Agent. */
-  maintain(context: RequestContext): Promise<import('@hh/contracts').MemoryMaintenanceStatus>;
+  maintain(
+    context: RequestContext,
+  ): Promise<import('@hi-harness/contracts').MemoryMaintenanceStatus>;
   /** Latest maintenance run of this Agent, or idle. */
-  maintenance(context: RequestContext): Promise<import('@hh/contracts').MemoryMaintenanceStatus>;
+  maintenance(
+    context: RequestContext,
+  ): Promise<import('@hi-harness/contracts').MemoryMaintenanceStatus>;
 }

@@ -7,7 +7,7 @@ export function assertSqlIdentifier(name: string, label = 'SQL identifier'): str
   return name;
 }
 
-export const SQLITE_V2_SCHEMA_VERSION = 1;
+export const SQLITE_V2_SCHEMA_VERSION = 2;
 
 const OUTPUT_INDEX_COLUMNS =
   'tenant,account,agent,id,principal,fingerprint,run,merged,status,item,created,reserved,text,outstanding';
@@ -110,6 +110,24 @@ export const MIGRATION_QUARANTINE_TABLE_SQL = `CREATE TABLE IF NOT EXISTS migrat
   quarantined_at TEXT NOT NULL
 ) STRICT;`;
 
+export const DEVICE_GRANTS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS device_grants (
+  device_id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  platform TEXT NOT NULL CHECK (platform IN ('desktop', 'ios', 'android', 'web')),
+  device_name TEXT NOT NULL,
+  grant_source TEXT NOT NULL CHECK (grant_source IN ('pairing', 'password')),
+  created_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  revoked_at TEXT,
+  FOREIGN KEY (tenant_id, account_id) REFERENCES accounts(tenant_id, account_id)
+) STRICT;`;
+
+export const DEVICE_GRANTS_INDEX_STATEMENTS: readonly string[] = [
+  'CREATE INDEX IF NOT EXISTS device_grants_account ON device_grants(tenant_id, account_id);',
+  'CREATE INDEX IF NOT EXISTS account_sessions_device ON account_sessions(device_id) WHERE device_id IS NOT NULL;',
+];
+
 /**
  * Table-only DDL for `shared.sqlite` (global singleton file, `agentId === ''`).
  */
@@ -123,9 +141,11 @@ CREATE TABLE IF NOT EXISTS accounts (
   CHECK ((password_hash IS NOT NULL AND external_provider IS NULL AND external_subject IS NULL)
     OR (password_hash IS NULL AND external_provider IS NOT NULL AND external_subject IS NOT NULL))
 ) STRICT;
+${DEVICE_GRANTS_TABLE_SQL}
 CREATE TABLE IF NOT EXISTS account_sessions (
   token_hash TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, account_id TEXT NOT NULL,
   expires_at TEXT NOT NULL,
+  device_id TEXT REFERENCES device_grants(device_id),
   FOREIGN KEY (tenant_id, account_id) REFERENCES accounts(tenant_id, account_id)
 ) STRICT;
 CREATE TABLE IF NOT EXISTS account_profiles (
@@ -143,13 +163,14 @@ ${MIGRATION_QUARANTINE_TABLE_SQL}`;
 
 export const SHARED_INDEX_STATEMENTS: readonly string[] = [
   'CREATE INDEX IF NOT EXISTS account_sessions_expiry ON account_sessions(expires_at);',
+  ...DEVICE_GRANTS_INDEX_STATEMENTS,
 ];
 
 export const SHARED_INDEXES_SQL = SHARED_INDEX_STATEMENTS.join('\n');
 
 /**
  * Full DDL for `shared.sqlite` (global singleton file, `agentId === ''`).
- * Matches origin/main migrations 0001–0035 plus `migration_quarantine`.
+ * Matches migrations 0001–0036 plus `migration_quarantine`.
  */
 export const SHARED_SCHEMA_SQL = `${SHARED_TABLES_SQL}
 ${SHARED_INDEXES_SQL}`;
@@ -206,7 +227,8 @@ CREATE TABLE IF NOT EXISTS task_confirmation_responses (
   principal_id TEXT NOT NULL, receipt TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 CREATE TABLE IF NOT EXISTS progress (
-  seq INTEGER PRIMARY KEY,
+  -- AUTOINCREMENT keeps a durable sqlite_sequence high-water mark so deleting the latest row never reuses seq.
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
   progress_id TEXT NOT NULL UNIQUE,
   tenant_id TEXT NOT NULL,
   account_id TEXT NOT NULL,
@@ -245,6 +267,10 @@ CREATE TABLE IF NOT EXISTS progress_legacy (
   recorded_at TEXT,
   published INT
 );
+CREATE TABLE IF NOT EXISTS sequence_high_water_marks (
+  table_name TEXT PRIMARY KEY,
+  max_seq INTEGER NOT NULL CHECK (max_seq >= 0)
+) STRICT;
 CREATE TABLE IF NOT EXISTS model_usage (
   tenant TEXT NOT NULL, account TEXT NOT NULL, agent TEXT NOT NULL,
   id TEXT NOT NULL, occurred_at TEXT NOT NULL, sequence INTEGER NOT NULL,
@@ -271,14 +297,32 @@ CREATE TABLE IF NOT EXISTS prompt_captures (
 ) STRICT;`;
 
 export const WIKI_VISIBLE = `collection='memory-documents' AND
-  (json_extract(value,'$.type') <> 'observation' OR json_extract(value,'$.importance') IS NOT NULL
-    OR json_extract(value,'$.origin') = 'user')`;
+  (json_extract(value,'$.origin') = 'user' OR json_array_length(value,'$.evidence') > 0)`;
 export const WIKI_INDEX_STATEMENTS = [
-  `CREATE INDEX IF NOT EXISTS records_wiki_visible_date ON records
+  `CREATE INDEX IF NOT EXISTS records_wiki_evidence_date ON records
     (tenant,account,agent,json_extract(value,'$.createdAt') DESC,id) WHERE ${WIKI_VISIBLE};`,
-  `CREATE INDEX IF NOT EXISTS records_wiki_visible_type_date ON records
+  `CREATE INDEX IF NOT EXISTS records_wiki_evidence_type_date ON records
     (tenant,account,agent,json_extract(value,'$.type'),json_extract(value,'$.createdAt') DESC,id)
     WHERE ${WIKI_VISIBLE};`,
+];
+
+export const PROGRESS_FEED_TIME_INDEX_SQL =
+  'CREATE INDEX IF NOT EXISTS progress_feed_time ON progress(tenant_id, account_id, agent_id, owner_id, recorded_at DESC, seq DESC);';
+
+export const PROGRESS_META_TASK_INDEX_SQL = `CREATE INDEX IF NOT EXISTS records_progress_meta_task ON records (
+  tenant, account, agent,
+  CASE WHEN json_valid(value) THEN json_extract(value, '$.taskId') END,
+  id
+) WHERE collection = 'progress-meta' AND json_valid(value) AND (CASE WHEN json_valid(value) THEN json_extract(value, '$.taskId') END) IS NOT NULL;`;
+
+/**
+ * Rebuildable v2-only runtime query optimization indexes for `pa-main.sqlite`.
+ * Maintained idempotently on writable v2 open, v1->v2 migration, and v2->v2 logical rebuild;
+ * kept separate from `PA_MAIN_INDEX_STATEMENTS` so base schema DDL remains strictly v1 (38) compatible.
+ */
+export const PA_MAIN_RUNTIME_INDEX_STATEMENTS: readonly string[] = [
+  PROGRESS_FEED_TIME_INDEX_SQL,
+  PROGRESS_META_TASK_INDEX_SQL,
 ];
 
 export const PA_MAIN_INDEX_STATEMENTS: readonly string[] = [
@@ -374,7 +418,7 @@ export const PA_MAIN_INDEXES_SQL = PA_MAIN_INDEX_STATEMENTS.join('\n');
  * Contains default agent `records` (including `collection='outbox'` and all extensions),
  * `output_index` + triggers, planning tables (`goals`, `goal_sessions`, `tasks`,
  * `task_confirmation_responses`, `progress`, `progress_legacy`), and stats tables
- * (`model_usage`, `prompt_capture_enabled`, `prompt_captures`), plus all indexes from 0001–0035.
+ * (`model_usage`, `prompt_capture_enabled`, `prompt_captures`), plus all indexes from 0001–0036.
  */
 export const PA_MAIN_SCHEMA_SQL = `${PA_MAIN_TABLES_SQL}
 ${PA_MAIN_INDEXES_SQL}
@@ -549,6 +593,10 @@ CREATE TABLE IF NOT EXISTS memory_recent_jsonl_chunks (
   indexed_at INTEGER NOT NULL,
   UNIQUE (import_id, line, part)
 ) STRICT;
+CREATE TABLE IF NOT EXISTS sequence_high_water_marks (
+  table_name TEXT PRIMARY KEY,
+  max_seq INTEGER NOT NULL CHECK (max_seq >= 0)
+) STRICT;
 CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(title_tokens, search_text, tokenize='unicode61');
 CREATE VIRTUAL TABLE IF NOT EXISTS memory_recent_fts USING fts5(search_text, tokenize='unicode61');
 CREATE VIRTUAL TABLE IF NOT EXISTS memory_recent_jsonl_fts USING fts5(search_text, tokenize='unicode61');
@@ -557,7 +605,15 @@ BEGIN DELETE FROM memory_recent_fts WHERE rowid = OLD.id; END;
 CREATE TRIGGER IF NOT EXISTS memory_recent_jsonl_delete_fts AFTER DELETE ON memory_recent_jsonl_chunks
 BEGIN DELETE FROM memory_recent_jsonl_fts WHERE rowid = OLD.row_id; END;`;
 
+export const ORIGINAL_CONVERSATION_INDEX_SQL = `CREATE INDEX IF NOT EXISTS memory_original_conversation_time ON memory_documents (
+    tenant, account, agent, json_extract(document,'$.source.conversationId'),
+    (substr(json_extract(document,'$.source.id'),1,6)='event:'),
+    julianday(json_extract(document,'$.source.occurredAt')), id
+  ) WHERE status='active' AND json_extract(document,'$.source.kind')='original'
+    AND json_extract(document,'$.goalId') IS NULL;`;
+
 export const PA_MEMORY_INDEX_STATEMENTS: readonly string[] = [
+  ORIGINAL_CONVERSATION_INDEX_SQL,
   `CREATE INDEX IF NOT EXISTS memory_documents_type ON memory_documents (
   tenant, account, agent, json_extract(document, '$.type')
 ) WHERE status = 'active';`,
