@@ -61,6 +61,7 @@ test('chat renders scoped images in order, loads visible ones and previews cache
   const mocks = {
     'react-native': `export const {View,Text,Pressable,Image,Modal}=globalThis.chatHost,
       ScrollView=View,StyleSheet={create:v=>v},ActivityIndicator=()=>null,Linking={}`,
+    'react-native-safe-area-context': 'export const SafeAreaProvider=({children})=>children',
     'expo-clipboard': 'export {}',
     'expo-file-system': 'export const File = class {}, Paths = {}',
     'expo-sharing': 'export {}',

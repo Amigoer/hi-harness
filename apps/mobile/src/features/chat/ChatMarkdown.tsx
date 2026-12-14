@@ -9,6 +9,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { readChatInlineImage, splitChatInlineImages } from '@hi-harness/client-sdk';
 import { useLocale } from '../../i18n/locale';
 import { useConnection, type ActiveSessionContext } from '../../session/connection-manager';
@@ -170,29 +171,35 @@ function ImagePreview({
       </Pressable>
       {open ? (
         <Modal animationType="fade" onRequestClose={close}>
-          <Screen
-            header={
-              <AppBar
-                title={label}
-                right={
-                  <IconButton icon="close" accessibilityLabel={t('common.close')} onPress={close} />
-                }
-              />
-            }
-          >
-            <ScrollView
-              contentContainerStyle={styles.fill}
-              maximumZoomScale={5}
-              minimumZoomScale={1}
+          <SafeAreaProvider>
+            <Screen
+              header={
+                <AppBar
+                  title={label}
+                  right={
+                    <IconButton
+                      icon="close"
+                      accessibilityLabel={t('common.close')}
+                      onPress={close}
+                    />
+                  }
+                />
+              }
             >
-              <Image
-                source={{ uri }}
-                style={styles.fill}
-                resizeMode="contain"
-                accessibilityLabel={label}
-              />
-            </ScrollView>
-          </Screen>
+              <ScrollView
+                contentContainerStyle={styles.fill}
+                maximumZoomScale={5}
+                minimumZoomScale={1}
+              >
+                <Image
+                  source={{ uri }}
+                  style={styles.fill}
+                  resizeMode="contain"
+                  accessibilityLabel={label}
+                />
+              </ScrollView>
+            </Screen>
+          </SafeAreaProvider>
         </Modal>
       ) : null}
     </>
