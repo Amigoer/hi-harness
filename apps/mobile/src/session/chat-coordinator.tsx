@@ -914,7 +914,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
   const manageSidechats = useCallback(
     async (command: SidechatCommand) => {
       const c = clientRef.current;
-      if (!c) return;
+      if (!c) throw new Error('Not connected to Runtime');
       try {
         await c.manageSidechats(command);
         await refreshWorkspaceLists();
