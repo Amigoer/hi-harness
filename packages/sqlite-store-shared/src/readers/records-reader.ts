@@ -177,6 +177,8 @@ function queryConversationRows(
         latest = true;
         limit = 1;
       }
+      if (query.eventDecision || query.excludeTranscriptOnly)
+        add("json_extract(value,'$.transcriptOnly') IS NOT 1");
       if (query.eventDecision) {
         add(decision);
         if (query.conversationId && query.latest) index = 'records_chat_message_decision';

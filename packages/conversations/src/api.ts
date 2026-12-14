@@ -24,8 +24,15 @@ export interface ExternalMessageInput {
   messageKey: string;
   text: string;
   sourceRef: string;
+  transcriptOnly?: true;
 }
 export interface DeliverMessageInput {
+  /** Trusted host operations that neither wake nor steer the model. */
+  transcriptOnly?: true;
+  /** Host-only. Identify the external receipt of a command stored before transcriptOnly. */
+  legacyTranscriptReceipt?: (
+    messageId: string,
+  ) => Pick<ExternalMessageInput, 'messageKey' | 'sourceRef'>;
   /** Host-only. Commit attachment ownership in the message transaction, before dispatch. */
   bindAttachments?: (tx: import('@hi-harness/storage').StorageTransaction) => Promise<void>;
   /** Trusted Event receiver's admission token, revalidated atomically before enqueuing. */

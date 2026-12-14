@@ -6,14 +6,24 @@ import { localizePluginDisplay } from '@hi-harness/plugin-sdk/browser';
 import { desktopLanguage, t } from '../../i18n/locale.js';
 import { SettingsFormDialog } from '../settings/settings-form-dialog.js';
 import { HoverPopover, useRowPopover } from '../../ui/hover-popover.js';
-import { LoadingLabel } from '../../ui/loading.js';
+import { LoadingLabel, LoadingSpinner } from '../../ui/loading.js';
 import { useEffect, useState } from 'react';
-import { grantLabels, packageError, usePackageCommands } from './plugin-commands.js';
+import {
+  grantLabels,
+  packageError,
+  usePackageCommands,
+  type PackageAction,
+} from './plugin-commands.js';
 import type { JsonValue, PluginCatalogEntry, PluginView } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
 import { PluginDetailsDialog } from './plugin-details.js';
 import { LocalPluginTrial } from './local-plugin-trial.js';
 import type { usePluginUpdates } from './plugin-updates.js';
+
+type PluginAction =
+  | PackageAction
+  | { kind: 'toggle'; id: string }
+  | { kind: 'refresh' | 'trial' | 'configure' | 'uninstall' | 'revoke' | 'stopTrial' };
 
 const stateNames = {
   registered: 'plugins.state.registered',
@@ -41,7 +51,7 @@ export function PluginsPanel({
 }) {
   const [catalog, setCatalog] = useState<readonly PluginCatalogEntry[]>();
   const [instances, setInstances] = useState<readonly PluginView[]>([]);
-  const [busy, setBusy] = useState('');
+  const [busy, setBusy] = useState<PluginAction>();
   const [error, setError] = useState<{ message: string; blocking?: boolean }>();
   const [notice, setNotice] = useState('');
   const [inspecting, setInspecting] = useState('');
@@ -59,6 +69,8 @@ export function PluginsPanel({
   }>();
   const [stale, setStale] = useState(false);
   const disabled = Boolean(busy) || stale;
+  const installProgress =
+    busy?.kind === 'install' ? <LoadingLabel>{t('plugins.installing')}</LoadingLabel> : undefined;
   const {
     installing,
     setInstalling,
@@ -123,16 +135,19 @@ export function PluginsPanel({
     };
   }, []);
   async function refreshList() {
-    setBusy('__refresh__');
+    setBusy({ kind: 'refresh' });
     await refresh();
-    setBusy('');
+    setBusy(undefined);
   }
   async function changed() {
     await refresh();
     window.dispatchEvent(new Event('hh-plugins-changed'));
   }
-  async function action(id: string, run: () => Promise<void | 'unchanged'>): Promise<boolean> {
-    setBusy(id);
+  async function action(
+    operation: PluginAction,
+    run: () => Promise<void | 'unchanged'>,
+  ): Promise<boolean> {
+    setBusy(operation);
     setError(undefined);
     setNotice('');
     let refreshNeeded = true;
@@ -161,7 +176,7 @@ export function PluginsPanel({
       return false;
     } finally {
       if (refreshNeeded) await changed();
-      setBusy('');
+      setBusy(undefined);
     }
   }
   async function saveConfig() {
@@ -174,7 +189,7 @@ export function PluginsPanel({
       setError({ message: t('plugins.invalidConfig') });
       return;
     }
-    const saved = await action(editing.id, async () => {
+    const saved = await action({ kind: 'configure' }, async () => {
       await client.configurePlugin(
         editing.id,
         config as Record<string, JsonValue>,
@@ -206,10 +221,10 @@ export function PluginsPanel({
         <LocalPluginTrial
           disabled={disabled || !catalog}
           onChanged={async () => {
-            setBusy('__trial__');
+            setBusy({ kind: 'trial' });
             await changed();
             window.dispatchEvent(new Event('hh-speech-settings-changed'));
-            setBusy('');
+            setBusy(undefined);
           }}
         />
         <button
@@ -245,7 +260,7 @@ export function PluginsPanel({
             }
           }}
           onSubmit={() => submitInstall(installSpec.trim())}
-          submitLabel={t('plugins.installSubmit')}
+          submitLabel={installProgress ?? t('plugins.installSubmit')}
           busy={Boolean(busy)}
         >
           <label className="settings-form-field">
@@ -277,7 +292,7 @@ export function PluginsPanel({
           onSubmit={async () => {
             await confirmPermissions(review);
           }}
-          submitLabel={t(grantLabels[review.action])}
+          submitLabel={installProgress ?? t(grantLabels[review.action])}
           busy={Boolean(busy)}
         >
           <ul>
@@ -327,6 +342,7 @@ export function PluginsPanel({
               const missingTarget =
                 (removable || Boolean(view?.developmentTrial)) && !installationId;
               const packageName = view?.packageName ?? entry.packageName;
+              const updating = busy?.kind === 'update' && busy.installationId === installationId;
               const hint =
                 removable &&
                 updates?.results.find(
@@ -437,7 +453,7 @@ export function PluginsPanel({
                           onClick={() =>
                             revoked
                               ? void requestReview()
-                              : void action(manifest.id, async () => {
+                              : void action({ kind: 'toggle', id: manifest.id }, async () => {
                                   await client.setPluginEnabled(
                                     manifest.id,
                                     !enabled,
@@ -447,7 +463,8 @@ export function PluginsPanel({
                                 })
                           }
                         >
-                          {busy === manifest.id ? (
+                          {(busy?.kind === 'toggle' || busy?.kind === 'reapprove') &&
+                          busy.id === manifest.id ? (
                             <LoadingLabel>{t('plugins.working')}</LoadingLabel>
                           ) : (
                             t(
@@ -506,9 +523,12 @@ export function PluginsPanel({
                         type="button"
                         className="settings-row-action"
                         disabled={disabled}
+                        aria-busy={updating}
+                        aria-label={updating ? t('plugins.updating') : undefined}
                         onClick={() => void updatePlugin(packageName, installationId)}
                       >
-                        {t('plugins.update')}
+                        <span className="plugin-update-label">{t('plugins.update')}</span>
+                        {updating && <LoadingSpinner />}
                       </button>
                     )}
                     {removable && installationId && (
@@ -542,7 +562,7 @@ export function PluginsPanel({
                       onRevoke={async (permission) => {
                         setInspecting('');
                         if (!installationId) return;
-                        await action(manifest.id, async () => {
+                        await action({ kind: 'revoke' }, async () => {
                           await client.revokePluginPermissions(
                             manifest.id,
                             [permission],
@@ -571,7 +591,7 @@ export function PluginsPanel({
                       onClose={() => setStopping('')}
                       onSubmit={async () => {
                         setStopping('');
-                        await action(manifest.id, async () => {
+                        await action({ kind: 'stopTrial' }, async () => {
                           await client.stopPluginTrial(manifest.id, installationId);
                           window.dispatchEvent(new Event('hh-speech-settings-changed'));
                           setNotice(t('plugins.stoppedTrial', { name }));
@@ -623,7 +643,7 @@ export function PluginsPanel({
                       }}
                       onSubmit={async () => {
                         const { id, name, purge, installationId } = uninstalling;
-                        await action(id, async () => {
+                        await action({ kind: 'uninstall' }, async () => {
                           const removed = await client.uninstallPlugin(id, {
                             by: 'id',
                             purge,

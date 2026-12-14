@@ -12,6 +12,7 @@ import { startGateway } from '../../packages/gateway/dist/index.js';
 import { createChatClient, createGatewayClient } from '../../packages/client-sdk/dist/index.js';
 import { ApplicationError, ChannelError } from '../../packages/contracts/dist/index.js';
 import { compileConversationContext } from '../../packages/context/dist/index.js';
+import { runPluginCommandFromChat } from '../../apps/runtime-service/dist/plugins/install-command.js';
 
 const owner = {
   scope: { tenantId: 'tenant', accountId: 'alice', agentId: 'default' },
@@ -708,6 +709,162 @@ test('renaming a side chat before the first message suppresses inference', async
   await side.finishTurn('Another question');
   assert.equal(await side.title(), '新旁聊');
   assert.equal(calls, 0);
+});
+
+test('plugin retries recognize completed pre-upgrade commands but not ordinary held messages', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes: fakeRuntimes(),
+    runtimeProfileId: 'codex',
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversations } = bundle;
+  const { conversationId } = await conversations.main(owner);
+  const input = { conversationId, clientMessageId: 'before-upgrade', text: 'hh update test-clock' };
+  let updates = 0;
+  const plugins = {
+    update: async () => {
+      updates++;
+      return [];
+    },
+  };
+  const retry = (request) =>
+    runPluginCommandFromChat(owner, request, 'update', conversations, plugins, 'en');
+
+  // Before transcriptOnly, the command was stored just like a held message.
+  const held = (request) =>
+    conversations.deliver(owner, { ...request, wake: 'next', steer: false });
+  const { message } = await held(input);
+  await assert.rejects(retry(input), { code: 'conflict' });
+  await conversations.appendExternalMessage(owner, {
+    conversationId,
+    messageKey: 'update-' + message.messageId,
+    sourceRef: 'plugin-update:' + message.messageId,
+    text: 'test-clock@1.0.0 is up to date.',
+  });
+
+  await retry(input);
+  await assert.rejects(retry({ ...input, text: 'hh update another-clock' }), { code: 'conflict' });
+  const chat = await bundle.chat.get(owner, conversationId);
+  assert.equal(chat.messages.length, 2);
+  assert.equal(chat.messages[0].id, message.messageId);
+
+  const ordinary = { ...input, clientMessageId: 'ordinary' };
+  const other = await held(ordinary);
+  await conversations.appendExternalMessage(owner, {
+    conversationId,
+    messageKey: 'update-' + other.message.messageId,
+    sourceRef: 'plugin-update:' + message.messageId,
+    text: 'Unrelated receipt',
+  });
+  await assert.rejects(retry(ordinary), { code: 'conflict' });
+  assert.equal(updates, 0);
+});
+
+test('plugin commands and receipts stay in chat but never enter initial or continued model input', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  const inputs = [];
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+    context: {
+      supportsIncrementalHistory: true,
+      prepareRecentMainMessages: true,
+      compile(context, input) {
+        inputs.push(input);
+        return compileConversationContext(context, input);
+      },
+    },
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversations } = bundle;
+  const { conversationId } = await conversations.main(owner);
+  const plugins = {
+    install: async () => ({ name: 'test-clock', version: '1.0.0', pluginId: 'clock' }),
+    catalog: () => [],
+    update: async () => [{ name: 'test-clock', currentVersion: '1.0.0', status: 'current' }],
+  };
+  for (const action of ['install', 'update']) {
+    const text = 'hh ' + action + ' test-clock';
+    await runPluginCommandFromChat(
+      owner,
+      { conversationId, clientMessageId: action, text },
+      action,
+      conversations,
+      plugins,
+      'en',
+    );
+    const chat = await bundle.chat.get(owner, conversationId);
+    assert.equal(chat.messages.at(-2).text, text);
+    assert.match(chat.messages.at(-1).text, /test-clock@1\.0\.0/);
+    const { recentMessages } = await conversations.decisionState(owner, conversationId);
+    assert.ok(!recentMessages.some((message) => message.text.includes('test-clock')));
+    // An ordinary held message must still reach the next turn, even with command-like text.
+    const held = 'hh install another-' + action;
+    await conversations.deliver(owner, {
+      conversationId,
+      clientMessageId: randomUUID(),
+      text: held,
+      wake: 'next',
+      steer: false,
+    });
+    const question = 'Tell me a joke after ' + action;
+    await conversations.send(owner, {
+      conversationId,
+      clientMessageId: randomUUID(),
+      text: question,
+    });
+    await eventually(
+      async () => (await conversations.snapshot(owner)).turns.at(-1)?.state === 'succeeded',
+    );
+    const instruction = runtimes.calls.at(-1).context.instruction;
+    assert.ok(instruction.includes(question));
+    assert.ok(instruction.includes(held));
+    assert.doesNotMatch(instruction, /test-clock/);
+    assert.ok(!inputs.at(-1).recentMainMessages?.some((m) => m.text.includes('test-clock')));
+  }
+  assert.equal(runtimes.calls.length, 2);
+  assert.equal(inputs.at(-1).continuationOnly, true);
+
+  const before = await conversations.decisionState(owner, conversationId);
+  assert.ok(
+    before.recentMessages.some((message) => message.text === 'Tell me a joke after update'),
+  );
+  for (let i = 0; i < 20; i++) {
+    await runPluginCommandFromChat(
+      owner,
+      { conversationId, clientMessageId: randomUUID(), text: 'hh update test-clock' },
+      'update',
+      conversations,
+      plugins,
+      'en',
+    );
+  }
+  const after = await conversations.decisionState(owner, conversationId);
+  assert.deepEqual(after.recentMessages, before.recentMessages);
+
+  await conversations.send(owner, {
+    conversationId,
+    clientMessageId: randomUUID(),
+    text: 'What was my previous question?',
+  });
+  await eventually(
+    async () => (await conversations.snapshot(owner)).turns.at(-1)?.state === 'succeeded',
+  );
+  assert.deepEqual(
+    inputs.at(-1).recentMainMessages?.map((message) => message.text),
+    before.recentMessages.map((message) => message.text),
+  );
 });
 
 test('selectRuntime session initialization does not compile historical non-user messages as queued inputs', async (t) => {

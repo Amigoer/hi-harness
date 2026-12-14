@@ -227,6 +227,8 @@ function matchesConversationRowPredicate(
           return false;
         }
       }
+      if ((query.eventDecision || query.excludeTranscriptOnly) && obj['transcriptOnly'] === true)
+        return false;
       if (query.eventDecision) {
         const sourceRef = typeof obj['sourceRef'] === 'string' ? obj['sourceRef'] : '';
         const allowed =
