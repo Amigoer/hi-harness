@@ -4,6 +4,7 @@ import {
   type SpawnOptionsWithoutStdio,
 } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
 import { UserInputDeniedError } from '@hi-harness/harness-adapter/driver';
 import type { CodexStartupEvent } from '@hi-harness/harness-driver-codex/contract';
 type Message = {
@@ -43,6 +44,7 @@ export class Rpc {
   private sequence = 0;
   private stopped = false;
   private disposing?: Promise<void>;
+  private computerUseCleanupUntil = 0;
   private stdoutBytes = 0;
   private stderrBytes = 0;
   constructor(
@@ -224,12 +226,20 @@ export class Rpc {
   get closed(): boolean {
     return this.stopped;
   }
+  finishComputerUseTurn(): void {
+    // The macOS Computer Use client can send turn-ended after app-server reports completion.
+    // Leave a bounded drain window on this process because the notification has no RPC receipt.
+    if (process.platform === 'darwin') this.computerUseCleanupUntil = performance.now() + 750;
+  }
   dispose(): Promise<void> {
     return (this.disposing ??= this.disposeChild());
   }
   private async disposeChild(): Promise<void> {
-    if (!this.child.pid || this.child.exitCode !== null || this.child.signalCode) return;
+    if (!this.child.pid || this.processExited) return;
     this.fail('宿主主动释放连接', 'host_close');
+    const cleanupMs = this.computerUseCleanupUntil - performance.now();
+    if (cleanupMs > 0) await delay(Math.ceil(cleanupMs));
+    if (this.processExited) return;
     if (process.platform === 'win32') this.child.stdin.end();
     else this.child.kill('SIGTERM');
     await new Promise<void>((resolve) => {

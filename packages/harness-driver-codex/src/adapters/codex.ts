@@ -1523,6 +1523,7 @@ export class CodexDriver implements DriverPort {
     let pendingApprovals = 0;
     let ended = false;
     let accepted = false;
+    let hasComputerUse = false;
     const active = {
       id: '',
       rpc,
@@ -1686,11 +1687,18 @@ export class CodexDriver implements DriverPort {
             id?: string;
             type?: string;
             name?: string;
+            server?: string;
             tool?: string;
             status?: string;
             text?: string;
           }
         | undefined;
+      if (
+        (message.method === 'item/started' || message.method === 'item/completed') &&
+        item?.type === 'mcpToolCall' &&
+        item.server === 'cua_repl'
+      )
+        hasComputerUse = true;
       if (item?.id && item.type === 'fileChange' && message.method === 'item/started') {
         const changes = (p.item as { changes?: { path?: unknown; diff?: unknown }[] }).changes;
         active.changes.set(
@@ -1744,6 +1752,7 @@ export class CodexDriver implements DriverPort {
       if (message.method === 'turn/completed') {
         const turn = p.turn as { id: string; status: string; error?: TurnError | null };
         if (active.id && turn.id !== active.id) return;
+        if (hasComputerUse) rpc.finishComputerUseTurn();
         turnId = active.id = turn.id;
         accepted = true;
         clearTimeout(timer);
