@@ -73,7 +73,7 @@ test('chat renders scoped images in order, loads visible ones and previews cache
   };
   const hooks = registerHooks({
     resolve(id, ctx, next) {
-      if (!ctx.parentURL.includes('/mobile/dist/')) return next(id, ctx);
+      if (!ctx.parentURL?.includes('/mobile/dist/')) return next(id, ctx);
       const mock = id.endsWith('/theme/theme')
         ? 'export const useTheme=()=>({theme:{colors:{},typography:{},spacing:{}}})'
         : id.endsWith('/i18n/locale')
