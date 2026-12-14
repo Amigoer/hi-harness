@@ -359,7 +359,8 @@ export async function probeHarness(kind: InstallKind, entry: Entry, signal?: Abo
       });
       if (signal?.aborted) return;
       const version = parseCliVersion(result.stdout);
-      if (!version) return;
+      // Reject an unsupported API generation before running its help command, which may hang.
+      if (!version || !isSupportedVersion(kind, version)) return;
       {
         const command = kind === 'opencode' ? 'serve' : 'gateway';
         const help = await exec(entry.command, [...entry.args, command, '--help'], {
@@ -560,7 +561,8 @@ export function createHarnessInstallations(
             : await probeHarnessVersion(entry)
           : await probe(kind, entry, signal);
       if (signal?.aborted) return;
-      // Skip a CLI the driver cannot talk to so discovery can fall back to the managed install.
+      // The version-only probe still reports an unsupported CLI. Skip it here so discovery can
+      // fall back to the managed install.
       if (version && isSupportedVersion(kind, version)) {
         if (kind === 'codex' && (await selection()).lastVerified !== entry.command) {
           await updatePrivateTextFile(selectionFile, (current) =>
