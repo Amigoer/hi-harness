@@ -2,6 +2,7 @@ import { testDirectory } from '../support/test-directory.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import {
@@ -12,6 +13,7 @@ import { startGateway } from '../../packages/gateway/dist/index.js';
 import { createChatClient, createGatewayClient } from '../../packages/client-sdk/dist/index.js';
 import { ApplicationError, ChannelError } from '../../packages/contracts/dist/index.js';
 import { compileConversationContext } from '../../packages/context/dist/index.js';
+import { createChatInlineImages } from '../../apps/runtime-service/dist/bootstrap/conversations/chat-inline-images.js';
 
 const owner = {
   scope: { tenantId: 'tenant', accountId: 'alice', agentId: 'default' },
@@ -147,6 +149,119 @@ function fakeRuntimes({
   };
   return runtimes;
 }
+
+test('inline images are bound to the visible assistant message and its original run', async (t) => {
+  const dataRoot = await directory(t);
+  const workspace = join(dataRoot, 'workspace');
+  const codexHome = join(dataRoot, 'codex');
+  const storage = await openSqliteStorage({ dataRoot });
+  const runtimes = fakeRuntimes();
+  const options = {
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+    context: {
+      async compile(context, input) {
+        return { ...(await compileConversationContext(context, input)), artifactRoot: workspace };
+      },
+    },
+  };
+  let bundle = createRuntimeConversationService(options);
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversationId } = await bundle.chat.main(owner, 'codex');
+  const user = await bundle.chat.append(
+    owner,
+    {
+      conversationId,
+      clientMessageId: 'test-images',
+      text: '![request](diagram.png)',
+    },
+    'receipt',
+  );
+  const snapshot = await eventually(async () => {
+    const state = await bundle.chat.get(owner, conversationId);
+    return state.status === 'succeeded' && state;
+  });
+  const generated = join(codexHome, 'generated_images', snapshot.nativeSessionId, 'output.png');
+  const foreign = join(codexHome, 'generated_images', randomUUID(), 'output.png');
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64',
+  );
+  await mkdir(workspace);
+  await writeFile(join(workspace, 'diagram.png'), png);
+  await writeFile(join(workspace, 'invalid.png'), 'invalid');
+  await writeFile(join(dataRoot, 'outside.png'), png);
+  await symlink(
+    dataRoot,
+    join(workspace, 'linked'),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
+  for (const file of [generated, foreign]) {
+    await mkdir(join(file, '..'), { recursive: true });
+    await writeFile(file, png);
+  }
+  const original = [
+    '![diagram](diagram.png)',
+    '![generated](<' + generated + '>)',
+    '![other thread](<' + foreign + '>)',
+    '![outside](../outside.png)',
+    '![invalid](invalid.png)',
+    '![link](linked/outside.png)',
+    'diagram.png',
+    '`![example](diagram.png)`',
+  ].join('\n\n');
+  const { messageId } = await bundle.conversations.appendExternalMessage(owner, {
+    conversationId,
+    messageKey: 'agent-output',
+    sourceRef: 'speak:' + conversationId + ':' + snapshot.runId,
+    text: original,
+  });
+  await bundle.close();
+  bundle = createRuntimeConversationService(options);
+  const images = createChatInlineImages(bundle.chatImageSource, async ({ principalId }, source) => {
+    assert.equal(principalId, owner.principalId);
+    assert.equal(source.root, workspace);
+    return {
+      root: source.root,
+      generated: { codexHome, threadId: source.session.nativeSessionId },
+    };
+  });
+  const read = (index) => images.read(owner, conversationId, messageId, index);
+  assert.deepEqual(await read(0), { mimeType: 'image/png', bytes: png });
+  assert.deepEqual(await read(1), { mimeType: 'image/png', bytes: png });
+  for (const index of [2, 3, 4, 5, 6]) await assert.rejects(read(index), { code: 'not_found' });
+  await assert.rejects(read(-1), { code: 'invalid_request' });
+  await assert.rejects(images.read(owner, conversationId, user.messageId, 0), {
+    code: 'not_found',
+  });
+  await assert.rejects(
+    images.read({ ...owner, principalId: 'bob' }, conversationId, messageId, 0),
+    { code: 'not_found' },
+  );
+  await assert.rejects(
+    images.read(
+      { ...owner, scope: { ...owner.scope, accountId: 'bob' } },
+      conversationId,
+      messageId,
+      0,
+    ),
+    { code: 'not_found' },
+  );
+  const other = await bundle.chat.createHistoryDraft(owner, 'codex', 'unrelated');
+  await assert.rejects(images.read(owner, other.conversationId, messageId, 0), {
+    code: 'not_found',
+  });
+  const reopened = await bundle.chat.get(owner, conversationId);
+  assert.equal(reopened.messages.find((item) => item.id === messageId).text, original);
+  assert.deepEqual(reopened.artifacts, []);
+  await rm(join(workspace, 'diagram.png'));
+  await assert.rejects(read(0), { code: 'not_found' });
+});
 
 test('onboarding selection lists every Agent without acquiring runtime capabilities', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });

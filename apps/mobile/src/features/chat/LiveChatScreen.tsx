@@ -392,6 +392,7 @@ export function LiveChatScreen({
     <Screen edges={['top', 'bottom']} keyboardAvoiding header={header}>
       <MessageList
         key={conversationId}
+        conversationId={conversationId}
         activeRunId={isRunning ? snapshot?.runId : undefined}
         onRead={
           chatVisible && client && conversationId && !isOfflineBrowsing && isNetworkOnline

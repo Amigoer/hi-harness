@@ -11,11 +11,13 @@ import {
   StatusLabel,
   styles,
   type IconButtonProps,
+  type InlineImageSource,
 } from '../primitives/index.js';
 
 export interface MessageBubbleProps {
   role: 'user' | 'assistant';
   text: string;
+  inlineImages?: InlineImageSource | undefined;
   attachments?: ReactNode;
   quote?: string;
   timestamp?: string | undefined;
@@ -25,6 +27,7 @@ export interface MessageBubbleProps {
 export function MessageBubble({
   role,
   text,
+  inlineImages,
   quote,
   attachments,
   timestamp,
@@ -74,7 +77,12 @@ export function MessageBubble({
             {quote}
           </Label>
         )}
-        {text && (user ? <Label selectable>{text}</Label> : <MarkdownView source={text} />)}
+        {text &&
+          (user ? (
+            <Label selectable>{text}</Label>
+          ) : (
+            <MarkdownView source={text} inlineImages={inlineImages} />
+          ))}
         {attachments}
       </View>
       {(actions || (user && timestamp)) && (

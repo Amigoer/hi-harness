@@ -1244,6 +1244,7 @@ async function startWithProvider(
         config.runtimeConfigPath,
         {
           storage: hookedStorage,
+          workspace: async (request) => (await agents.getDefinition(request)).workspace,
           memoryEvidence,
           defaultInference,
           deviceEnvironmentFile,
@@ -2894,6 +2895,7 @@ async function startWithProvider(
               ...(nativeRuntime
                 ? {
                     conversations: nativeRuntime.conversations,
+                    chatInlineImages: nativeRuntime.chatInlineImages,
                     tools: nativeRuntime.tools,
                     updates: nativeRuntime.updates,
                     runtimes: nativeRuntime.runtimes,

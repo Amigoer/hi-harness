@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useTheme } from '../theme/theme';
@@ -29,11 +29,12 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
     }
 
     // Fenced code block
-    if (trimmed.startsWith('```')) {
-      const language = trimmed.slice(3).trim();
+    const fence = /^(`{3,}|~{3,})/.exec(trimmed)?.[0];
+    if (fence) {
+      const language = trimmed.slice(fence.length).trim();
       const codeLines: string[] = [];
       i++;
-      while (i < lines.length && !(lines[i] ?? '').trim().startsWith('```')) {
+      while (i < lines.length && !(lines[i] ?? '').trim().startsWith(fence)) {
         codeLines.push(lines[i] ?? '');
         i++;
       }
@@ -123,6 +124,7 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
       if (
         !next ||
         next.startsWith('```') ||
+        next.startsWith('~~~') ||
         next.startsWith('>') ||
         /^#{1,3}\s+/.test(next) ||
         /^[-*+]\s+/.test(next) ||
@@ -231,14 +233,22 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
   );
 }
 
-export function MarkdownView({ content, compact = false }: { content: string; compact?: boolean }) {
+export function MarkdownView({
+  content,
+  compact = false,
+  renderImages,
+}: {
+  content: string;
+  compact?: boolean;
+  renderImages?: (text: string, renderText: (part: string) => ReactNode) => ReactNode;
+}) {
   const { theme, editorialSerifFamily, monoFamily } = useTheme();
   const { language } = useLocale();
 
   const blocks = parseMarkdownBlocks(content);
   const useSerifHeading = language === 'en';
 
-  const renderInline = (text: string, baseColor: string, fontSize = 15, lineHeight = 23) => {
+  const renderText = (text: string, baseColor: string, fontSize = 15, lineHeight = 23) => {
     const tokens = tokenizeInline(text);
     return (
       <Text selectable style={{ color: baseColor, fontSize, lineHeight }}>
@@ -291,29 +301,38 @@ export function MarkdownView({ content, compact = false }: { content: string; co
     );
   };
 
+  // Keep image views outside native Text. Other Markdown consumers keep their own link policy.
+  const withImages = (text: string, render: (part: string) => ReactNode) =>
+    renderImages && text.includes('![') ? renderImages(text, render) : render(text);
+  const renderInline = (text: string, color: string, size: number, height: number) =>
+    withImages(text, (part) => renderText(part, color, size, height));
+
   return (
     <View style={[styles.container, compact && styles.compactContainer]}>
       {blocks.map((block, idx) => {
         if (block.type === 'heading') {
           const size = block.level === 1 ? 22 : block.level === 2 ? 18 : 16;
           return (
-            <Text
-              key={idx}
-              selectable
-              style={[
-                styles.heading,
-                {
-                  fontSize: size,
-                  lineHeight: size + 7,
-                  color: theme.colors.inkStrong,
-                  fontFamily:
-                    useSerifHeading && block.level <= 2 ? editorialSerifFamily : undefined,
-                  fontWeight: block.level === 1 ? '700' : '600',
-                },
-              ]}
-            >
-              {block.text}
-            </Text>
+            <Fragment key={idx}>
+              {withImages(block.text, (part) => (
+                <Text
+                  selectable
+                  style={[
+                    styles.heading,
+                    {
+                      fontSize: size,
+                      lineHeight: size + 7,
+                      color: theme.colors.inkStrong,
+                      fontFamily:
+                        useSerifHeading && block.level <= 2 ? editorialSerifFamily : undefined,
+                      fontWeight: block.level === 1 ? '700' : '600',
+                    },
+                  ]}
+                >
+                  {part}
+                </Text>
+              ))}
+            </Fragment>
           );
         }
         if (block.type === 'code') {
@@ -366,12 +385,13 @@ export function MarkdownView({ content, compact = false }: { content: string; co
                   ]}
                 >
                   {block.headers.map((header, hi) => (
-                    <Text
-                      key={hi}
-                      style={[styles.tableHeaderCell, { color: theme.colors.inkStrong }]}
-                    >
-                      {header}
-                    </Text>
+                    <View key={hi}>
+                      {withImages(header, (part) => (
+                        <Text style={[styles.tableHeaderCell, { color: theme.colors.inkStrong }]}>
+                          {part}
+                        </Text>
+                      ))}
+                    </View>
                   ))}
                 </View>
                 {block.rows.map((row, ri) => (
@@ -386,9 +406,13 @@ export function MarkdownView({ content, compact = false }: { content: string; co
                     ]}
                   >
                     {row.map((cell, ci) => (
-                      <Text key={ci} style={[styles.tableCell, { color: theme.colors.ink }]}>
-                        {cell}
-                      </Text>
+                      <View key={ci}>
+                        {withImages(cell, (part) => (
+                          <Text style={[styles.tableCell, { color: theme.colors.ink }]}>
+                            {part}
+                          </Text>
+                        ))}
+                      </View>
                     ))}
                   </View>
                 ))}

@@ -111,3 +111,43 @@ test('redactDevicePayload scrubs generic /Users and Windows C:\\Users paths in C
   assert.equal(redacted.events[0].output.text, 'Copied from ~\\Desktop\\draft.md');
   assert.equal(JSON.stringify(redacted).includes('alice'), false);
 });
+
+test('device replies keep images in prose, distinct from attachments, links, code and user input', async () => {
+  const { projectDeviceMessage } = await import('../dist/runtime-routes.js');
+  const id = '12345678-1234-1234-1234-123456789012';
+  const attachment = `![upload](</work/.hh-attachments/${id}/upload.png>)`;
+  const body = [
+    'Before ![chart](</work/a b.png>) after',
+    attachment,
+    '![second][diagram]',
+    '',
+    '[diagram]: /work/second.png',
+    '[file]: /work/other.png',
+    '',
+    '`![example](/work/example.png)` and /work/image.png',
+    '```',
+    '![example](/work/example.png)',
+    '```',
+  ].join('\n');
+  const original = { id: 'm', role: 'assistant', text: body };
+  const user = { id: 'user', role: 'user', text: '![input](/work/file.png)' };
+  const snapshot = redactDevicePayload(
+    { conversationId: 'c', messages: [original, user] },
+    { transformMessage: projectDeviceMessage },
+  );
+  const [reply, input] = snapshot.messages;
+  assert.deepEqual(input, user);
+  assert.equal(original.text, body);
+  assert.deepEqual(reply.attachments, [{ attachmentId: id, kind: 'image', name: 'upload' }]);
+  assert.equal(
+    reply.text,
+    body
+      .replace('\n' + attachment, '')
+      .replace('</work/a b.png>', '/v1/chat/conversations/c/messages/m/inline-images/0')
+      .replace(
+        '![second][diagram]',
+        '![second](/v1/chat/conversations/c/messages/m/inline-images/1)',
+      )
+      .replace('[diagram]: /work/second.png\n', ''),
+  );
+});

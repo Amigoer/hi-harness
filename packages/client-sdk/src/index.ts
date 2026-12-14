@@ -40,3 +40,10 @@ export {
   type PairWithTicketOptions,
   type ParsedPairingTicket,
 } from './device.js';
+export {
+  chatInlineImagePath,
+  isChatInlineImagePath,
+  readChatInlineImage,
+  splitChatInlineImages,
+  type ChatInlinePart,
+} from './chat-inline-images.js';

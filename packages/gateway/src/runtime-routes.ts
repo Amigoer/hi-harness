@@ -22,25 +22,35 @@ import {
   type RequestContext,
   type Task,
 } from '@hi-harness/contracts';
+import { projectChatInlineImages } from '@hi-harness/notifications';
 import { extractAttachmentViews } from '@hi-harness/contracts/chat-attachment';
 import type { GatewayServices } from './ports.js';
 import type { GatewayRequest } from './nest-context.js';
 import { redactDevicePayload } from './device-redaction.js';
 
-export function extractDeviceMessageAttachments(
+export function projectDeviceMessage(
   message: Record<string, unknown>,
+  conversationId?: string,
 ): Record<string, unknown> {
   const text = message['text'];
-  if (typeof text !== 'string' || !text.includes('/.hh-attachments/')) {
-    return message;
-  }
-  const extracted = extractAttachmentViews(text);
-  const existing = Array.isArray(message['attachments']) ? message['attachments'] : undefined;
-  const attachments = existing?.length ? existing : extracted.attachments;
+  if (typeof text !== 'string') return message;
+  const id = conversationId ?? message.conversationId;
+  const messageId = message.id ?? message.messageId;
+  const extracted = text.includes('/.hh-attachments/') ? extractAttachmentViews(text) : undefined;
+  const body = extracted?.text ?? text;
+  const projected =
+    message.role === 'assistant' && typeof id === 'string' && typeof messageId === 'string'
+      ? projectChatInlineImages(body, id, messageId)
+      : body;
+  if (!extracted && projected === text) return message;
+  const attachments =
+    Array.isArray(message.attachments) && message.attachments.length
+      ? message.attachments
+      : extracted?.attachments;
   return {
     ...message,
-    text: extracted.text,
-    ...(attachments.length ? { attachments } : {}),
+    text: projected,
+    ...(attachments?.length ? { attachments } : {}),
   };
 }
 
@@ -86,7 +96,7 @@ export async function routeRuntime(
       : undefined;
   const redactionOptions = {
     ...(workspaceRoot ? { workspaceRoots: [workspaceRoot] } : {}),
-    transformMessage: extractDeviceMessageAttachments,
+    transformMessage: projectDeviceMessage,
   };
   const sanitize = <T>(value: T): T =>
     directAccess ? redactDevicePayload(value, redactionOptions) : value;
@@ -281,6 +291,29 @@ export async function routeRuntime(
     if (typeof v !== 'string' || !v.trim()) throw new ChannelError('invalid_input');
     return v;
   };
+  if (
+    services.chatInlineImages &&
+    request.method === 'GET' &&
+    parts.length === 7 &&
+    parts[0] === 'v1' &&
+    parts[1] === 'conversations' &&
+    parts[3] === 'messages' &&
+    parts[5] === 'inline-images'
+  ) {
+    const index = Number(parts[6]);
+    if (!Number.isSafeInteger(index) || index < 0 || String(index) !== parts[6] || url.search) {
+      throw new ApplicationError('invalid_request', 'Invalid chat image reference');
+    }
+    const image = await services.chatInlineImages.read(context, parts[2]!, parts[4]!, index);
+    response.writeHead(200, {
+      'Content-Type': image.mimeType,
+      'Content-Length': String(image.bytes.byteLength),
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'private, no-store',
+    });
+    response.end(image.bytes);
+    return true;
+  }
   if (services.chatAttachments && parts[0] === 'v1' && parts[1] === 'attachments') {
     if (parts.length === 2 && request.method === 'POST') {
       const headerName = request.headers['x-attachment-name'];

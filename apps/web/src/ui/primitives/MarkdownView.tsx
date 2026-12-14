@@ -1,5 +1,7 @@
+import { Fragment, type ReactNode } from 'react';
+import { splitChatInlineImages } from '@hi-harness/client-sdk';
 import { View, Platform } from '../rn.js';
-import { useTheme } from '../theme/index.js';
+import { useCopy, useTheme } from '../theme/index.js';
 import { Label, Row, styles } from './base.js';
 export type MarkdownBlock =
   | { type: 'heading'; level: number; text: string }
@@ -15,7 +17,7 @@ export function parseMarkdown(source: string): MarkdownBlock[] {
   };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!,
-      match = /^\s*(#{1,3}(?=\s)|[-*+](?=\s)|>|\x60{3})\s*(.*)$/.exec(line);
+      match = /^\s*(#{1,3}(?=\s)|[-*+](?=\s)|>|\x60{3,}|~{3,})\s*(.*)$/.exec(line);
     if (!match && line.trim()) {
       paragraph.push(line);
       continue;
@@ -24,9 +26,10 @@ export function parseMarkdown(source: string): MarkdownBlock[] {
     if (!match) continue;
     const marker = match[1]!,
       text = match[2]!;
-    if (marker.startsWith('`')) {
+    if (marker.startsWith('`') || marker.startsWith('~')) {
       const code: string[] = [];
-      while (++i < lines.length && !/^\s*\x60{3}\s*$/.test(lines[i]!)) code.push(lines[i]!);
+      const closing = new RegExp('^\\s*' + marker[0] + '{' + marker.length + ',}\\s*$');
+      while (++i < lines.length && !closing.test(lines[i]!)) code.push(lines[i]!);
       blocks.push({ type: 'code', language: text, text: code.join('\n') });
     } else if (marker.startsWith('#')) blocks.push({ type: 'heading', level: marker.length, text });
     else blocks.push({ type: marker === '>' ? 'quote' : 'bullet', text });
@@ -44,25 +47,47 @@ export function CodeBlock({ text }: { text: string }) {
     </View>
   );
 }
-export function MarkdownView({ source }: { source: string }) {
+export interface InlineImageSource {
+  conversationId: string;
+  messageId: string;
+  render: (path: string, alt: string) => ReactNode;
+}
+export function MarkdownView({
+  source,
+  inlineImages,
+}: {
+  source: string;
+  inlineImages?: InlineImageSource | undefined;
+}) {
   const { colors: c } = useTheme();
+  const t = useCopy();
   return (
     <View style={{ gap: 10 }}>
       {parseMarkdown(source).map((block, i) => {
         if (block.type === 'code') return <CodeBlock key={i} text={block.text} />;
-        const inline = block.text.split(/(\*\*[^*]+\*\*|\x60[^\x60]+\x60)/g).map((part, j) =>
-          j % 2 === 0 ? (
-            part
-          ) : part.startsWith('*') ? (
-            <Label key={j} variant="bodyStrong">
-              {part.slice(2, -2)}
-            </Label>
-          ) : (
-            <Label key={j} variant="mono" style={{ backgroundColor: c.userBubble }}>
-              {part.slice(1, -1)}
-            </Label>
-          ),
-        );
+        const inline = splitChatInlineImages(block.text, inlineImages).map((segment, k) => {
+          if (segment.kind === 'image') {
+            const name = segment.alt || t('图片', 'Image');
+            return segment.path && inlineImages ? (
+              <Fragment key={k}>{inlineImages.render(segment.path, name)}</Fragment>
+            ) : (
+              name
+            );
+          }
+          return segment.text.split(/(\*\*[^*]+\*\*|\x60[^\x60]+\x60)/g).map((part, j) =>
+            j % 2 === 0 ? (
+              part
+            ) : part.startsWith('*') ? (
+              <Label key={j} variant="bodyStrong">
+                {part.slice(2, -2)}
+              </Label>
+            ) : (
+              <Label key={j} variant="mono" style={{ backgroundColor: c.userBubble }}>
+                {part.slice(1, -1)}
+              </Label>
+            ),
+          );
+        });
         if (block.type === 'heading')
           return (
             <Label

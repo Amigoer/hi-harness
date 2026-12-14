@@ -10,10 +10,11 @@ import type {
 import { useLocale } from '../../i18n/locale';
 import { useTheme } from '../../theme/theme';
 import { HaiAvatar, IconButton, MobileIcon, StatusLabel } from '../../ui';
-import { MarkdownView } from '../../ui/MarkdownView';
 import type { FailedSendItem } from '../../state/app-state';
 import { ApprovalCard, UserInputCard } from './ApprovalCard';
 import { MessageAttachmentsRow } from './AttachmentView';
+import { ChatMarkdown } from './ChatMarkdown';
+import type { ChatImageScope } from './image-viewport';
 import { formatShortTime } from './chat-projection';
 
 export interface OptimisticUserMessageItem {
@@ -143,6 +144,7 @@ export function UserMessageBubble({
  */
 export function AssistantMessage({
   message,
+  imageScope,
   onLayout,
   assistantName,
   artifacts = [],
@@ -152,6 +154,7 @@ export function AssistantMessage({
   onLongPress,
 }: {
   message: ChatMessage;
+  imageScope?: ChatImageScope | undefined;
   onLayout?: (event: LayoutChangeEvent) => void;
   assistantName: string;
   artifacts?: readonly ConversationArtifact[];
@@ -183,7 +186,15 @@ export function AssistantMessage({
         ) : null}
       </View>
 
-      <MarkdownView content={message.text} />
+      {message.text ? (
+        <ChatMarkdown
+          content={message.text}
+          source={imageScope && { ...imageScope, messageId: message.id }}
+        />
+      ) : null}
+      {message.attachments?.length ? (
+        <MessageAttachmentsRow attachments={message.attachments} />
+      ) : null}
 
       {artifacts.length > 0 ? (
         <View style={[styles.artifactList, { gap: theme.spacing.xs, marginTop: theme.spacing.xs }]}>
@@ -411,7 +422,7 @@ export function StreamingAssistantBlock({
         />
       </View>
 
-      {streamingText ? <MarkdownView content={streamingText} /> : null}
+      {streamingText ? <ChatMarkdown content={streamingText} /> : null}
 
       {pendingApprovals.map((approval) => (
         <ApprovalCard

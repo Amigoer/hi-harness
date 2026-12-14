@@ -115,10 +115,36 @@ const textExtensions = new Set([
   'cpp',
 ]);
 
+export type GeneratedImages = { codexHome: string; historyHome?: string; threadId: string };
+export async function resolveGeneratedImagePath(
+  filename: string,
+  generatedImages: GeneratedImages,
+) {
+  if (!path.isAbsolute(filename) || !/^[a-f0-9-]{36}$/i.test(generatedImages.threadId)) return null;
+  const folder = path.join('generated_images', generatedImages.threadId);
+  for (const origin of new Set([generatedImages.codexHome, generatedImages.historyHome])) {
+    if (!origin) continue;
+    // Only a direct child of this native thread's output folder is eligible.
+    const canonical = await canonicalWorkspaceRoot(origin).catch((e: unknown) => {
+      if (e instanceof WorkspaceReadError && e.code === 'not_found') return undefined;
+      throw e;
+    });
+    if (!canonical) continue;
+    if (
+      [origin, canonical].some(
+        (home) => path.relative(path.join(home, folder), filename) === path.basename(filename),
+      )
+    ) {
+      return { root: canonical, relative: path.join(folder, path.basename(filename)) };
+    }
+  }
+  return null;
+}
+
 export async function previewArtifactFile(
   root: string,
   filename: string,
-  generatedImages?: { codexHome: string; historyHome?: string; threadId: string },
+  generatedImages?: GeneratedImages,
 ): Promise<ArtifactPreview> {
   const subtype = path.extname(filename).slice(1).toLowerCase();
   const kind =
@@ -154,31 +180,9 @@ export async function previewArtifactFile(
         }
       }
     }
-    if (
-      kind === 'image' &&
-      relative.startsWith('..' + path.sep) &&
-      generatedImages &&
-      /^[a-f0-9-]{36}$/i.test(generatedImages.threadId)
-    ) {
-      const folder = path.join('generated_images', generatedImages.threadId);
-      for (const origin of new Set([generatedImages.codexHome, generatedImages.historyHome])) {
-        if (!origin) continue;
-        // Only a direct child of this native thread's output folder is eligible.
-        const canonical = await canonicalWorkspaceRoot(origin).catch((e: unknown) => {
-          if (e instanceof WorkspaceReadError && e.code === 'not_found') return undefined;
-          throw e;
-        });
-        if (!canonical) continue;
-        if (
-          [origin, canonical].some(
-            (home) => path.relative(path.join(home, folder), filename) === path.basename(filename),
-          )
-        ) {
-          root = canonical;
-          relative = path.join(folder, path.basename(filename));
-          break;
-        }
-      }
+    if (kind === 'image' && relative.startsWith('..' + path.sep) && generatedImages) {
+      const resolved = await resolveGeneratedImagePath(filename, generatedImages);
+      if (resolved) ({ root, relative } = resolved);
     }
     const bytes = await readWorkspaceBytes(
       root,

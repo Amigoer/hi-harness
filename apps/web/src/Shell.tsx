@@ -23,7 +23,7 @@ import {
 } from './runtime';
 import { DeviceField, StatusPill } from './Connection';
 import { deviceProfile, syncProfile } from './device-info';
-import { AttachmentView } from './AttachmentView';
+import { AttachmentView, InlineImage } from './AttachmentView';
 import { demo } from './demo';
 
 export function Brand() {
@@ -479,7 +479,19 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
   const scroll = useRef<HTMLDivElement>(null);
   const chat = result.data;
   useEffect(() => {
-    if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
+    const viewport = scroll.current;
+    if (!viewport) return;
+    viewport.scrollTop = viewport.scrollHeight;
+    if (!viewport.firstElementChild || typeof ResizeObserver === 'undefined') return;
+    // Keep the last message visible as images load, unless the reader scrolled up.
+    let height = viewport.scrollHeight;
+    const observer = new ResizeObserver(() => {
+      const atEnd = height - viewport.clientHeight - viewport.scrollTop <= 1;
+      height = viewport.scrollHeight;
+      if (atEnd) viewport.scrollTop = height;
+    });
+    observer.observe(viewport.firstElementChild);
+    return () => observer.disconnect();
   }, [chat?.messages.length, chat?.status]);
   if (!chat) return <Feedback {...result} loading />;
   const { steps, approvals } = runDetails(chat);
@@ -521,15 +533,27 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
           {!chat.messages.length && <p>{t('开始对话', 'Start a conversation')}</p>}
           {chat.messages.map((m) => {
             const media = extractMedia(m);
+            const read = api.attachments?.read;
             return (
               <MessageBubble
                 key={m.id}
                 role={m.role}
                 text={media.text}
+                inlineImages={
+                  read && m.role === 'assistant'
+                    ? {
+                        conversationId: chat.conversationId,
+                        messageId: m.id,
+                        render: (path, name) => (
+                          <InlineImage key={path} item={{ path, name, image: true }} read={read} />
+                        ),
+                      }
+                    : undefined
+                }
                 attachments={
-                  api.attachments &&
+                  read &&
                   media.items.map((item) => (
-                    <AttachmentView key={item.path} item={item} read={api.attachments!.read} />
+                    <AttachmentView key={item.path} item={item} read={read} />
                   ))
                 }
                 timestamp={
