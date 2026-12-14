@@ -42,7 +42,7 @@ import type {
   MessageReceipt,
   SendMessageInput,
 } from '@hi-harness/contracts';
-import type { ConversationService, DeliveryReceipt } from './api.js';
+import type { ConversationService, DeliverMessageInput, DeliveryReceipt } from './api.js';
 import type {
   ConversationDependencies,
   ConversationRunUpdate,
@@ -72,6 +72,7 @@ import {
   ConversationRows,
   type ActiveSteering,
   type Control,
+  type Delivery,
   type Work,
 } from './conversation-rows.js';
 import type { StorageTransaction } from '@hi-harness/storage';
@@ -204,6 +205,56 @@ async function humanInputsForTurn(
           (m.steering?.runId === runId && m.steering.receipt.status === 'accepted')),
     )
     .sort((a, b) => a.seq - b.seq);
+}
+
+function deliveryFingerprint(
+  context: RequestContext,
+  input: DeliverMessageInput,
+  transcriptOnly: boolean = input.transcriptOnly === true,
+) {
+  return digest([
+    input.text,
+    ...(input.quote
+      ? [input.quote, input.displayText]
+      : input.displayText !== undefined
+        ? [input.displayText]
+        : []),
+    input.wake,
+    ...(input.steer === false ? [false] : []),
+    ...(transcriptOnly ? ['transcriptOnly'] : []),
+    input.trigger ?? null,
+    input.sourceRef ?? null,
+    ...(input.cardResponse ? [input.cardResponse] : []),
+    context.principalId,
+    context.delegationRef ?? null,
+    ...(input.displayText === undefined ? [] : [input.displayText]),
+    ...(input.references === undefined ? [] : [input.references]),
+    ...(input.eventReference === undefined ? [] : [input.eventReference]),
+  ]);
+}
+
+async function matchesLegacyTranscriptReceipt(
+  state: ConversationRows,
+  context: RequestContext,
+  input: DeliverMessageInput,
+  previous: Delivery,
+) {
+  // The legacy fingerprint alone also matches ordinary held text.
+  if (
+    !input.transcriptOnly ||
+    !input.legacyTranscriptReceipt ||
+    previous.status !== 'held' ||
+    previous.fingerprint !== deliveryFingerprint(context, input, false)
+  )
+    return false;
+  const { messageKey, sourceRef } = input.legacyTranscriptReceipt(previous.messageId);
+  const entry = await state.get(
+    'conversation-external',
+    digest([input.conversationId, messageKey]),
+  );
+  if (!entry) return false;
+  const receipt = await state.message(input.conversationId, entry.messageId);
+  return receipt?.role === 'system' && receipt.sourceRef === sourceRef;
 }
 
 export function createConversationService(deps: ConversationDependencies): ConversationService {
@@ -2408,25 +2459,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
       if (input.sourceRef !== undefined) textInput(input.sourceRef, 1000);
       await deps.authorizeDispatch(context);
       const requestKey = digest([input.conversationId, input.clientMessageId]);
-      const fingerprint = digest([
-        input.text,
-        ...(input.quote
-          ? [input.quote, input.displayText]
-          : input.displayText !== undefined
-            ? [input.displayText]
-            : []),
-        input.wake,
-        ...(input.steer === false ? [false] : []),
-        ...(input.transcriptOnly ? ['transcriptOnly'] : []),
-        input.trigger ?? null,
-        input.sourceRef ?? null,
-        ...(input.cardResponse ? [input.cardResponse] : []),
-        context.principalId,
-        context.delegationRef ?? null,
-        ...(input.displayText === undefined ? [] : [input.displayText]),
-        ...(input.references === undefined ? [] : [input.references]),
-        ...(input.eventReference === undefined ? [] : [input.eventReference]),
-      ]);
+      const fingerprint = deliveryFingerprint(context, input);
       const pause = backgroundTrigger(input.trigger)
         ? await checkBackgroundPause(context)
         : undefined;
@@ -2457,7 +2490,10 @@ export function createConversationService(deps: ConversationDependencies): Conve
         if (previous) {
           if (!sameAuthority(previous.origin, context))
             throw new ApplicationError('forbidden', 'Delivery owner mismatch');
-          if (previous.fingerprint !== fingerprint)
+          if (
+            previous.fingerprint !== fingerprint &&
+            !(await matchesLegacyTranscriptReceipt(state, context, input, previous))
+          )
             throw new ApplicationError('conflict', 'Message key reused with different content');
           return { duplicate: true };
         }

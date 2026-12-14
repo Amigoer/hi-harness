@@ -79,12 +79,17 @@ export async function runPluginCommandFromChat(
     (await conversations.main(context)).conversationId !== input.conversationId
   )
     throw new ApplicationError('invalid_request', 'Expected a plugin command in main chat');
+  const commandReceipt = (messageId: string) => ({
+    messageKey: action + '-' + messageId,
+    sourceRef: 'plugin-' + action + ':' + messageId,
+  });
   // Keep the chat bubble and idempotency key without queuing input for a later model turn.
   const receipt = await conversations.deliver(context, {
     ...input,
     wake: 'next',
     steer: false,
     transcriptOnly: true,
+    legacyTranscriptReceipt: commandReceipt,
   });
   if (receipt.duplicate) return;
   const zh = language === 'zh-CN';
@@ -158,11 +163,12 @@ export async function runPluginCommandFromChat(
         : 'Could not install ' + spec + ' (' + code + ').';
     }
   }
+  const { messageKey, sourceRef } = commandReceipt(receipt.message.messageId);
   await conversations.appendExternalMessage(context, {
     conversationId: input.conversationId,
-    messageKey: action + '-' + receipt.message.messageId,
+    messageKey,
     text,
-    sourceRef: 'plugin-' + action + ':' + receipt.message.messageId,
+    sourceRef,
     transcriptOnly: true,
   });
 }

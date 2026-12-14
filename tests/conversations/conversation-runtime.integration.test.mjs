@@ -711,6 +711,60 @@ test('renaming a side chat before the first message suppresses inference', async
   assert.equal(calls, 0);
 });
 
+test('plugin retries recognize completed pre-upgrade commands but not ordinary held messages', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes: fakeRuntimes(),
+    runtimeProfileId: 'codex',
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversations } = bundle;
+  const { conversationId } = await conversations.main(owner);
+  const input = { conversationId, clientMessageId: 'before-upgrade', text: 'hh update test-clock' };
+  let updates = 0;
+  const plugins = {
+    update: async () => {
+      updates++;
+      return [];
+    },
+  };
+  const retry = (request) =>
+    runPluginCommandFromChat(owner, request, 'update', conversations, plugins, 'en');
+
+  // Before transcriptOnly, the command was stored just like a held message.
+  const held = (request) =>
+    conversations.deliver(owner, { ...request, wake: 'next', steer: false });
+  const { message } = await held(input);
+  await assert.rejects(retry(input), { code: 'conflict' });
+  await conversations.appendExternalMessage(owner, {
+    conversationId,
+    messageKey: 'update-' + message.messageId,
+    sourceRef: 'plugin-update:' + message.messageId,
+    text: 'test-clock@1.0.0 is up to date.',
+  });
+
+  await retry(input);
+  await assert.rejects(retry({ ...input, text: 'hh update another-clock' }), { code: 'conflict' });
+  const chat = await bundle.chat.get(owner, conversationId);
+  assert.equal(chat.messages.length, 2);
+  assert.equal(chat.messages[0].id, message.messageId);
+
+  const ordinary = { ...input, clientMessageId: 'ordinary' };
+  const other = await held(ordinary);
+  await conversations.appendExternalMessage(owner, {
+    conversationId,
+    messageKey: 'update-' + other.message.messageId,
+    sourceRef: 'plugin-update:' + message.messageId,
+    text: 'Unrelated receipt',
+  });
+  await assert.rejects(retry(ordinary), { code: 'conflict' });
+  assert.equal(updates, 0);
+});
+
 test('plugin commands and receipts stay in chat but never enter initial or continued model input', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   const runtimes = fakeRuntimes();
