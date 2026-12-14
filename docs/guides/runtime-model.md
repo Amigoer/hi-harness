@@ -12,6 +12,8 @@ A runtime executes the agent and its tools. A model supplies its responses. Both
 
 If a managed Codex CLI download is interrupted, restart the Runtime and open Codex in Harnesses to download it again. The Runtime cleans up abandoned downloads on the service host. Another running installer can finish its download.
 
+In chat, type `@` to browse conversations from a reference source. If the Codex CLI is missing or its reader cannot start, select **Open runtime settings** in the Codex group to check the installation. After correcting the problem, reopen the menu to try again.
+
 ## Add a custom model
 
 Open model settings and choose **Add model**. Enter the provider’s base URL, protocol, and exact model identifier. Use the credentials issued for that provider if required. Give the entry a recognizable display name. In the example below the display name is **Release assistant** and the model identifier is **release-assistant**. The example domain is illustrative.
@@ -28,9 +30,13 @@ If Models reports an unavailable assistant, check the connection or choose anoth
 
 Select the model for the conversation. In the main chat, send “Reply with the word ready.” After a reply, continue to [Track your first goal](first-goal.md). If it stalls, check [My assistant does not reply](../troubleshooting/no-reply.md) before changing connector permissions.
 
+In an OpenCode 1.x side chat, select another available model to use it from the next message. The conversation keeps its native session and earlier messages, including after a Runtime Service restart.
+
+To start a side chat with Pi, add a usable model under **Settings → Runtime → Pi**. Pi appears in New chat once a model is available.
+
 A new side chat initially uses the beginning of your first message as its title. As soon as that message is saved, the harness that opened the chat makes one background attempt to name it in the language of your request. The title can appear while the first turn is waiting for approval.
 
-Under **Settings → Models → Side chat title model**, you can pick a lightweight model. Leave the setting at its default to use the first turn’s model. If the opening harness cannot use the selected model or generation fails, the chat keeps its temporary title. In the default distribution, Codex and Pi support background title generation. DeepSeek Harness (DSH) keeps the temporary title. You can rename the chat at any time. A generated title never replaces a name you set.
+Under **Settings → Models → Side chat title model**, you can pick a lightweight model. Leave the setting at its default to use the first turn’s model. If the opening harness cannot use the selected model or generation fails, the chat keeps its temporary title. In the default distribution, Codex and Pi support background title generation. DeepSeek Harness (DSH), Antigravity, Claude Code, and OpenCode keep the temporary title. You can rename the chat at any time. A generated title never replaces a name you set.
 
 ## Antigravity permissions
 

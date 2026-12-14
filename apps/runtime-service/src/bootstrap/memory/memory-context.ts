@@ -4,8 +4,8 @@ import {
   type PromptMemoryRecall,
   type RecalledMemorySummary,
   type RequestContext,
-} from '@hh/contracts';
-import type { MemoryReranker } from '@hh/memory';
+} from '@hi-harness/contracts';
+import type { MemoryReranker } from '@hi-harness/memory';
 
 export interface MemoryContextAssessor {
   assess?(
@@ -123,12 +123,14 @@ export async function compileMemoryInjection(
           {
             query: input.query,
             ...(input.context ? { context: input.context } : {}),
+            ...(input.now === undefined ? {} : { now: input.now }),
             candidates: unscored.map((item, index) => ({
               id: String(index),
               snippets: [
                 {
                   memoryId: item.readPath ?? String(index),
                   type: null,
+                  ...(item.occurredAt ? { occurredAt: item.occurredAt } : {}),
                   ...(item.title ? { title: item.title } : {}),
                   headingPath: [],
                   content: item.content,
@@ -259,7 +261,7 @@ export async function compileMemoryInjection(
           ...(raw.readPath ? { path: raw.readPath } : {}),
           ...(raw.title ? { title: raw.title } : {}),
           ...(raw.occurredAt ? { occurredAt: raw.occurredAt } : {}),
-          excerpt: memoryExcerpt(raw.content),
+          excerpt: memoryExcerpt(candidate.content),
         });
       }
     }

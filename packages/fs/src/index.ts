@@ -22,8 +22,12 @@ export { readTextFile } from './read-text.js';
 export {
   canonicalWorkspaceRoot,
   resolveWorkspaceFile,
+  statWorkspaceFile,
   readWorkspaceText,
   readWorkspaceBytes,
+  readWorkspaceFileWithMeta,
+  toAuthorizedRelativePath,
+  sniffSafeImageMimeType,
   WorkspaceReadError,
 } from './workspace-read.js';
 export { readLogWindow, streamLogWindow } from './log-window.js';
@@ -83,6 +87,7 @@ export {
   syncDirectoryCopies,
   removeDirectory,
 } from './local.js';
+export { readNpmArchive } from './npm-archive.js';
 export { readPackageAsset } from './package-asset.js';
 export {
   copyInstallPayload,

@@ -28,7 +28,7 @@ export interface AcpInitializeResult {
     mcpCapabilities?: { http?: boolean };
     promptCapabilities?: { image?: boolean; audio?: boolean; embeddedContext?: boolean };
     sessionCapabilities?: Record<string, unknown>;
-    _meta?: { antigravity?: { systemPrompt?: { append?: boolean } } };
+    _meta?: { antigravity?: { systemPrompt?: { append?: boolean }; steer?: boolean } };
   };
 }
 
@@ -250,8 +250,9 @@ export class AcpClient {
     this.sendRaw({ jsonrpc: '2.0', method, ...(params !== undefined ? { params } : {}) });
   }
 
-  async request<T>(method: string, params?: unknown, timeoutMs?: number): Promise<T> {
-    if (!this.alive) throw this.failure!;
+  // Return the original promise so response handlers and queued notifications run in wire order.
+  request<T>(method: string, params?: unknown, timeoutMs?: number): Promise<T> {
+    if (!this.alive) return Promise.reject(this.failure);
     const id = this.nextId++;
     const payload = { jsonrpc: '2.0', id, method, ...(params !== undefined ? { params } : {}) };
     return new Promise<T>((resolve, reject) => {
@@ -302,16 +303,23 @@ export class AcpClient {
     } catch {
       /* Ignore already-closed stdin. */
     }
-    const graceful = await Promise.race([
-      closed.then(() => true),
-      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 500)),
-    ]);
+    const waitForClose = async (ms: number) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          closed.then(() => true),
+          new Promise<boolean>((resolve) => {
+            timer = setTimeout(() => resolve(false), ms);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    const graceful = await waitForClose(500);
     if (graceful) return;
     this.child.kill('SIGTERM');
-    const terminated = await Promise.race([
-      closed.then(() => true),
-      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1500)),
-    ]);
+    const terminated = await waitForClose(1500);
     if (!terminated) {
       this.child.kill('SIGKILL');
       await closed;

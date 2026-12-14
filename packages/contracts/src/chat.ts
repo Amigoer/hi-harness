@@ -51,6 +51,7 @@ export interface ChatMessage {
   clientMessageId?: string;
   role: 'user' | 'assistant';
   text: string;
+  attachments?: import('./chat-attachment.js').ChatAttachmentView[];
   references?: import('./session-reference.js').MessageReference[];
   quote?: import('./message-quote.js').MessageQuote;
   eventReference?: import('./event.js').MessageEventReference;
@@ -82,6 +83,10 @@ export interface ChatHistoryWindow {
   nativeCursor?: string;
   /** Read one history source when the native and durable timelines cannot be aligned. */
   source?: 'conversation' | 'native';
+}
+export interface ChatSendReceipt {
+  messageId: string;
+  steering?: import('./conversation.js').SteeringDelivery;
 }
 export interface ChatSnapshot {
   /** Data attached by installed conversation integrations, keyed by integration ID. */

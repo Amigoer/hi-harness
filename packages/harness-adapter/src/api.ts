@@ -394,10 +394,16 @@ export interface DriverPort {
     nativeSessionId: string,
     nativeRunId: string,
     input: string,
+    options?: SteerOptions,
   ): Promise<ControlReceipt | void>;
   validateExtension?(extension: Extension): void;
   create(snapshot: Snapshot): Promise<string>;
-  resume(nativeId: string, snapshot: Snapshot): Promise<void>;
+  resume(
+    nativeId: string,
+    snapshot: Snapshot,
+    /** Recompute this binding's fingerprint with the model recorded at native session creation. */
+    fingerprintForModel?: (model?: ModelSelection) => string,
+  ): Promise<void>;
   /** Create a distinct native conversation preserving the source history. Never start a turn. */
   fork?(nativeId: string, snapshot: Snapshot): Promise<string>;
   /** Replace the system instructions of an idle native session in place. */
@@ -463,6 +469,10 @@ export interface RunReceipt {
   /** A lost acknowledgement is not a rejected dispatch or permission to retry. */
   status: 'accepted' | 'unknown';
 }
+export interface SteerOptions {
+  inputId?: string;
+  attemptId?: string;
+}
 export type ControlReceipt =
   | {
       status: 'accepted';
@@ -504,6 +514,12 @@ export type ExecutionUpdate =
   | { type: 'run.retrying'; active: boolean }
   | { type: 'text.delta'; itemId: string; text: string }
   | { type: 'text.replace'; itemId: string; text: string }
+  | {
+      type: 'steer.updated';
+      inputId: string;
+      attemptId?: string;
+      receipt: ControlReceipt;
+    }
   | {
       type: 'tool.started';
       callId: string;

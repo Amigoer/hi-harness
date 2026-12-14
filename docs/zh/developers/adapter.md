@@ -12,6 +12,10 @@
 | `run`                                   | 会话 ID、输入文本和可选执行参数。          | 返回 `RunResult`，处理 `completed`、`failed`、`cancelled` 和 `unknown`。 |
 | `getSession`、`closeSession`、`dispose` | 调用方持有的会话或实例。                   | 结果不确定时先查询会话，使用完毕后释放实例。                             |
 
+## 在 OpenCode 1.x 旁聊中切换模型
+
+关闭当前绑定后，使用相同的工作目录、工具、指令和扩展调用 `continueConversation(nativeId, { purpose: 'sidechat', model: { provider, id } })`。驱动会按原生会话的初始配置校验这些设置，并在下一条消息中使用所选模型。
+
 ## OpenCode 工具参数
 
 OpenCode 根据已注册的 JSON Schema 发布工具参数。字符串字段可以声明 `format: "uri"`，也可以通过 `allOf` 组合多条正则约束。本地引用可以指向 draft-07 的 `definitions` 或 `$defs`，也支持递归定义。工具宿主会按原始 schema 校验每次调用的参数。
@@ -29,3 +33,5 @@ DSH 可通过 ACP 资源链接读取文件。在输入框添加或拖入 PNG 后
 ## 选择参考模块
 
 调用方 API 见 `packages/harness-adapter/api.html`，实现驱动见 `packages/harness-adapter/driver-api.html`，两份手册都提供英文视图。同目录的 `examples/` 有可运行示例，README 说明如何从源码打包。各驱动的配置在对应的 `packages/harness-driver-*/src/contract.ts` 中定义，构建选项见 `distributions/public/harness.build.json`。
+
+如需跟踪运行中的追加指令，调用 `harness.steer(runId, instruction, { inputId, attemptId })`。交付结果未知时继续观察原 Run，等待同一输入和尝试对应的 `steer.updated` 事件。重试时保留原输入 ID，仅在确认未交付后使用新的尝试 ID。Run 的成功或失败与追加回执分别判断。
