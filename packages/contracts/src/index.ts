@@ -56,7 +56,7 @@ export {
 export type * from './attention.js';
 
 export * from './session-reference.js';
-export type { GoalUpdate } from './goal-update.js';
+export * from './goal-update.js';
 
 export * from './cards.js';
 export * from './message-quote.js';

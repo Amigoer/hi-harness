@@ -419,3 +419,22 @@ test('GatewayClient and device onboarding work without AbortSignal.timeout or cr
     });
   }
 });
+
+test('Gateway preserves the caller deadline, explicit host credential and short error codes', async () => {
+  const { signal } = new AbortController();
+  const client = createGatewayClient({
+    baseUrl: 'https://localhost:7443',
+    token: 'account',
+    fetch: async (_url, init) => {
+      assert.equal(init.signal, signal);
+      const headers = new Headers(init.headers);
+      assert.equal(headers.get('Authorization'), 'Bearer account');
+      assert.equal(headers.get('X-HH-Host-Credential'), 'host');
+      return Response.json({ error: 'pairing_invalid' }, { status: 401 });
+    },
+  });
+  await assert.rejects(
+    client.request('POST', '/v1/devices/pairing', {}, signal, { 'X-HH-Host-Credential': 'host' }),
+    { code: 'pairing_invalid', status: 401 },
+  );
+});

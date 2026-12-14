@@ -114,6 +114,11 @@ export interface ChatService {
     window?: import('@hi-harness/contracts').ChatHistoryWindow,
   ): Promise<ChatSnapshot | null>;
   append(context: RequestContext, input: AppendMessageInput): Promise<ChatSnapshot>;
+  append(
+    context: RequestContext,
+    input: AppendMessageInput,
+    response: 'receipt',
+  ): Promise<import('@hi-harness/contracts').ChatSendReceipt>;
   submitCard(
     context: RequestContext,
     input: import('@hi-harness/contracts').CardResponse & { conversationId: string },
@@ -140,11 +145,17 @@ export interface ChatService {
   interrupt(context: RequestContext, conversationId: string): Promise<void>;
   /** 核对本会话结果未知的执行；不重新发送，返回当前状态。 */
   reconcile(context: RequestContext, conversationId: string): Promise<ChatSnapshot>;
+  pendingApprovals?(
+    context: RequestContext,
+    conversationId: string,
+    runId: string,
+  ): Promise<import('@hi-harness/contracts').RuntimeApproval[]>;
   respondApproval(
     context: RequestContext,
     conversationId: string,
     approvalId: string,
     decision: 'allow' | 'deny' | 'allow-always',
+    expectedRunId?: string,
   ): Promise<void>;
   close(): Promise<void>;
 }

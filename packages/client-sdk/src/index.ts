@@ -8,6 +8,7 @@ export {
   isChatMediaPath,
   chatAttachmentUploadPath,
   chatAttachmentContentPath,
+  type ChatSendReceiptOptions,
   type GoalEditResult,
   type TaskPatchInput,
   type ChatTransport,

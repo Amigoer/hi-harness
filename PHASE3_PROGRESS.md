@@ -199,3 +199,21 @@ packaging and deployment. Open a separate draft PR. Do not merge.
 - Limits · SecureStore failure was injected with a test adapter. No native app
   rebuild, device UI run, real Wi-Fi handoff or full CI run in this follow-up.
   Review conversations remain available for reviewer confirmation.
+
+## Main sync · 2026-12-14
+
+- #305 · e654e64c brings in main 056c954e. The Chrome extension keeps its
+  cancellation signal and the CLI passes host credentials separately.
+- #309 · e8ec8595 carries #305 forward. The SDK and Gateway accept attachment
+  IDs for both full snapshots and send receipts. The Runtime keeps side chat
+  artifact presentation and the new goal progress media handling.
+- #346 carries #309 forward from 581c984f. The macOS bridge keeps the scoped
+  reference errors, pairing failures and the plugin upgrade error. The existing
+  history includes Feng's 115230b9.
+- All three workspace checks passed. Phase 1 passed the SDK compilation and
+  four focused tests. Phase 2a and Phase 3 passed workspace type checks and
+  12 and 21 focused tests respectively, with overlapping coverage. Tests used
+  isolated local services, a local relay and a fixture Harness for attachments.
+  The receipt matched the saved message and its attachment in the next snapshot.
+- The Swift bridge passed a syntax check. No app packaging, device UI or public
+  relay run was performed for this sync. GitHub CI is tracked on the PRs.
