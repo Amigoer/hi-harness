@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { AppState, Platform, type AppStateStatus } from 'react-native';
+import { modelName } from 'expo-device';
 import NetInfo from '@react-native-community/netinfo';
 import type { AgentView } from '@hi-harness/contracts';
 import {
@@ -37,6 +38,7 @@ import {
   profileIdFor,
   setActiveSavedProfile,
   updateProfileActiveAgent,
+  upsertSavedProfile,
   type SavedRuntimeProfile,
 } from '../storage/profiles';
 import { hashPairUrl, MobileAppStateStore, type ConnectionProfileRecord } from '../state/app-state';
@@ -144,8 +146,10 @@ function detectDevicePlatform(): 'ios' | 'android' {
   return Platform.OS === 'ios' ? 'ios' : 'android';
 }
 
+const iosModel = Platform.OS === 'ios' ? modelName?.trim() : undefined;
+
 function defaultDeviceName(): string {
-  return Platform.OS === 'ios' ? 'iPhone' : 'Android Device';
+  return Platform.OS === 'ios' ? iosModel || 'iPhone' : 'Android Device';
 }
 
 function trustFromProfile(
@@ -439,6 +443,31 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       setIsOfflineBrowsing(false);
       setConnectingHostLabel(null);
       setPhase('connected');
+
+      // Older encrypted logins used a generic label. Keep the optional update off the login path.
+      if (
+        restoring &&
+        'hostId' in updatedProfile &&
+        updatedProfile.deviceName === 'iPhone' &&
+        iosModel &&
+        iosModel !== 'iPhone'
+      ) {
+        void createDeviceClient(scopedTransport)
+          .updateProfile({ deviceName: iosModel, deviceModel: iosModel })
+          .then(() => {
+            if (attemptIdRef.current !== expectedAttempt) return;
+            const active = getActiveSavedProfile();
+            if (
+              active &&
+              loginId(active) === loginId(updatedProfile) &&
+              active.deviceId === updatedProfile.deviceId
+            )
+              upsertSavedProfile({ ...active, deviceName: iosModel });
+          })
+          .catch(() => {
+            // Leave the generic label in place for a later restore.
+          });
+      }
       return true;
     },
     [appState, reloadProfiles],
@@ -542,6 +571,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
           const paired = await pairEncryptedMobileDevice(rawUri, {
             platform: detectDevicePlatform(),
             deviceName,
+            ...(iosModel ? { deviceModel: iosModel } : {}),
             signal: controller.signal,
           });
           if (attemptIdRef.current !== attempt) return false;
@@ -720,7 +750,10 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
           {
             username: input.username.trim(),
             password: input.password,
-            deviceName: existing?.deviceName ?? defaultDeviceName(),
+            deviceName:
+              existing?.deviceName && existing.deviceName !== 'iPhone'
+                ? existing.deviceName
+                : defaultDeviceName(),
             platform: detectDevicePlatform(),
             ...(existing?.deviceId ? { deviceId: existing.deviceId } : {}),
           },

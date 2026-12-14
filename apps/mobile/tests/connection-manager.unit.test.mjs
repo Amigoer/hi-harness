@@ -4,6 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
+import { formatHubPairingUri } from '@hi-harness/secure-transport/client';
+import { createTestHost } from '../../../tests/support/transport-fixture.mjs';
 import { installTestStorage } from './connection-fixtures.mjs';
 import { cameraZoom, dragZoom, reticleSize } from '../dist/features/connection/scan-controls.js';
 
@@ -31,7 +33,7 @@ test('Portrait framing uses available space and clamps camera zoom', () => {
   assert.equal(dragZoom(0.3, -50, 0), 0.3);
 });
 
-test('Cancelling failed restores, repeated retries, manual login and pairing leaves sign-in idle', async (t) => {
+test('Mobile connection lifecycle, saved logins and device metadata', async (t) => {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   installTestStorage(t, db);
@@ -73,6 +75,7 @@ test('Cancelling failed restores, repeated retries, manual login and pairing lea
   };
   const mocks = {
     expo: 'export const requireNativeModule=()=>globalThis.mobileTestNative.native',
+    'expo-device': "export const modelName = 'iPhone 16 Pro'",
     'expo-file-system': 'export class File {}',
     'react-native': "export const AppState=globalThis.mobileTestNative.app,Platform={OS:'ios'}",
     '@react-native-community/netinfo': 'export default globalThis.mobileTestNative.net',
@@ -189,6 +192,7 @@ test('Cancelling failed restores, repeated retries, manual login and pairing lea
   });
   assert.equal(state.phase, 'connecting');
   const last = calls.at(-1);
+  assert.equal(JSON.parse(last.bodyText).deviceName, 'iPhone 16 Pro');
   await back();
   assert.ok(cancelled.includes(last.requestId));
   const ok = (body) => ({ status: 200, headers: {}, bodyText: JSON.stringify(body) });
@@ -249,6 +253,7 @@ test('Cancelling failed restores, repeated retries, manual login and pairing lea
   });
   const rejected = ticket(Math.ceil(Date.now() / 1000) + 90);
   await act(async () => state.pairWithUri(rejected));
+  assert.equal(JSON.parse(calls.at(-1).bodyText).deviceName, 'iPhone 16 Pro');
   assert.equal(state.failure.kind, 'pairing');
   assert.equal(state.canRetry, false);
   await reconnect();
@@ -351,4 +356,45 @@ test('Cancelling failed restores, repeated retries, manual login and pairing lea
   assert.equal(getActiveSavedProfile(), null);
   await act(async () => state.removeProfile(loginId(saved)));
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM scoped_drafts').get().n, 0);
+
+  await t.test(
+    'iOS reports its model at pairing and upgrades a generic saved login once',
+    async (t) => {
+      const updates = [];
+      const host = await createTestHost({
+        async dispatchRpc({ raw, path, body }) {
+          if (raw)
+            return {
+              status: 200,
+              headers: {},
+              bodyText: JSON.stringify({ accountId: 'a', items: [] }),
+            };
+          if (path === '/v1/client/device-profile') {
+            updates.push(body);
+            return { ok: true };
+          }
+          return { runtimeId: 'local', account: { accountId: 'a' }, device: { deviceId: 'grant' } };
+        },
+      });
+      t.after(() => host.closeAll());
+      t.mock.method(globalThis, 'fetch', async (_, init) => {
+        const { status, body } = await host.handleRpcEnvelope(JSON.parse(init.body).envelope);
+        return Response.json({ envelope: body }, { status });
+      });
+      const uri = formatHubPairingUri(host.createPairInvite({ relayUrl: 'https://relay.example' }));
+      await act(async () => state.pairWithUri(uri));
+      assert.equal(state.phase, 'connected');
+      const profile = getActiveSavedProfile();
+      assert.equal(host.registered(profile.keyId).deviceModel, 'iPhone 16 Pro');
+      assert.equal(updates.length, 0);
+
+      upsertSavedProfile({ ...profile, deviceName: 'iPhone' });
+      const restore = () => act(async () => state.switchProfile(loginId(profile)));
+      await restore();
+      await t.waitFor(() => assert.equal(getActiveSavedProfile()?.deviceName, 'iPhone 16 Pro'));
+      await restore();
+      assert.equal(state.phase, 'connected');
+      assert.deepEqual(updates, [{ deviceName: 'iPhone 16 Pro', deviceModel: 'iPhone 16 Pro' }]);
+    },
+  );
 });
