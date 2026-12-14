@@ -12,6 +12,8 @@ import { runtime } from '../dist/runtime.js';
 import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { chatInlineImagePath } from '@hi-harness/client-sdk';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import '../../../scripts/dev/distribution.mjs';
@@ -91,12 +93,27 @@ test(
       await relay.close();
       await rm(dir, { recursive: true, force: true, maxRetries: 3 });
     });
-    // Register production chat routes without invoking an external executor.
+    // Exercise production chat routes with a deterministic local executor.
     const runtimeConfigPath = join(dir, 'profiles.json');
     await writeFile(
       runtimeConfigPath,
       JSON.stringify({
-        profiles: [{ kind: 'codex', profileId: 'codex', cwd: dir, command: process.execPath }],
+        profiles: [
+          {
+            kind: 'claude-code',
+            profileId: 'claude-code',
+            cwd: dir,
+            command: process.execPath,
+            commandArgs: [
+              fileURLToPath(
+                new URL(
+                  '../../../packages/harness-driver-claude-code/tests/fixtures/mock-claude.mjs',
+                  import.meta.url,
+                ),
+              ),
+            ],
+          },
+        ],
       }),
     );
     const config = readConfig(
@@ -174,6 +191,36 @@ test(
     assert.equal(b.connection.transportKind, 'hub');
     assert.ok(a.host.encryptedRoutes.some((route) => route.transport === 'hub'));
     assert.ok(b.host.encryptedRoutes.some((route) => route.transport === 'direct-e2ee'));
+    const chat = runtime(a.connection, main.agentId);
+    const { conversationId } = await api(first.token, 'chat/conversations/main', {
+      profileId: 'claude-code',
+    });
+    await chat.send(conversationId, 'TRIGGER_INLINE_IMAGE', 'inline-image-1');
+    let reply;
+    for (let i = 0; i < 150 && !reply; i++) {
+      await delay(50);
+      reply = (await chat.snapshot(conversationId)).messages.find(
+        (m) => m.role === 'assistant' && m.text.includes('![Diagram]'),
+      );
+    }
+    assert.ok(reply, 'Expected an assistant image');
+    const inline = chatInlineImagePath(conversationId, reply.id, 0);
+    assert.ok(reply.text.includes(`Before\n\n![Diagram](${inline})\n\nAfter`));
+    assert.ok(!reply.text.includes('inline diagram.png'));
+    const desktop = await api(first.token, 'chat/conversations/' + conversationId);
+    const original = desktop.messages.find((m) => m.id === reply.id);
+    assert.ok(!desktop.artifacts?.length && !original.attachments?.length);
+    const filename = /!\[Diagram\]\(<(.+inline diagram.png)>\)/.exec(original.text)[1];
+    assert.ok(
+      filename.startsWith(dir.replaceAll('\\', '/')) || filename.startsWith('/private' + dir),
+    );
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64',
+    );
+    await writeFile(filename, png);
+    assert.deepEqual(Buffer.from(await (await chat.attachments.read(inline)).arrayBuffer()), png);
+    await assert.rejects(chat.attachments.read(chatInlineImagePath(conversationId, reply.id, 1)));
     // Losing Direct must recover a running SDK subscription without a new pairing or a UI reload.
     const directReady = Promise.withResolvers(),
       hubReady = Promise.withResolvers();
@@ -252,8 +299,14 @@ test(
     const blob = await web.attachments.read(path);
     assert.deepEqual([...new Uint8Array(await blob.arrayBuffer())], [0, 255]);
     await assert.rejects(web.attachments.read('/v1/plugins'), /invalid_attachment/);
+    assert.ok((await web.snapshot(conversationId)).messages.some((m) => m.text.includes(inline)));
+    assert.deepEqual(Buffer.from(await (await web.attachments.read(inline)).arrayBuffer()), png);
+    assert.ok(!wire.join('').includes(png.toString('base64')));
     const otherMain = await api(second.token, 'conversations/main');
     await assert.rejects(runtime(b.connection, otherMain.agentId).attachments.read(path));
+    await assert.rejects(runtime(b.connection, otherMain.agentId).attachments.read(inline));
+    await rm(filename);
+    await assert.rejects(web.attachments.read(inline));
     replay = true;
     await connection.request('/v1/me');
     await assert.rejects(connection.request('/v1/me'), /replay_detected/);

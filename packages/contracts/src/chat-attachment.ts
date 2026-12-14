@@ -111,3 +111,33 @@ export function extractAttachmentLinks(text: string): {
     attachments,
   };
 }
+
+/** Only the server resolves the original local path. */
+export function chatInlineImagePath(
+  conversationId: string,
+  messageId: string,
+  index: number,
+): string {
+  const segment = (id: string) =>
+    encodeURIComponent(id).replace(/[()]/g, (c) => (c === '(' ? '%28' : '%29'));
+  return `/v1/chat/conversations/${segment(conversationId)}/messages/${segment(messageId)}/inline-images/${index}`;
+}
+
+export function isChatInlineImagePath(path: string): boolean {
+  const match =
+    /^\/v1\/chat\/conversations\/([^/?#]+)\/messages\/([^/?#]+)\/inline-images\/(0|[1-9]\d*)$/.exec(
+      path,
+    );
+  if (!match || !Number.isSafeInteger(Number(match[3]))) return false;
+  try {
+    const conversation = decodeURIComponent(match[1]!);
+    const message = decodeURIComponent(match[2]!);
+    return (
+      [conversation, message].every(
+        (id) => id !== '.' && id !== '..' && !/[\x00-\x1f\x7f]/.test(id),
+      ) && chatInlineImagePath(conversation, message, Number(match[3])) === path
+    );
+  } catch {
+    return false;
+  }
+}

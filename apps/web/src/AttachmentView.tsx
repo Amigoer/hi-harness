@@ -2,13 +2,34 @@ import { useEffect, useRef, useState } from 'react';
 import type { Media } from './runtime';
 import { useCopy } from './ui/index';
 
-export function AttachmentView({
-  item,
-  read,
-}: {
+interface MediaProps {
   item: Media;
   read: (path: string, signal: AbortSignal) => Promise<Blob>;
-}) {
+}
+
+export function InlineImage(props: MediaProps) {
+  const t = useCopy();
+  const placeholder = useRef<HTMLElement>(null);
+  const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    if (!placeholder.current) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        observer.disconnect();
+        setVisible(true);
+      }
+    });
+    observer.observe(placeholder.current);
+    return () => observer.disconnect();
+  }, []);
+  return visible ? (
+    <AttachmentView {...props} />
+  ) : (
+    <small ref={placeholder}>{t('加载图片…', 'Loading image…')}</small>
+  );
+}
+
+export function AttachmentView({ item, read }: MediaProps) {
   const t = useCopy();
   const [url, setUrl] = useState('');
   const [error, setError] = useState(false);

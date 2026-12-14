@@ -1,6 +1,37 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runtime, runDetails } from '../dist/runtime.js';
+import { chatInlineImagePath } from '@hi-harness/client-sdk';
+import { runtime, runDetails, extractMedia } from '../dist/runtime.js';
+
+test('inline images use the scoped binary transport and reject failed reads', async () => {
+  const path = chatInlineImagePath('chat', 'reply', 0);
+  const { signal } = new AbortController();
+  const requests = [];
+  const api = runtime(
+    {
+      forAgent: (agent) => ({
+        request: () => assert.fail('Expected binary transport'),
+        async raw(input, options) {
+          requests.push({ agent, input, signal: options.signal });
+          return {
+            status: requests.length === 1 ? 200 : 404,
+            headers: { 'content-type': 'image/png' },
+            bodyBase64: 'iVBORw==',
+          };
+        },
+      }),
+    },
+    'blue',
+  );
+  const image = await api.attachments.read(path, signal);
+  assert.equal(image.type, 'image/png');
+  assert.deepEqual([...new Uint8Array(await image.arrayBuffer())], [137, 80, 78, 71]);
+  await assert.rejects(api.attachments.read('/Users/example/chart.png', signal));
+  assert.deepEqual(requests, [
+    { agent: 'blue', input: { method: 'GET', path, responseType: 'base64' }, signal },
+  ]);
+  await assert.rejects(api.attachments.read(path, signal));
+});
 
 test('reference gateway selects scoped chat actions, agent and approval decisions', async () => {
   const calls = [];

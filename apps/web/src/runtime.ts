@@ -12,7 +12,9 @@ import type {
 import {
   chatAttachmentUploadPath,
   chatAttachmentContentPath,
+  isChatInlineImagePath,
   isChatMediaPath,
+  readChatInlineImage,
   createChatClient,
   createIngestionClient,
 } from '@hi-harness/client-sdk';
@@ -58,18 +60,23 @@ export function extractMedia({
   });
   return { text: body, items: [...items.values()] };
 }
+function mediaBlob(base64: string, type: string) {
+  return new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], { type });
+}
 function attachmentClient({ raw }: ReturnType<Connection['forAgent']>) {
+  const getMedia = (path: string, options?: { signal?: AbortSignal }) =>
+    raw({ method: 'GET', path, responseType: 'base64' }, options);
   return {
     async read(path: string, signal?: AbortSignal) {
+      if (isChatInlineImagePath(path)) {
+        const { base64, mimeType } = await readChatInlineImage(path, getMedia, signal);
+        return mediaBlob(base64, mimeType);
+      }
       if (!isChatMediaPath(path)) throw new Error('invalid_attachment');
-      const r = await raw(
-        { method: 'GET', path, responseType: 'base64' },
-        signal ? { signal } : undefined,
-      );
+      const r = await getMedia(path, signal ? { signal } : undefined);
       if (r.status !== 200 || typeof r.bodyBase64 !== 'string')
         throw new Error('attachment_http_' + r.status);
-      const bytes = Uint8Array.from(atob(r.bodyBase64), (c) => c.charCodeAt(0));
-      return new Blob([bytes], { type: r.headers['content-type'] ?? 'application/octet-stream' });
+      return mediaBlob(r.bodyBase64, r.headers['content-type'] ?? 'application/octet-stream');
     },
     async upload(file: File) {
       const bodyBase64 = await new Promise<string>((resolve, reject) => {

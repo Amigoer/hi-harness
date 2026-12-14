@@ -270,6 +270,59 @@ test('Pi recovers a legacy draft without a model when the catalog is offline', a
   assert.deepEqual((await recover()).model, model);
 });
 
+test('inline image reads recheck one native history page and its session identity', async (t) => {
+  const calls = [];
+  let version = 'v1';
+  const f = await fixture(t, {
+    async readHistorySession(_context, profileId, id, cursor, limit) {
+      calls.push({ profileId, id, cursor, limit });
+      return {
+        session: {
+          nativeSessionId: id,
+          nativeSessionVersion: version,
+          cwd: '/project',
+          title: 'Test',
+        },
+        messages: [
+          { id: 'one', role: 'assistant', text: '![image](' + id + '.png)' },
+          { id: 'two', role: 'user', text: '![image](user.png)' },
+        ],
+        nextCursor: 'deeper',
+      };
+    },
+  });
+  const bind = async (id) => {
+    const { conversationId } = await f.bundle.conversations.bindConversation(owner, {
+      nativeSessionId: id,
+      nativeSessionVersion: version,
+      profileId: 'codex',
+      title: 'Test',
+    });
+    await f.bundle.chat.get(owner, conversationId, 5, {
+      paged: true,
+      source: 'native',
+      nativeCursor: 'older-' + id,
+    });
+    return conversationId;
+  };
+  const first = await bind('first');
+  await bind('second');
+  calls.length = 0;
+  const source = await f.bundle.chatImageSource(owner, first, 'native:one');
+  assert.equal(source.text, '![image](first.png)');
+  assert.equal(source.root, '/project');
+  assert.deepEqual(calls, [{ profileId: 'codex', id: 'first', cursor: 'older-first', limit: 5 }]);
+  assert.equal(await f.bundle.chatImageSource(owner, first, 'native:two'), null);
+  assert.equal(
+    await f.bundle.chatImageSource({ ...owner, principalId: 'other' }, first, 'native:one'),
+    null,
+  );
+  assert.equal(calls.length, 1);
+  version = 'v2';
+  assert.equal(await f.bundle.chatImageSource(owner, first, 'native:one'), null);
+  assert.equal(calls.length, 2);
+});
+
 test('restoring an unconfigured sidechat commits its native model or the available default without replacing an explicit choice', async (t) => {
   const profileId = 'codex';
   const defaultModel = { id: 'default-model' };

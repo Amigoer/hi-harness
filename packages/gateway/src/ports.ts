@@ -87,6 +87,14 @@ export interface GatewayServices {
   taskConfirmations?: import('@hi-harness/contracts').TaskConfirmationService;
   sessionReferences?: import('@hi-harness/contracts').SessionReferenceService;
   chatAttachments?: GatewayChatAttachments;
+  chatInlineImages?: {
+    read(
+      context: RequestContext,
+      conversationId: string,
+      messageId: string,
+      index: number,
+    ): Promise<{ mimeType: string; bytes: Uint8Array }>;
+  };
   diagnosticReports?: {
     accept(context: RequestContext, input: JsonValue): Promise<{ reportId: string }>;
   };

@@ -10,6 +10,7 @@ import { NestFactory } from '@nestjs/core';
 import { WsAdapter } from '@nestjs/platform-ws';
 import { WebSocketGateway, type OnGatewayConnection } from '@nestjs/websockets';
 import type { WebSocket } from 'ws';
+import { isChatInlineImagePath } from '@hi-harness/contracts/chat-attachment';
 import { ApplicationError } from '@hi-harness/contracts';
 import { createLogger } from '@hi-harness/observability';
 import type { GatewayDependencies, GatewayHandle, GatewayOptions } from './api.js';
@@ -39,6 +40,7 @@ export const directRootPath = '/v1/direct-access/root-ca.cer';
 
 export function isDirectAccessRouteAllowed(method: string, pathname: string): boolean {
   if (method === 'GET') {
+    if (isChatInlineImagePath(pathname)) return true;
     return /^\/v1\/(?:status|me(?:\/reply-style)?|agents|auth\/session|notifications|schedules|goal-updates|goals-tasks\/version|sync\/(?:snapshot|changes)|conversations(?:\/main|\/[^/]+(?:\/(?:messages|artifacts(?:\/[^/]+\/preview)?))?)?|runs\/[^/]+|outputs\/(?:channels|review-models|settings|[^/]+)|goals(?:\/[^/]+(?:\/(?:tasks(?:\/counts)?|progress|conversation|edit-draft))?)?|tasks(?:\/(?:counts|[^/]+))?|events(?:\/(?:batches\/[^/]+|[^/]+(?:\/request)?))?|chat\/(?:sidechats|attachments\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/content|references(?:\/[^/]+)?|conversations(?:\/[^/]+(?:\/runs\/[^/]+)?)?)|runtime-profiles(?:\/[^/]+\/(?:models|sidechat-permission))?)$/i.test(
       pathname,
     );

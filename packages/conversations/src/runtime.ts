@@ -23,6 +23,7 @@ import {
   type ConversationSession,
   type ConversationView,
   type GoalContextSnapshot,
+  type MessageView,
   type ContextPack,
   type RuntimeControlReceipt,
   type RequestContext,
@@ -52,10 +53,14 @@ import { messageReferenceMetadata } from './message-references.js';
 import { applyEvent, summarize } from './record.js';
 import { initialSidechatPermission } from './runtime-selection.js';
 import { getRunDetail, putRunDetail } from './run-details.js';
+import { createNativeImagePages } from './native-image-pages.js';
+import type { Work } from './conversation-rows.js';
 
 /** Native ledger: idempotency and binding. The Run body has one copy in `conversation-run-details`. */
 interface NativeRecord {
   principalId: string;
+  /** The host-selected workspace for this run. Never serialized into a chat snapshot. */
+  artifactRoot?: string;
   requestHash: string;
   binding: ConversationRunUpdate['binding'];
   /** Native text item → recorded message id, so replace/append updates one message. */
@@ -1062,6 +1067,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       };
       const ledger: NativeRecord = {
         principalId: context.principalId,
+        ...(request.context.artifactRoot && { artifactRoot: request.context.artifactRoot }),
         requestHash: hash(request),
         ...(!fresh && request.context.backgroundBudgetStage
           ? { backgroundBudgetStage: request.context.backgroundBudgetStage }
@@ -1422,6 +1428,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     if (conversation.historySession) return 'native';
     return (await options.runtimes.historyRoute?.(context, profileId, nativeSessionId)) ?? 'native';
   }
+  const nativeImagePages = createNativeImagePages(options.runtimes);
   async function snapshot(
     context: RequestContext,
     id: string,
@@ -1685,6 +1692,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       if (conversation.sidechatOrigin !== 'hh') title = remote.session.title;
       if (remote.session.nativeSessionVersion !== conversation.historySession.nativeSessionVersion)
         throw new ApplicationError('conflict', 'Native session identity changed');
+      nativeImagePages.remember(
+        context,
+        conversation,
+        remote,
+        nativePage?.cursor,
+        nativePage?.limit,
+      );
       let cursor = remote.nextCursor;
       if (nativePage?.cursor && nativePage.cursor === cursor)
         throw new Error('Invalid native history pagination');
@@ -1700,6 +1714,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         )
           throw new ApplicationError('conflict', 'Native session identity changed');
         if (previous.nextCursor === cursor) throw new Error('Invalid native history pagination');
+        nativeImagePages.remember(context, conversation, previous, cursor);
         remote.messages.unshift(...previous.messages);
         cursor = previous.nextCursor;
       }
@@ -2157,6 +2172,81 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       }
     }
     return (await snapshot(context, id))!;
+  }
+  /** Resolve the displayed assistant body and its original execution, without loading a snapshot. */
+  async function chatImageSource(
+    context: RequestContext,
+    conversationId: string,
+    messageId: string,
+  ) {
+    const view = await conversations.get(context, conversationId);
+    if (messageId.startsWith('native:'))
+      return nativeImagePages.read(context, view, messageId.slice('native:'.length));
+    return options.storage.transaction(context, async (tx) => {
+      let conversation = view;
+      let text: string | undefined;
+      let runId: string;
+      if (messageId.startsWith('assistant-')) {
+        // Only legacy finals without a recorded output have a synthesized chat bubble.
+        runId = messageId.slice('assistant-'.length);
+        const [work] = await tx.conversationRows<Work>({
+          kind: 'work',
+          conversationId,
+          runIds: [runId],
+          limit: 1,
+        });
+        if (!work || work.value.outputIds.length || work.value.view.state !== 'succeeded')
+          return null;
+      } else {
+        const [row] = await tx.conversationRows<MessageView>({
+          kind: 'messages',
+          conversationId,
+          messageId,
+          limit: 1,
+        });
+        const message = row?.value;
+        if (
+          !message ||
+          message.conversationId !== conversationId ||
+          message.messageId !== messageId ||
+          message.userInputRequest ||
+          message.displayText === ''
+        )
+          return null;
+        text = message.displayText ?? message.text;
+        if (message.role === 'assistant' && message.originRunId) {
+          runId = message.originRunId;
+        } else if (message.role === 'system') {
+          // request_output writes a system row with a host-assigned source, rendered as an assistant.
+          const { source } = messageSource(message.sourceRef);
+          if (!source || !source.runId) return null;
+          if (source.kind === 'goal') {
+            const origin = await tx.get<ConversationView>(
+              'conversation-views',
+              source.conversationId,
+            );
+            if (!origin || origin.value.purpose !== 'goal' || origin.value.goalId !== source.goalId)
+              return null;
+            conversation = origin.value;
+          } else if (source.kind !== 'speak' || source.conversationId !== conversationId) {
+            return null;
+          }
+          runId = source.runId;
+        } else return null;
+      }
+      const result = await readRun(tx, context, runId);
+      if (!result || result.detail.run.conversationId !== conversation.conversationId) return null;
+      if (text === undefined) {
+        if (!showFinalText(view.purpose, result.detail.run.trigger)) return null;
+        text = finalText(result.detail.run);
+      }
+      return {
+        text,
+        conversation,
+        session: result.detail.session,
+        ...(result.ledger.artifactRoot && { root: result.ledger.artifactRoot }),
+      };
+    });
   }
   async function quotedInput(
     context: RequestContext,
@@ -2654,6 +2744,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
   });
   return {
     conversations,
+    chatImageSource,
     chat,
     execution: port,
     tryPauseForRestart: (isIdle: () => boolean) =>

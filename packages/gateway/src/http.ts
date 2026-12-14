@@ -60,7 +60,7 @@ import {
   type GatewayRequest,
 } from './nest-context.js';
 import { redactDevicePayload } from './device-redaction.js';
-import { extractDeviceMessageAttachments } from './runtime-routes.js';
+import { projectDeviceMessage } from './runtime-routes.js';
 
 const log = createLogger('gateway', { prefix: 'http' });
 /** Finish/close listeners include denied, OPTIONS and unmatched requests; exactly one RT log. */
@@ -426,7 +426,7 @@ export class ConversationController {
       : undefined;
     return redactDevicePayload(value, {
       ...(def?.workspace ? { workspaceRoots: [def.workspace] } : {}),
-      transformMessage: extractDeviceMessageAttachments,
+      transformMessage: projectDeviceMessage,
     });
   }
   @Get('conversations/main') async main(@Req() request: GatewayRequest) {

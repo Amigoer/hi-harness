@@ -7,6 +7,7 @@ import { createHarnessRuntime, runHarnessInference } from '@hi-harness/execution
 import { renderDeviceEnvironment } from './device-environment.js';
 import { observePreparation } from '@hi-harness/observability';
 import { createSubagentResults } from './conversations/subagent-results.js';
+import { createChatInlineImages } from './conversations/chat-inline-images.js';
 import { artifactItems, previewArtifactFile, resolveProgressMediaForOrigin } from './artifacts.js';
 import { createComputerUseAccess } from '@hi-harness/policy';
 import { prepareLocalCodexLogin } from '@hi-harness/credentials';
@@ -171,6 +172,7 @@ export async function assembleRuntime(
   configurationPath: string,
   integration?: {
     storage: import('@hi-harness/storage').StorageService;
+    workspace?(context: RequestContext): Promise<string>;
     goalTasks?: GoalTaskService;
     deviceEnvironmentFile?: string;
     modelUsage?: import('@hi-harness/model-usage').ModelUsageService;
@@ -1081,30 +1083,67 @@ export async function assembleRuntime(
     modelUpgrades.set(scope, upgrade);
     return upgrade;
   }
-  function previewRuntimeFile(
-    root: string,
-    filename: string,
-    session?: { kind: string; profileId?: string | undefined; nativeSessionId: string },
-  ) {
+  function generatedImages(session?: {
+    kind: string;
+    profileId?: string | undefined;
+    nativeSessionId: string;
+  }) {
     const profile =
       session?.kind === 'codex'
         ? config.profiles.find((item) => item.profileId === session.profileId)
         : undefined;
-    return previewArtifactFile(
-      root,
-      filename,
-      profile?.kind === 'codex' && session
-        ? {
-            codexHome: profile.codexHome ?? process.env.CODEX_HOME ?? join(homedir(), '.codex'),
-            ...(profile.codexHistoryHome ? { historyHome: profile.codexHistoryHome } : {}),
-            threadId: session.nativeSessionId,
-          }
-        : undefined,
-    );
+    return profile?.kind === 'codex' && session
+      ? {
+          codexHome: profile.codexHome ?? process.env.CODEX_HOME ?? join(homedir(), '.codex'),
+          ...(profile.codexHistoryHome ? { historyHome: profile.codexHistoryHome } : {}),
+          threadId: session.nativeSessionId,
+        }
+      : undefined;
   }
+  function previewRuntimeFile(
+    root: string,
+    filename: string,
+    session?: Parameters<typeof generatedImages>[0],
+  ) {
+    return previewArtifactFile(root, filename, generatedImages(session));
+  }
+  const chatInlineImages = createChatInlineImages(
+    bundle.chatImageSource,
+    async (request, source) => {
+      const { session, conversation } = source;
+      if (
+        !runtimes
+          .list(request)
+          .some((p) => p.profileId === session.profileId && p.kind === session.kind)
+      )
+        throw new ApplicationError('not_found', 'Chat image unavailable');
+      if (conversation.goalId) {
+        const goal = await storage.goals.get(request.scope, conversation.goalId);
+        if (goal?.ownerPrincipalId !== request.principalId)
+          throw new ApplicationError('not_found', 'Chat image unavailable');
+      }
+      const workspace = await integration?.workspace?.(request);
+      const generated = generatedImages(session);
+      // Older ledger rows predate the frozen root. Only use roots the host already
+      // authorizes for this conversation, never a path submitted by an image client.
+      const root =
+        source.root ??
+        (conversation.purpose === 'history'
+          ? conversation.historySession?.cwd
+          : conversation.goalId
+            ? goalWorkspaceDirectory(goalsRoot, conversation.goalId)
+            : workspace && join(workspace, 'main'));
+      return {
+        ...(root && { root }),
+        ...(workspace && { workspace }),
+        ...(generated && { generated }),
+      };
+    },
+  );
   const conversations = bundle.chat;
   return {
     previewRuntimeFile,
+    chatInlineImages,
     desktopGoals: createDesktopGoals(
       storage,
       bundle.conversations,

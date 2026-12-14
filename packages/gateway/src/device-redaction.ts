@@ -3,7 +3,10 @@ import { homedir, tmpdir } from 'node:os';
 export interface DeviceRedactionOptions {
   workspaceRoots?: readonly string[];
   extraHostRoots?: readonly string[];
-  transformMessage?: (message: Record<string, unknown>) => Record<string, unknown>;
+  transformMessage?: (
+    message: Record<string, unknown>,
+    conversationId?: string,
+  ) => Record<string, unknown>;
 }
 
 const DIRECTORY_KEYS = new Set([
@@ -262,11 +265,12 @@ function redactMessageRecord(
   message: unknown,
   workspaceRoots: readonly string[],
   hostRoots: readonly string[],
-  transformMessage?: (message: Record<string, unknown>) => Record<string, unknown>,
+  transformMessage: DeviceRedactionOptions['transformMessage'],
+  conversationId: string | undefined,
 ): unknown {
   if (!message || typeof message !== 'object' || Array.isArray(message)) return message;
   const transformed = transformMessage
-    ? transformMessage(message as Record<string, unknown>)
+    ? transformMessage(message as Record<string, unknown>, conversationId)
     : (message as Record<string, unknown>);
   const out: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(transformed)) {
@@ -357,7 +361,13 @@ export function redactDevicePayload<T>(value: T, options?: DeviceRedactionOption
     }
     if (key === 'messages' && Array.isArray(entry)) {
       out[key] = entry.map((m) =>
-        redactMessageRecord(m, workspaceRoots, hostRoots, options?.transformMessage),
+        redactMessageRecord(
+          m,
+          workspaceRoots,
+          hostRoots,
+          options?.transformMessage,
+          typeof obj.conversationId === 'string' ? obj.conversationId : undefined,
+        ),
       );
       continue;
     }

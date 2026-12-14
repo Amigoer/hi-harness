@@ -28,6 +28,7 @@ import { useTheme } from '../../theme/theme';
 import { EmptyState, ErrorState, HaiAvatar, LoadingState, MobileIcon } from '../../ui';
 import type { FailedSendItem } from '../../state/app-state';
 import { runLinks, visibleReplyIds } from './chat-projection';
+import { createImageViewport } from './image-viewport';
 import {
   AssistantMessage,
   FailedSendBubble,
@@ -50,6 +51,7 @@ export interface MessageListHandle {
  */
 export function MessageList({
   listRef,
+  conversationId,
   messages,
   artifacts = [],
   optimisticSends = [],
@@ -80,6 +82,7 @@ export function MessageList({
   onDismissFailedSend,
 }: {
   listRef?: Ref<MessageListHandle>;
+  conversationId?: string | undefined;
   messages: readonly ChatMessage[];
   artifacts?: readonly ConversationArtifact[];
   optimisticSends?: readonly OptimisticUserMessageItem[];
@@ -118,6 +121,8 @@ export function MessageList({
   const frames = useRef(new Map<string, { y: number; height: number }>());
   const acknowledged = useRef(new Set<string>());
   const viewport = useRef({ top: 0, height: 0 });
+  const imageViewport = useMemo(createImageViewport, []);
+  const imageScope = conversationId ? { conversationId, viewport: imageViewport } : undefined;
   const readTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const scheduleRead = useCallback(() => {
@@ -171,6 +176,7 @@ export function MessageList({
     <View style={styles.flex}>
       <ScrollView
         ref={scrollRef}
+        innerViewRef={imageViewport.innerViewRef}
         nestedScrollEnabled
         maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
         style={styles.flex}
@@ -186,11 +192,13 @@ export function MessageList({
         scrollEventThrottle={100}
         onLayout={({ nativeEvent }) => {
           viewport.current.height = nativeEvent.layout.height;
+          imageViewport.scroll(viewport.current);
           scheduleRead();
         }}
         onScroll={(event) => {
           const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
           viewport.current = { top: contentOffset.y, height: layoutMeasurement.height };
+          imageViewport.scroll(viewport.current);
           scheduleRead();
           const distanceFromBottom =
             contentSize.height - (contentOffset.y + layoutMeasurement.height);
@@ -198,6 +206,7 @@ export function MessageList({
           setShowScrollToBottom(distanceFromBottom > 240);
         }}
         onContentSizeChange={() => {
+          imageViewport.layout();
           if (nearBottomRef.current && !loadingEarlier) {
             scrollRef.current?.scrollToEnd({ animated: false });
           }
@@ -256,6 +265,7 @@ export function MessageList({
             <AssistantMessage
               key={msg.id}
               message={msg}
+              imageScope={imageScope}
               onLayout={({ nativeEvent }) => {
                 frames.current.set(msg.id, nativeEvent.layout);
                 scheduleRead();
