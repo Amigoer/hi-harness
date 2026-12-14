@@ -10,6 +10,8 @@ export type ErrorCode =
   | 'sidechat_running'
   | 'sidechat_model_required'
   | 'cursor_expired'
+  | 'harness_cli_missing'
+  | 'harness_startup_failed'
   | 'unavailable'
   | 'unknown_outcome'
   | 'too_large'

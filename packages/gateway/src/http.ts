@@ -125,6 +125,8 @@ export const statusCodes: Record<ErrorCode, number> = {
   sidechat_running: 409,
   sidechat_model_required: 409,
   cursor_expired: 409,
+  harness_cli_missing: 503,
+  harness_startup_failed: 503,
   unavailable: 503,
   unknown_outcome: 503,
   too_large: 413,
