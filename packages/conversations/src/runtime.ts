@@ -182,7 +182,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
   ): readonly import('@hi-harness/contracts').RuntimePermission[] {
     if (profile?.permissionModes) return profile.permissionModes;
     if (profile?.kind === 'pi' || profile?.kind === 'antigravity') return ['ask', 'full'];
-    if (profile?.kind === 'codex' || profile?.kind === 'claude-code')
+    if (profile?.kind === 'codex' || profile?.kind === 'claude-code' || profile?.kind === 'gemini')
       return ['ask', 'auto', 'full'];
     return [];
   }
@@ -2087,7 +2087,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         resolvedModel = await options.defaultModel?.(context, profileId);
       } catch (error) {
         if (
-          selectedProfile.kind !== 'pi' ||
+          (selectedProfile.kind !== 'pi' && selectedProfile.kind !== 'gemini') ||
           !(error instanceof ApplicationError || error instanceof ChannelError) ||
           error.code !== 'unavailable'
         )
@@ -2247,10 +2247,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     }
     if (previous.purpose === 'history') return (await snapshot(context, id))!;
     reportRuntimeSelection(context, profileId);
-    if (
-      (selectedProfile.kind === 'pi' && !effectiveModel) ||
-      (selectedProfile.kind === 'codex' && model === null)
-    )
+    // A local account can open Main before an API is saved. Starting Codex or Pi
+    // without a model fails the session, so wait until one is selected.
+    if ((selectedProfile.kind === 'pi' || selectedProfile.kind === 'codex') && !effectiveModel)
       return (await snapshot(context, id))!;
     await conversations.resume(context);
     const selected = await conversations.get(context, id);

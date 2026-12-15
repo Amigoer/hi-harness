@@ -12,6 +12,7 @@ import {
 import { startCodexNativeTiming, createLogger } from '@hi-harness/observability';
 import type { CodexStartupEvent } from '@hi-harness/harness-adapter/harness/codex';
 import { acpEntryIdentity } from './install/harness-tools.js';
+import { applyGeminiAuthEnvironment, readSavedGeminiApiKey } from './install/gemini-setup.js';
 import { localHarnessEnvironment } from './launch/environment.js';
 import { withPrivateTempDirectory } from '@hi-harness/fs';
 import { createCodexInferenceConnection } from './codex-inference.js';
@@ -90,7 +91,7 @@ function configureRuntimeProfile(
     searchable: true,
   };
   async function entry(
-    kind: 'pi' | 'codex' | 'dsh' | 'antigravity' | 'claude-code' | 'opencode',
+    kind: 'pi' | 'codex' | 'dsh' | 'antigravity' | 'claude-code' | 'opencode' | 'gemini',
     native: { command?: string; commandArgs?: readonly string[]; env?: NodeJS.ProcessEnv },
     missingCliError = (): Error => new Error('harness_cli_missing'),
   ): Promise<{
@@ -104,12 +105,20 @@ function configureRuntimeProfile(
       native.command && native.command !== kind && native.command !== commandAlias
         ? undefined
         : options.harnessInstallations;
-    const [env, selected] = await Promise.all([
+    const geminiRoot =
+      kind === 'gemini'
+        ? (options.geminiDataRoot ?? options.harnessInstallations?.geminiDataRoot)
+        : undefined;
+    const [baseEnv, selected, savedGeminiKey] = await Promise.all([
       localHarnessEnvironment(native.env),
       kind === 'opencode'
         ? installations?.discover(kind, true, undefined, 'acp')
         : installations?.discover(kind),
+      geminiRoot ? readSavedGeminiApiKey(geminiRoot) : undefined,
     ]);
+    const env = geminiRoot
+      ? await applyGeminiAuthEnvironment(baseEnv, geminiRoot, savedGeminiKey)
+      : baseEnv;
     if (!installations) return { env };
     if (!selected) throw missingCliError();
     const commandArgs = [...selected.args, ...(native.commandArgs ?? [])];
@@ -137,13 +146,16 @@ function configureRuntimeProfile(
         ? !openCodeAcp.command || openCodeAcp.command === 'opencode'
         : (configured.kind === 'codex' ||
             configured.kind === 'antigravity' ||
+            configured.kind === 'gemini' ||
             configured.kind === 'claude-code' ||
             configured.kind === 'dsh') &&
           (!configured.options.command ||
             configured.options.command === configured.kind ||
             (configured.kind === 'antigravity' && configured.options.command === 'agy') ||
             (configured.kind === 'claude-code' && configured.options.command === 'claude'))),
-    ...((configured.kind === 'dsh' || openCodeAcp) && { deferSessionCreation: true }),
+    ...((configured.kind === 'dsh' || configured.kind === 'gemini' || openCodeAcp) && {
+      deferSessionCreation: true,
+    }),
     ...(openCodeAcp && { permissionModes: ['ask', 'full'] as const, reportsChildSessions: true }),
     ...(openCodeAcp && nativeHistory && { useConversationTranscript: true }),
     modelProtocols: protocols,
@@ -152,6 +164,7 @@ function configureRuntimeProfile(
       configured.kind === 'codex' ||
       configured.kind === 'pi' ||
       configured.kind === 'antigravity' ||
+      configured.kind === 'gemini' ||
       configured.kind === 'claude-code' ||
       configured.kind === 'dsh' ||
       (configured.kind === 'opencode' && configured.options.transport === 'acp'),
@@ -235,6 +248,7 @@ function configureRuntimeProfile(
           : {}),
     ...(configured.kind === 'pi' || openCodeAcp ? { defaultPermission: 'ask' as const } : {}),
     ...(configured.kind === 'antigravity' ? { defaultPermission: 'ask' as const } : {}),
+    ...(configured.kind === 'gemini' ? { defaultPermission: 'ask' as const } : {}),
     ...(configured.kind === 'codex' &&
     (configured.options.approvalPolicy === undefined ||
       configured.options.approvalPolicy === 'on-request')
@@ -353,6 +367,7 @@ function configureRuntimeProfile(
         if (
           configured.kind === 'registered' ||
           configured.kind === 'antigravity' ||
+          configured.kind === 'gemini' ||
           configured.kind === 'claude-code' ||
           configured.kind === 'dsh'
         )
@@ -525,6 +540,14 @@ function configureRuntimeProfile(
           harness = createHarness('antigravity', {
             ...config.options,
             ...(await entry('antigravity', config.options)),
+            ...(options.shellEnvironment
+              ? { shellEnvironment: options.shellEnvironment(structuredClone(trusted)) }
+              : {}),
+          });
+        else if (config.kind === 'gemini')
+          harness = createHarness('gemini', {
+            ...config.options,
+            ...(await entry('gemini', config.options)),
             ...(options.shellEnvironment
               ? { shellEnvironment: options.shellEnvironment(structuredClone(trusted)) }
               : {}),

@@ -40,6 +40,28 @@ import { ModelSwitchBusyError, modelSelectionSchema } from './models.js';
 export type { ContentBlock as AcpContentBlock };
 export type AcpTurnUsage = NonNullable<PromptResponse['usage']>;
 
+export {
+  AcpClient,
+  AcpMcpHttpBridge,
+  AcpRpcError,
+  AcpSessionDriver,
+  AcpTransportError,
+  asAcpRecord,
+  extractAcpModels,
+  findAcpModelConfig,
+  mapAcpUsage,
+  type AcpConfigOption,
+  type AcpConfigOptionValue,
+  type AcpInitializeResult,
+  type AcpManagedSession,
+  type AcpMcpBridgeOptions,
+  type AcpModeInfo,
+  type AcpModelInfo,
+  type AcpSessionDriverOptions,
+  type AcpSessionResult,
+  type AcpStartOptions,
+} from './acp-session-driver.js';
+
 export type {
   InitializeResponse as AcpInitializeResponse,
   SessionInfo as AcpSessionInfo,

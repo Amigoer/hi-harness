@@ -10,6 +10,7 @@ import {
 } from '../install/harness-tools.js';
 import { runPluginCommandFromChat } from '../plugins/install-command.js';
 import { createDshSetupManager } from '../install/dsh-setup.js';
+import { createGeminiSetupManager } from '../install/gemini-setup.js';
 import { builtInIdeas } from '../plugins/ideas.js';
 import { createRuntimeFollowups } from './conversations/followups.js';
 import { modelSettingsRoutes } from './conversations/inference-model-catalog.js';
@@ -1262,6 +1263,7 @@ async function startWithProvider(
           ...(dependencies.harnessInstallations
             ? { harnessInstallations: dependencies.harnessInstallations }
             : {}),
+          geminiDataRoot: config.storage.dataRoot,
           backgroundSubagentRecovery:
             dependencies.backgroundSubagentRecovery === true ||
             dependencies.deferBackgroundStartup === true,
@@ -2787,6 +2789,16 @@ async function startWithProvider(
         discover: (kind) => installs.discover(kind),
         localRuntime: localGatewayHost,
       });
+    const geminiSetup =
+      installs &&
+      createGeminiSetupManager({
+        directory: config.storage.dataRoot,
+        discover: (kind) => installs.discover(kind),
+        localRuntime: localGatewayHost,
+        invalidate: async () => {
+          await nativeRuntime?.runtimes.invalidateManagedEntry('gemini');
+        },
+      });
     const harnessInstallations: import('@hi-harness/gateway').GatewayServices['harnessInstallations'] =
       installs && {
         canManage: canManageInstallations,
@@ -2839,6 +2851,7 @@ async function startWithProvider(
           const { version, command } = await installs.install(kind);
           if (
             kind === 'antigravity' ||
+            kind === 'gemini' ||
             kind === 'dsh' ||
             (kind === 'codex' && before?.command !== command)
           )
@@ -2867,9 +2880,13 @@ async function startWithProvider(
             return dependencies.openCodeSetup!(context.scope, await useHostOpenCode(context.scope));
           },
         }),
-        setupStatus: (kind, canManage) => dshSetup!.status(kind, canManage),
+        setupStatus: (kind, canManage) =>
+          kind === 'gemini'
+            ? geminiSetup!.status(kind, canManage)
+            : dshSetup!.status(kind, canManage),
         startConfigure: () => dshSetup!.startDshConfigure(true),
         cancelConfigure: () => dshSetup!.cancelDshConfigure(true),
+        configureGemini: (input) => geminiSetup!.configure(input, true),
       };
     const { sidechatTitleSettings, outputReviewModels } =
       nativeRuntime ?? modelSettingsRoutes(storage, modelSettings);

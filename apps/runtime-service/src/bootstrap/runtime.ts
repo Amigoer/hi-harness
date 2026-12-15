@@ -104,6 +104,15 @@ const schema = z.strictObject({
       }),
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        kind: z.literal('gemini'),
+        scope: scope.optional(),
+        cwd: filePath,
+        model: z.string().optional(),
+        command: z.string().optional(),
+        commandArgs: z.array(z.string()).optional(),
+      }),
+      z.strictObject({
+        profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
         kind: z.literal('claude-code'),
         scope: scope.optional(),
         cwd: filePath,
@@ -199,6 +208,7 @@ export async function assembleRuntime(
     memoryEvidence?: import('./memory/memory-read.js').IssuedMemoryEvidence;
     sharedProfiles?: boolean;
     harnessInstallations?: import('../api.js').RuntimeServiceDependencies['harnessInstallations'];
+    geminiDataRoot?: string;
     backgroundSubagentRecovery?: boolean;
     shellEnvironment?: import('../api.js').RuntimeServiceDependencies['shellEnvironment'];
     localCodexTools?: import('../api.js').RuntimeServiceDependencies['localCodexTools'];
@@ -247,6 +257,7 @@ export async function assembleRuntime(
               kind === 'pi' ||
               kind === 'codex' ||
               kind === 'antigravity' ||
+              kind === 'gemini' ||
               kind === 'claude-code' ||
               kind === 'dsh',
           )
@@ -282,7 +293,7 @@ export async function assembleRuntime(
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
       } else if (profile.kind === 'pi') {
         profile.cwd = resolveConfigPath(profile.cwd, base);
-      } else if (profile.kind === 'antigravity') {
+      } else if (profile.kind === 'antigravity' || profile.kind === 'gemini') {
         profile.cwd = resolveConfigPath(profile.cwd, base);
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
       } else if (profile.kind === 'claude-code') {
@@ -342,6 +353,7 @@ export async function assembleRuntime(
         profile.kind === 'pi' ||
         profile.kind === 'dsh' ||
         profile.kind === 'antigravity' ||
+        profile.kind === 'gemini' ||
         profile.kind === 'claude-code' ||
         profile.kind === 'opencode' ||
         profile.kind === 'openclaw',
@@ -415,11 +427,11 @@ export async function assembleRuntime(
           historyDirectory: join(storage.databasePath, '..', '..', 'native', 'pi'),
         },
       });
-    else if (profile.kind === 'antigravity')
+    else if (profile.kind === 'antigravity' || profile.kind === 'gemini')
       profiles.push({
         ...common,
         driver: {
-          kind: 'antigravity',
+          kind: profile.kind,
           options: {
             cwd: profile.cwd,
             ...(profile.model ? { model: profile.model } : {}),
@@ -763,6 +775,7 @@ export async function assembleRuntime(
     ...(integration?.harnessInstallations
       ? { harnessInstallations: integration.harnessInstallations }
       : {}),
+    ...(integration?.geminiDataRoot ? { geminiDataRoot: integration.geminiDataRoot } : {}),
     bindRuntime: createHarnessRuntime,
     completeInference: runHarnessInference,
     get sidechatToolNames() {
@@ -1016,6 +1029,7 @@ export async function assembleRuntime(
           (profile?.driver.kind === 'codex' ||
           profile?.driver.kind === 'pi' ||
           profile?.driver.kind === 'antigravity' ||
+          profile?.driver.kind === 'gemini' ||
           profile?.driver.kind === 'claude-code' ||
           profile?.driver.kind === 'dsh'
             ? profile.driver.options.cwd

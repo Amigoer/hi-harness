@@ -66,10 +66,10 @@ export type InstallKind = InstallableHarnessKind;
 // Keep the original four installable statuses while including optional drivers selected by the distribution.
 export const harnessKinds = installableHarnessKinds.filter(
   (kind) =>
-    (kind !== 'dsh' && kind !== 'antigravity' && kind !== 'claude-code') ||
+    (kind !== 'dsh' && kind !== 'antigravity' && kind !== 'claude-code' && kind !== 'gemini') ||
     selectedHarnesses().includes(kind),
 );
-type ManagedInstallKind = 'pi' | 'opencode' | 'openclaw' | 'dsh' | 'antigravity';
+type ManagedInstallKind = 'pi' | 'opencode' | 'openclaw' | 'dsh' | 'antigravity' | 'gemini';
 type Entry = { command: string; args: string[] };
 const direct = (command: string): Entry => ({ command, args: [] });
 const executableNames = (kind: InstallKind): readonly string[] =>
@@ -87,6 +87,7 @@ const versions: Record<ManagedInstallKind, string> = {
   opencode: '2.x',
   openclaw: '2026.10.9',
   antigravity: antigravityCliVersion,
+  gemini: '0.73.0',
 };
 const piHashes: Record<string, string> = {
   'darwin-arm64': '56b5e194d485ced555667b8ba3276157a8272e9ecde9e001e428af80985bdd9b',
@@ -115,7 +116,12 @@ function managedEntry(kind: ManagedInstallKind, root: string): Entry {
   if (kind === 'antigravity') return direct(join(root, windows ? 'agy.exe' : 'antigravity'));
   if (kind === 'pi') return direct(join(root, 'pi', windows ? 'pi.exe' : 'pi'));
   if (kind === 'opencode') return openCodeEntry(root);
-  const script = kind === 'dsh' ? '@deepseek-ai/dsh/lib/bin.js' : 'openclaw/openclaw.mjs';
+  const script =
+    kind === 'dsh'
+      ? '@deepseek-ai/dsh/lib/bin.js'
+      : kind === 'gemini'
+        ? '@google/gemini-cli/bundle/gemini.js'
+        : 'openclaw/openclaw.mjs';
   return {
     command: join(root, 'runtime', 'node_modules', 'node', 'bin', windows ? 'node.exe' : 'node'),
     args: [join(root, 'node_modules', script)],
@@ -332,7 +338,8 @@ async function installPackage(kind: ManagedInstallKind, stage: string, scratch: 
     await installWith(process.execPath, join(stage, 'runtime'), [
       'node@npm:' + nodePackage + '@24.22.1',
     ]);
-    const packageName = kind === 'dsh' ? '@deepseek-ai/dsh' : 'openclaw';
+    const packageName =
+      kind === 'dsh' ? '@deepseek-ai/dsh' : kind === 'gemini' ? '@google/gemini-cli' : 'openclaw';
     await installWith(managedEntry(kind, stage).command, stage, [
       packageName + '@' + versions[kind],
     ]);
@@ -395,7 +402,7 @@ async function inspectHarness(kind: InstallKind, entry: Entry, signal?: AbortSig
         }
       });
     }
-    if (kind === 'pi' || kind === 'dsh' || kind === 'antigravity') {
+    if (kind === 'pi' || kind === 'dsh' || kind === 'antigravity' || kind === 'gemini') {
       return await withPrivateTempDirectory(async (cwd) => {
         const env = installEnvironment(cwd);
         if (kind === 'dsh') {
@@ -589,6 +596,12 @@ export function createHarnessInstallations(
           for (const nodeDir of directories)
             yield { command: join(nodeDir, 'node.exe'), args: [script] };
       }
+      if (windows && kind === 'gemini') {
+        const script = join(dir, 'node_modules/@google/gemini-cli/bundle/gemini.js');
+        if (await isLocalRegularFile(script))
+          for (const nodeDir of directories)
+            yield { command: join(nodeDir, 'node.exe'), args: [script] };
+      }
       if (windows && kind === 'pi')
         yield {
           command: process.execPath,
@@ -683,6 +696,7 @@ export function createHarnessInstallations(
         versionOnly &&
         kind !== 'opencode' &&
         kind !== 'antigravity' &&
+        kind !== 'gemini' &&
         kind !== 'dsh' &&
         kind !== 'claude-code'
           ? kind === 'codex'
@@ -834,6 +848,7 @@ export function createHarnessInstallations(
       return saveSelection(path);
     },
     discover,
+    geminiDataRoot: directory,
     install(kind: InstallKind) {
       let task = pending.get(kind);
       if (!task) {

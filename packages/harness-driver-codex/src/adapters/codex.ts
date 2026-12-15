@@ -855,7 +855,9 @@ export class CodexDriver implements DriverPort {
         }>('account/read', { refreshToken: false }, 5_000)
         .catch((error: unknown) => {
           // An account lookup can fail independently of configured providers.
-          if (!(error instanceof NativeRpcError)) throw error;
+          // A deadline leaves the same result: keep saved API models and omit native ones.
+          if (!(error instanceof NativeRpcError || error instanceof NativeRpcDeadlineError))
+            throw error;
           return null;
         });
       if (account?.requiresOpenaiAuth !== false && !account?.account)
@@ -1440,7 +1442,7 @@ export class CodexDriver implements DriverPort {
     const attachment = this.attachments.get(nativeId);
     if (!attachment || (attachment.rpc === this.rpc && !this.rpc.closed)) {
       await this.ready;
-      await this.rpc.request('thread/unsubscribe', { threadId: nativeId });
+      await this.rpc.unsubscribe(nativeId);
     }
     this.attachments.delete(nativeId);
     this.sessionSettings.delete(nativeId);
@@ -1523,6 +1525,7 @@ export class CodexDriver implements DriverPort {
     let pendingApprovals = 0;
     let ended = false;
     let accepted = false;
+    let hasComputerUse = false;
     const active = {
       id: '',
       rpc,
@@ -1686,11 +1689,18 @@ export class CodexDriver implements DriverPort {
             id?: string;
             type?: string;
             name?: string;
+            server?: string;
             tool?: string;
             status?: string;
             text?: string;
           }
         | undefined;
+      if (
+        (message.method === 'item/started' || message.method === 'item/completed') &&
+        item?.type === 'mcpToolCall' &&
+        item.server === 'cua_repl'
+      )
+        hasComputerUse = true;
       if (item?.id && item.type === 'fileChange' && message.method === 'item/started') {
         const changes = (p.item as { changes?: { path?: unknown; diff?: unknown }[] }).changes;
         active.changes.set(
@@ -1744,6 +1754,7 @@ export class CodexDriver implements DriverPort {
       if (message.method === 'turn/completed') {
         const turn = p.turn as { id: string; status: string; error?: TurnError | null };
         if (active.id && turn.id !== active.id) return;
+        if (hasComputerUse) rpc.finishComputerUseTurn(nativeId);
         turnId = active.id = turn.id;
         accepted = true;
         clearTimeout(timer);
