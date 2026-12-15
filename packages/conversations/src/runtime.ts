@@ -1,4 +1,5 @@
 import { sidechatTitleGenerator } from './sidechat-title.js';
+import { extractAttachmentViews } from '@hi-harness/contracts/chat-attachment';
 import { observePreparation } from '@hi-harness/observability';
 import { traceServiceObject } from './spans.js';
 import { parseCardResult } from '@hi-harness/contracts';
@@ -22,10 +23,12 @@ import {
   type ConversationSession,
   type ConversationView,
   type GoalContextSnapshot,
+  type MessageView,
   type ContextPack,
   type RuntimeControlReceipt,
   type RequestContext,
   type RuntimeAdapter,
+  type RuntimeApproval,
   type RuntimeSession,
   type RunTrigger,
 } from '@hi-harness/contracts';
@@ -50,10 +53,14 @@ import { messageReferenceMetadata } from './message-references.js';
 import { applyEvent, summarize } from './record.js';
 import { initialSidechatPermission } from './runtime-selection.js';
 import { getRunDetail, putRunDetail } from './run-details.js';
+import { createNativeImagePages } from './native-image-pages.js';
+import type { Work } from './conversation-rows.js';
 
 /** Native ledger: idempotency and binding. The Run body has one copy in `conversation-run-details`. */
 interface NativeRecord {
   principalId: string;
+  /** The host-selected workspace for this run. Never serialized into a chat snapshot. */
+  artifactRoot?: string;
   requestHash: string;
   binding: ConversationRunUpdate['binding'];
   /** Native text item → recorded message id, so replace/append updates one message. */
@@ -701,6 +708,17 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     storage: options.storage,
     runtimes: options.runtimes,
     async onEvent(context, owner, runId, event) {
+      if (event.type === 'steer_updated' && owner.kind === 'conversation') {
+        // Persist delivery before recording the event's sequence. A replay can safely apply
+        // the same receipt again if the transcript write was interrupted.
+        await conversations.applySteerReceipt?.(context, {
+          conversationId: owner.conversationId,
+          runId,
+          inputId: event.inputId,
+          ...(event.attemptId !== undefined ? { attemptId: event.attemptId } : {}),
+          receipt: event.receipt,
+        });
+      }
       const recorded = await options.storage.transaction(context, async (tx) => {
         const found = await readRun(tx, context, runId);
         if (!found) throw new Error('run_record_missing');
@@ -1054,6 +1072,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       };
       const ledger: NativeRecord = {
         principalId: context.principalId,
+        ...(request.context.artifactRoot && { artifactRoot: request.context.artifactRoot }),
         requestHash: hash(request),
         ...(!fresh && request.context.backgroundBudgetStage
           ? { backgroundBudgetStage: request.context.backgroundBudgetStage }
@@ -1234,7 +1253,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     },
     reconcile: update,
     canSteerCurrent: (context, runId) => execution.canSteerCurrent(context, runId),
-    async steer(context, runId, instruction, pack) {
+    async steer(context, runId, instruction, pack, steerOptions) {
       const sent = pack && steeringBaselines.get(pack);
       const entry = sent?.entry;
       const baseline = sent?.baseline;
@@ -1260,7 +1279,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       let receipt: RuntimeControlReceipt;
       const submittedAt = new Date().toISOString();
       try {
-        receipt = await execution.steer(context, runId, instruction);
+        receipt = await execution.steer(context, runId, instruction, steerOptions);
       } catch (error) {
         // A thrown transport call is uncertain; never advance or retain its diff baseline.
         invalidate();
@@ -1422,6 +1441,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     if (conversation.historySession) return 'native';
     return (await options.runtimes.historyRoute?.(context, profileId, nativeSessionId)) ?? 'native';
   }
+  const nativeImagePages = createNativeImagePages(options.runtimes);
   async function snapshot(
     context: RequestContext,
     id: string,
@@ -1514,11 +1534,15 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
               })
               .join('\n\n');
         }
+        const extractedAttachments = text.includes('/.hh-attachments/')
+          ? extractAttachmentViews(text).attachments
+          : [];
         return {
           id: m.messageId,
           ...(m.clientMessageId ? { clientMessageId: m.clientMessageId } : {}),
           role: m.role === 'user' ? 'user' : 'assistant',
           text,
+          ...(extractedAttachments.length ? { attachments: extractedAttachments } : {}),
           ...(m.quote ? { quote: m.quote } : {}),
           ...(m.eventReference ? { eventReference: m.eventReference } : {}),
           ...((references) => (references ? { references } : {}))(messageReferenceMetadata(m)),
@@ -1681,6 +1705,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       if (conversation.sidechatOrigin !== 'hh') title = remote.session.title;
       if (remote.session.nativeSessionVersion !== conversation.historySession.nativeSessionVersion)
         throw new ApplicationError('conflict', 'Native session identity changed');
+      nativeImagePages.remember(
+        context,
+        conversation,
+        remote,
+        nativePage?.cursor,
+        nativePage?.limit,
+      );
       let cursor = remote.nextCursor;
       if (nativePage?.cursor && nativePage.cursor === cursor)
         throw new Error('Invalid native history pagination');
@@ -1696,6 +1727,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         )
           throw new ApplicationError('conflict', 'Native session identity changed');
         if (previous.nextCursor === cursor) throw new Error('Invalid native history pagination');
+        nativeImagePages.remember(context, conversation, previous, cursor);
         remote.messages.unshift(...previous.messages);
         cursor = previous.nextCursor;
       }
@@ -2167,6 +2199,81 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     }
     return (await snapshot(context, id))!;
   }
+  /** Resolve the displayed assistant body and its original execution, without loading a snapshot. */
+  async function chatImageSource(
+    context: RequestContext,
+    conversationId: string,
+    messageId: string,
+  ) {
+    const view = await conversations.get(context, conversationId);
+    if (messageId.startsWith('native:'))
+      return nativeImagePages.read(context, view, messageId.slice('native:'.length));
+    return options.storage.transaction(context, async (tx) => {
+      let conversation = view;
+      let text: string | undefined;
+      let runId: string;
+      if (messageId.startsWith('assistant-')) {
+        // Only legacy finals without a recorded output have a synthesized chat bubble.
+        runId = messageId.slice('assistant-'.length);
+        const [work] = await tx.conversationRows<Work>({
+          kind: 'work',
+          conversationId,
+          runIds: [runId],
+          limit: 1,
+        });
+        if (!work || work.value.outputIds.length || work.value.view.state !== 'succeeded')
+          return null;
+      } else {
+        const [row] = await tx.conversationRows<MessageView>({
+          kind: 'messages',
+          conversationId,
+          messageId,
+          limit: 1,
+        });
+        const message = row?.value;
+        if (
+          !message ||
+          message.conversationId !== conversationId ||
+          message.messageId !== messageId ||
+          message.userInputRequest ||
+          message.displayText === ''
+        )
+          return null;
+        text = message.displayText ?? message.text;
+        if (message.role === 'assistant' && message.originRunId) {
+          runId = message.originRunId;
+        } else if (message.role === 'system') {
+          // request_output writes a system row with a host-assigned source, rendered as an assistant.
+          const { source } = messageSource(message.sourceRef);
+          if (!source || !source.runId) return null;
+          if (source.kind === 'goal') {
+            const origin = await tx.get<ConversationView>(
+              'conversation-views',
+              source.conversationId,
+            );
+            if (!origin || origin.value.purpose !== 'goal' || origin.value.goalId !== source.goalId)
+              return null;
+            conversation = origin.value;
+          } else if (source.kind !== 'speak' || source.conversationId !== conversationId) {
+            return null;
+          }
+          runId = source.runId;
+        } else return null;
+      }
+      const result = await readRun(tx, context, runId);
+      if (!result || result.detail.run.conversationId !== conversation.conversationId) return null;
+      if (text === undefined) {
+        if (!showFinalText(view.purpose, result.detail.run.trigger)) return null;
+        text = finalText(result.detail.run);
+      }
+      return {
+        text,
+        conversation,
+        session: result.detail.session,
+        ...(result.ledger.artifactRoot && { root: result.ledger.artifactRoot }),
+      };
+    });
+  }
   async function quotedInput(
     context: RequestContext,
     input: import('./chat-api.js').AppendMessageInput,
@@ -2246,7 +2353,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const sources = await chat.historySources(context);
       const [views, folders] = await Promise.all([
         conversations.sidechatConversations(context, page && { ...page, limit: page.limit + 1 }),
-        page ? [] : conversations.sidechatFolders(context),
+        page?.before || page?.archived ? [] : conversations.sidechatFolders(context),
       ]);
       const sessions: import('@hi-harness/contracts').SidechatSummary[] = [];
       let pendingOrigins = 0;
@@ -2353,17 +2460,21 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           : {}),
       });
       if (source.kind === 'pi' && !draft.runtimeModel) {
-        // Older drafts may have been saved before model selection succeeded.
-        const model = await findPiModel();
-        if (model)
-          await conversations.selectProfile(
-            context,
-            draft.conversationId,
-            profileId,
-            undefined,
-            undefined,
-            model,
-          );
+        // Model backfill is optional for a draft already saved by an older version.
+        try {
+          const model = await findPiModel();
+          if (model)
+            await conversations.selectProfile(
+              context,
+              draft.conversationId,
+              profileId,
+              undefined,
+              undefined,
+              model,
+            );
+        } catch (error) {
+          reportError(context, source.kind, 'conversation.default_model', error);
+        }
       }
       return (await snapshot(context, draft.conversationId))!;
     },
@@ -2616,7 +2727,24 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       await conversations.reconcileTurn(context, id, turn.turnId);
       return (await snapshot(context, id))!;
     },
-    async respondApproval(context, id, approvalId, decision) {
+    async pendingApprovals(context, id, runId) {
+      const record = await options.storage.transaction(context, (tx) =>
+        readRun(tx, context, runId),
+      );
+      if (
+        !record ||
+        record.detail.run.conversationId !== id ||
+        record.detail.run.status !== 'awaiting_approval'
+      )
+        return [];
+      const pending = new Map<string, RuntimeApproval>();
+      for (const event of record.detail.events) {
+        if (event.type === 'approval_required') pending.set(event.approvalRef, event.request);
+        if (event.type === 'approval_resolved') pending.delete(event.approvalRef);
+      }
+      return [...pending.values()];
+    },
+    async respondApproval(context, id, approvalId, decision, expectedRunId) {
       const { turns } = await conversations.runtimeState(context, id);
       let turn = turns.find((item) => item.state === 'awaiting_approval');
       // Narrow race-window fix: if a live run has already entered awaiting_approval before the turn
@@ -2633,16 +2761,16 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           if (found?.detail.run.status === 'awaiting_approval') turn = active;
         }
       }
-      if (!turn?.runId) throw new ApplicationError('conflict', 'No pending approval');
+      // Native request IDs can be reused by a subsequent run.
+      if (!turn?.runId || (expectedRunId !== undefined && turn.runId !== expectedRunId))
+        throw new ApplicationError('conflict', 'No pending approval');
       await port.respondApproval!(context, turn.runId, approvalId, decision);
     },
-    async close() {
-      await conversations.close();
-      await execution.close();
-    },
+    close: () => conversations.close(),
   });
   return {
     conversations,
+    chatImageSource,
     chat,
     execution: port,
     tryPauseForRestart: (isIdle: () => boolean) =>

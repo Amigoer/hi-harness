@@ -18,6 +18,7 @@ import type {
   ConversationRunDetail,
   ConversationSession,
   RuntimeControlReceipt,
+  RuntimeSteerOptions,
   RuntimeModelSelection,
 } from '@hi-harness/contracts';
 import type { StorageService } from '@hi-harness/storage';
@@ -60,6 +61,7 @@ export interface ConversationExecutionPort {
     instruction: string,
     /** Compiled input whose sent-state baseline may advance only after a current-turn receipt. */
     pack?: ContextPack,
+    options?: RuntimeSteerOptions,
   ): Promise<RuntimeControlReceipt>;
   respondUserInput?(
     context: RequestContext,

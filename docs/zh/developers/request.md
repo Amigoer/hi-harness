@@ -2,6 +2,20 @@
 
 以周五发布为例，跟踪一次请求怎样经过客户端、网关和执行器。产品服务维护目标和进展，运行时驱动连接实际执行工作的智能体。
 
+## 远程请求怎样进入同一个网关
+
+客户端 SDK 的目标、对话和附件接口可通过直连或 Hub 访问同一个 Runtime。两条加密路径共用受限 Gateway。Runtime 校验设备密钥、设备授权和账号会话。Hub 只转发加密数据。
+
+在有主机管理权限的客户端上，使用正式账号和 `createDeviceClient(transport)` 生成邀请。开启 HTTPS 直连后，调用 `createPairing({ transport: 'direct-e2ee' })`。已配置 Hub 时可调用 `createPairing({ transport: 'hub' })`。原有的 `createPairing()` 保留 TLS 直连行为。同一账号新签发的邀请使上一份失效。
+
+设备建立加密连接后，通过 `session()` 读取 Runtime、账号和可用加密路径。保存连接时按 Runtime 和账号区分。切换路径继续校验同一主机密钥。撤销设备后，两条路径都无法继续访问。
+
+## 读取助手回复中的本地图片
+
+助手可以在两段正文之间插入 `![架构图](<architecture diagram.png>)`。Runtime 保存原始 Markdown，移动端和 Web 收到形如 `/v1/chat/conversations/c1/messages/m1/inline-images/0` 的引用。桌面端保留现有的本地图片展示方式。正文插图不会自动创建附件或产物。
+
+使用 Client SDK 的 `splitChatInlineImages` 解析正文，传入会话和消息 ID。图片进入可见区域后，把解析得到的路径和已认证的二进制传输方法交给 `readChatInlineImage`。Gateway 每次读取时根据原始回复和从零开始的图片序号定位文件，检查账号、会话和文件访问范围。客户端不能指定文件系统路径。支持不超过 10 MiB 的 PNG、JPEG、GIF 和 WebP。原文件移动或删除后，重新打开对话时图片可能无法显示。
+
 ## 创建并标识目标
 
 客户端 SDK 的 `followGoal` 调用 `POST /v1/goals`。发送用户定义的目标。网关根据已认证的请求确定账户和助手。

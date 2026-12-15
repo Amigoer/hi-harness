@@ -9,6 +9,7 @@ import type {
 } from '@hi-harness/contracts';
 
 export interface AppendMessageInput {
+  bindAttachments?: import('./api.js').DeliverMessageInput['bindAttachments'];
   quote?: import('@hi-harness/contracts').MessageQuoteInput;
   conversationId: string;
   clientMessageId: string;
@@ -37,7 +38,7 @@ export interface DispatchInput {
 export interface ChatService {
   sidechats(
     context: RequestContext,
-    page?: { limit: number; before?: string; onlyId?: string },
+    page?: { limit: number; before?: string; onlyId?: string; archived?: boolean },
   ): Promise<import('@hi-harness/contracts').SidechatWorkspace>;
   manageSidechats(
     context: RequestContext,
@@ -144,11 +145,17 @@ export interface ChatService {
   interrupt(context: RequestContext, conversationId: string): Promise<void>;
   /** 核对本会话结果未知的执行；不重新发送，返回当前状态。 */
   reconcile(context: RequestContext, conversationId: string): Promise<ChatSnapshot>;
+  pendingApprovals?(
+    context: RequestContext,
+    conversationId: string,
+    runId: string,
+  ): Promise<import('@hi-harness/contracts').RuntimeApproval[]>;
   respondApproval(
     context: RequestContext,
     conversationId: string,
     approvalId: string,
     decision: 'allow' | 'deny' | 'allow-always',
+    expectedRunId?: string,
   ): Promise<void>;
   close(): Promise<void>;
 }

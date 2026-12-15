@@ -127,9 +127,11 @@ function queryConversationRows(
       break;
     case 'views':
       if (query.recentSidechats) {
-        const { before, onlyId } = query.recentSidechats;
+        const { before, onlyId, archived } = query.recentSidechats;
         add(
-          "json_extract(value,'$.purpose')='history' AND json_extract(value,'$.sidechatArchived') IS NOT 1 AND json_extract(value,'$.sidechatOrigin') IS NOT 'external'",
+          archived === true
+            ? "json_extract(value,'$.purpose')='history' AND json_extract(value,'$.sidechatArchived') = 1 AND json_extract(value,'$.sidechatOrigin') IS NOT 'external'"
+            : "json_extract(value,'$.purpose')='history' AND json_extract(value,'$.sidechatArchived') IS NOT 1 AND json_extract(value,'$.sidechatOrigin') IS NOT 'external'",
         );
         if (onlyId) add('id=?', onlyId);
         if (before)
@@ -175,6 +177,8 @@ function queryConversationRows(
         latest = true;
         limit = 1;
       }
+      if (query.eventDecision || query.excludeTranscriptOnly)
+        add("json_extract(value,'$.transcriptOnly') IS NOT 1");
       if (query.eventDecision) {
         add(decision);
         if (query.conversationId && query.latest) index = 'records_chat_message_decision';

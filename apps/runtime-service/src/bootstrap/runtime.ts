@@ -7,7 +7,8 @@ import { createHarnessRuntime, runHarnessInference } from '@hi-harness/execution
 import { renderDeviceEnvironment } from './device-environment.js';
 import { observePreparation } from '@hi-harness/observability';
 import { createSubagentResults } from './conversations/subagent-results.js';
-import { previewArtifactFile, resolveProgressMediaForOrigin } from './artifacts.js';
+import { createChatInlineImages } from './conversations/chat-inline-images.js';
+import { artifactItems, previewArtifactFile, resolveProgressMediaForOrigin } from './artifacts.js';
 import { createComputerUseAccess } from '@hi-harness/policy';
 import { prepareLocalCodexLogin } from '@hi-harness/credentials';
 import { randomBytes, generateKeyPairSync, createHash, randomUUID } from 'node:crypto';
@@ -20,6 +21,7 @@ import { cleanLegacySkillCopies, withEnabledSkillSnapshot } from '@hi-harness/sk
 import { createLogger } from '@hi-harness/observability';
 import { createRuntimeHost, type RuntimeProfileConfiguration } from '../harnesses.js';
 import {
+  createArtifactToolService,
   createOutputToolService,
   createConversationHistoryToolService,
   createGoalToolService,
@@ -182,6 +184,7 @@ export async function assembleRuntime(
   configurationPath: string,
   integration?: {
     storage: import('@hi-harness/storage').StorageService;
+    workspace?(context: RequestContext): Promise<string>;
     goalTasks?: GoalTaskService;
     deviceEnvironmentFile?: string;
     modelUsage?: import('@hi-harness/model-usage').ModelUsageService;
@@ -622,6 +625,10 @@ export async function assembleRuntime(
     request: (...args) => outputs.request(...args),
     get: (...args) => outputs.get(...args),
   });
+  const artifactTools = createArtifactToolService({
+    present: (ctx, input, call) =>
+      bundle.conversations.presentArtifacts(ctx, { artifacts: artifactItems(input) }, call),
+  });
   const updates = createGoalUpdateService({
     storage,
     conversations: {
@@ -676,6 +683,7 @@ export async function assembleRuntime(
   const combined = combineToolServices(() => [
     boundTools,
     conversationTools,
+    artifactTools,
     createConversationHistoryToolService({
       history: (request, query, startedAt) => {
         const source = integration?.storage ?? storage;
@@ -761,6 +769,7 @@ export async function assembleRuntime(
       return [
         'manage_config_variable',
         'runtime_environment_info',
+        'present_artifacts',
         'memory_get',
         'memory_search_local',
         'memory_modify',
@@ -928,10 +937,12 @@ export async function assembleRuntime(
           | RuntimeSessionConfiguration
           | undefined;
         const runtime = { ...settings, ...pack.runtime };
-        const excludedTools = profileId
-          ? conversationIntegration?.excludedTools(profile?.kind)
-          : undefined;
-        if (profileId && excludedTools?.length) {
+        const nativeSidechat = input.conversation.purpose === 'history';
+        const excludedTools = [
+          ...(profileId ? (conversationIntegration?.excludedTools(profile?.kind) ?? []) : []),
+          ...(!nativeSidechat ? ['present_artifacts'] : []),
+        ];
+        if (profileId && excludedTools.length) {
           const tools =
             runtime.toolNames ??
             (await runtimes.definition(request, profileId)).tools.map((tool) => tool.name);
@@ -948,7 +959,6 @@ export async function assembleRuntime(
             ? goal.homeConversationId
             : undefined,
         );
-        const nativeSidechat = input.conversation.purpose === 'history';
         if (nativeSidechat || input.trigger.steering) {
           // Native side chats keep their own system prompt. Send just the applicable language
           // fact, including the English fallback if neither the user nor the device supplies one.
@@ -981,9 +991,10 @@ export async function assembleRuntime(
           runtime.systemPrompt = [runtime.systemPrompt, guidance.text].filter(Boolean).join('\n\n');
         }
 
-        // Each conversation gets its own native directory unless hh.json names one.
+        // Each managed conversation gets its own native directory unless hh.json names one.
+        // Native side chats run in their profile's working directory rather than the main chat workspace.
         const workspace = pack.agentDefinition?.workspace;
-        if (workspace && runtime.cwd === undefined) {
+        if (!nativeSidechat && workspace && runtime.cwd === undefined) {
           const cwd = input.conversation.goalId
             ? goalWorkspaceDirectory(goalsRoot, input.conversation.goalId)
             : join(workspace, 'main');
@@ -1105,30 +1116,67 @@ export async function assembleRuntime(
     modelUpgrades.set(scope, upgrade);
     return upgrade;
   }
-  function previewRuntimeFile(
-    root: string,
-    filename: string,
-    session?: { kind: string; profileId?: string | undefined; nativeSessionId: string },
-  ) {
+  function generatedImages(session?: {
+    kind: string;
+    profileId?: string | undefined;
+    nativeSessionId: string;
+  }) {
     const profile =
       session?.kind === 'codex'
         ? config.profiles.find((item) => item.profileId === session.profileId)
         : undefined;
-    return previewArtifactFile(
-      root,
-      filename,
-      profile?.kind === 'codex' && session
-        ? {
-            codexHome: profile.codexHome ?? process.env.CODEX_HOME ?? join(homedir(), '.codex'),
-            ...(profile.codexHistoryHome ? { historyHome: profile.codexHistoryHome } : {}),
-            threadId: session.nativeSessionId,
-          }
-        : undefined,
-    );
+    return profile?.kind === 'codex' && session
+      ? {
+          codexHome: profile.codexHome ?? process.env.CODEX_HOME ?? join(homedir(), '.codex'),
+          ...(profile.codexHistoryHome ? { historyHome: profile.codexHistoryHome } : {}),
+          threadId: session.nativeSessionId,
+        }
+      : undefined;
   }
+  function previewRuntimeFile(
+    root: string,
+    filename: string,
+    session?: Parameters<typeof generatedImages>[0],
+  ) {
+    return previewArtifactFile(root, filename, generatedImages(session));
+  }
+  const chatInlineImages = createChatInlineImages(
+    bundle.chatImageSource,
+    async (request, source) => {
+      const { session, conversation } = source;
+      if (
+        !runtimes
+          .list(request)
+          .some((p) => p.profileId === session.profileId && p.kind === session.kind)
+      )
+        throw new ApplicationError('not_found', 'Chat image unavailable');
+      if (conversation.goalId) {
+        const goal = await storage.goals.get(request.scope, conversation.goalId);
+        if (goal?.ownerPrincipalId !== request.principalId)
+          throw new ApplicationError('not_found', 'Chat image unavailable');
+      }
+      const workspace = await integration?.workspace?.(request);
+      const generated = generatedImages(session);
+      // Older ledger rows predate the frozen root. Only use roots the host already
+      // authorizes for this conversation, never a path submitted by an image client.
+      const root =
+        source.root ??
+        (conversation.purpose === 'history'
+          ? conversation.historySession?.cwd
+          : conversation.goalId
+            ? goalWorkspaceDirectory(goalsRoot, conversation.goalId)
+            : workspace && join(workspace, 'main'));
+      return {
+        ...(root && { root }),
+        ...(workspace && { workspace }),
+        ...(generated && { generated }),
+      };
+    },
+  );
   const conversations = bundle.chat;
   return {
     previewRuntimeFile,
+    chatInlineImages,
     desktopGoals: createDesktopGoals(
       storage,
       bundle.conversations,

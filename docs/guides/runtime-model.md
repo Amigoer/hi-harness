@@ -12,6 +12,8 @@ A runtime executes the agent and its tools. A model supplies its responses. Both
 
 If a managed Codex CLI download is interrupted, restart the Runtime and open Codex in Harnesses to download it again. The Runtime cleans up abandoned downloads on the service host. Another running installer can finish its download.
 
+In chat, type `@` to browse conversations from a reference source. If the Codex CLI is missing or its reader cannot start, select **Open runtime settings** in the Codex group to check the installation. After correcting the problem, reopen the menu to try again.
+
 OpenCode 2.x connects directly through its local ACP CLI. In **Settings → Runtime**, open the OpenCode connection details and choose **Connect OpenCode** with the detected version. Select that profile and a model for your conversation. Existing OpenCode 1.x connections use their HTTP server. If the host has only an unsupported version, an administrator can install a compatible CLI alongside it.
 
 The model picker shows the reasoning levels reported for each model. Under **OpenCode sign-in**, administrators can copy the login command for the active account and agent and run it on the Runtime host. Select **Refresh sign-in status** after login. In Main and sidechats, **More sessions** can quote the scoped OpenCode history. Use the history sidechat picker to continue a native session.

@@ -2,6 +2,7 @@ import { testDirectory } from '../support/test-directory.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import {
@@ -12,6 +13,8 @@ import { startGateway } from '../../packages/gateway/dist/index.js';
 import { createChatClient, createGatewayClient } from '../../packages/client-sdk/dist/index.js';
 import { ApplicationError, ChannelError } from '../../packages/contracts/dist/index.js';
 import { compileConversationContext } from '../../packages/context/dist/index.js';
+import { createChatInlineImages } from '../../apps/runtime-service/dist/bootstrap/conversations/chat-inline-images.js';
+import { runPluginCommandFromChat } from '../../apps/runtime-service/dist/plugins/install-command.js';
 
 const owner = {
   scope: { tenantId: 'tenant', accountId: 'alice', agentId: 'default' },
@@ -147,6 +150,119 @@ function fakeRuntimes({
   };
   return runtimes;
 }
+
+test('inline images are bound to the visible assistant message and its original run', async (t) => {
+  const dataRoot = await directory(t);
+  const workspace = join(dataRoot, 'workspace');
+  const codexHome = join(dataRoot, 'codex');
+  const storage = await openSqliteStorage({ dataRoot });
+  const runtimes = fakeRuntimes();
+  const options = {
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+    context: {
+      async compile(context, input) {
+        return { ...(await compileConversationContext(context, input)), artifactRoot: workspace };
+      },
+    },
+  };
+  let bundle = createRuntimeConversationService(options);
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversationId } = await bundle.chat.main(owner, 'codex');
+  const user = await bundle.chat.append(
+    owner,
+    {
+      conversationId,
+      clientMessageId: 'test-images',
+      text: '![request](diagram.png)',
+    },
+    'receipt',
+  );
+  const snapshot = await eventually(async () => {
+    const state = await bundle.chat.get(owner, conversationId);
+    return state.status === 'succeeded' && state;
+  });
+  const generated = join(codexHome, 'generated_images', snapshot.nativeSessionId, 'output.png');
+  const foreign = join(codexHome, 'generated_images', randomUUID(), 'output.png');
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64',
+  );
+  await mkdir(workspace);
+  await writeFile(join(workspace, 'diagram.png'), png);
+  await writeFile(join(workspace, 'invalid.png'), 'invalid');
+  await writeFile(join(dataRoot, 'outside.png'), png);
+  await symlink(
+    dataRoot,
+    join(workspace, 'linked'),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
+  for (const file of [generated, foreign]) {
+    await mkdir(join(file, '..'), { recursive: true });
+    await writeFile(file, png);
+  }
+  const original = [
+    '![diagram](diagram.png)',
+    '![generated](<' + generated + '>)',
+    '![other thread](<' + foreign + '>)',
+    '![outside](../outside.png)',
+    '![invalid](invalid.png)',
+    '![link](linked/outside.png)',
+    'diagram.png',
+    '`![example](diagram.png)`',
+  ].join('\n\n');
+  const { messageId } = await bundle.conversations.appendExternalMessage(owner, {
+    conversationId,
+    messageKey: 'agent-output',
+    sourceRef: 'speak:' + conversationId + ':' + snapshot.runId,
+    text: original,
+  });
+  await bundle.close();
+  bundle = createRuntimeConversationService(options);
+  const images = createChatInlineImages(bundle.chatImageSource, async ({ principalId }, source) => {
+    assert.equal(principalId, owner.principalId);
+    assert.equal(source.root, workspace);
+    return {
+      root: source.root,
+      generated: { codexHome, threadId: source.session.nativeSessionId },
+    };
+  });
+  const read = (index) => images.read(owner, conversationId, messageId, index);
+  assert.deepEqual(await read(0), { mimeType: 'image/png', bytes: png });
+  assert.deepEqual(await read(1), { mimeType: 'image/png', bytes: png });
+  for (const index of [2, 3, 4, 5, 6]) await assert.rejects(read(index), { code: 'not_found' });
+  await assert.rejects(read(-1), { code: 'invalid_request' });
+  await assert.rejects(images.read(owner, conversationId, user.messageId, 0), {
+    code: 'not_found',
+  });
+  await assert.rejects(
+    images.read({ ...owner, principalId: 'bob' }, conversationId, messageId, 0),
+    { code: 'not_found' },
+  );
+  await assert.rejects(
+    images.read(
+      { ...owner, scope: { ...owner.scope, accountId: 'bob' } },
+      conversationId,
+      messageId,
+      0,
+    ),
+    { code: 'not_found' },
+  );
+  const other = await bundle.chat.createHistoryDraft(owner, 'codex', 'unrelated');
+  await assert.rejects(images.read(owner, other.conversationId, messageId, 0), {
+    code: 'not_found',
+  });
+  const reopened = await bundle.chat.get(owner, conversationId);
+  assert.equal(reopened.messages.find((item) => item.id === messageId).text, original);
+  assert.deepEqual(reopened.artifacts, []);
+  await rm(join(workspace, 'diagram.png'));
+  await assert.rejects(read(0), { code: 'not_found' });
+});
 
 test('onboarding selection lists every Agent without acquiring runtime capabilities', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
@@ -286,7 +402,25 @@ test('Nest HTTP and WS project one durable queue through Runtime tools, approval
   await eventually(() => desktopSnapshots.at(-1)?.status === 'awaiting_approval');
   assert.ok(desktopSnapshots.at(-1).events.some((row) => row.event.type === 'tool_started'));
   assert.equal(runtimes.calls.length, 1);
-  await request('/v1/chat/conversations/' + chat.conversationId + '/approvals', 'POST', {
+  const approvalsPath = '/v1/chat/conversations/' + chat.conversationId + '/approvals';
+  const runId = desktopSnapshots.at(-1).runId;
+  const pending = await request(approvalsPath + '?runId=' + runId);
+  assert.deepEqual(
+    pending.requests.map((item) => item.id),
+    ['approval'],
+  );
+  assert.deepEqual(
+    (await request('/v1/chat/conversations/other/approvals?runId=' + runId)).requests,
+    [],
+  );
+  const stale = await fetch(gateway.url + approvalsPath, {
+    method: 'POST',
+    headers: { authorization: 'Bearer test', 'content-type': 'application/json' },
+    body: JSON.stringify({ runId: 'stale', approvalId: 'approval', decision: 'allow' }),
+  });
+  assert.equal(stale.status, 409);
+  await request(approvalsPath, 'POST', {
+    runId,
     approvalId: 'approval',
     decision: 'allow',
   });
@@ -294,6 +428,7 @@ test('Nest HTTP and WS project one durable queue through Runtime tools, approval
     (await bundle.conversations.snapshot(owner)).turns.every((turn) => turn.state === 'succeeded'),
   );
   assert.equal(runtimes.calls.length, 2);
+  assert.deepEqual((await request(approvalsPath + '?runId=' + runId)).requests, []);
   const snapshot = await bundle.conversations.snapshot(owner);
   assert.deepEqual(
     snapshot.messages
@@ -562,6 +697,25 @@ test('a failed opening turn can receive a title without an assistant reply', asy
   await eventually(async () => (await side.title()) === 'Deployment failure');
 });
 
+test('shutdown drains execution once while final conversation reads are still available', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  t.after(() => storage.close());
+  const reads = [];
+  const service = createConversationService({
+    storage,
+    runtimeProfileId: 'codex',
+    execution: {
+      async close() {
+        reads.push((await service.get(owner, conversationId)).conversationId);
+      },
+    },
+  });
+  const { conversationId } = await service.main(owner);
+  await Promise.all([service.close(), service.close()]);
+  assert.deepEqual(reads, [conversationId]);
+  await assert.rejects(service.get(owner, conversationId), { code: 'unavailable' });
+});
+
 test('a queued opening message freezes its owner and model and is attempted once across restart', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   const budget = Promise.withResolvers();
@@ -670,6 +824,162 @@ test('renaming a side chat before the first message suppresses inference', async
   await side.finishTurn('Another question');
   assert.equal(await side.title(), '新旁聊');
   assert.equal(calls, 0);
+});
+
+test('plugin retries recognize completed pre-upgrade commands but not ordinary held messages', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes: fakeRuntimes(),
+    runtimeProfileId: 'codex',
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversations } = bundle;
+  const { conversationId } = await conversations.main(owner);
+  const input = { conversationId, clientMessageId: 'before-upgrade', text: 'hh update test-clock' };
+  let updates = 0;
+  const plugins = {
+    update: async () => {
+      updates++;
+      return [];
+    },
+  };
+  const retry = (request) =>
+    runPluginCommandFromChat(owner, request, 'update', conversations, plugins, 'en');
+
+  // Before transcriptOnly, the command was stored just like a held message.
+  const held = (request) =>
+    conversations.deliver(owner, { ...request, wake: 'next', steer: false });
+  const { message } = await held(input);
+  await assert.rejects(retry(input), { code: 'conflict' });
+  await conversations.appendExternalMessage(owner, {
+    conversationId,
+    messageKey: 'update-' + message.messageId,
+    sourceRef: 'plugin-update:' + message.messageId,
+    text: 'test-clock@1.0.0 is up to date.',
+  });
+
+  await retry(input);
+  await assert.rejects(retry({ ...input, text: 'hh update another-clock' }), { code: 'conflict' });
+  const chat = await bundle.chat.get(owner, conversationId);
+  assert.equal(chat.messages.length, 2);
+  assert.equal(chat.messages[0].id, message.messageId);
+
+  const ordinary = { ...input, clientMessageId: 'ordinary' };
+  const other = await held(ordinary);
+  await conversations.appendExternalMessage(owner, {
+    conversationId,
+    messageKey: 'update-' + other.message.messageId,
+    sourceRef: 'plugin-update:' + message.messageId,
+    text: 'Unrelated receipt',
+  });
+  await assert.rejects(retry(ordinary), { code: 'conflict' });
+  assert.equal(updates, 0);
+});
+
+test('plugin commands and receipts stay in chat but never enter initial or continued model input', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  const inputs = [];
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+    context: {
+      supportsIncrementalHistory: true,
+      prepareRecentMainMessages: true,
+      compile(context, input) {
+        inputs.push(input);
+        return compileConversationContext(context, input);
+      },
+    },
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversations } = bundle;
+  const { conversationId } = await conversations.main(owner);
+  const plugins = {
+    install: async () => ({ name: 'test-clock', version: '1.0.0', pluginId: 'clock' }),
+    catalog: () => [],
+    update: async () => [{ name: 'test-clock', currentVersion: '1.0.0', status: 'current' }],
+  };
+  for (const action of ['install', 'update']) {
+    const text = 'hh ' + action + ' test-clock';
+    await runPluginCommandFromChat(
+      owner,
+      { conversationId, clientMessageId: action, text },
+      action,
+      conversations,
+      plugins,
+      'en',
+    );
+    const chat = await bundle.chat.get(owner, conversationId);
+    assert.equal(chat.messages.at(-2).text, text);
+    assert.match(chat.messages.at(-1).text, /test-clock@1\.0\.0/);
+    const { recentMessages } = await conversations.decisionState(owner, conversationId);
+    assert.ok(!recentMessages.some((message) => message.text.includes('test-clock')));
+    // An ordinary held message must still reach the next turn, even with command-like text.
+    const held = 'hh install another-' + action;
+    await conversations.deliver(owner, {
+      conversationId,
+      clientMessageId: randomUUID(),
+      text: held,
+      wake: 'next',
+      steer: false,
+    });
+    const question = 'Tell me a joke after ' + action;
+    await conversations.send(owner, {
+      conversationId,
+      clientMessageId: randomUUID(),
+      text: question,
+    });
+    await eventually(
+      async () => (await conversations.snapshot(owner)).turns.at(-1)?.state === 'succeeded',
+    );
+    const instruction = runtimes.calls.at(-1).context.instruction;
+    assert.ok(instruction.includes(question));
+    assert.ok(instruction.includes(held));
+    assert.doesNotMatch(instruction, /test-clock/);
+    assert.ok(!inputs.at(-1).recentMainMessages?.some((m) => m.text.includes('test-clock')));
+  }
+  assert.equal(runtimes.calls.length, 2);
+  assert.equal(inputs.at(-1).continuationOnly, true);
+
+  const before = await conversations.decisionState(owner, conversationId);
+  assert.ok(
+    before.recentMessages.some((message) => message.text === 'Tell me a joke after update'),
+  );
+  for (let i = 0; i < 20; i++) {
+    await runPluginCommandFromChat(
+      owner,
+      { conversationId, clientMessageId: randomUUID(), text: 'hh update test-clock' },
+      'update',
+      conversations,
+      plugins,
+      'en',
+    );
+  }
+  const after = await conversations.decisionState(owner, conversationId);
+  assert.deepEqual(after.recentMessages, before.recentMessages);
+
+  await conversations.send(owner, {
+    conversationId,
+    clientMessageId: randomUUID(),
+    text: 'What was my previous question?',
+  });
+  await eventually(
+    async () => (await conversations.snapshot(owner)).turns.at(-1)?.state === 'succeeded',
+  );
+  assert.deepEqual(
+    inputs.at(-1).recentMainMessages?.map((message) => message.text),
+    before.recentMessages.map((message) => message.text),
+  );
 });
 
 test('selectRuntime session initialization does not compile historical non-user messages as queued inputs', async (t) => {

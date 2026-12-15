@@ -1,6 +1,8 @@
 export type ErrorCode =
   | 'invalid_request'
   | 'unauthenticated'
+  | 'pairing_invalid'
+  | 'plugin_upgrade_required'
   | 'forbidden'
   | 'not_found'
   | 'background_target_mismatch'
@@ -10,6 +12,8 @@ export type ErrorCode =
   | 'sidechat_running'
   | 'sidechat_model_required'
   | 'cursor_expired'
+  | 'harness_cli_missing'
+  | 'harness_startup_failed'
   | 'unavailable'
   | 'unknown_outcome'
   | 'too_large'
