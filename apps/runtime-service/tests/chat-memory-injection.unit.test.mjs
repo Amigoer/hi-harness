@@ -21,7 +21,7 @@ const recentMessage = (messageId, text) => ({
   text,
 });
 
-test('one Top3 across sources: exact full text dedup, strict confidence floor and no unknown-score promotion', async () => {
+test('one Top5 across sources: exact full text dedup, inclusive confidence floor and no unknown-score promotion', async () => {
   const result = await compileMemoryInjection(context, {
     query: 'q',
     recalls: [
@@ -29,6 +29,7 @@ test('one Top3 across sources: exact full text dedup, strict confidence floor an
         { content: 'A', confidence: 0.9 },
         { content: 'B', confidence: 0.7 },
         { content: 'C', confidence: 0.71 },
+        { content: 'F', confidence: 0.69 },
         { content: 'unknown' },
       ]),
       recall(
@@ -43,9 +44,9 @@ test('one Top3 across sources: exact full text dedup, strict confidence floor an
   });
   assert.deepEqual(
     parse(result.text).items.map(({ content }) => content.trim()),
-    ['A', 'D', 'E'],
+    ['A', 'D', 'E', 'C', 'B'],
   );
-  assert.equal(result.hashes.length, 3);
+  assert.equal(result.hashes.length, 5);
 });
 
 test('automatic recall uses native Codex Luna and degrades locally without spending Decision quota', async () => {
@@ -143,7 +144,7 @@ test('legacy recent originals never compete for assessment or any automatic inje
 });
 
 test('main chat reuses local RRF order with the same TopN as successful assessment', async () => {
-  const hits = ['Z', 'A', 'Z', 'B', 'C', 'D'].map((content, index) => ({
+  const hits = ['Z', 'A', 'Z', 'B', 'C', 'D', 'E'].map((content, index) => ({
     memoryId: String(index),
     content,
   }));
@@ -163,7 +164,7 @@ test('main chat reuses local RRF order with the same TopN as successful assessme
   const expected = parse(judged.text).items;
   assert.deepEqual(
     expected.map((item) => item.content),
-    ['Z', 'A', 'B'],
+    ['Z', 'A', 'B', 'C', 'D'],
   );
   for (const failure of [
     undefined,
@@ -253,16 +254,18 @@ test('combined local and remote Top3 includes compact relative references and a 
         [
           { readPath: 'memory/remote.md', content: 'remote short note', confidence: 0.96 },
           { readPath: 'memory/four.md', content: 'fourth', confidence: 0.94 },
+          { readPath: 'memory/five.md', content: 'fifth', confidence: 0.93 },
+          { readPath: 'memory/six.md', content: 'sixth', confidence: 0.92 },
         ],
         'remote',
       ),
     ],
   });
   const items = parse(result.text).items;
-  assert.equal(items.length, 3);
+  assert.equal(items.length, 5);
   assert.deepEqual(
     items.map((x) => x.source),
-    ['local', 'remote', 'local'],
+    ['local', 'remote', 'local', 'remote', 'remote'],
   );
   assert.equal(items[0].content, '短小记忆完整展开。');
   assert.equal(items[0].path, 'local/one');
