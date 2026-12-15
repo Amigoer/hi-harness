@@ -318,8 +318,9 @@ async function installPackage(kind: ManagedInstallKind, stage: string, scratch: 
   }
 }
 
-function parseCliVersion(stdout: string) {
-  return /\bv?(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)\b/.exec(stdout)?.[1];
+// CLIs print a bare or prefixed version, such as `1.19.5`, `codex-cli 0.172.0` or `opencode v2.4.6`.
+function parseCliVersion(output: string) {
+  return /\bv?(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)\b/.exec(output)?.[1];
 }
 
 // The local drivers support the 1.x HTTP API and the 2.x ACP CLI.
@@ -409,6 +410,7 @@ export async function probeHarness(kind: InstallKind, entry: Entry, signal?: Abo
       if (signal?.aborted) return;
       const version = parseCliVersion(result.stdout);
       if (!version) return;
+      // Only OpenCode 1.x uses serve. Probing its help on other versions can hang.
       if (unsupportedOpenCode(kind, version)) return version;
       if (kind === 'opencode' && version.startsWith('2.')) {
         const harness = createHarness('opencode', {
