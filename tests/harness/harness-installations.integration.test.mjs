@@ -56,7 +56,7 @@ test('Pi discovery requires the packaged Extension and RPC peer to select a mode
   );
 });
 
-function acpPeer(name, version, trace) {
+function acpPeer(name, version, trace, agentVersion = '1.0.0') {
   return cliFixture(`
     if (process.argv.includes('--version')) {
       console.log(${JSON.stringify(version)});
@@ -66,8 +66,8 @@ function acpPeer(name, version, trace) {
         if (request.method !== 'initialize') process.exit(1);
         require('node:fs').appendFileSync(${JSON.stringify(trace)}, 'initialize\\n');
         console.log(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: {
-          protocolVersion: 1, agentInfo: { name: ${JSON.stringify(name)}, version: '1.0.0' },
-          agentCapabilities: { loadSession: true }
+          protocolVersion: 1, agentInfo: { name: ${JSON.stringify(name)}, version: ${JSON.stringify(agentVersion)} },
+          agentCapabilities: { loadSession: true, mcpCapabilities: { http:true } }
         }}));
       });
     } else process.exit(1);
@@ -96,8 +96,18 @@ test('dsh install reuses a verified prerelease and shares its probe across concu
   assert.equal(await readFile(trace, 'utf8'), 'initialize\n');
 });
 
+function usePath(t, ...directories) {
+  const previous = process.env.PATH;
+  process.env.PATH = directories.join(delimiter);
+  t.after(() => {
+    if (previous === undefined) delete process.env.PATH;
+    else process.env.PATH = previous;
+  });
+}
+
 test('discovery reuses an earlier managed CLI and keeps Runtime credentials out of probes', async (t) => {
   const dir = await temporary(t);
+  usePath(t, dir);
   const original = process.env.HH_INSTALL_TEST_SECRET;
   process.env.HH_INSTALL_TEST_SECRET = 'fixture';
   t.after(() => {
@@ -123,50 +133,119 @@ test('discovery reuses an earlier managed CLI and keeps Runtime credentials out 
     { mode: 0o700 },
   );
   const manager = createHarnessInstallations(dir, dir);
-  const entry = await manager.discover('opencode');
-  assert.deepEqual(entry, { command, args: [], version: '1.19.4' });
-  assert.deepEqual(await manager.install('opencode'), entry);
+  assert.deepEqual(await manager.discover('opencode', false, undefined, 'http'), {
+    command,
+    args: [],
+    version: '1.19.4',
+  });
 });
 
-test('OpenCode discovery reads a v-prefixed version and skips a CLI that serves the 2.x API', async (t) => {
+test('OpenCode discovery checks v-prefixed versions with the matching protocol and skips unusable CLIs', async (t) => {
   const dir = await temporary(t);
-  async function opencode(version) {
+  usePath(t, dir);
+  async function opencode(version, { acp = false } = {}) {
     const bin = join(
       dir,
       'harnesses',
       'tools',
       'opencode-' + version + '-managed',
       'node_modules',
-      'opencode-ai',
+      version.startsWith('1.') ? 'opencode-ai' : '@opencode/cli',
       'bin',
     );
     await mkdir(bin, { recursive: true });
     const command = join(bin, 'opencode.exe');
     const trace = join(bin, 'calls');
-    await writeFile(
-      command,
-      await cliFixture(`
-        require('node:fs').appendFileSync(${JSON.stringify(trace)}, JSON.stringify(process.argv.slice(2)) + '\\n');
-        console.log(process.argv.includes('--version') ? 'opencode v${version}' : 'serve');
-      `),
-      { mode: 0o700 },
-    );
+    const binary = acp
+      ? await acpPeer('OpenCode', 'opencode v' + version, trace, version)
+      : await cliFixture(`
+          require('node:fs').appendFileSync(${JSON.stringify(trace)}, JSON.stringify(process.argv.slice(2)) + '\\n');
+          console.log(process.argv.includes('--version') ? 'opencode v${version}' : 'serve');
+        `);
+    await writeFile(command, binary, { mode: 0o700 });
     return {
       command,
       calls: async () => new Set((await readFile(trace, 'utf8')).trim().split('\n')),
     };
   }
-  // Discovery tries the newer directory first.
-  const unsupported = await opencode('2.4.6');
-  const supported = await opencode('1.19.4');
-  assert.equal(await probeHarnessVersion({ command: unsupported.command, args: [] }), '2.4.6');
+  // Discovery tries the newer directories first. A version banner alone does not prove ACP support.
+  const unsupported = await opencode('3.0.0');
+  const broken = await opencode('2.4.6');
+  const acp = await opencode('2.4.5', { acp: true });
+  const http = await opencode('1.19.4');
+  const local = { command: broken.command, args: [] };
+  assert.equal(await probeHarnessVersion(local), '2.4.6');
+  assert.equal(await probeHarness('opencode', local), undefined);
   const manager = createHarnessInstallations(dir, dir);
-  const expected = { command: supported.command, args: [], version: '1.19.4' };
+  const expected = { command: acp.command, args: [], version: '2.4.5' };
   assert.deepEqual(await manager.discover('opencode'), expected);
   assert.deepEqual(await manager.discover('opencode', true), expected);
-  // Only the version is read from the 2.x CLI. Its help command may hang.
-  assert.deepEqual([...(await unsupported.calls())], ['["--version"]']);
-  assert.ok((await supported.calls()).has('["serve","--help"]'));
+  assert.deepEqual(await manager.install('opencode'), expected);
+  // Saved HTTP profiles still need a 1.x CLI. Never run serve --help on newer versions.
+  assert.deepEqual(await manager.discover('opencode', false, undefined, 'http'), {
+    command: http.command,
+    args: [],
+    version: '1.19.4',
+  });
+  assert.deepEqual([...(await unsupported.calls())], ['["--version"]', '["acp"]']);
+  assert.deepEqual([...(await broken.calls())], ['["--version"]', '["acp"]']);
+  assert.ok((await http.calls()).has('["serve","--help"]'));
+
+  // A newer CLI is usable if its peer still confirms the expected protocol and tools.
+  const compatible = await opencode('3.0.1', { acp: true });
+  const future = { command: compatible.command, args: [], version: '3.0.1' };
+  assert.deepEqual(await manager.discover('opencode', false, undefined, 'acp'), future);
+  assert.deepEqual(await manager.install('opencode'), future);
+});
+
+test('OpenCode follows PATH across protocol changes before trying aliases or managed installs', async (t) => {
+  const dir = await temporary(t);
+  const first = join(dir, 'first');
+  const second = join(dir, 'second');
+  const managed = join(dir, 'harnesses/tools/opencode-2.x-managed/node_modules/@opencode/cli/bin');
+  for (const bin of [first, second, managed]) await mkdir(bin, { recursive: true });
+  const trace = join(dir, 'calls');
+  const legacy = join(second, cliName('opencode'));
+  const alias = join(first, cliName('opencode2'));
+  const modern = join(first, cliName('opencode'));
+  await writeFile(
+    legacy,
+    await cliFixture("console.log(process.argv.includes('--version') ? '1.19.6' : 'serve')"),
+    { mode: 0o700 },
+  );
+  await writeFile(alias, await acpPeer('OpenCode', '2.5.1', trace, '2.5.1'), { mode: 0o700 });
+  await writeFile(
+    join(managed, 'opencode.exe'),
+    await acpPeer('OpenCode', '2.6.0', trace, '2.6.0'),
+    { mode: 0o700 },
+  );
+  usePath(t, first, second);
+  const manager = createHarnessInstallations(dir, dir);
+  assert.equal((await manager.discover('opencode', true)).command, legacy);
+  assert.equal((await manager.install('opencode')).command, legacy);
+  await assert.rejects(stat(trace), { code: 'ENOENT' });
+  assert.equal((await manager.discover('opencode', false, undefined, 'acp')).command, alias);
+  await writeFile(modern, await acpPeer('OpenCode', '2.4.6', trace, '2.4.6'), { mode: 0o700 });
+  assert.equal((await manager.discover('opencode')).command, modern);
+  assert.equal((await manager.discover('opencode', false, undefined, 'http')).command, legacy);
+  process.env.PATH = [second, first].join(delimiter);
+  assert.equal((await manager.discover('opencode')).command, legacy);
+});
+
+test('OpenCode reuses the installed 2.x package and reports the actual CLI version after restart', async (t) => {
+  const dir = await temporary(t);
+  usePath(t, dir);
+  const bin = join(dir, 'harnesses/tools/opencode-2.x-managed/node_modules/@opencode/cli/bin');
+  await mkdir(bin, { recursive: true });
+  const command = join(bin, 'opencode.exe');
+  const version = '2.5.1';
+  await writeFile(command, await acpPeer('OpenCode', version, join(dir, 'calls'), version), {
+    mode: 0o700,
+  });
+  const expected = { command, args: [], version };
+  const manager = createHarnessInstallations(dir, dir);
+  assert.deepEqual(await manager.install('opencode'), expected);
+  assert.deepEqual(await createHarnessInstallations(dir, dir).discover('opencode', true), expected);
 });
 
 test('a failed bundled installation preserves the old CLI and a later corrected install succeeds', async (t) => {

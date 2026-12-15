@@ -131,6 +131,7 @@ export const statusCodes: Record<ErrorCode, number> = {
   background_target_mismatch: 404,
   conflict: 409,
   local_data_conflict: 409,
+  model_switch_busy: 409,
   codex_thread_busy: 409,
   sidechat_running: 409,
   sidechat_model_required: 409,

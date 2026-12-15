@@ -3,6 +3,7 @@ import { isLocalExecutableFile } from '@hi-harness/fs';
 import { homedir } from 'node:os';
 import {
   acpEntryIdentity,
+  openCodeTransport,
   harnessKinds,
   installPluginPackage,
   latestPluginRelease,
@@ -143,6 +144,7 @@ import {
   dataScopeKey,
   hostTimezone,
   type BackgroundAdmission,
+  type HarnessInstallationStatus,
   type DataScope,
   type PromptMemoryRecall,
   type RequestContext,
@@ -2739,7 +2741,20 @@ async function startWithProvider(
       },
     });
     let stopping: Promise<void> | undefined;
+    // Only the local desktop owner may use the OS user's OpenCode credentials and history.
+    // Re-evaluate the owner on restore so changing the Gateway configuration cannot grant access.
+    async function useHostOpenCode(scope: DataScope) {
+      if (!privateGatewayLocal || dependencies.authenticate || config.accounts.length !== 1)
+        return false;
+      const account = await activeLocalAccount(config.accounts[0]!);
+      return (
+        account.manageHarnesses === true &&
+        account.tenantId === scope.tenantId &&
+        account.accountId === scope.accountId
+      );
+    }
     const localRuntimes: RuntimeServiceHandle['localRuntimes'] = nativeRuntime && {
+      useHostOpenCode,
       async connection(scope: DataScope) {
         const context = await agents.resolve(
           { scope, principalId: scope.accountId, requestId: randomUUID(), traceId: randomUUID() },
@@ -2805,20 +2820,31 @@ async function startWithProvider(
           const kinds = requestedKind
             ? harnessKinds.filter((kind) => kind === requestedKind)
             : harnessKinds;
-          const rows = await Promise.all(
+          const status: HarnessInstallationStatus = {};
+          await Promise.all(
             kinds.map(async (kind) => {
               const entry = await installs.discover(kind, true);
-              if (requestedKind && (kind === 'dsh' || kind === 'claude-code'))
+              if (
+                requestedKind &&
+                (kind === 'dsh' || kind === 'claude-code' || kind === 'opencode')
+              )
                 await nativeRuntime?.runtimes.invalidateManagedEntry(
                   kind,
                   await acpEntryIdentity(entry),
                 );
-              else if (requestedKind && !entry)
+              else if (requestedKind && (!entry || entry.unsupportedOpenCode))
                 await nativeRuntime?.runtimes.invalidateManagedEntry(kind);
-              return [kind, Boolean(entry)] as const;
+              status[kind] = Boolean(entry && !entry.unsupportedOpenCode);
+              if (kind === 'opencode' && entry?.version && !entry.unsupportedOpenCode) {
+                status.openCodeVersion = entry.version;
+                if (openCodeTransport(entry.version) === 'acp')
+                  status.openCodeAcpVersion = entry.version;
+              }
+              if (entry?.unsupportedOpenCode)
+                status.unsupportedOpenCode = entry.unsupportedOpenCode;
             }),
           );
-          return Object.fromEntries(rows);
+          return status;
         },
         async install(kind) {
           const before = kind === 'codex' ? await installs.discover(kind) : undefined;
@@ -2844,6 +2870,16 @@ async function startWithProvider(
             profileId: await dependencies.connectManagedHarness(localRuntimes, context.scope, kind),
           };
         },
+        ...(dependencies.openCodeSetup && {
+          openCodeSetup: async (context) => {
+            if (context.principalId !== context.scope.accountId)
+              throw new ApplicationError(
+                'forbidden',
+                'Only the account owner can inspect its native login',
+              );
+            return dependencies.openCodeSetup!(context.scope, await useHostOpenCode(context.scope));
+          },
+        }),
         setupStatus: (kind, canManage) =>
           kind === 'gemini'
             ? geminiSetup!.status(kind, canManage)
@@ -2919,7 +2955,7 @@ async function startWithProvider(
                     sessionReferences: createSessionReferenceService({
                       root: join(config.storage.dataRoot, 'session-references'),
                       providers: async (request) => [
-                        ...nativeRuntime!.runtimes.referenceProviders(request),
+                        ...nativeRuntime!.referenceProviders(request),
                         ...((await dependencies.referenceSources?.(request, ingestion?.channels)) ??
                           []),
                       ],

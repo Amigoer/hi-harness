@@ -592,23 +592,25 @@ export function RunModal({
           </strong>
           <span>
             {t('desktop.timeline.inputTokens', { value: count(run.tokenUsage.inputTokens) })}
-            {run.tokenUsage.cachedInputTokens > 0 && (
-              <small>
-                {t('desktop.timeline.cachedTokens', {
-                  value: count(run.tokenUsage.cachedInputTokens),
-                })}
-              </small>
-            )}
+            {run.tokenUsage.cachedInputTokens !== undefined &&
+              run.tokenUsage.cachedInputTokens > 0 && (
+                <small>
+                  {t('desktop.timeline.cachedTokens', {
+                    value: count(run.tokenUsage.cachedInputTokens),
+                  })}
+                </small>
+              )}
           </span>
           <span>
             {t('desktop.timeline.outputTokens', { value: count(run.tokenUsage.outputTokens) })}
-            {run.tokenUsage.reasoningOutputTokens > 0 && (
-              <small>
-                {t('desktop.timeline.reasoningTokens', {
-                  value: count(run.tokenUsage.reasoningOutputTokens),
-                })}
-              </small>
-            )}
+            {run.tokenUsage.reasoningOutputTokens !== undefined &&
+              run.tokenUsage.reasoningOutputTokens > 0 && (
+                <small>
+                  {t('desktop.timeline.reasoningTokens', {
+                    value: count(run.tokenUsage.reasoningOutputTokens),
+                  })}
+                </small>
+              )}
           </span>
         </div>
       )}
@@ -811,6 +813,8 @@ export type MainDraftRequest = DraftPrefill & {
 };
 
 const missingAssistant = Symbol('missingAssistant');
+type ChatError = string | { key: MessageKey };
+const errorText = (error: ChatError) => (typeof error === 'string' ? error : t(error.key));
 
 function NoAssistantToast({
   storageKey,
@@ -933,8 +937,8 @@ export function ChatView({
     [catalogRevision, setCatalogRevision] = useState(0),
     [chat, setChat] = useState<ChatSnapshot | undefined>(initialChat),
     [quote, setQuote] = useState<{ input: MessageQuoteInput; preview: MessageQuote }>(),
-    [error, setError] = useState(''),
-    [runtimeFailure, setRuntimeError] = useState<string | typeof missingAssistant>(''),
+    [error, setError] = useState<ChatError>(''),
+    [runtimeFailure, setRuntimeError] = useState<ChatError | typeof missingAssistant>(''),
     [showRuntimeErrorInChat, setShowRuntimeErrorInChat] = useState(true),
     [switching, setSwitching] = useState(false),
     [pendingRuntime, setPendingRuntime] = useState<ChatProfile | null>(null),
@@ -965,9 +969,10 @@ export function ChatView({
   }, [editingRuntime]);
   const unavailableKey = 'hh.missingAssistant.dismissed:' + scopeKey;
   const runtimeError =
-    runtimeFailure === missingAssistant ? t('desktop.chat.noAssistant') : runtimeFailure;
+    runtimeFailure === missingAssistant ? t('desktop.chat.noAssistant') : errorText(runtimeFailure);
   const chatError =
-    error || (showRuntimeErrorInChat && runtimeFailure !== missingAssistant ? runtimeError : '');
+    errorText(error) ||
+    (showRuntimeErrorInChat && runtimeFailure !== missingAssistant ? runtimeError : '');
   const historyKind = chat?.purpose === 'history' ? chat.kind : undefined;
   const runHistoryList = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -983,7 +988,7 @@ export function ChatView({
   const rawModels =
     chat?.kind === 'codex' && activeCatalog?.error ? [] : (activeCatalog?.items ?? []);
   const models = runtimeModelChoices(rawModels, historyKind ?? selectedProfile?.kind ?? chat?.kind);
-  const listedModel = currentModelChoice(models, chat?.model);
+  const listedModel = currentModelChoice(models, chat?.model, chat?.kind);
   const selectedModelKey = listedModel
     ? modelKey(listedModel)
     : chat?.model
@@ -1120,13 +1125,13 @@ export function ChatView({
   const appliedAddition = useRef<typeof draftAddition>(undefined);
   chatRef.current = chat;
   const purpose = goal ? 'goal' : chat?.purpose === 'history' ? 'history' : 'main';
-  function reportSettingsError(message: string) {
+  function reportSettingsError(message: ChatError) {
     setShowRuntimeErrorInChat(false);
     setRuntimeError(message);
   }
   async function open(
     profile: string,
-    reportError: (message: string) => void,
+    reportError: (message: ChatError) => void,
     model?: RuntimeModelSelection | null,
     permission?: RuntimePermission,
     runtimeSwitch?: { target: ChatProfile; checkReady(): Promise<boolean> },
@@ -1183,11 +1188,14 @@ export function ChatView({
       return next;
     } catch (error) {
       if (version === viewVersion.current) {
-        reportError(
-          error instanceof SwitchTimeout
-            ? t('desktop.chat.switchTimedOut')
-            : t('desktop.chat.switchFailed'),
-        );
+        reportError({
+          key:
+            error instanceof SwitchTimeout
+              ? 'desktop.chat.switchTimedOut'
+              : error instanceof Error && error.message === 'model_switch_busy'
+                ? 'desktop.chat.modelSwitchBusy'
+                : 'desktop.chat.switchFailed',
+        });
       }
     } finally {
       if (version === viewVersion.current) {
@@ -2307,7 +2315,7 @@ export function ChatView({
       disabled: model.available === false,
     })),
   ];
-  const selectModel = async (key: string, reportError: (message: string) => void) => {
+  const selectModel = async (key: string, reportError: (message: ChatError) => void) => {
     const selected = models.find((model) => modelKey(model) === key);
     if (!selected || selected.available === false || selectionPending.current || !chat)
       return false;
@@ -3097,6 +3105,7 @@ export function ChatView({
           ))}
         {chatError && (
           <FeedbackToast
+            {...(typeof error === 'object' && { event: error })}
             tone="danger"
             blocking={!error && Boolean(runtimeError)}
             action={
@@ -3623,7 +3632,8 @@ export function ChatView({
                 <Icon name="plus" />
               </button>
               {chat &&
-                ['codex', 'pi', 'claude-code', 'antigravity', 'gemini'].includes(chat.kind) && (
+                (['codex', 'pi', 'claude-code', 'antigravity', 'gemini'].includes(chat.kind) ||
+                  (chat.kind === 'opencode' && !!chat.permission)) && (
                   <PermissionMenu
                     label={t('desktop.chat.permission', {
                       mode: String(
@@ -3641,7 +3651,7 @@ export function ChatView({
                     onOpen={() => setFullConfirm(false)}
                   >
                     {(close) =>
-                      (chat.kind === 'pi' || chat.kind === 'antigravity'
+                      (chat.kind === 'pi' || chat.kind === 'antigravity' || chat.kind === 'opencode'
                         ? (['ask', 'full'] as const)
                         : (['ask', 'auto', 'full'] as const)
                       ).map((level) => (

@@ -1079,6 +1079,7 @@ export const zhCN = {
   'settings.components.closeDetails': '关闭详情',
   'settings.petLibraryTools.removeNamedPet': '将从宠物列表中移除「{pet}」。',
   'settings.connections.signedIn': '已登录',
+  'settings.connections.signedOut': '未登录',
   'settings.connections.signInRequired': '请重新登录 hi 账号',
   'settings.connections.signInStatusCouldNot': '未能确认登录状态',
   'settings.connections.checkingInstallationAndSignIn': '正在检查安装和登录状态…',
@@ -1091,6 +1092,12 @@ export const zhCN = {
   'settings.connections.couldNotCompleteTheAction': '暂时无法完成操作，请稍后重试。',
   'settings.connections.authorizationDidNotCompleteReconnect': '授权未完成，请重新连接。',
   'settings.connections.couldNotLoadConnectionStatus': '暂时无法获取连接状态。',
+  'settings.harnessSettings.openCodeLogin': 'OpenCode 登录',
+  'settings.harnessSettings.openCodeSignedIn': '已保存提供方凭据。',
+  'settings.harnessSettings.openCodeSignedOut': '此配置尚未保存提供方凭据，可使用免费模型。',
+  'settings.harnessSettings.openCodeLoginHint':
+    '如需登录或切换账号，可在 Runtime 主机的终端运行以下命令，然后刷新登录状态。',
+  'settings.harnessSettings.openCodeRefreshLogin': '刷新登录状态',
   'settings.connections.details': '详情',
   'settings.connections.connecting': '连接中',
   'settings.connections.continueAuthorization': '继续授权',
@@ -1226,8 +1233,7 @@ export const zhCN = {
     '当前账号没有远程配置权限。请在服务主机 {host}（用户 {user}）上配置环境变量后重试：',
   'settings.harnessSettings.startsADedicatedGatewayWith':
     '使用已安装的 OpenClaw CLI 启动独立的 Gateway。',
-  'settings.harnessSettings.startsADedicatedServiceWith':
-    '使用已安装的 OpenCode CLI 启动独立的服务。',
+  'settings.harnessSettings.startsADedicatedServiceWith': '使用服务主机上已安装的 OpenCode CLI。',
   'settings.harnessSettings.cliInstalling':
     '正在服务主机上下载并安装 {runtime}，安装后会自动检测。',
   'settings.harnessSettings.cliSwitching': '正在检查 {runtime} 并切换当前会话。',
@@ -1325,6 +1331,9 @@ export const zhCN = {
   'settings.harnessSettings.downloadingAndInstalling': '正在下载安装…',
   'settings.harnessSettings.installing': '安装中…',
   'settings.harnessSettings.installCli': '安装',
+  'settings.harnessSettings.installVersion': '安装 {version}',
+  'settings.harnessSettings.opencodeVersionUnsupported':
+    '已检测到 OpenCode {version}。本地连接当前不支持此版本。',
   'settings.harnessSettings.installCodex': '安装 Codex',
   'settings.harnessSettings.repairOrReinstallCodex': '修复 / 重装 Codex',
   'settings.harnessSettings.updating': '更新中…',
@@ -2903,6 +2912,7 @@ export const zhCN = {
   'desktop.chat.finalAnswer': '最终回答',
   'desktop.chat.codexFixFirst': 'Codex 组件无法启动，请先在下方修复 Codex。',
   'desktop.chat.switchTimedOut': '切换超时，已恢复为当前实际设置，请稍后重试。',
+  'desktop.chat.modelSwitchBusy': '请等当前回合结束后再切换模型。',
   'desktop.chat.switchFailed': '暂时无法切换或打开会话，请刷新后重试。',
   'desktop.chat.modelListUnavailable': '模型列表暂不可用',
   'desktop.chat.refreshingRuntime': '正在更新 Runtime 列表…',
@@ -4609,6 +4619,7 @@ export const en = {
   'settings.components.closeDetails': 'Close details',
   'settings.petLibraryTools.removeNamedPet': 'Remove “{pet}” from your pet list.',
   'settings.connections.signedIn': 'Signed in',
+  'settings.connections.signedOut': 'Signed out',
   'settings.connections.signInRequired': 'Sign in to your hi account again',
   'settings.connections.signInStatusCouldNot': 'Sign-in status could not be verified',
   'settings.connections.checkingInstallationAndSignIn': 'Checking installation and sign-in…',
@@ -4625,6 +4636,13 @@ export const en = {
   'settings.connections.authorizationDidNotCompleteReconnect':
     'Authorization did not complete. Reconnect to continue.',
   'settings.connections.couldNotLoadConnectionStatus': 'Could not load connection status.',
+  'settings.harnessSettings.openCodeLogin': 'OpenCode sign-in',
+  'settings.harnessSettings.openCodeSignedIn': 'Provider credentials are saved.',
+  'settings.harnessSettings.openCodeSignedOut':
+    'No provider credentials are saved for this profile. Free models are available.',
+  'settings.harnessSettings.openCodeLoginHint':
+    'To sign in or change accounts, run this command on the Runtime host and refresh the sign-in status.',
+  'settings.harnessSettings.openCodeRefreshLogin': 'Refresh sign-in status',
   'settings.connections.details': 'Details',
   'settings.connections.connecting': 'Connecting',
   'settings.connections.continueAuthorization': 'Continue authorization',
@@ -4881,6 +4899,9 @@ export const en = {
   'settings.harnessSettings.downloadingAndInstalling': 'Downloading and installing…',
   'settings.harnessSettings.installing': 'Installing…',
   'settings.harnessSettings.installCli': 'Install',
+  'settings.harnessSettings.installVersion': 'Install {version}',
+  'settings.harnessSettings.opencodeVersionUnsupported':
+    'Detected OpenCode {version}. This version is unsupported for local connections.',
   'settings.harnessSettings.installCodex': 'Install Codex',
   'settings.harnessSettings.repairOrReinstallCodex': 'Repair or reinstall Codex',
   'settings.harnessSettings.updating': 'Updating…',
@@ -6616,6 +6637,7 @@ export const en = {
   'desktop.chat.codexFixFirst': 'Codex components could not start. Repair Codex below.',
   'desktop.chat.switchTimedOut':
     'The switch timed out. The current settings were restored. Try again later.',
+  'desktop.chat.modelSwitchBusy': 'Wait for the current turn to finish before switching models.',
   'desktop.chat.switchFailed': 'Couldn’t switch to or open this chat. Refresh and try again.',
   'desktop.chat.modelListUnavailable': 'The model list is temporarily unavailable',
   'desktop.chat.refreshingRuntime': 'Refreshing the runtime list…',

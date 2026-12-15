@@ -433,9 +433,9 @@ function AgentSelection({
     scan.current?.profiles,
   );
   const profiles = confirmedProfiles ?? [];
-  const [installed, setInstalled] = useState<Record<string, boolean>>(
-    scan.current?.installed ?? {},
-  );
+  const [installed, setInstalled] = useState<
+    Partial<Awaited<ReturnType<typeof client.harnessInstallations>>>
+  >(scan.current?.installed ?? {});
   const [codex, setCodex] = useState<
     | {
         state: 'ready' | 'missing' | 'failed' | 'login';
@@ -504,6 +504,8 @@ function AgentSelection({
         item.kind === 'gemini' ||
         item.kind === 'claude-code' ||
         item.kind === 'dsh' ||
+        !isInstallableHarnessKind(item.kind) ||
+        (item.kind === 'opencode' && installed.unsupportedOpenCode) ||
         installed[item.kind] !== false) &&
       (item.availability === 'ready' || (item.kind === 'codex' && codex?.state === 'ready')) &&
       (item.kind !== 'codex' ||
@@ -668,7 +670,9 @@ function AgentSelection({
     actionPending.current = true;
     setError('');
     try {
-      await setupHarness(kind, !!installed[kind]);
+      const result = await setupHarness(kind, !!installed[kind]);
+      if (kind === 'opencode' && result && desktopIdentity() === identity)
+        setSelected(result.profileId);
     } catch (error) {
       setError(
         t(
@@ -784,7 +788,11 @@ function AgentSelection({
             const progress = setup.active[kind];
             const managed = kind === 'openclaw' || kind === 'opencode';
             const supportsSetup = isInstallableHarnessKind(kind) && kind !== 'claude-code';
-            const installedCli = installed[kind];
+            const installedCli = isInstallableHarnessKind(kind) ? installed[kind] : undefined;
+            const incompatible =
+              kind === 'opencode' && installedCli === false
+                ? installed.unsupportedOpenCode
+                : undefined;
             const checking = checkingKind(kind);
             const statusUnverified =
               failedKinds.includes(kind) ||
@@ -858,6 +866,10 @@ function AgentSelection({
                     <small>{t('settings.onboarding.downloadCodexHint')}</small>
                   ) : item && !showLogin ? (
                     <small className="ready">{t('settings.onboarding.ready')}</small>
+                  ) : incompatible && !progress ? (
+                    <small>
+                      {t('settings.harnessSettings.opencodeVersionUnsupported', incompatible)}
+                    </small>
                   ) : !item && !showLogin && !progress && !showInstallActionOnly ? (
                     <small>{t(unavailableLabel)}</small>
                   ) : null}
@@ -991,10 +1003,16 @@ function AgentSelection({
                       >
                         {progress ? (
                           <LoadingLabel>{setupLabel(progress)}</LoadingLabel>
+                        ) : incompatible ? (
+                          t('settings.harnessSettings.installVersion', {
+                            version: incompatible.managedVersion,
+                          })
                         ) : (
                           t(
                             installedCli
-                              ? 'settings.onboarding.connect'
+                              ? kind === 'opencode'
+                                ? 'settings.harnessSettings.setRuntime'
+                                : 'settings.onboarding.connect'
                               : 'settings.harnessSettings.installCli',
                           )
                         )}

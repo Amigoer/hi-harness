@@ -13,6 +13,7 @@ import { startGateway } from '../../packages/gateway/dist/index.js';
 import { createChatClient, createGatewayClient } from '../../packages/client-sdk/dist/index.js';
 import { ApplicationError, ChannelError } from '../../packages/contracts/dist/index.js';
 import { compileConversationContext } from '../../packages/context/dist/index.js';
+import { acpReferences } from '../../packages/runtime/dist/index.js';
 import { createChatInlineImages } from '../../apps/runtime-service/dist/bootstrap/conversations/chat-inline-images.js';
 import { runPluginCommandFromChat } from '../../apps/runtime-service/dist/plugins/install-command.js';
 
@@ -1055,6 +1056,218 @@ test('selectRuntime session initialization does not compile historical non-user 
   assert.equal(compileInputs[0].messages.length, 0);
   assert.equal(compileInputs[0].continuationOnly, true);
   assert.equal(runtimes.sessions.at(-1)?.context.runtime?.model?.id, 'model-b');
+});
+
+test('the live session decides which target models can switch before saving the selection', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  const first = { id: 'a', provider: 'initial' };
+  const accepted = { id: 'b', provider: 'other' };
+  const rejected = { id: 'rejected', provider: 'other' };
+  const requiresNewSession = { id: 'c', provider: 'other' };
+  runtimes.models = async () => [first, accepted, rejected, requiresNewSession];
+  const adapter = await runtimes.acquire(owner, profile);
+  const changes = [];
+  adapter.canUpdateSessionModel = (session, model) =>
+    session.nativeSessionId === initial.nativeSessionId && model.id !== requiresNewSession.id;
+  adapter.updateSessionModel = async (session, pack) => {
+    changes.push([session.nativeSessionId, pack.runtime.model]);
+    if (pack.runtime.model.id === rejected.id) throw new Error('Native model rejected');
+  };
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    defaultModel: async () => first,
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const initial = await bundle.chat.main(owner, profile.profileId);
+  const select = (model) =>
+    bundle.chat.selectRuntime(owner, initial.conversationId, {
+      profileId: profile.profileId,
+      model,
+    });
+  const switched = await select(accepted);
+  assert.equal(switched.nativeSessionId, initial.nativeSessionId);
+  assert.deepEqual(switched.sessions.at(-1).model, accepted);
+  await assert.rejects(select(rejected), { code: 'unavailable', message: 'Native model rejected' });
+  assert.deepEqual(
+    (await bundle.conversations.get(owner, initial.conversationId)).runtimeModel,
+    accepted,
+  );
+  const reopened = await select(requiresNewSession);
+  assert.notEqual(reopened.nativeSessionId, initial.nativeSessionId);
+  assert.deepEqual(reopened.sessions.at(-1).model, requiresNewSession);
+  assert.deepEqual(changes, [
+    [initial.nativeSessionId, accepted],
+    [initial.nativeSessionId, rejected],
+  ]);
+});
+
+async function transcriptFixture(t, runtimes, readReference) {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const profileId = 'opencode';
+  runtimes.list = () => [
+    { profileId, kind: 'opencode', hostId: 'local', useConversationTranscript: true },
+  ];
+  runtimes.capabilities = async () => ({ actions: { readConversation: { available: true } } });
+  const adapter = await runtimes.acquire();
+  const createSession = adapter.createSession;
+  adapter.createSession = async (input) => ({
+    ...(await createSession(input)),
+    kind: 'opencode',
+    ...(input.nativeSessionId && { nativeSessionId: input.nativeSessionId }),
+  });
+  runtimes.referenceProviders = (_context, read) => [
+    acpReferences(
+      { id: 'opencode:fixture', profileId, label: 'OpenCode' },
+      async () => ({ readReference }),
+      { readTranscript: (nativeId) => read(profileId, nativeId) },
+    ),
+  ];
+  const bundle = createRuntimeConversationService({ storage, runtimes, pollIntervalMs: 10 });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  return { bundle, profileId };
+}
+
+test('a reference interleaves Main and sidechat messages in the same native session', async (t) => {
+  const runtimes = fakeRuntimes();
+  const { bundle, profileId } = await transcriptFixture(t, runtimes, () =>
+    assert.fail('Unexpected native read'),
+  );
+  const main = await bundle.chat.main(owner, profileId);
+  async function send(chat, text) {
+    await bundle.chat.append(owner, {
+      conversationId: chat.conversationId,
+      clientMessageId: randomUUID(),
+      text,
+    });
+    return eventually(async () => {
+      const snapshot = await bundle.chat.get(owner, chat.conversationId);
+      return (
+        snapshot.status === 'succeeded' &&
+        snapshot.messages.some((m) => m.text === text) &&
+        snapshot
+      );
+    });
+  }
+  await bundle.conversations.deliver(owner, {
+    conversationId: main.conversationId,
+    clientMessageId: 'held',
+    wake: 'next',
+    text: 'Hidden input context',
+    displayText: 'Held for the first turn',
+  });
+  const first = await send(main, 'Main first');
+  const id = first.nativeSessionId;
+  const side = await bundle.chat.resumeHistorySession(owner, profileId, {
+    nativeSessionId: id,
+    title: 'From Main',
+  });
+  assert.equal((await send(side, 'Side next')).nativeSessionId, id);
+  assert.equal((await send(main, 'Main again')).nativeSessionId, id);
+  const reference = await bundle.referenceProviders(owner)[0].read({ id });
+  assert.equal(
+    reference.content,
+    '用户：\nHeld for the first turn\n\n用户：\nMain first\n\n用户：\nSide next\n\n助手：\nanswer\n\n用户：\nMain again',
+  );
+});
+
+test('an imported session keeps its external history and pages through the saved continuation once', async (t) => {
+  const runtimes = fakeRuntimes();
+  const id = 'ses_imported';
+  const session = { nativeSessionId: id, nativeSessionVersion: id, title: 'Imported' };
+  const messages = [
+    { id: 'q', role: 'user', text: 'Original question', createdAt: new Date(1).toISOString() },
+    { id: 'a', role: 'assistant', text: 'Original reply', createdAt: new Date(2).toISOString() },
+  ];
+  runtimes.readHistorySession = async (_context, _profileId, _id, cursor, limit = 1) => {
+    const end = cursor ? Number(cursor) : messages.length;
+    const start = Math.max(0, end - limit);
+    return {
+      session,
+      messages: messages.slice(start, end),
+      ...(start && { nextCursor: String(start) }),
+    };
+  };
+  const { bundle, profileId } = await transcriptFixture(t, runtimes, async () => ({
+    id,
+    title: session.title,
+    messages,
+  }));
+  const { conversationId } = await bundle.chat.resumeHistorySession(owner, profileId, session);
+  await bundle.chat.append(owner, {
+    conversationId,
+    clientMessageId: 'follow-up',
+    text: 'Continue with private context',
+    displayText: 'Continue',
+  });
+  const completed = await eventually(async () => {
+    const chat = await bundle.chat.get(owner, conversationId);
+    return chat.status === 'succeeded' && chat;
+  });
+  const nativeRunId = completed.events.find(({ event }) => event.nativeRunId).event.nativeRunId;
+  messages.push(
+    { id: 'echo', role: 'user', text: 'Compiled prompt', nativeRunId },
+    { id: 'ack', role: 'assistant', text: 'Hidden acknowledgement', nativeRunId },
+  );
+  const reference = (context) => bundle.referenceProviders(context)[0].read({ id });
+  assert.equal(
+    (await reference(owner)).content,
+    '用户：\nOriginal question\n\n助手：\nOriginal reply\n\n用户：\nContinue\n\n助手：\nanswer',
+  );
+  await assert.rejects(reference({ ...owner, principalId: 'bob' }), { code: 'forbidden' });
+  const delegated = { ...owner, delegationRef: 'other' };
+  await assert.rejects(reference(delegated), { code: 'forbidden' });
+  await assert.rejects(
+    bundle.chat.get(delegated, conversationId, 1, { paged: true, source: 'conversation' }),
+    { code: 'forbidden' },
+  );
+
+  const expected = ['Original question', 'Original reply', 'Continue', 'answer'];
+  // Desktop grows the window. A cursor client should not have to request an empty page.
+  const recent = await bundle.chat.get(owner, conversationId, 2);
+  assert.deepEqual(
+    recent.messages.map((m) => m.text),
+    expected.slice(-2),
+  );
+  assert.ok(recent.hasEarlier);
+  const expanded = await bundle.chat.get(owner, conversationId, 4);
+  assert.deepEqual(
+    expanded.messages.map((m) => m.text),
+    expected,
+  );
+  assert.ok(!expanded.hasEarlier);
+
+  const texts = [];
+  let window = { paged: true };
+  for (let i = 0; ; i++) {
+    assert.ok(i < messages.length + 2, 'History pagination did not terminate');
+    const page = await bundle.chat.get(owner, conversationId, 1, window);
+    assert.equal(page.messages.length, 1);
+    texts.unshift(...page.messages.map((m) => m.text));
+    if (!page.hasEarlier) break;
+    window =
+      page.messageWindow?.firstSeq > 1
+        ? { paged: true, source: 'conversation', beforeSeq: page.messageWindow.firstSeq }
+        : { paged: true, source: 'native', nativeCursor: page.nativeWindow?.next };
+  }
+  assert.deepEqual(texts, expected);
+
+  runtimes.readHistorySession = async (_ctx, _profile, _id, cursor) => ({
+    session,
+    messages: messages.slice(-1),
+    nextCursor: cursor === 'older' ? 'newer' : 'older',
+  });
+  await assert.rejects(
+    bundle.chat.get(owner, conversationId, 1, { paged: true, source: 'native' }),
+    /Invalid native history pagination/,
+  );
 });
 
 test('rejects a model switch on an OpenClaw side chat bound by its first turn', async (t) => {

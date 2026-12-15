@@ -22,7 +22,19 @@ export const installableHarnessKinds = [
   'dsh',
 ] as const;
 export type InstallableHarnessKind = (typeof installableHarnessKinds)[number];
-export type HarnessInstallationStatus = Partial<Record<InstallableHarnessKind, boolean>>;
+export interface OpenCodeSetupStatus {
+  hasCredentials: boolean;
+  /** Run on the Runtime host in the same OpenCode environment as the managed CLI. */
+  command: string;
+}
+export type HarnessInstallationStatus = Partial<Record<InstallableHarnessKind, boolean>> & {
+  /** Usable default on the Runtime host, across supported transports. */
+  openCodeVersion?: string;
+  /** Version of a local OpenCode CLI with a verified ACP connection. */
+  openCodeAcpVersion?: string;
+  /** Only present when OpenCode was found but no CLI compatible with the local driver was found. */
+  unsupportedOpenCode?: { version: string; managedVersion: string };
+};
 export interface NativeCliSetupStatus {
   kind: 'dsh' | 'gemini';
   installed: boolean;
@@ -177,9 +189,10 @@ export type RuntimeFailureReason =
 /** Observed model usage; cache/reasoning counts are subsets, not extra tokens. */
 export interface RuntimeTokenUsage {
   inputTokens: number;
-  cachedInputTokens: number;
+  cachedInputTokens?: number;
+  cacheWriteTokens?: number;
   outputTokens: number;
-  reasoningOutputTokens: number;
+  reasoningOutputTokens?: number;
   totalTokens: number;
 }
 
@@ -311,6 +324,11 @@ export interface RuntimeAdapter {
   /** With a run handle, query the connection executing that run. */
   capabilities(handle?: RuntimeRunHandle): Promise<RuntimeCapabilities>;
   createSession(input: CreateRuntimeSessionInput): Promise<RuntimeSession>;
+  /** Check an immediate model switch. False requires a new session; omission preserves next-turn updates. */
+  canUpdateSessionModel?(
+    session: RuntimeSession,
+    model?: import('./model.js').RuntimeModelSelection,
+  ): boolean;
   /** Change only the model of an idle native session; preserve its history and identity. */
   updateSessionModel?(session: RuntimeSession, context: ContextPack): Promise<void>;
   /** Change only system instructions of an idle native session and preserve history. */

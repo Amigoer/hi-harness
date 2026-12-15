@@ -27,6 +27,8 @@ export interface ConversationRunRequest {
   requestKey: string;
   owner: { kind: 'conversation'; conversationId: string };
   triggerMessageId: string;
+  /** Visible user inputs held for this dispatch, frozen with its history snapshot. */
+  heldMessageSeqs?: readonly number[];
   triggerText?: string;
   context: ContextPack;
   runtimeProfileId: string;

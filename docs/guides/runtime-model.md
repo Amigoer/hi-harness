@@ -4,15 +4,30 @@ A runtime executes the agent and its tools. A model supplies its responses. Both
 
 ## Pick a starting point
 
-| Your setup                             | First action                                                                       | Check                                            |
-| -------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------ |
-| You already use Codex on this Mac      | Select Codex in the runtime settings and check the local installation and sign-in. | A model is available to the conversation.        |
-| You want to use Pi                     | Select an available Pi CLI on the service host and add a reachable model.          | The configured model appears as a choice.        |
-| You have an OpenClaw or OpenCode setup | Configure its runtime connection before choosing it for a conversation.            | The target runtime reports that it is available. |
+| Your setup                        | First action                                                                       | Check                                     |
+| --------------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------- |
+| You already use Codex on this Mac | Select Codex in the runtime settings and check the local installation and sign-in. | A model is available to the conversation. |
+| You want to use Pi                | Select an available Pi CLI on the service host and add a reachable model.          | The configured model appears as a choice. |
+| You use OpenClaw                  | Connect OpenClaw before choosing it for a conversation.                            | OpenClaw is available.                    |
+| You use OpenCode                  | Select **Set as runtime** on the OpenCode row.                                     | The row shows **Current runtime**.        |
 
 If a managed Codex CLI download is interrupted, restart the Runtime and open Codex in Harnesses to download it again. The Runtime cleans up abandoned downloads on the service host. Another running installer can finish its download.
 
 In chat, type `@` to browse conversations from a reference source. If the Codex CLI is missing or its reader cannot start, select **Open runtime settings** in the Codex group to check the installation. After correcting the problem, reopen the menu to try again.
+
+In **Settings → Runtime**, select **Set as runtime** next to OpenCode. hi harness checks the connection before switching. Open the row for version details. If the Runtime host has several installations, hi harness tries the first working `opencode` on its `PATH` before `opencode2` or a managed installation. OpenCode 1.x uses HTTP and 2.x uses ACP.
+
+If the host has no working OpenCode CLI, select **Install** to install the latest stable 2.x release, then **Set as runtime**. This leaves existing installations in place.
+
+On a private, single-owner desktop Runtime, OpenCode uses the sign-in and settings of the operating system user running the service. Shared or public services keep separate OpenCode data for each account and agent. An explicitly configured OpenCode home still applies. For OpenCode 2.x, an administrator can copy the command from **OpenCode sign-in**, run it on the Runtime host if needed, then select **Refresh sign-in status**.
+
+The model picker shows the reasoning levels reported for each model. In Main and sidechats, **More sessions** can quote OpenCode history. Use the history sidechat picker to continue a native session.
+
+When you switch models within an active OpenCode 2.x session, hi harness saves your selection after OpenCode confirms the switch. If OpenCode rejects the switch, the previous selection stays in place. If a turn is still running, wait for it to finish and try again.
+
+OpenCode 2.x loads recent history first and fetches older messages as you page back. When you quote a chat, hi harness uses the messages you saw in hi harness. If you started the session in the OpenCode terminal and continued it here, the quote combines the terminal history with the messages saved here. History references preserve user-authored text, including literal XML tags.
+
+Model usage includes cache reads and writes in input tokens and reasoning in output tokens. The cache hit rate is available when OpenCode reports cache reads.
 
 ## Add a custom model
 
@@ -36,7 +51,7 @@ To start a side chat with Pi, add a usable model under **Settings → Runtime �
 
 A new side chat initially uses the beginning of your first message as its title. As soon as that message is saved, the harness that opened the chat makes one background attempt to name it in the language of your request. The title can appear while the first turn is waiting for approval.
 
-Under **Settings → Models → Side chat title model**, you can pick a lightweight model. Leave the setting at its default to use the first turn’s model. If the opening harness cannot use the selected model or generation fails, the chat keeps its temporary title. In the default distribution, Codex and Pi support background title generation. DeepSeek Harness (DSH), Antigravity, Claude Code, and OpenCode keep the temporary title. You can rename the chat at any time. A generated title never replaces a name you set.
+Under **Settings → Models → Side chat title model**, you can pick a lightweight model. Leave the setting at its default to use the first turn’s model. If the opening harness cannot use the selected model or generation fails, the chat keeps its temporary title. In the default distribution, Codex, Pi, and OpenCode 2.x support background title generation. DeepSeek Harness (DSH), Antigravity, Claude Code, and OpenCode 1.x keep the temporary title. You can rename the chat at any time. A generated title never replaces a name you set.
 
 ## Antigravity permissions
 

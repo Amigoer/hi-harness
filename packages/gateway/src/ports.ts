@@ -62,6 +62,9 @@ export interface GatewayServices {
       version: string;
     }>;
     connect(context: RequestContext, kind: 'openclaw' | 'opencode'): Promise<{ profileId: string }>;
+    openCodeSetup?(
+      context: RequestContext,
+    ): Promise<import('@hi-harness/contracts').OpenCodeSetupStatus>;
     setupStatus?(
       kind: 'dsh' | 'gemini',
       canManage: boolean,

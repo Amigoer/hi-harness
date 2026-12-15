@@ -1216,15 +1216,22 @@ await adapter.listModels() → readonly HarnessModel[]</code></pre>
             </p>
           </div>
           <div class="method">
-            <pre><code>adapter.setSessionModel(id, model?)
+            <pre><code>adapter.canSetSessionModel?.(id, model?) → boolean | undefined
+await adapter.setSessionModel(id, model?)
 await adapter.setSessionSystemPrompt(id, systemPrompt)</code></pre>
             <p data-lang="zh">
-              仅在原生支持且会话空闲、结果已知时修改下一轮配置；保留原生身份，更新配置指纹。
+              可选查询返回 true 表示当前会话可以直接切到目标模型，false 表示需要新会话。ACP
+              连接已断开时返回 false。会话忙时查询会抛出
+              ModelSwitchBusyError，请在当前回合结束后重试。未实现查询时沿用下一轮的配置流程。
+              实际修改前要求会话空闲、结果已知。修改成功后保留原生身份，更新配置指纹。
             </p>
             <p data-lang="en">
-              Updates next-turn configuration only when supported and the session is idle with a
-              known outcome. Native identity is retained and the configuration fingerprint is
-              updated.
+              The optional query returns true for an immediate switch and false when the target
+              requires a new session. A disconnected ACP session returns false. A busy session
+              throws ModelSwitchBusyError. Retry after the current turn ends. If absent, use the
+              existing next-turn configuration flow. Updates require an idle session with a known
+              outcome. A confirmed switch retains native identity and updates the configuration
+              fingerprint.
             </p>
           </div>
           <p data-lang="zh">

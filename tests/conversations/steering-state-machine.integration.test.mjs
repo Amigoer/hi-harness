@@ -1,4 +1,4 @@
-import { Harness } from '../../packages/harness-adapter/dist/index.js';
+import { Harness, formatReferenceContent } from '../../packages/harness-adapter/dist/index.js';
 import { fixtureCapabilities } from '../../packages/harness-adapter/tests/driver-capabilities.mjs';
 import { createHarnessRuntime, runHarnessInference } from '@hi-harness/execution';
 import assert from 'node:assert/strict';
@@ -11,6 +11,8 @@ import { createGoalToolService } from '../../packages/tools/dist/index.js';
 import { createRuntimeHost } from '../../apps/runtime-service/dist/harnesses.js';
 import { createRuntimeConversationService } from '../../packages/conversations/dist/index.js';
 import { compileConversationContext } from '../../packages/context/dist/index.js';
+import { acpReferences } from '../../packages/runtime/dist/index.js';
+import { conversationMessageKey } from '../../packages/storage/dist/index.js';
 
 const owner = {
   scope: { tenantId: 'default', accountId: 'default', agentId: 'default' },
@@ -18,6 +20,9 @@ const owner = {
   requestId: 'test',
   traceId: 'test',
 };
+
+const userReference = (...texts) =>
+  formatReferenceContent(texts.map((text) => ({ role: 'user', text })));
 
 async function createHarnessFixture(t, customDir) {
   const dir = customDir ?? (await mkdtemp(tmpdir() + '/hh-steer-sm-'));
@@ -83,6 +88,7 @@ async function createHarnessFixture(t, customDir) {
     },
   };
   const tools = createGoalToolService(storage, { names: ['goals_list', 'goals_get'] });
+  const source = { id: 'fixture:codex', profileId: 'codex', label: 'Fixture' };
   const host = createRuntimeHost({
     bindRuntime: createHarnessRuntime,
     completeInference: runHarnessInference,
@@ -95,6 +101,13 @@ async function createHarnessFixture(t, customDir) {
         scope: owner.scope,
         sidechat: true,
         nativeHistory: true,
+        useConversationTranscript: true,
+        referenceSource: {
+          ...source,
+          open: () => assert.fail('Local references must not read native history'),
+          provider: (resource, readTranscript) =>
+            acpReferences(source, resource, { readTranscript }),
+        },
         artifactRoot: dir,
         driver: { kind: 'registered', create: () => new Harness(driver) },
         defaultPermission: 'auto',
@@ -103,7 +116,7 @@ async function createHarnessFixture(t, customDir) {
     tools,
     systemPrompt: 'Steering state machine fixture',
   });
-  const { chat, conversations } = createRuntimeConversationService({
+  const { chat, conversations, referenceProviders } = createRuntimeConversationService({
     storage,
     runtimes: host,
     context: { compile: compileConversationContext },
@@ -113,6 +126,7 @@ async function createHarnessFixture(t, customDir) {
     send: (conversationId, text, clientMessageId) =>
       chat.append(owner, { conversationId, text, clientMessageId }),
     get: (conversationId) => chat.get(owner, conversationId),
+    reference: async (id) => (await referenceProviders(owner)[0].read({ id })).content,
   };
   let closing;
   const closeAll = () =>
@@ -185,6 +199,8 @@ test('late steer_updated not_supported after unknown timeout queues wake=now onc
   const execution = f.calls.executions[0];
   assert.ok(steerCall.options?.inputId);
   assert.ok(steerCall.options?.attemptId);
+  const expected = userReference('First task', 'Fallback followup');
+  assert.equal(await f.api.reference(steerCall.nativeSessionId), expected);
 
   // Emit late rejection and a duplicate rejection right after.
   execution.emit({
@@ -213,6 +229,7 @@ test('late steer_updated not_supported after unknown timeout queues wake=now onc
   assert.equal(snap.runs.length, 2);
   const followupMsg = snap.messages.find((m) => m.text === 'Fallback followup');
   assert.equal(followupMsg?.steering, undefined);
+  assert.equal(await f.api.reference(snap.nativeSessionId), expected);
 });
 
 test('late steer_updated accepted after unknown updates message and never re-dispatches', async (t) => {
@@ -226,7 +243,8 @@ test('late steer_updated accepted after unknown updates message and never re-dis
   const input = {
     conversationId: id,
     clientMessageId: 'p2',
-    text: 'Late accepted followup',
+    text: 'Late accepted followup with private context',
+    displayText: 'Late accepted followup',
     wake: 'now',
   };
   const sending = f.conversations.deliver(owner, input);
@@ -241,6 +259,8 @@ test('late steer_updated accepted after unknown updates message and never re-dis
   assert.equal(delivered.message.steering?.receipt?.status, 'unknown');
 
   const steerCall = f.calls.steers[0];
+  const expected = userReference('First task', 'Late accepted followup');
+  assert.equal(await f.api.reference(steerCall.nativeSessionId), expected);
   const execution = f.calls.executions[0];
   execution.emit({
     type: 'steer.updated',
@@ -262,6 +282,7 @@ test('late steer_updated accepted after unknown updates message and never re-dis
   assert.equal(f.calls.dispatch, 1);
   const msg = snap.messages.find((m) => m.text === 'Late accepted followup');
   assert.equal(msg?.steering?.receipt?.status, 'accepted');
+  assert.equal(await f.api.reference(steerCall.nativeSessionId), expected);
 });
 
 test('explicit steer(runId) never enqueues a new turn on late not_supported', async (t) => {
@@ -283,6 +304,10 @@ test('explicit steer(runId) never enqueues a new turn on late not_supported', as
   assert.equal(steered.steering?.receipt?.status, 'unknown');
 
   const steerCall = f.calls.steers[0];
+  assert.equal(
+    await f.api.reference(steerCall.nativeSessionId),
+    userReference('First task', 'Explicit steer only'),
+  );
   for (const attemptId of [undefined, 'stale-attempt']) {
     await f.conversations.applySteerReceipt(owner, {
       conversationId: id,
@@ -314,7 +339,7 @@ test('explicit steer(runId) never enqueues a new turn on late not_supported', as
   assert.equal(msg?.steering?.receipt?.status, 'not_supported');
 });
 
-test('confirmed non-delivery holds a system message with wake=next', async (t) => {
+test('confirmed non-delivery holds wake=next messages and moves only visible input to the next run', async (t) => {
   const f = await createHarnessFixture(t);
   f.calls.receipt = { status: 'unknown' };
   f.calls.steerGate.resolve();
@@ -332,17 +357,35 @@ test('confirmed non-delivery holds a system message with wake=next', async (t) =
   const delivered = await f.conversations.deliver(owner, input);
   assert.equal(delivered.status, 'steering');
   assert.equal(delivered.message.clientMessageId, undefined);
-  f.calls.executions[0].emit({
-    type: 'steer.updated',
-    ...f.calls.steers[0].options,
-    receipt: { status: 'not_supported', disposition: 'next-turn' },
+  await f.conversations.deliver(owner, {
+    conversationId: id,
+    clientMessageId: 'user-follow-up',
+    text: 'Hold my question',
+    wake: 'next',
   });
+  const nativeId = f.calls.steers[0].nativeSessionId;
+  assert.equal(await f.api.reference(nativeId), userReference('First task', 'Hold my question'));
+  for (const { options } of f.calls.steers)
+    f.calls.executions[0].emit({
+      type: 'steer.updated',
+      ...options,
+      receipt: { status: 'not_supported', disposition: 'next-turn' },
+    });
   f.resolveRun();
   await waitForTerminal(f.api, id);
   const duplicate = await f.conversations.deliver(owner, input);
   assert.equal(duplicate.status, 'held');
   assert.equal(duplicate.message.messageId, delivered.message.messageId);
   assert.equal(f.calls.dispatch, 1);
+  assert.equal(await f.api.reference(nativeId), userReference('First task'));
+  await f.api.send(id, 'Next task', 'p2');
+  const next = await waitForRunning(f.api, id);
+  assert.equal(
+    await f.api.reference(next.nativeSessionId),
+    userReference('First task', 'Hold my question', 'Next task'),
+  );
+  f.resolveRun();
+  await waitForTerminal(f.api, id, 2);
 });
 
 test('restart recovery: sending recovers to unknown without resend; pending recovers to queued once', async (t) => {
@@ -356,7 +399,7 @@ test('restart recovery: sending recovers to unknown without resend; pending reco
   await f1.api.send(id, 'Initial task', 'p1');
   await waitForRunning(f1.api, id);
   f1.resolveRun();
-  await waitForTerminal(f1.api, id, 1);
+  const initial = await waitForTerminal(f1.api, id, 1);
 
   // Seed the committed state at each crash boundary before reopening SQLite.
   const keyFor = (clientMessageId) =>
@@ -378,15 +421,16 @@ test('restart recovery: sending recovers to unknown without resend; pending reco
     for (const { clientMessageId, phase, wake } of interrupted) {
       const requestKey = keyFor(clientMessageId);
       const inputId = 'msg-' + clientMessageId;
-      const runId = 'old-run';
+      const runId = initial.runs[0].runId;
+      seq++;
       await tx.put('conversation-messages', {
-        id: inputId,
+        id: conversationMessageKey(id, seq),
         expectedRevision: null,
         value: {
           messageId: inputId,
           clientMessageId,
           conversationId: id,
-          seq: ++seq,
+          seq,
           role: 'user',
           text: clientMessageId,
           createdAt: new Date().toISOString(),
@@ -443,6 +487,14 @@ test('restart recovery: sending recovers to unknown without resend; pending reco
   const snap = await waitForTerminal(f2.api, id, 3);
   const sendingMsg = snap.messages.find((m) => m.text === 'sending-crash');
   assert.equal(sendingMsg?.steering?.receipt?.status, 'unknown');
+  assert.equal(
+    await f2.api.reference(initial.nativeSessionId),
+    userReference('Initial task', 'sending-crash'),
+  );
+  assert.equal(
+    await f2.api.reference(snap.nativeSessionId),
+    userReference(...pendingIds, 'held-crash'),
+  );
   assert.equal(f2.calls.steers.length, 0);
   assert.equal(f2.calls.dispatch, 2);
   for (const clientMessageId of pendingIds) {

@@ -1,4 +1,5 @@
 import { withModelUsageSource } from '@hi-harness/model-usage';
+import { indexTranscriptMessage } from './session-transcript.js';
 import { rowOutputMessages } from './output-context.js';
 import { conversationMessageKey } from '@hi-harness/storage';
 import { attentionInput } from './attention-input.js';
@@ -363,6 +364,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
       conversationMessageKey(message.conversationId, message.seq),
       message,
     );
+    await indexTranscriptMessage(state.tx, message);
     await change(state, { type: 'message.created', message: structuredClone(message) });
     return message;
   }
@@ -620,6 +622,9 @@ export function createConversationService(deps: ConversationDependencies): Conve
     const delivery = await state.get('conversation-deliveries', requestKey);
     if (delivery) delivery.receipt = receipt;
     let shouldWake = false;
+    // An uncertain steer is already visible. If rejected, detach it before its wake policy
+    // can move it to a different session. Replayed receipts repair the same index entry.
+    await indexTranscriptMessage(state.tx, message, { remove: receipt.status === 'not_supported' });
     if (receipt.status === 'not_supported' && delivery?.steer) {
       delete message.steering;
       await state.deleteSteering(requestKey);
@@ -1211,13 +1216,16 @@ export function createConversationService(deps: ConversationDependencies): Conve
               read(context, async (state) => {
                 const trigger = (await state.message(conversationId, work.view.messageId))!;
                 const review = work.background?.communicationReview;
+                const held = new Set<string>();
                 const visibleMessages = async (rows: MessageView[]) => {
                   if (!rows.length) return rows;
                   const owners = new Map<string, RequestContext>();
                   for (const d of await state.deliveries({
                     messageIds: rows.map((m) => m.messageId),
-                  }))
+                  })) {
                     if (!owners.has(d.messageId)) owners.set(d.messageId, d.origin);
+                    if (d.status === 'held') held.add(d.messageId);
+                  }
                   return rows.filter((m) => {
                     if (m.transcriptOnly) return false;
                     const owner = owners.get(m.messageId);
@@ -1402,8 +1410,21 @@ export function createConversationService(deps: ConversationDependencies): Conve
                             ),
                           ),
                       );
+                const heldMessageSeqs =
+                  held.size && !work.background
+                    ? messages
+                        .filter(
+                          (m) =>
+                            held.has(m.messageId) &&
+                            m.role === 'user' &&
+                            !m.steering &&
+                            m.seq > (binding?.acceptedThroughSeq ?? 0),
+                        )
+                        .map((m) => m.seq)
+                    : [];
                 return {
                   conversation,
+                  heldMessageSeqs,
                   trigger: compiledTrigger,
                   ...(truncated ? { truncatedHistory: true as const } : {}),
                   messages,
@@ -1474,6 +1495,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
           requestKey: work.view.turnId,
           owner: { kind: 'conversation', conversationId },
           triggerMessageId: work.view.messageId,
+          ...(input.heldMessageSeqs.length && { heldMessageSeqs: input.heldMessageSeqs }),
           triggerText: input.trigger.text,
           context: pack,
           runtimeProfileId: input.conversation.runtimeProfileId ?? deps.runtimeProfileId,
@@ -3245,7 +3267,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
           !['running', 'awaiting_approval'].includes(work.view.state)
         )
           throw new ApplicationError('conflict', 'Run is no longer accepting instructions');
-        if (work.origin.principalId !== context.principalId)
+        if (!sameAuthority(work.origin, context))
           throw new ApplicationError('forbidden', 'Run owner mismatch');
         const message = await append(state, {
           conversationId: input.conversationId,

@@ -1,22 +1,38 @@
 import { posix, win32 } from 'node:path';
 import { ApplicationError, type SessionReferenceProvider } from '@hi-harness/contracts';
-import { WorkspaceError, type Harness } from '@hi-harness/harness-adapter';
+import { formatReferenceContent, WorkspaceError, type Harness } from '@hi-harness/harness-adapter';
 
 const defaultMaxSearchPages = 5;
 
-/** ACP session/list has one native cursor across projects and exposes metadata only. */
 export function dshReferences(
   profileId: string,
   resource: () => Promise<Harness>,
   options?: { maxSearchPages?: number },
 ): SessionReferenceProvider {
+  return acpReferences(
+    {
+      id: 'dsh:' + profileId,
+      profileId,
+      label: 'DeepSeek Harness',
+      iconUrl: '/source-deepseek.svg',
+      searchable: true,
+    },
+    resource,
+    options,
+  );
+}
+
+export function acpReferences(
+  source: import('@hi-harness/contracts').SessionReferenceSource,
+  resource: () => Promise<Harness>,
+  options?: {
+    maxSearchPages?: number;
+    readTranscript?: import('./api.js').ReadConversationTranscript | undefined;
+  },
+): SessionReferenceProvider {
   const maxPages = options?.maxSearchPages ?? defaultMaxSearchPages;
   return {
-    id: 'dsh:' + profileId,
-    profileId,
-    label: 'DeepSeek Harness',
-    iconUrl: '/source-deepseek.svg',
-    searchable: true,
+    ...source,
     async list(query, cursor, listOptions) {
       listOptions?.signal?.throwIfAborted();
       const harness = await resource();
@@ -53,18 +69,33 @@ export function dshReferences(
       return { items: [] };
     },
     async read({ id, url }) {
-      if (!id || url) throw new ApplicationError('invalid_request', 'Expected a DSH session ID');
+      if (!id || url) throw new ApplicationError('invalid_request', 'Expected a native session ID');
+      const stored = await options?.readTranscript?.(id);
+      if (stored && !stored.external)
+        return {
+          id,
+          title: stored.session.title,
+          content: formatReferenceContent(stored.messages),
+        };
       try {
         const reference = await (await resource()).readReference(id);
         return {
           id: reference.id,
           title: reference.title,
-          content: reference.content,
+          // Imported sessions keep their external prefix. Locally submitted turns use saved messages.
+          content: stored
+            ? formatReferenceContent(
+                [
+                  ...reference.messages.filter((message) => !message.nativeRunId),
+                  ...stored.messages,
+                ].sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? '')),
+              )
+            : reference.content,
           ...(reference.updatedAt ? { updatedAt: reference.updatedAt } : {}),
         };
       } catch (error) {
         if (error instanceof WorkspaceError && error.code === 'unavailable')
-          throw new ApplicationError('not_found', 'DSH transcript is unavailable');
+          throw new ApplicationError('not_found', 'Native transcript is unavailable');
         if (error instanceof WorkspaceError && error.code === 'rejected')
           throw new ApplicationError('invalid_request', error.message);
         if (error instanceof WorkspaceError && ['unknown', 'unsupported'].includes(error.code))

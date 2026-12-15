@@ -38,6 +38,7 @@ export interface RuntimeServiceHandle {
   /** Trusted, in-process desktop host control. Never exposed through the gateway. */
   localRuntimes?: {
     connection(scope: DataScope): Promise<string>;
+    useHostOpenCode?(scope: DataScope): Promise<boolean>;
     register(profile: RuntimeProfileConfiguration): void;
   };
 }
@@ -127,6 +128,9 @@ export interface RuntimeServiceDependencies {
   /** A custom installer must supply its own registry lookup to enable plugin updates. */
   latestPluginVersion?: NonNullable<PluginHostDependencies['packages']>['latestVersion'];
   canManageHarnesses?(context: RequestContext): Promise<boolean>;
+  openCodeSetup?: ReturnType<
+    typeof import('./launch/managed-harnesses.js').createManagedHarnesses
+  >['openCodeSetup'];
   connectManagedHarness?: ReturnType<
     typeof import('./launch/managed-harnesses.js').createManagedHarnesses
   >['connect'];

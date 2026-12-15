@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { channel } from 'node:diagnostics_channel';
+import { once } from 'node:events';
 import { createHarness } from '../../packages/harness-adapter/dist/index.js';
 import {
   copyFile,
@@ -112,6 +114,11 @@ for (const [kind, name] of [['dsh', 'deepseek-harness-acp']]) {
       },
       { timeout: 12000, interval: 60 },
     );
+    await assert.rejects(
+      client.selectRuntime(conversationId, { profileId, model: { id: 'fixture-default' } }),
+      { status: 409, value: { error: 'model_switch_busy' } },
+    );
+    assert.equal((await client.get(conversationId)).model?.id, 'fixture-alternate');
     await client.respondApproval(conversationId, receipt.event.approvalRef, 'allow');
     await t.waitFor(
       async () => {
@@ -557,6 +564,57 @@ test('DSH references freeze visible text from a different project without resumi
   await assert.rejects(client.referenceSessions({ sourceId: 'dsh:private-dsh' }), { status: 404 });
 });
 
+test('switching models after an idle ACP disconnect creates a new session on the next turn', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-acp-disconnect-'));
+  const profileId = 'host-dsh';
+  const peers = new Map();
+  const children = channel('child_process');
+  const observe = ({ process: child }) => {
+    child.once('spawn', () => {
+      if (child.spawnargs.includes(peer)) peers.set(child.pid, child);
+    });
+  };
+  children.subscribe(observe);
+  t.after(() => children.unsubscribe(observe));
+  const client = await startClient(t, root, [
+    {
+      profileId,
+      kind: 'dsh',
+      cwd: root,
+      command: process.execPath,
+      commandArgs: [peer, 'deepseek-harness-acp'],
+    },
+  ]);
+  const { conversationId } = await client.main(profileId);
+  async function turn(index) {
+    await client.send(conversationId, 'inspect-selection', 'turn-' + index);
+    return t.waitFor(
+      async () => {
+        const snap = await client.get(conversationId);
+        const replies = snap.messages.filter((message) => message.role === 'assistant');
+        assert.equal(replies.length, index);
+        return JSON.parse(replies.at(-1).text);
+      },
+      { timeout: 12000, interval: 60 },
+    );
+  }
+  const first = await turn(1);
+  assert.equal(first.model, 'fixture-default');
+  const child = peers.get(Number(first.sessionId.split('-')[1]));
+  assert.ok(child);
+  const closed = once(child, 'close');
+  child.kill();
+  await closed;
+
+  const model = { id: 'fixture-alternate' };
+  const selected = await client.selectRuntime(conversationId, { profileId, model });
+  assert.equal(selected.model?.id, model.id);
+  assert.equal(selected.nativeSessionId, first.sessionId);
+  const next = await turn(2);
+  assert.notEqual(next.sessionId, first.sessionId);
+  assert.equal(next.model, model.id);
+});
+
 test('DSH switches model and reasoning effort in-session, discovers paginated history, and gates attachments', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hh-acp-features-'));
   const profileId = 'host-dsh';
@@ -849,4 +907,51 @@ test('DSH setup status distinguishes installed CLI vs configured provider', asyn
   assert.equal(dshReady.installed, true);
   assert.equal(dshReady.providerConfigured, true);
   assert.equal(dshReady.modelReady, true);
+});
+
+test('OpenCode ACP configuration resolves scoped homes and rechecks only the managed CLI', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-opencode-profile-'));
+  const scope = { tenantId: 'test', accountId: 'owner', agentId: 'default' };
+  const native = { kind: 'opencode', transport: 'acp', directory: root, scope };
+  const installed = { command: process.execPath, args: [peer, 'OpenCode'], version: '2.4.6' };
+  let entry = installed;
+  const client = await startClient(
+    t,
+    root,
+    [
+      { ...native, profileId: 'managed-acp', home: './managed' },
+      {
+        ...native,
+        profileId: 'pinned-acp',
+        home: './pinned',
+        command: process.execPath,
+        commandArgs: installed.args,
+      },
+      {
+        ...native,
+        profileId: 'other-account',
+        home: './other',
+        scope: { ...scope, accountId: 'other' },
+      },
+    ],
+    { discover: async (kind) => (kind === 'opencode' ? entry : undefined) },
+  );
+  const availability = async () =>
+    Object.fromEntries(
+      (await client.profiles('opencode')).map((p) => [p.profileId, p.availability]),
+    );
+  assert.deepEqual(await availability(), { 'managed-acp': 'ready', 'pinned-acp': 'ready' });
+  const sources = await client.referenceSources();
+  assert.ok(!sources.some((source) => source.profileId === 'other-account'));
+  assert.ok(sources.some((source) => source.profileId === 'pinned-acp'));
+  const history = await client.historySessions('pinned-acp');
+  assert.equal(history.items[0].nativeSessionId, 'history-page-1-session');
+  const draft = await client.createHistoryDraft('pinned-acp', 'opencode-sidechat');
+  assert.equal(draft.permission, 'ask');
+  entry = undefined;
+  assert.equal((await client.harnessInstallation('opencode')).opencode, false);
+  assert.deepEqual(await availability(), { 'managed-acp': 'unavailable', 'pinned-acp': 'ready' });
+  entry = installed;
+  assert.equal((await client.harnessInstallation('opencode')).openCodeAcpVersion, '2.4.6');
+  assert.deepEqual(await availability(), { 'managed-acp': 'ready', 'pinned-acp': 'ready' });
 });

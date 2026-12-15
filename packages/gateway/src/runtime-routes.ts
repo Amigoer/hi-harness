@@ -158,6 +158,16 @@ export async function routeRuntime(
       );
     if (
       parts.length === 4 &&
+      kind === 'opencode' &&
+      parts[3] === 'setup' &&
+      request.method === 'GET' &&
+      service.openCodeSetup
+    ) {
+      send(await service.openCodeSetup(context));
+      return true;
+    }
+    if (
+      parts.length === 4 &&
       parts[3] === 'setup' &&
       request.method === 'GET' &&
       kind === 'gemini' &&
