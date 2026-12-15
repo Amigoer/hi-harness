@@ -16,7 +16,7 @@ export interface MemoryContextAssessor {
 }
 
 export const memoryInjectionMinConfidence = 0.7;
-export const memoryInjectionTopK = 3;
+export const memoryInjectionTopK = 5;
 /** UTF-8 bytes bound byte/subword token counts; reserve includes framing. */
 export const memoryInjectionMaxTokens = 3000;
 /** Optional relevance scoring must leave room for the surrounding conversation preparation. */
@@ -177,7 +177,7 @@ export async function compileMemoryInjection(
     .filter(
       (item) =>
         relevant.has(item.hash) ||
-        (item.confidence !== undefined && item.confidence > memoryInjectionMinConfidence),
+        (item.confidence !== undefined && item.confidence >= memoryInjectionMinConfidence),
     )
     .sort((a, b) => (b.confidence ?? 1) - (a.confidence ?? 1));
   // Unscored local hits retain the store's RRF order after stable sorting and deduplication.
