@@ -31,12 +31,12 @@ function supportsAntigravitySteer(
 export class AntigravityDriver extends AcpSessionDriver {
   static readonly customModelProtocols = [] as const;
 
-  private readonly geminiDir?: string;
+  private readonly useGeminiApiKey: boolean;
   private readonly requireAuthenticatedCatalog: boolean;
 
   constructor(options: AntigravityOptions) {
     super('antigravity', options, 'agy', 'Antigravity');
-    if (options.geminiDir) this.geminiDir = options.geminiDir;
+    this.useGeminiApiKey = options.useGeminiApiKey === true;
     this.requireAuthenticatedCatalog = options.requireAuthenticatedCatalog === true;
   }
 
@@ -46,8 +46,24 @@ export class AntigravityDriver extends AcpSessionDriver {
     if (context.hasTools && !args.includes('--process-per-session')) {
       args.push('--process-per-session');
     }
-    if (this.geminiDir) args.push('--gemini-dir', this.geminiDir);
     return args;
+  }
+
+  protected override async startClient(...args: Parameters<AcpSessionDriver['startClient']>) {
+    const started = await super.startClient(...args);
+    if (!this.useGeminiApiKey) return started;
+    // Select the provider for this process while retaining agy's host rules and history.
+    try {
+      await started.client.request(
+        'authenticate',
+        { methodId: 'gemini-api-key' },
+        Math.min(this.options.timeoutMs ?? 30_000, 30_000),
+      );
+      return started;
+    } catch (error) {
+      await started.client.stop();
+      throw error;
+    }
   }
 
   protected override supportsCurrentRunSteer(
@@ -99,13 +115,12 @@ export class AntigravityDriver extends AcpSessionDriver {
     client: AcpClient,
   ) {
     const models = extractAcpModels(created);
-    const catalog = await fetchGeminiApiModels(
+    const { models: catalog, cacheable } = await fetchGeminiApiModels(
       env.GEMINI_API_KEY,
-      env.GOOGLE_GEMINI_BASE_URL || env.GEMINI_API_BASE_URL,
+      env.GOOGLE_GEMINI_BASE_URL,
     );
     if (this.requireAuthenticatedCatalog) return { models: catalog, cacheable: false };
-    if (!env.GEMINI_API_KEY?.trim()) return { models, cacheable: models.length > 0 };
-    if (!catalog.length) return { models, cacheable: false };
+    if (!catalog.length) return { models, cacheable: cacheable && models.length > 0 };
 
     // agy can expose effort variants instead of the API's base model ID.
     const byId = new Map(catalog.map((model) => [model.id, model]));
@@ -140,6 +155,6 @@ export class AntigravityDriver extends AcpSessionDriver {
         return { models, cacheable: false };
       }
     }
-    return { models, cacheable: models.length > 0 };
+    return { models, cacheable: cacheable && models.length > 0 };
   }
 }

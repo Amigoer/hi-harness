@@ -41,7 +41,7 @@ _保存后先核对这一行的标识符与协议。实际连通性要通过对�
 
 在**设置 → Runtime → Antigravity** 中，可以沿用 CLI 已有的登录，也可以填写 Gemini API Key 并点击**验证并保存**。运行服务会查询模型目录，验证过程不会发送聊天消息。验证失败时继续使用原密钥。
 
-聊天选模时，Antigravity 保留 CLI 返回的推理档位和执行用的原始模型 ID。有密钥时，hi harness 会在临时会话中检查 Gemini API 返回的聊天模型，只补充当前 CLI 接受的模型。API 暂时不可用时，仍可查看 CLI 返回的模型列表。
+聊天选模时，Antigravity 保留 CLI 返回的推理档位和执行用的原始模型 ID。有密钥时，hi harness 会在临时会话中检查 Gemini API 返回的聊天模型，只补充当前 CLI 接受的模型。如果某页加载失败，列表会保留 CLI 返回的模型和已加载的模型，下次刷新时重试。
 
 Claude Code 的模型列表来自运行服务主机上的 CLI。默认沿用本机权限设置，也可以在会话中显式切换权限模式。
 
@@ -58,6 +58,8 @@ Claude Code 的模型列表来自运行服务主机上的 CLI。默认沿用本�
 在**设置 → 模型设置 → 旁聊标题模型**中，你可以选择轻量模型。保留默认选项会沿用旁聊首轮的模型。如果发起旁聊的执行器无法使用所选模型，或生成失败，旁聊会保留临时标题。默认发行版中的 Codex、Pi 和 OpenCode 2.x 支持后台生成标题，DeepSeek Harness（DSH）、Antigravity、Claude Code 和 OpenCode 1.x 会保留临时标题。你随时可以手动改名，自动生成的标题不会覆盖你设置的名字。
 
 ## Antigravity 权限
+
+保存或清除密钥后，Antigravity 会继续使用已有旁聊和主机设置。主机上的 CLI 负责执行 `~/.gemini/antigravity-cli/settings.json` 中的权限规则。1.5.26 版可能会在 ACP 会话中忽略禁止规则。如果依赖这些规则，请使用较新的 CLI。通过 hi harness 新安装的版本为 1.5.31。
 
 在聊天权限菜单中选择审批方式。
 

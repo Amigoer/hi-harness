@@ -3,7 +3,7 @@ import test from 'node:test';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import {
   createHarnessInstallations,
@@ -378,11 +378,12 @@ test('Claude Code discovery requires a stream-json control handshake', async (t)
   );
 });
 
-async function geminiCatalog(t) {
+async function geminiCatalog(t, beforeReply) {
   const requests = [];
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
     const key = req.headers['x-goog-api-key'];
     requests.push(key);
+    await beforeReply?.(key);
     if (!req.url.startsWith('/v1beta/models?') || !key || key === 'rejected-by-server') {
       res.writeHead(401).end();
       return;
@@ -410,8 +411,8 @@ async function geminiCatalog(t) {
   return requests;
 }
 
-test('Antigravity verifies its own API key and clearing restores the original CLI environment', async (t) => {
-  const requests = await geminiCatalog(t);
+async function antigravitySetup(t, beforeReply) {
+  const requests = await geminiCatalog(t, beforeReply);
   const directory = await temporary(t);
   const mock = join(
     dirname(fileURLToPath(import.meta.url)),
@@ -426,6 +427,52 @@ test('Antigravity verifies its own API key and clearing restores the original CL
     else process.env.GOOGLE_GEMINI_BASE_URL = priorUrl;
     if (priorKey !== undefined) process.env.GEMINI_API_KEY = priorKey;
   });
+  return { directory, mock, requests };
+}
+
+test(
+  'A pending key verification cannot undo a clear or replace a newer save',
+  { timeout: 15000 },
+  async (t) => {
+    const gates = new Map();
+    const { directory, mock } = await antigravitySetup(t, async (key) => {
+      const gate = gates.get(key);
+      if (gate) {
+        gate.started.resolve();
+        await gate.release.promise;
+      }
+    });
+    let invalidated = 0;
+    const manager = createGeminiSetupManager({
+      directory,
+      kind: 'antigravity',
+      localRuntime: true,
+      invalidate: async () => {
+        invalidated++;
+      },
+      discover: async () => ({ command: process.execPath, args: [mock, 'acp'], version: '1.5.26' }),
+    });
+    for (const action of [{ clear: true }, { apiKey: 'newest-key' }]) {
+      const apiKey = action.clear ? 'prior-to-clear' : 'prior-to-save';
+      const gate = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+      gates.set(apiKey, gate);
+      const pending = manager.configure({ apiKey }, true);
+      try {
+        await gate.started.promise;
+        assert.equal((await manager.configure(action, true)).status, 'completed');
+      } finally {
+        gate.release.resolve();
+      }
+      const previous = await pending;
+      assert.equal(await readSavedGeminiApiKey(directory, 'antigravity'), action.apiKey);
+      assert.equal(previous.status, 'cancelled');
+    }
+    assert.equal(invalidated, 2);
+  },
+);
+
+test('Antigravity verifies its own API key and clearing restores the original CLI environment', async (t) => {
+  const { directory, mock, requests } = await antigravitySetup(t);
   await saveGeminiApiKey(directory, 'other-secret');
   let invalidated = 0;
   const manager = createGeminiSetupManager({
@@ -456,15 +503,20 @@ test('Antigravity verifies its own API key and clearing restores the original CL
   assert.equal(await readSavedGeminiApiKey(directory, 'antigravity'), key);
   assert.equal(invalidated, 1);
   const original = { HOME: join(directory, 'my-home'), GEMINI_API_KEY: 'ambient' };
+  const config = join(original.HOME, '.gemini', 'antigravity-cli', 'settings.json');
+  const rules = JSON.stringify({
+    permissions: { deny: ['command(*)'] },
+    sandbox: { enabled: true },
+  });
+  await mkdir(dirname(config), { recursive: true });
+  await writeFile(config, rules);
   const launch = await geminiLaunch('antigravity', original, directory, key);
   assert.equal(launch.env.GEMINI_API_KEY, key);
   assert.equal(launch.env.HOME, original.HOME);
   assert.equal(original.GEMINI_API_KEY, 'ambient');
-  assert.equal(launch.geminiDir, saved.setup.configHome);
-  assert.deepEqual(
-    JSON.parse(await readFile(join(launch.geminiDir, 'antigravity-cli', 'settings.json'), 'utf8')),
-    { modelProvider: 'gemini' },
-  );
+  assert.equal(saved.setup.configHome, join(homedir(), '.gemini'));
+  assert.equal(launch.useGeminiApiKey, true);
+  assert.equal(await readFile(config, 'utf8'), rules);
   const cleared = await manager.configure({ clear: true }, true);
   assert.equal(cleared.setup.maskedCredential, undefined);
   assert.equal(await readSavedGeminiApiKey(directory, 'antigravity'), undefined);

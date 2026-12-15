@@ -41,7 +41,7 @@ _Check the model ID and protocol on the saved row. A saved row alone does not te
 
 In **Settings → Runtime → Antigravity**, you can use the existing CLI sign-in or enter a Gemini API key and choose **Verify and save**. The Runtime checks access to the model catalog without sending a chat message. If verification fails, the previous key stays in use.
 
-The model picker keeps the reasoning levels and execution IDs reported by Antigravity. With an API key, hi harness adds chat models from the Gemini API only when the installed CLI accepts their IDs in a temporary session. If the API is unavailable, the CLI model list remains available.
+The model picker keeps the reasoning levels and execution IDs reported by Antigravity. With an API key, hi harness adds chat models from the Gemini API only when the installed CLI accepts their IDs in a temporary session. If a page fails to load, the picker keeps the CLI models and any models it has already loaded. It retries the catalog on the next refresh.
 
 Claude Code lists the models returned by the connected CLI on the Runtime Service host. It preserves its own local permission settings by default unless you choose an explicit session permission mode.
 
@@ -58,6 +58,8 @@ A new side chat initially uses the beginning of your first message as its title.
 Under **Settings → Models → Side chat title model**, you can pick a lightweight model. Leave the setting at its default to use the first turn’s model. If the opening harness cannot use the selected model or generation fails, the chat keeps its temporary title. In the default distribution, Codex, Pi, and OpenCode 2.x support background title generation. DeepSeek Harness (DSH), Antigravity, Claude Code, and OpenCode 1.x keep the temporary title. You can rename the chat at any time. A generated title never replaces a name you set.
 
 ## Antigravity permissions
+
+Saving or clearing an API key keeps your existing Antigravity side chats and host settings. The installed CLI enforces the rules in `~/.gemini/antigravity-cli/settings.json`. If you rely on these rules, use a recent CLI. Version 1.5.26 can ignore deny rules in ACP sessions. New installations through hi harness use 1.5.31.
 
 Choose a permission mode from the chat menu.
 

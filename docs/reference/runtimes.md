@@ -28,4 +28,6 @@ The build selection is in `distributions/public/harness.build.json`. Check the a
 
 In **Settings → Runtime**, an administrator can save a separate Gemini API key for each CLI. The Runtime checks the new key against the Gemini model catalog before replacing the previous key. If the check fails, the previous key stays in use. To verify a model response, send a message using that runtime.
 
-Each CLI uses its own settings and session directory while a saved key is active. Clearing the key restores that CLI’s original environment and leaves the other CLI unchanged. An existing CLI sign-in can work without a saved key. Settings shows an unverified sign-in when it cannot confirm that login.
+Antigravity uses the host’s settings and session directory even with a saved key. Gemini CLI uses a separate settings and session directory while its key is active. For a custom catalog endpoint, set `GOOGLE_GEMINI_BASE_URL` for Antigravity or `GEMINI_API_BASE_URL` for Gemini CLI.
+
+Clearing the key restores that CLI’s original environment and leaves the other CLI unchanged. An existing CLI sign-in can work without a saved key. Settings shows an unverified sign-in when it cannot confirm that login.

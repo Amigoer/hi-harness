@@ -1206,7 +1206,9 @@ export const zhCN = {
   'settings.harnessSettings.antigravitySignIn':
     '可沿用已有登录。如需登录，在服务主机运行 agy acp --login，然后重新检查。',
   'settings.harnessSettings.antigravityApiKeyHint':
-    '密钥仅用于 Antigravity，保存后使用独立的配置和会话目录。清除后恢复原有 CLI 配置。',
+    '密钥仅用于 Antigravity，沿用主机上的权限规则和会话记录。清除后恢复 CLI 原有的登录方式。',
+  'settings.harnessSettings.geminiSetupLoadFailed': '无法读取 API Key 设置。',
+  'settings.harnessSettings.geminiUpdateSuperseded': '已收到更新的请求，本次操作已取消。',
   'settings.harnessSettings.antigravityVerifyKey': '验证并保存',
   'settings.harnessSettings.geminiSignIn':
     '首次对话前，请在服务主机终端配置 GEMINI_API_KEY，或使用 Google Workspace / Enterprise 账号登录 gemini 并设置 GOOGLE_CLOUD_PROJECT，再点击「重新检查」。',
@@ -4763,7 +4765,9 @@ export const en = {
   'settings.harnessSettings.antigravitySignIn':
     'You can use your existing sign-in. To sign in, run agy acp --login on the Runtime host, then click Check again.',
   'settings.harnessSettings.antigravityApiKeyHint':
-    'Saving a key gives Antigravity its own settings and session directory. Clear the key to restore the original CLI configuration.',
+    'Only Antigravity uses this key. It keeps the host’s permission rules and session history. Clear the key to restore the original CLI sign-in method.',
+  'settings.harnessSettings.geminiSetupLoadFailed': 'Could not load API key settings.',
+  'settings.harnessSettings.geminiUpdateSuperseded': 'A newer request cancelled this change.',
   'settings.harnessSettings.antigravityVerifyKey': 'Verify and save',
   'settings.harnessSettings.geminiSignIn':
     'Before the first conversation, set GEMINI_API_KEY on the Runtime Service host, or sign in to gemini with a Google Workspace / Enterprise account and set GOOGLE_CLOUD_PROJECT, then click Check again.',

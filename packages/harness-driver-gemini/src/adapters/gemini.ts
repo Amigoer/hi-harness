@@ -154,14 +154,17 @@ export class GeminiDriver extends AcpSessionDriver {
     created: AcpSessionResult,
     env: NodeJS.ProcessEnv,
   ): Promise<{ models: HarnessModel[]; cacheable: boolean }> {
-    const apiModels = await fetchGeminiApiModels(env.GEMINI_API_KEY, env.GEMINI_API_BASE_URL);
+    const { models: apiModels, cacheable } = await fetchGeminiApiModels(
+      env.GEMINI_API_KEY,
+      env.GEMINI_API_BASE_URL,
+    );
     if (this.requireAuthenticatedCatalog && !apiModels.length) {
       return { models: [], cacheable: false };
     }
     const models = mergeDiscoveredModels(extractAcpModels(created), apiModels);
     return {
       models,
-      cacheable: models.length > 0 && (!env.GEMINI_API_KEY?.trim() || apiModels.length > 0),
+      cacheable: cacheable && models.length > 0,
     };
   }
 

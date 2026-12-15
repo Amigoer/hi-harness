@@ -13,6 +13,7 @@ const hangSteer = process.env.MOCK_ACP_HANG_STEER === '1';
 const mockVersion = process.env.MOCK_ACP_VERSION || '1.5.27';
 const hasProcessPerSession = process.argv.includes('--process-per-session');
 let currentModel = 'gemini-4-neon-high';
+let authenticated = false;
 let currentMode = 'default';
 let activePromptId = null;
 let thirdId;
@@ -32,7 +33,32 @@ rl.on('line', async (line) => {
   if (!line.trim()) return;
   const msg = JSON.parse(line);
   if (msg.method && msg.id !== undefined) {
+    if (
+      process.env.MOCK_REQUIRE_GEMINI_AUTH &&
+      ['session/new', 'session/resume', 'session/load'].includes(msg.method) &&
+      (!authenticated || process.argv.includes('--gemini-dir'))
+    ) {
+      send({
+        jsonrpc: '2.0',
+        id: msg.id,
+        error: {
+          code: -32000,
+          message: 'Expected API key authentication in the host session directory',
+        },
+      });
+      return;
+    }
     switch (msg.method) {
+      case 'authenticate':
+        authenticated = msg.params?.methodId === 'gemini-api-key' && !!process.env.GEMINI_API_KEY;
+        if (authenticated) send({ jsonrpc: '2.0', id: msg.id, result: {} });
+        else
+          send({
+            jsonrpc: '2.0',
+            id: msg.id,
+            error: { code: -32000, message: 'Authentication failed' },
+          });
+        break;
       case 'initialize':
         send({
           jsonrpc: '2.0',

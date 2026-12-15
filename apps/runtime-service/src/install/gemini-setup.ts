@@ -87,20 +87,11 @@ export async function geminiLaunch(
   env: NodeJS.ProcessEnv,
   directory: string,
   savedKey?: string,
-): Promise<{ env: NodeJS.ProcessEnv; geminiDir?: string }> {
+): Promise<{ env: NodeJS.ProcessEnv; useGeminiApiKey?: boolean }> {
   const key = savedKey?.trim();
   if (!key) return { env };
   if (kind === 'gemini') return { env: await applyGeminiAuthEnvironment(env, directory, key) };
-  // Scope the provider and native session files to agy. Do not change HOME or the user's CLI login.
-  const geminiDir = join(directory, 'harnesses', 'antigravity-home', '.gemini');
-  const settingsDir = join(geminiDir, 'antigravity-cli');
-  await ensurePrivateDirectory(settingsDir);
-  await updatePrivateTextFile(join(settingsDir, 'settings.json'), (current) => {
-    const settings = current ? JSON.parse(current) : {};
-    if (current && settings.modelProvider === 'gemini') return current;
-    return JSON.stringify({ ...settings, modelProvider: 'gemini' });
-  });
-  return { geminiDir, env: { ...env, GEMINI_API_KEY: key } };
+  return { useGeminiApiKey: true, env: { ...env, GEMINI_API_KEY: key } };
 }
 
 function maskApiKey(key: string): string {
@@ -109,6 +100,7 @@ function maskApiKey(key: string): string {
 }
 
 function probeSignature(
+  kind: GeminiRuntime,
   entry: DiscoveredEntry,
   effectiveKey: string | undefined,
   env: NodeJS.ProcessEnv,
@@ -119,9 +111,8 @@ function probeSignature(
     entry.version,
     ...entry.args,
     keyDigest,
-    env.GEMINI_API_BASE_URL,
-    env.GOOGLE_GEMINI_BASE_URL,
-    env.GEMINI_CLI_HOME,
+    kind === 'antigravity' ? env.GOOGLE_GEMINI_BASE_URL : env.GEMINI_API_BASE_URL,
+    kind === 'gemini' ? env.GEMINI_CLI_HOME : undefined,
     env.GOOGLE_CLOUD_PROJECT?.trim() ?? '',
     env.GOOGLE_CLOUD_PROJECT_ID?.trim() ?? '',
   ]);
@@ -164,6 +155,8 @@ export function createGeminiSetupManager(options: {
   const target = options.kind ?? 'gemini';
   const failureProbeTtlMs = options.failureProbeTtlMs ?? DEFAULT_FAILURE_PROBE_TTL_MS;
   const now = options.now ?? Date.now;
+  let generation = 0;
+  let writes = Promise.resolve();
   let cachedProbe: { signature: string; apiKeyVerified: boolean; expiresAt?: number } | undefined;
   let inFlightProbe: { signature: string; promise: Promise<boolean> } | undefined;
 
@@ -218,7 +211,7 @@ export function createGeminiSetupManager(options: {
     // Project IDs and a native login are independent. Do not start interactive OAuth on a status read.
     const apiKeyVerified =
       entry && effectiveKey
-        ? await probeOnce(probeSignature(entry, effectiveKey, effectiveEnv), entry, launch)
+        ? await probeOnce(probeSignature(kind, entry, effectiveKey, effectiveEnv), entry, launch)
         : false;
     return {
       kind,
@@ -230,9 +223,7 @@ export function createGeminiSetupManager(options: {
       modelReady: false,
       host,
       user,
-      configHome:
-        launch.geminiDir ??
-        join((kind === 'gemini' && effectiveEnv.GEMINI_CLI_HOME) || homedir(), '.gemini'),
+      configHome: join((kind === 'gemini' && effectiveEnv.GEMINI_CLI_HOME) || homedir(), '.gemini'),
       ...(savedKey ? { maskedCredential: maskApiKey(savedKey) } : {}),
       ...(kind === 'gemini' && { commandHint: 'export GEMINI_API_KEY="<your-api-key>"' }),
       canManage,
@@ -250,33 +241,45 @@ export function createGeminiSetupManager(options: {
         'Runtime installation management requires an administrator credential',
       );
     }
-    if (input.clear) {
-      inFlightProbe = undefined;
-      cachedProbe = undefined;
-      await saveGeminiApiKey(options.directory, undefined, target);
-      await options.invalidate();
-      return { status: 'completed', setup: await status(target, canManage) };
-    }
-    const key = input.apiKey?.trim() ?? '';
-    if (!key || /[\r\n\0]/.test(key)) {
+    const key = input.clear ? undefined : input.apiKey?.trim();
+    if (!input.clear && (!key || /[\r\n\0]/.test(key))) {
       throw new ApplicationError('invalid_request', 'Invalid Gemini API key');
     }
-    const entry = await options.discover(target);
-    if (!entry) throw new ApplicationError('unavailable', 'harness_cli_missing');
-    const baseEnv = await localHarnessEnvironment(process.env);
-    const launch = await geminiLaunch(target, baseEnv, options.directory, key);
-    const ready = await verifyGeminiCatalog(target, entry, launch);
-    if (!ready) {
-      return { status: 'failed', setup: await status(target, canManage) };
+    const request = ++generation;
+    let verified: typeof cachedProbe;
+    if (key) {
+      const entry = await options.discover(target);
+      if (!entry) throw new ApplicationError('unavailable', 'harness_cli_missing');
+      const baseEnv = await localHarnessEnvironment(process.env);
+      const launch = await geminiLaunch(target, baseEnv, options.directory, key);
+      if (await verifyGeminiCatalog(target, entry, launch)) {
+        verified = {
+          signature: probeSignature(target, entry, key, launch.env),
+          apiKeyVerified: true,
+        };
+      } else {
+        return {
+          status: request === generation ? 'failed' : 'cancelled',
+          setup: await status(target, canManage),
+        };
+      }
     }
-    await saveGeminiApiKey(options.directory, key, target);
-    inFlightProbe = undefined;
-    cachedProbe = {
-      signature: probeSignature(entry, key, launch.env),
-      apiKeyVerified: true,
+
+    // Verification can run concurrently. Serialize only writes so clear never waits
+    // for an older network request, even when a secret-store write is already in progress.
+    const commit = async () => {
+      if (key && request !== generation) return;
+      await saveGeminiApiKey(options.directory, key, target);
+      inFlightProbe = undefined;
+      cachedProbe = verified;
+      await options.invalidate();
     };
-    await options.invalidate();
-    return { status: 'completed', setup: await status(target, canManage) };
+    writes = writes.then(commit, commit);
+    await writes;
+    return {
+      status: request === generation ? 'completed' : 'cancelled',
+      setup: await status(target, canManage),
+    };
   }
 
   return { status, configure };

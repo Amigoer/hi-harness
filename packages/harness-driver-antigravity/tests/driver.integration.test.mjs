@@ -104,6 +104,40 @@ test('Antigravity accepts edits but still asks about commands, and Full works wi
   await assert.rejects(unsupported.createConversation({ permission: 'auto' }), /Mode unavailable/);
 });
 
+test('Antigravity authenticates new and resumed sessions in the host directory with a managed key', async (t) => {
+  const harness = createScriptedHarness({
+    useGeminiApiKey: true,
+    env: { GEMINI_API_KEY: 'mock-credential', MOCK_REQUIRE_GEMINI_AUTH: '1' },
+  });
+  t.after(() => harness.dispose());
+  const session = await harness.createConversation();
+  await harness.closeSession(session.id);
+  const resumed = await harness.resumeSession(session);
+  assert.equal((await harness.run(resumed.id, 'HELLO')).status, 'completed');
+  await harness.closeSession(resumed.id);
+});
+
+test('Antigravity never sends a key to a base URL configured only for Gemini CLI', async (t) => {
+  const origins = [];
+  t.mock.method(globalThis, 'fetch', async (url, { headers }) => {
+    origins.push([new URL(url).origin, headers['x-goog-api-key']]);
+    return Response.json({
+      models: [{ name: 'models/gemini-pro', supportedGenerationMethods: ['generateContent'] }],
+    });
+  });
+  const harness = createScriptedHarness({
+    requireAuthenticatedCatalog: true,
+    env: {
+      GEMINI_API_KEY: 'mock-credential',
+      GEMINI_API_BASE_URL: 'https://gemini-cli-only.invalid',
+      GOOGLE_GEMINI_BASE_URL: undefined,
+    },
+  });
+  t.after(() => harness.dispose());
+  assert.equal((await harness.listModels())[0]?.id, 'gemini-pro');
+  assert.deepEqual(origins, [['https://generativelanguage.googleapis.com', 'mock-credential']]);
+});
+
 test('Antigravity only offers extra API models accepted by the discovery session', async (t) => {
   const keys = [];
   const server = createServer((req, res) => {
@@ -112,9 +146,10 @@ test('Antigravity only offers extra API models accepted by the discovery session
       return res.writeHead(503).end();
     const secondPage =
       new URL(req.url, 'http://localhost').searchParams.get('pageToken') === 'page 2';
+    if (secondPage && keys.length === 3) return res.writeHead(503).end();
     const ids = secondPage
       ? ['gemini-verified', 'gemini-refused', 'gemini-tts', 'imagen']
-      : ['gemini-4-neon', 'gemini-4-neon-high'];
+      : ['gemini-4-neon', 'gemini-4-neon-high', 'gemini-page-one'];
     const models = ids.map((id) => ({
       name: 'models/' + id,
       displayName: 'API ' + id,
@@ -139,15 +174,20 @@ test('Antigravity only offers extra API models accepted by the discovery session
   const chat = await harness.createConversation();
   const native = await harness.listModels();
   assert.equal(native.length, 2);
+  const partial = await harness.listModels();
+  assert.deepEqual(
+    partial.map((x) => x.id),
+    [...native.map((x) => x.id), 'gemini-page-one'],
+  );
   const models = await harness.listModels();
   assert.deepEqual(
     models.map((x) => x.id),
-    [...native.map((x) => x.id), 'gemini-verified'],
+    [...partial.map((x) => x.id), 'gemini-verified'],
   );
   assert.equal(models[0].name, native[0].name);
   assert.equal(models[0].description, 'Description gemini-4-neon-high');
   assert.deepEqual(await harness.listModels(), models);
-  assert.deepEqual(keys, ['mock-credential', 'mock-credential', 'mock-credential']);
+  assert.deepEqual(keys, Array(5).fill('mock-credential'));
   assert.match((await harness.run(chat.id, 'unchanged')).text, /model=gemini-4-neon-high/);
   await harness.setSessionModel(chat.id, { id: 'gemini-verified' });
   assert.match((await harness.run(chat.id, 'updated')).text, /model=gemini-verified/);

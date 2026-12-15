@@ -99,7 +99,7 @@ function configureRuntimeProfile(
     command?: string;
     commandArgs?: string[];
     entryIdentity?: string | null;
-    geminiDir?: string;
+    useGeminiApiKey?: boolean;
   }> {
     const commandAlias = kind === 'antigravity' ? 'agy' : kind === 'claude-code' ? 'claude' : kind;
     const installations =
