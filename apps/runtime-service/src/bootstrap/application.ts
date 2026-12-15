@@ -3,6 +3,7 @@ import { isLocalExecutableFile } from '@hi-harness/fs';
 import { homedir } from 'node:os';
 import {
   acpEntryIdentity,
+  openCodeTransport,
   harnessKinds,
   installPluginPackage,
   latestPluginRelease,
@@ -2738,7 +2739,20 @@ async function startWithProvider(
       },
     });
     let stopping: Promise<void> | undefined;
+    // Only the local desktop owner may use the OS user's OpenCode credentials and history.
+    // Re-evaluate the owner on restore so changing the Gateway configuration cannot grant access.
+    async function useHostOpenCode(scope: DataScope) {
+      if (!privateGatewayLocal || dependencies.authenticate || config.accounts.length !== 1)
+        return false;
+      const account = await activeLocalAccount(config.accounts[0]!);
+      return (
+        account.manageHarnesses === true &&
+        account.tenantId === scope.tenantId &&
+        account.accountId === scope.accountId
+      );
+    }
     const localRuntimes: RuntimeServiceHandle['localRuntimes'] = nativeRuntime && {
+      useHostOpenCode,
       async connection(scope: DataScope) {
         const context = await agents.resolve(
           { scope, principalId: scope.accountId, requestId: randomUUID(), traceId: randomUUID() },
@@ -2809,8 +2823,11 @@ async function startWithProvider(
               else if (requestedKind && (!entry || entry.unsupportedOpenCode))
                 await nativeRuntime?.runtimes.invalidateManagedEntry(kind);
               status[kind] = Boolean(entry && !entry.unsupportedOpenCode);
-              if (kind === 'opencode' && entry?.version?.startsWith('2.'))
-                status.openCodeAcpVersion = entry.version;
+              if (kind === 'opencode' && entry?.version && !entry.unsupportedOpenCode) {
+                status.openCodeVersion = entry.version;
+                if (openCodeTransport(entry.version) === 'acp')
+                  status.openCodeAcpVersion = entry.version;
+              }
               if (entry?.unsupportedOpenCode)
                 status.unsupportedOpenCode = entry.unsupportedOpenCode;
             }),
@@ -2847,7 +2864,7 @@ async function startWithProvider(
                 'forbidden',
                 'Only the account owner can inspect its native login',
               );
-            return dependencies.openCodeSetup!(context.scope);
+            return dependencies.openCodeSetup!(context.scope, await useHostOpenCode(context.scope));
           },
         }),
         setupStatus: (kind, canManage) => dshSetup!.status(kind, canManage),

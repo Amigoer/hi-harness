@@ -22,10 +22,12 @@ export const installableHarnessKinds = [
 export type InstallableHarnessKind = (typeof installableHarnessKinds)[number];
 export interface OpenCodeSetupStatus {
   hasCredentials: boolean;
-  /** Run on the Runtime host to sign in to the managed account and agent's native profile. */
+  /** Run on the Runtime host in the same OpenCode environment as the managed CLI. */
   command: string;
 }
 export type HarnessInstallationStatus = Partial<Record<InstallableHarnessKind, boolean>> & {
+  /** Usable default on the Runtime host, across supported transports. */
+  openCodeVersion?: string;
   /** Version of a local OpenCode CLI with a verified ACP connection. */
   openCodeAcpVersion?: string;
   /** Only present when OpenCode was found but no CLI compatible with the local driver was found. */

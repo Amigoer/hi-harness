@@ -1,6 +1,6 @@
 # OpenCode Driver
 
-OpenCode 1.x uses the HTTP API and native plugin bridge. For a local OpenCode 2.x CLI, the Runtime launches `opencode acp` and uses the session’s HTTP MCP server for hi harness tools. Each account and agent has a separate workspace and native data directory.
+OpenCode 1.x uses the HTTP API and native plugin bridge. For a local OpenCode 2.x CLI, the Runtime launches `opencode acp` and uses the session’s HTTP MCP server for hi harness tools. Each account and agent has a separate workspace. On a private single-owner desktop, managed OpenCode uses the service user’s existing OpenCode login and configuration. Shared services isolate native data by account and agent. For managed HTTP servers, the Runtime writes its bridge and custom providers to a private configuration file.
 
 ## 边界与接入
 
@@ -20,4 +20,4 @@ HH_NATIVE_OPENCODE_V2=1 node --import ./scripts/dev/distribution.mjs --test test
 
 The tests connect the installed CLI to a loopback model provider, switch an existing conversation from DSH to OpenCode, change models, read a history reference and resume after a Runtime restart. They also check saved default reasoning settings against the native MiMo model, fork a native session, verify token accounting, generate a sidechat title, recover a completed native child task, and exercise provider quota errors.
 
-A declarative 2.x profile uses `kind: "opencode"`, `transport: "acp"`, a working `directory`, a dedicated `home` for native state and credentials, and a `scope` containing the tenant, account, and agent IDs. Set `command` to pin an executable. Without it, the Runtime discovers a compatible installed 2.x CLI. The managed connection creates its own scoped home automatically.
+A declarative 2.x profile uses `kind: "opencode"`, `transport: "acp"`, a working `directory`, a dedicated `home` for native state and credentials, and a `scope` containing the tenant, account, and agent IDs. Set `command` to pin an executable. Without it, the Runtime discovers a compatible installed ACP CLI. The desktop checks the service host’s `opencode` on `PATH` first when setting up a managed connection.

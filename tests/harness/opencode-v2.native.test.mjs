@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { channel } from 'node:diagnostics_channel';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -73,6 +73,7 @@ test(
         return;
       }
       requests.push(body);
+      if (body.model === 'fixture') assert.equal(req.headers.authorization, 'Bearer fixture');
       const messages = body.messages ?? [];
       const last = messages.at(-1);
       const followup = messages.some(
@@ -153,8 +154,22 @@ test(
       res.end(chunk(delta, null) + chunk({}, call ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n');
     });
     await new Promise((resolve) => provider.listen(0, '127.0.0.1', resolve));
-    const previous = process.env.OPENCODE_CONFIG_CONTENT;
-    process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
+    // Treat an isolated OS home as the user's pre-existing terminal installation.
+    const host = join(root, 'host');
+    const home = {
+      HOME: host,
+      USERPROFILE: host,
+      XDG_CONFIG_HOME: join(host, 'config'),
+      XDG_DATA_HOME: join(host, 'data'),
+      XDG_STATE_HOME: join(host, 'state'),
+      XDG_CACHE_HOME: join(host, 'cache'),
+    };
+    const original = process.env;
+    process.env = { ...original, ...home };
+    for (const key of Object.keys(process.env))
+      if (key.startsWith('OPENCODE_')) delete process.env[key];
+    const configDir = join(home.XDG_CONFIG_HOME, 'opencode');
+    const providerConfig = {
       model: 'hh-local-test/fixture',
       providers: {
         'hh-local-test': {
@@ -162,7 +177,6 @@ test(
           package: '@ai-sdk/openai-compatible',
           settings: {
             baseURL: 'http://127.0.0.1:' + provider.address().port + '/v1',
-            apiKey: 'fixture',
           },
           models: {
             fixture: {
@@ -173,16 +187,35 @@ test(
           },
         },
       },
-    });
+    };
     let service, managed;
     t.after(async () => {
       managed?.close();
       await service?.stop();
-      if (previous === undefined) delete process.env.OPENCODE_CONFIG_CONTENT;
-      else process.env.OPENCODE_CONFIG_CONTENT = previous;
+      process.env = original;
       provider.closeAllConnections();
       await new Promise((resolve) => provider.close(resolve));
       await rm(root, { recursive: true, force: true });
+    });
+    await mkdir(configDir, { recursive: true });
+    const configFile = join(configDir, 'opencode.json');
+    await writeFile(configFile, JSON.stringify(providerConfig));
+    const credentials = join(host, 'fixture.json');
+    await writeFile(
+      credentials,
+      JSON.stringify([
+        {
+          id: 'fixture',
+          integrationID: 'hh-local-test',
+          label: 'Fixture',
+          active: true,
+          value: { type: 'key', key: 'fixture' },
+        },
+      ]),
+    );
+    await promisify(execFile)('opencode', ['auth', 'import', '--standalone', credentials], {
+      cwd: host,
+      env: process.env,
     });
     const token = 'opencode-fixture-account-token';
     const runtimeConfigPath = join(root, 'profiles.json');
@@ -246,14 +279,15 @@ test(
     const installed = await client.harnessInstallation('opencode');
     assert.equal(installed.opencode, true);
     assert.match(installed.openCodeAcpVersion, /^2\./);
+    assert.equal(installed.openCodeVersion, installed.openCodeAcpVersion);
     const desktopScan = await client.harnessInstallations();
     assert.equal(desktopScan.opencode, true);
     assert.equal(desktopScan.openCodeAcpVersion, installed.openCodeAcpVersion);
     const { profileId } = await client.connectHarness('opencode');
     assert.equal((await client.connectHarness('opencode')).profileId, profileId);
     const login = await client.openCodeSetup();
-    assert.equal(login.hasCredentials, false);
-    assert.ok(login.command.includes(profileId));
+    assert.equal(login.hasCredentials, true);
+    assert.doesNotMatch(login.command, /HOME=|XDG_|fixture/);
     assert.ok(login.command.includes('login'));
     const models = await client.models(profileId);
     assert.ok(models.some((m) => m.provider === 'hh-local-test' && m.id === 'fixture'));
@@ -328,6 +362,7 @@ test(
       2,
     );
     assert.ok(next);
+    assert.notEqual(next, first);
     const today = new Date().toISOString().slice(0, 10);
     const usage = await client.modelUsage({
       startDate: today,
@@ -362,7 +397,6 @@ test(
     assert.equal(sessions.supportsTranscript, true);
     const summary = sessions.items.find((item) => item.nativeSessionId === first);
     assert.ok(summary);
-    assert.notEqual(next, first);
     const resumedHistory = await client.resumeHistorySession(profileId, summary);
     assert.deepEqual(
       resumedHistory.messages.map(({ role, text }) => [role, text]),
@@ -409,6 +443,9 @@ test(
     await service.stop();
     service = undefined;
     await start();
+    await checkReference(first, firstTranscript);
+    assert.equal((await client.openCodeSetup()).hasCredentials, true);
+    assert.deepEqual(JSON.parse(await readFile(configFile, 'utf8')), providerConfig);
     await send(
       'HH_THIRD_TURN: continue after restart.',
       ['Hello from OpenCode 2.', 'Received the follow-up.', 'Back after restart.'],
@@ -443,7 +480,6 @@ test(
       'saved-chat-completions',
       'saved-responses',
     ]);
-    await checkReference(first, firstTranscript);
     for (const { model, usage } of providerTurns) {
       assert.deepEqual(
         usage,
@@ -498,6 +534,18 @@ test(
         env: {
           ...process.env,
           HOME: root,
+          OPENCODE_CONFIG_CONTENT: JSON.stringify({
+            providers: {
+              'hh-local-test': {
+                ...providerConfig.providers['hh-local-test'],
+                settings: {
+                  ...providerConfig.providers['hh-local-test'].settings,
+                  apiKey: 'fixture',
+                },
+              },
+            },
+            model: providerConfig.model,
+          }),
           XDG_CONFIG_HOME: join(root, 'child-config'),
           XDG_DATA_HOME: join(root, 'child-data'),
           XDG_STATE_HOME: join(root, 'child-state'),
@@ -614,6 +662,8 @@ test(
     );
     const other = models.find((m) => m.reasoningEfforts?.length);
     assert.ok(other);
+    assert.equal(harness.canSetSessionModel(saved.id, other), true);
+    assert.equal(harness.canSetSessionModel(saved.id, { ...selected, id: 'missing-model' }), false);
     await harness.setSessionModel(saved.id, {
       id: other.id,
       provider: other.provider,
@@ -662,8 +712,6 @@ test(
       await harness.dispose();
       await rm(directory, { recursive: true, force: true });
     });
-    assert.equal(harness.canSetSessionModel(saved.id, other), true);
-    assert.equal(harness.canSetSessionModel(saved.id, { ...selected, id: 'missing-model' }), false);
     const seed = await harness.createConversation({});
     const { info } = JSON.parse(
       (await cli('session', 'export', '--standalone', seed.nativeId)).stdout,

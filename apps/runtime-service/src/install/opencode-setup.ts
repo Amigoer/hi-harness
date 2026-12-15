@@ -3,7 +3,9 @@ import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { ApplicationError, type OpenCodeSetupStatus } from '@hi-harness/contracts';
 import { z } from 'zod';
-import type { createHarnessInstallations } from './harness-tools.js';
+import { openCodeTransport, type createHarnessInstallations } from './harness-tools.js';
+import { installEnvironment } from './environment.js';
+
 export function openCodePaths(root: string): Record<string, string> {
   return {
     HOME: root,
@@ -19,20 +21,26 @@ export function openCodePaths(root: string): Record<string, string> {
   };
 }
 
+export function openCodeEnvironment(isolatedRoot?: string): NodeJS.ProcessEnv {
+  return isolatedRoot
+    ? { ...installEnvironment(isolatedRoot), ...openCodePaths(isolatedRoot) }
+    : { ...process.env };
+}
+
 export async function openCodeLoginStatus(
-  root: string,
+  root: string | undefined,
   installations: ReturnType<typeof createHarnessInstallations>,
   signal: AbortSignal,
 ): Promise<OpenCodeSetupStatus> {
-  const tool = await installations.discover('opencode', false, signal, 2);
-  if (!tool?.version?.startsWith('2.'))
-    throw new ApplicationError('unavailable', 'OpenCode 2 is unavailable');
-  const paths = openCodePaths(root);
+  const tool = await installations.discover('opencode', false, signal, 'acp');
+  if (!tool || tool.unsupportedOpenCode || openCodeTransport(tool.version) !== 'acp')
+    throw new ApplicationError('unavailable', 'OpenCode ACP is unavailable');
+  const paths = root ? openCodePaths(root) : {};
   const { stdout } = await promisify(execFile)(
     tool.command,
     [...tool.args, 'auth', 'list', '--format', 'json', '--standalone'],
     {
-      env: { ...process.env, ...paths },
+      env: openCodeEnvironment(root),
       signal,
       timeout: 15000,
       maxBuffer: 1024 * 1024,
@@ -46,15 +54,16 @@ export async function openCodeLoginStatus(
   const quote = (value: string) =>
     "'" + value.replaceAll("'", process.platform === 'win32' ? "''" : "'\\''") + "'";
   const entries = Object.entries(paths);
-  const command =
-    process.platform === 'win32'
+  const login = args.map(quote).join(' ');
+  const command = !root
+    ? (process.platform === 'win32' ? '& ' : '') + login
+    : process.platform === 'win32'
       ? '& (Get-Process -Id $PID).Path -NoProfile -Command ' +
         quote(
           entries.map(([key, value]) => '$env:' + key + '=' + quote(value)).join('; ') +
             '; & ' +
-            args.map(quote).join(' '),
+            login,
         )
-      : 'env ' +
-        [...entries.map(([key, value]) => key + '=' + value), ...args].map(quote).join(' ');
+      : 'env ' + entries.map(([key, value]) => quote(key + '=' + value)).join(' ') + ' ' + login;
   return { hasCredentials: accounts.length > 0, command };
 }

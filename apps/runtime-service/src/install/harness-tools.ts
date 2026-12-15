@@ -23,6 +23,7 @@ import {
   withPrivateTempDirectory,
   installPrivateDirectory,
   isLocalExecutableFile,
+  resolveLocalExecutableFile,
   isLocalRegularFile,
   isPrivateTempDirectoryError,
   listDirectories,
@@ -72,11 +73,18 @@ type ManagedInstallKind = 'pi' | 'opencode' | 'openclaw' | 'dsh' | 'antigravity'
 type Entry = { command: string; args: string[] };
 const direct = (command: string): Entry => ({ command, args: [] });
 const executableNames = (kind: InstallKind): readonly string[] =>
-  kind === 'antigravity' ? ['agy', 'antigravity'] : kind === 'claude-code' ? ['claude'] : [kind];
+  kind === 'antigravity'
+    ? ['agy', 'antigravity']
+    : kind === 'claude-code'
+      ? ['claude']
+      : kind === 'opencode'
+        ? ['opencode', 'opencode2']
+        : [kind];
 const versions: Record<ManagedInstallKind, string> = {
   dsh: '0.2.2-rc.5',
   pi: '1.5.2',
-  opencode: '1.19.5',
+  // Resolve the newest stable 2.x release only when an installation is requested.
+  opencode: '2.x',
   openclaw: '2026.10.9',
   antigravity: antigravityCliVersion,
 };
@@ -89,11 +97,24 @@ const piHashes: Record<string, string> = {
   'windows-x64': 'e6adb8cb8c84eca14391ad24b363de9d2be98a89ca3ba3fdee1fa4de32b7f2e8',
 };
 
+const openCodePackage = '@opencode/cli';
+function openCodeEntry(root: string, name = openCodePackage) {
+  return direct(join(root, 'node_modules', name, 'bin', 'opencode.exe'));
+}
+
+function* executableEntries(dir: string, name: string) {
+  yield direct(join(dir, windows ? name + '.exe' : name));
+  if (windows && name === 'opencode') {
+    // npm may only expose a .cmd shim. Probe its native executable directly.
+    yield openCodeEntry(dir);
+    yield openCodeEntry(dir, 'opencode-ai');
+  }
+}
+
 function managedEntry(kind: ManagedInstallKind, root: string): Entry {
   if (kind === 'antigravity') return direct(join(root, windows ? 'agy.exe' : 'antigravity'));
   if (kind === 'pi') return direct(join(root, 'pi', windows ? 'pi.exe' : 'pi'));
-  if (kind === 'opencode')
-    return direct(join(root, 'node_modules', 'opencode-ai', 'bin', 'opencode.exe'));
+  if (kind === 'opencode') return openCodeEntry(root);
   const script = kind === 'dsh' ? '@deepseek-ai/dsh/lib/bin.js' : 'openclaw/openclaw.mjs';
   return {
     command: join(root, 'runtime', 'node_modules', 'node', 'bin', windows ? 'node.exe' : 'node'),
@@ -300,7 +321,7 @@ async function installPackage(kind: ManagedInstallKind, stage: string, scratch: 
   }
   const installWith = await npmInstaller(scratch);
   if (kind === 'opencode')
-    await installWith(process.execPath, stage, ['opencode-ai@' + versions.opencode]);
+    await installWith(process.execPath, stage, [openCodePackage + '@' + versions.opencode]);
   else {
     // npm can replace binaries in its target tree during lifecycle scripts. Keep Node outside it.
     // The generic node package shells out to a global npm. Install its native payload directly.
@@ -323,10 +344,9 @@ function parseCliVersion(output: string) {
   return /\bv?(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)\b/.exec(output)?.[1];
 }
 
-// The local drivers support the 1.x HTTP API and the 2.x ACP CLI.
-function unsupportedOpenCode(kind: InstallKind, version: string) {
-  if (kind === 'opencode' && !/^[12]\./.test(version))
-    return { version, managedVersion: versions.opencode };
+// The version chooses the protocol to probe. Only a successful probe makes a CLI usable.
+export function openCodeTransport(version: string) {
+  return /^[01]\./.test(version) ? 'http' : 'acp';
 }
 
 // This lightweight probe only reads a CLI version.
@@ -351,6 +371,11 @@ export async function probeHarnessVersion(entry: Entry) {
 }
 
 export async function probeHarness(kind: InstallKind, entry: Entry, signal?: AbortSignal) {
+  const result = await inspectHarness(kind, entry, signal);
+  return typeof result === 'string' ? result : undefined;
+}
+
+async function inspectHarness(kind: InstallKind, entry: Entry, signal?: AbortSignal) {
   try {
     if (signal?.aborted) return;
     if (kind === 'claude-code') {
@@ -410,9 +435,8 @@ export async function probeHarness(kind: InstallKind, entry: Entry, signal?: Abo
       if (signal?.aborted) return;
       const version = parseCliVersion(result.stdout);
       if (!version) return;
-      // Only OpenCode 1.x uses serve. Probing its help on other versions can hang.
-      if (unsupportedOpenCode(kind, version)) return version;
-      if (kind === 'opencode' && version.startsWith('2.')) {
+      // Probing serve --help on an ACP CLI can hang. Verify the live ACP peer instead.
+      if (kind === 'opencode' && openCodeTransport(version) === 'acp') {
         const harness = createHarness('opencode', {
           transport: 'acp',
           directory: home,
@@ -426,12 +450,10 @@ export async function probeHarness(kind: InstallKind, entry: Entry, signal?: Abo
         signal?.addEventListener('abort', stop, { once: true });
         try {
           const info = await harness.describe();
-          return !signal?.aborted &&
-            info.availability === 'ready' &&
-            info.version === version &&
-            info.capabilities.tools
-            ? version
-            : undefined;
+          if (signal?.aborted) return;
+          if (info.availability === 'ready' && info.version === version && info.capabilities.tools)
+            return version;
+          return { version, managedVersion: versions.opencode };
         } finally {
           signal?.removeEventListener('abort', stop);
           await harness.dispose();
@@ -501,6 +523,12 @@ export function createHarnessInstallations(
   const tools = join(directory, 'harnesses', 'tools');
   const root = (kind: ManagedInstallKind) => join(tools, kind + '-' + versions[kind] + '-managed');
   async function* candidates(kind: InstallKind, signal?: AbortSignal): AsyncGenerator<Entry> {
+    if (kind === 'opencode') {
+      // Prefer the host's unqualified command, even when an earlier directory has only opencode2.
+      const path = (process.env.PATH ?? '').split(delimiter).filter(isAbsolute);
+      for (const name of executableNames(kind))
+        for (const dir of path) yield* executableEntries(dir, name);
+    }
     if (kind === 'codex') {
       const saved = await selection();
       if (saved.selected && isAbsolute(saved.selected)) yield direct(saved.selected);
@@ -516,7 +544,11 @@ export function createHarnessInstallations(
           return match?.[1] === kind && match[2] !== versions[kind];
         })
         .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
-      for (const name of otherVersions) yield managedEntry(kind, join(tools, name));
+      for (const name of otherVersions) {
+        const previous = join(tools, name);
+        yield managedEntry(kind, previous);
+        if (kind === 'opencode') yield openCodeEntry(previous, 'opencode-ai');
+      }
       // Entries installed by releases preceding the Runtime-managed layout.
       if (kind === 'opencode') yield direct(join(tools, 'opencode-1.19.5/bin/opencode'));
       if (kind === 'openclaw' && platform === 'darwin-arm64')
@@ -528,7 +560,8 @@ export function createHarnessInstallations(
     const home = homedir();
     const binaryNames = executableNames(kind);
     const dirs = [
-      ...(process.env.PATH ?? '').split(delimiter),
+      ...(kind === 'opencode' ? [] : (process.env.PATH ?? '').split(delimiter)),
+      ...(kind === 'opencode' ? [join(home, '.opencode/bin')] : []),
       join(home, '.local/bin'),
       join(home, 'Library/pnpm'),
       join(home, '.bun/bin'),
@@ -537,9 +570,7 @@ export function createHarnessInstallations(
     ];
     const directories = new Set(dirs.filter(isAbsolute));
     for (const dir of directories) {
-      for (const binaryName of binaryNames) {
-        yield direct(join(dir, windows ? binaryName + '.exe' : binaryName));
-      }
+      for (const binaryName of binaryNames) yield* executableEntries(dir, binaryName);
       if (windows && kind === 'openclaw')
         yield {
           command: process.execPath,
@@ -592,13 +623,13 @@ export function createHarnessInstallations(
     }
   }
   // Discovery and the Codex detail request can overlap. Share each live CLI probe.
-  const probes = new Map<string, Promise<string | null | undefined>>();
+  const probes = new Map<string, ReturnType<typeof inspectHarness>>();
   function probe(kind: InstallKind, entry: Entry, signal?: AbortSignal) {
-    if (signal) return probeHarness(kind, entry, signal);
+    if (signal) return inspectHarness(kind, entry, signal);
     const key = JSON.stringify([kind, entry.command, entry.args]);
     const existing = probes.get(key);
     if (existing) return existing;
-    const result = probeHarness(kind, entry).finally(() => probes.delete(key));
+    const result = inspectHarness(kind, entry).finally(() => probes.delete(key));
     probes.set(key, result);
     return result;
   }
@@ -612,9 +643,9 @@ export function createHarnessInstallations(
     kind: InstallKind,
     versionOnly = false,
     signal?: AbortSignal,
-    openCodeMajor?: 1 | 2,
+    transport?: 'http' | 'acp',
   ) {
-    if (kind !== 'codex') return find(kind, versionOnly, signal, openCodeMajor);
+    if (kind !== 'codex') return find(kind, versionOnly, signal, transport);
     if (signal) return find(kind, versionOnly, signal);
     if (versionOnly)
       return (inspectingCodex ??= find(kind, true).finally(() => {
@@ -628,24 +659,27 @@ export function createHarnessInstallations(
     kind: InstallKind,
     versionOnly = false,
     signal?: AbortSignal,
-    openCodeMajor?: 1 | 2,
+    transport?: 'http' | 'acp',
   ): Promise<Found | undefined> {
     if (!selectedHarnesses().includes(kind) || signal?.aborted) return;
     const seen = new Set<string>();
     let unsupported: Found | undefined;
-    let httpEntry: Found | undefined;
     for await (const entry of candidates(kind, signal)) {
       if (signal?.aborted) return;
       const key = JSON.stringify(entry);
       if (seen.has(key)) continue;
       seen.add(key);
-      if (
+      if (kind === 'opencode') {
+        const path = await resolveLocalExecutableFile(entry.command);
+        if (!path || seen.has(path)) continue;
+        seen.add(path);
+      } else if (
         !(await isLocalExecutableFile(entry.command)) ||
         (entry.args[0] && !(await isLocalRegularFile(entry.args[0])))
       )
         continue;
       if (signal?.aborted) return;
-      const version =
+      const result =
         versionOnly &&
         kind !== 'opencode' &&
         kind !== 'antigravity' &&
@@ -656,17 +690,14 @@ export function createHarnessInstallations(
             : await probeHarnessVersion(entry)
           : await probe(kind, entry, signal);
       if (signal?.aborted) return;
-      if (version) {
-        if (openCodeMajor && !version.startsWith(openCodeMajor + '.')) continue;
-        if (kind === 'opencode' && !openCodeMajor && version.startsWith('1.')) {
-          httpEntry ??= { ...entry, version };
+      if (result) {
+        if (typeof result !== 'string') {
+          if (!transport)
+            unsupported ??= { ...entry, version: result.version, unsupportedOpenCode: result };
           continue;
         }
-        const incompatible = unsupportedOpenCode(kind, version);
-        if (incompatible) {
-          unsupported ??= { ...entry, version, unsupportedOpenCode: incompatible };
-          continue;
-        }
+        const version = result;
+        if (transport && openCodeTransport(version) !== transport) continue;
         if (kind === 'codex' && (await selection()).lastVerified !== entry.command) {
           await updatePrivateTextFile(selectionFile, (current) =>
             JSON.stringify({ ...parseSelection(current), lastVerified: entry.command }),
@@ -675,7 +706,7 @@ export function createHarnessInstallations(
         return { ...entry, version };
       }
     }
-    return signal?.aborted ? undefined : (httpEntry ?? unsupported);
+    return signal?.aborted ? undefined : unsupported;
   }
   const pending = new Map<
     InstallKind,
@@ -698,7 +729,7 @@ export function createHarnessInstallations(
       await installPrivateDirectory(root(kind), async (stage, scratch) => {
         await installPackage(kind, stage, scratch);
         const version = await probeHarness(kind, managedEntry(kind, stage));
-        if (!version || unsupportedOpenCode(kind, version))
+        if (!version || (kind === 'opencode' && !/^2\.\d+\.\d+$/.test(version)))
           throw new Error('harness_install_probe_failed');
       });
     }
@@ -722,7 +753,7 @@ export function createHarnessInstallations(
     const results = await Promise.allSettled(
       entries.map(async (entry) => {
         const version = await probe('codex', entry);
-        return version ? { command: entry.command, version } : undefined;
+        return typeof version === 'string' ? { command: entry.command, version } : undefined;
       }),
     );
     const failure = results.find((result) => result.status === 'rejected');

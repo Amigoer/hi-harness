@@ -668,7 +668,9 @@ function AgentSelection({
     actionPending.current = true;
     setError('');
     try {
-      await setupHarness(kind, !!installed[kind]);
+      const result = await setupHarness(kind, !!installed[kind]);
+      if (kind === 'opencode' && result && desktopIdentity() === identity)
+        setSelected(result.profileId);
     } catch (error) {
       setError(
         t(
@@ -1006,7 +1008,9 @@ function AgentSelection({
                         ) : (
                           t(
                             installedCli
-                              ? 'settings.onboarding.connect'
+                              ? kind === 'opencode'
+                                ? 'settings.harnessSettings.setRuntime'
+                                : 'settings.onboarding.connect'
                               : 'settings.harnessSettings.installCli',
                           )
                         )}

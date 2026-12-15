@@ -107,7 +107,7 @@ function configureRuntimeProfile(
     const [env, selected] = await Promise.all([
       localHarnessEnvironment(native.env),
       kind === 'opencode'
-        ? installations?.discover(kind, true, undefined, 2)
+        ? installations?.discover(kind, true, undefined, 'acp')
         : installations?.discover(kind),
     ]);
     if (!installations) return { env };

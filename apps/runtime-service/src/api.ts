@@ -38,6 +38,7 @@ export interface RuntimeServiceHandle {
   /** Trusted, in-process desktop host control. Never exposed through the gateway. */
   localRuntimes?: {
     connection(scope: DataScope): Promise<string>;
+    useHostOpenCode?(scope: DataScope): Promise<boolean>;
     register(profile: RuntimeProfileConfiguration): void;
   };
 }

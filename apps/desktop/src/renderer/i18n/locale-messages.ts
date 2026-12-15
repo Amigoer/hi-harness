@@ -1079,6 +1079,7 @@ export const zhCN = {
   'settings.components.closeDetails': '关闭详情',
   'settings.petLibraryTools.removeNamedPet': '将从宠物列表中移除「{pet}」。',
   'settings.connections.signedIn': '已登录',
+  'settings.connections.signedOut': '未登录',
   'settings.connections.signInRequired': '请重新登录 hi 账号',
   'settings.connections.signInStatusCouldNot': '未能确认登录状态',
   'settings.connections.checkingInstallationAndSignIn': '正在检查安装和登录状态…',
@@ -1095,7 +1096,7 @@ export const zhCN = {
   'settings.harnessSettings.openCodeSignedIn': '已保存提供方凭据。',
   'settings.harnessSettings.openCodeSignedOut': '此配置尚未保存提供方凭据，可使用免费模型。',
   'settings.harnessSettings.openCodeLoginHint':
-    '在 Runtime 主机的终端运行以下命令，然后刷新登录状态。',
+    '如需登录或切换账号，可在 Runtime 主机的终端运行以下命令，然后刷新登录状态。',
   'settings.harnessSettings.openCodeRefreshLogin': '刷新登录状态',
   'settings.connections.details': '详情',
   'settings.connections.connecting': '连接中',
@@ -1303,7 +1304,6 @@ export const zhCN = {
   'settings.harnessSettings.installing': '安装中…',
   'settings.harnessSettings.installCli': '安装',
   'settings.harnessSettings.installVersion': '安装 {version}',
-  'settings.harnessSettings.connectOpenCodeVersion': '连接 OpenCode {version}',
   'settings.harnessSettings.opencodeVersionUnsupported':
     '已检测到 OpenCode {version}。本地连接当前不支持此版本。',
   'settings.harnessSettings.installCodex': '安装 Codex',
@@ -4591,6 +4591,7 @@ export const en = {
   'settings.components.closeDetails': 'Close details',
   'settings.petLibraryTools.removeNamedPet': 'Remove “{pet}” from your pet list.',
   'settings.connections.signedIn': 'Signed in',
+  'settings.connections.signedOut': 'Signed out',
   'settings.connections.signInRequired': 'Sign in to your hi account again',
   'settings.connections.signInStatusCouldNot': 'Sign-in status could not be verified',
   'settings.connections.checkingInstallationAndSignIn': 'Checking installation and sign-in…',
@@ -4612,7 +4613,7 @@ export const en = {
   'settings.harnessSettings.openCodeSignedOut':
     'No provider credentials are saved for this profile. Free models are available.',
   'settings.harnessSettings.openCodeLoginHint':
-    'Run this command in a terminal on the Runtime host, then refresh the sign-in status.',
+    'To sign in or change accounts, run this command on the Runtime host and refresh the sign-in status.',
   'settings.harnessSettings.openCodeRefreshLogin': 'Refresh sign-in status',
   'settings.connections.details': 'Details',
   'settings.connections.connecting': 'Connecting',
@@ -4841,7 +4842,6 @@ export const en = {
   'settings.harnessSettings.installing': 'Installing…',
   'settings.harnessSettings.installCli': 'Install',
   'settings.harnessSettings.installVersion': 'Install {version}',
-  'settings.harnessSettings.connectOpenCodeVersion': 'Connect OpenCode {version}',
   'settings.harnessSettings.opencodeVersionUnsupported':
     'Detected OpenCode {version}. This version is unsupported for local connections.',
   'settings.harnessSettings.installCodex': 'Install Codex',

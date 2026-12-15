@@ -117,9 +117,73 @@ test('zero-profile Runtime separates installation privileges from account-scoped
   assert.deepEqual(calls, ['pi', 'dsh']);
 });
 
-test('An unsupported OpenCode major is detected separately from a usable local connection', async (t) => {
+test('only a private single-owner Runtime reuses the host OpenCode environment', async (t) => {
+  const owner = localAccount('operator', true);
   const member = localAccount('member');
-  const unsupportedOpenCode = { version: '3.0.0', managedVersion: '1.19.5' };
+  const original = process.env;
+  const host = await mkdtemp(join(tmpdir(), 'hh-opencode-home-'));
+  t.after(async () => {
+    process.env = original;
+    await rm(host, { recursive: true, force: true });
+  });
+  process.env = {
+    ...original,
+    XDG_CONFIG_HOME: host,
+    OPENCODE_AUTH_CONTENT: 'fixture',
+    OPENCODE_CONFIG_CONTENT: '{}',
+  };
+  const script = join(host, 'opencode.cjs');
+  await writeFile(
+    script,
+    "console.log(process.env.OPENCODE_AUTH_CONTENT === 'fixture' ? '[{}]' : '[]')",
+  );
+  const installations = {
+    discover: async () => ({ command: process.execPath, args: [script], version: '2.4.6' }),
+  };
+  for (const accounts of [[owner], [owner, member], [member]]) {
+    const root = await mkdtemp(join(host, 'runtime-'));
+    const managed = createManagedHarnesses(root, root, installations);
+    t.after(() => managed.close());
+    let env;
+    const { request } = await start(t, accounts, {
+      harnessInstallations: installations,
+      openCodeSetup: managed.openCodeSetup,
+      connectManagedHarness: (control, scope, kind) =>
+        managed.connect(
+          {
+            ...control,
+            register: (profile) => {
+              env = profile.driver.options.env;
+            },
+          },
+          scope,
+          kind,
+        ),
+    });
+    const shared = accounts.length > 1 || accounts[0] === member;
+    const { token } = accounts[0];
+    assert.equal((await request(token, '/opencode/connect', {})).status, 200);
+    if (shared) {
+      assert.notEqual(env.XDG_CONFIG_HOME, host);
+      assert.ok(env.HOME.startsWith(root));
+      assert.equal(env.OPENCODE_AUTH_CONTENT, undefined);
+      assert.equal(env.OPENCODE_CONFIG_CONTENT, undefined);
+    } else {
+      assert.equal(env.XDG_CONFIG_HOME, host);
+      assert.equal(env.OPENCODE_AUTH_CONTENT, 'fixture');
+    }
+    if (accounts[0] === owner) {
+      const status = await request(token, '/opencode/setup');
+      assert.equal(status.status, 200);
+      assert.equal(status.body.hasCredentials, !shared);
+      assert.equal(status.body.command.includes('XDG_CONFIG_HOME'), shared);
+    }
+  }
+});
+
+test('An incompatible OpenCode CLI is detected separately from a usable local connection', async (t) => {
+  const member = localAccount('member');
+  const unsupportedOpenCode = { version: '3.0.0', managedVersion: '2.x' };
   const temp = await mkdtemp(join(tmpdir(), 'hh-opencode-connect-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const installations = {
@@ -179,6 +243,7 @@ test('custom authentication authorizes scoped connect independently of host mana
         accountId: sso.accountId,
         agentId: 'default',
       });
+      assert.equal(await control.useHostOpenCode(scope), false);
       const connection = await control.connection(scope);
       assert.ok(connection.endsWith('runtime-goals.json'));
       return kind + '-employee';

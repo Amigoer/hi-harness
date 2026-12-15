@@ -27,7 +27,20 @@ export function OpenCodeLogin({ revision }: { revision: number }) {
   }, [revision, refresh]);
   return (
     <section>
-      <h3>{t('settings.harnessSettings.openCodeLogin')}</h3>
+      <h3>
+        {t('settings.harnessSettings.openCodeLogin')}
+        <span
+          role="status"
+          className={status?.hasCredentials ? 'settings-list-status ready' : 'settings-list-status'}
+        >
+          {status &&
+            t(
+              status.hasCredentials
+                ? 'settings.connections.signedIn'
+                : 'settings.connections.signedOut',
+            )}
+        </span>
+      </h3>
       {status === undefined ? (
         <LoadingLabel>{t('settings.harnessSettings.loading')}</LoadingLabel>
       ) : status === null ? (

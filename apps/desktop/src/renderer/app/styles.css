@@ -4659,6 +4659,11 @@ button.processing-bubble > svg:last-child {
   font-size: 14px;
   font-weight: 600;
 }
+.channel-drawer h3 > .settings-list-status {
+  margin-inline-start: 8px;
+  font-weight: 400;
+  white-space: nowrap;
+}
 .channel-account {
   display: flex;
   justify-content: space-between;

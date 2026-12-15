@@ -10,8 +10,10 @@ import type { BridgeConnection, ExtensionBridge } from '@hi-harness/harness-adap
 
 export interface OpenCodeOptions {
   transport?: 'http';
-  /** Registers hi harness-owned providers on a host-owned server; credentials use native auth storage. */
+  /** Registers hi harness providers on a host-owned server. */
   customModels?: readonly CustomModel[];
+  /** Override global registration when a managed server also reads the user's native settings. */
+  writeProviders?(providers: Readonly<Record<string, Json>>): Promise<void>;
   /** Host-owned OpenCode server; authentication remains host supplied. */
   baseUrl: string;
   directory: string;
