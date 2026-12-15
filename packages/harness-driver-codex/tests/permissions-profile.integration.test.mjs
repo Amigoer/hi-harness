@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Harness } from '@hh/harness-adapter';
-import { CodexDriver } from '@hh/harness-driver-codex';
+import { Harness } from '@hi-harness/harness-adapter';
+import { CodexDriver } from '@hi-harness/harness-driver-codex';
 
 test('permissionsProfile preserves per-session permission overrides and configured approvalPolicy', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hh-codex-permissions-profile-'));
