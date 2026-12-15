@@ -317,6 +317,16 @@ async function installPackage(kind: ManagedInstallKind, stage: string, scratch: 
   }
 }
 
+// CLIs print a bare or prefixed version, such as `1.19.5`, `codex-cli 0.172.0` or `opencode v2.4.6`.
+function parseCliVersion(output: string) {
+  return /\bv?(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)\b/.exec(output)?.[1];
+}
+
+// The OpenCode driver uses the 1.x HTTP API. OpenCode 2 serves a different API under /api.
+function isSupportedVersion(kind: InstallKind, version: string) {
+  return kind !== 'opencode' || Number(version.split('.')[0]) < 2;
+}
+
 // This lightweight probe only reads a CLI version.
 async function cliVersion(entry: Entry, cwd: string, env: NodeJS.ProcessEnv) {
   const { stdout } = await exec(entry.command, [...entry.args, '--version'], {
@@ -326,7 +336,7 @@ async function cliVersion(entry: Entry, cwd: string, env: NodeJS.ProcessEnv) {
     cwd,
     env,
   });
-  return /\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/.exec(stdout)?.[0];
+  return parseCliVersion(stdout);
 }
 
 export async function probeHarnessVersion(entry: Entry) {
@@ -396,8 +406,9 @@ export async function probeHarness(kind: InstallKind, entry: Entry, signal?: Abo
         maxBuffer: 65536,
       });
       if (signal?.aborted) return;
-      const version = /\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/.exec(result.stdout)?.[0];
-      if (!version) return;
+      const version = parseCliVersion(result.stdout);
+      // Reject an unsupported API generation before running its help command, which may hang.
+      if (!version || !isSupportedVersion(kind, version)) return;
       {
         const command = kind === 'opencode' ? 'serve' : 'gateway';
         const help = await exec(entry.command, [...entry.args, command, '--help'], {
@@ -598,7 +609,9 @@ export function createHarnessInstallations(
             : await probeHarnessVersion(entry)
           : await probe(kind, entry, signal);
       if (signal?.aborted) return;
-      if (version) {
+      // The version-only probe still reports an unsupported CLI. Skip it here so discovery can
+      // fall back to the managed install.
+      if (version && isSupportedVersion(kind, version)) {
         if (kind === 'codex' && (await selection()).lastVerified !== entry.command) {
           await updatePrivateTextFile(selectionFile, (current) =>
             JSON.stringify({ ...parseSelection(current), lastVerified: entry.command }),
