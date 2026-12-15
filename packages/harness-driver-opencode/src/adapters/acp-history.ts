@@ -42,35 +42,28 @@ function visibleInput(text: string, id: string): string {
   return input.replace(/^\n/, '');
 }
 
-interface TurnState {
-  runId?: string | undefined;
-  usedOutput: boolean;
+function turnId(row: Message) {
+  return row.type === 'user' ? turnPrefix.exec(row.text)?.[1] : undefined;
 }
 
-function visibleMessage(row: Message, turn: TurnState) {
+function visibleMessage(row: Message, nativeRunId?: string) {
   const role = row.type;
-  let text: string;
+  let text = row.text;
   if (role === 'user') {
-    text = row.text ?? '';
-    turn.runId = turnPrefix.exec(text)?.[1];
-    turn.usedOutput = false;
-    if (turn.runId) text = visibleInput(text, turn.runId);
+    if (nativeRunId) text = visibleInput(text, nativeRunId);
     else if (text.startsWith('Runtime instructions:\n')) {
       const at = text.indexOf(legacyUserBoundary);
       if (at < 0) return;
       text = text.slice(at + legacyUserBoundary.length);
     }
-  } else if (role === 'assistant' && row.time.completed !== undefined && row.output) {
-    turn.usedOutput ||= row.output.requestedOutput;
-    text = turn.usedOutput ? row.output.delivered.join('\n') : row.output.text;
-  } else return;
+  } else if (role !== 'assistant' || row.time.completed === undefined) return;
   if (!text.trim()) return;
   return {
     id: row.id,
     role: role as 'user' | 'assistant',
     text,
     createdAt: new Date(row.time.created).toISOString(),
-    ...(turn.runId && { nativeRunId: turn.runId }),
+    ...(nativeRunId && { nativeRunId }),
   };
 }
 type Visible = NonNullable<ReturnType<typeof visibleMessage>>;
@@ -78,13 +71,14 @@ type Visible = NonNullable<ReturnType<typeof visibleMessage>>;
 export async function historyReference(options: OpenCodeAcpOptions, id: string) {
   const info = await sessionInfo(options, id);
   const messages: Visible[] = [];
-  const turn = { usedOutput: false };
+  let nativeRunId: string | undefined;
   for await (const { row } of nativeMessages(options, id, 'asc', {
     token: null,
     skip: 0,
     size: 32,
   })) {
-    const item = visibleMessage(row, turn);
+    if (row.type === 'user' || row.type === 'idle') nativeRunId = turnId(row);
+    const item = visibleMessage(row, nativeRunId);
     if (item) messages.push(item);
   }
   if ((await sessionInfo(options, id)).time.updated !== info.time.updated)
@@ -125,26 +119,21 @@ export async function historyPage(
     }
   }
   const selected: { item: Visible; after: Position | undefined }[] = [];
-  let turnStart = 0,
-    confirmed = 0;
+  let turnStart = 0;
   for await (const { row, after } of nativeMessages(options, id, 'desc', position)) {
-    const state: TurnState = { usedOutput: false };
-    if (row.type === 'assistant' && row.time.completed !== undefined) {
-      // In reverse order, an HH delivery invalidates later native prose in this turn.
-      // Keep at most the requested page, even for a turn with many tool calls.
-      if (row.output?.requestedOutput) selected.length = confirmed;
-      const item = visibleMessage(row, state);
-      if (item && selected.length < limit) selected.push({ item, after });
-      if (row.output?.requestedOutput) confirmed = selected.length;
-    } else if (row.type === 'user' || row.type === 'idle') {
-      const user = visibleMessage(row, state);
-      if (state.runId) {
-        for (let i = turnStart; i < selected.length; i++)
-          selected[i]!.item.nativeRunId = state.runId;
-      }
-      if (user && selected.length < limit) selected.push({ item: user, after });
+    const boundary = row.type === 'user' || row.type === 'idle';
+    const nativeRunId = turnId(row);
+    // In reverse order the turn ID arrives after the assistant text, sometimes on a later page.
+    if (nativeRunId) {
+      for (let i = turnStart; i < selected.length; i++) selected[i]!.item.nativeRunId = nativeRunId;
+    }
+    if (selected.length < limit) {
+      const item = visibleMessage(row, nativeRunId);
+      if (item) selected.push({ item, after });
+    }
+    if (boundary) {
       if (selected.length === limit) break;
-      confirmed = turnStart = selected.length;
+      turnStart = selected.length;
     }
   }
   const next = selected.at(-1)?.after;
@@ -176,7 +165,7 @@ export async function childResult(
   id: string,
 ): Promise<RunResult | null> {
   let terminal: Message | undefined;
-  const rows: Message[] = [];
+  const replies: string[] = [];
   for await (const { row } of nativeMessages(options, id, 'desc', {
     token: null,
     skip: 0,
@@ -186,14 +175,13 @@ export async function childResult(
       if (row.type !== 'idle') return null;
       terminal = row;
     } else if (row.type === 'idle' || row.type === 'user') break;
-    else if (row.type === 'assistant') rows.push(row);
+    else {
+      const reply = visibleMessage(row);
+      if (reply) replies.push(reply.text);
+    }
   }
   if (!terminal) return null;
-  const turn = { usedOutput: false };
-  const text = rows
-    .reverse()
-    .flatMap((row) => visibleMessage(row, turn)?.text ?? [])
-    .join('\n');
+  const text = replies.reverse().join('\n');
   return { nativeId: terminal.id, status: terminalStatus(terminal.outcome), text };
 }
 
@@ -214,11 +202,11 @@ export async function turnReceipt(
     size: 32,
   })) {
     if (row.type === 'user') {
-      active = row.text?.startsWith(receiptHeader(id)) === true;
+      active = row.text.startsWith(receiptHeader(id));
       if (active && found) return unknown;
       found ||= active;
     } else if (active && row.type === 'assistant' && row.time.completed !== undefined) {
-      text += row.output?.text ?? '';
+      text += row.text;
     } else if (active && row.type === 'idle') {
       result = { nativeId: id, status: terminalStatus(row.outcome), text };
       active = false;

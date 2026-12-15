@@ -2921,7 +2921,7 @@ async function startWithProvider(
                     sessionReferences: createSessionReferenceService({
                       root: join(config.storage.dataRoot, 'session-references'),
                       providers: async (request) => [
-                        ...nativeRuntime!.runtimes.referenceProviders(request),
+                        ...nativeRuntime!.referenceProviders(request),
                         ...((await dependencies.referenceSources?.(request, ingestion?.channels)) ??
                           []),
                       ],

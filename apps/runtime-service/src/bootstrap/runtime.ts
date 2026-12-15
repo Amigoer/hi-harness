@@ -1039,7 +1039,9 @@ export async function assembleRuntime(
             support:
               profile?.kind === 'codex'
                 ? 'Codex persists subtask completion results, delivers them back to the owning conversation and wakes that conversation'
-                : runtimes.list(request).some((item) => item.profileId === profileId && item.acp)
+                : runtimes
+                      .list(request)
+                      .some((item) => item.profileId === profileId && item.reportsChildSessions)
                   ? 'OpenCode reports native subtask results to the owning conversation when the CLI advertises child session updates'
                   : 'this runtime does not deliver native subtask results asynchronously, so do not end the parent turn expecting results to arrive automatically',
           },
@@ -1190,6 +1192,7 @@ export async function assembleRuntime(
     outputReviewModels,
     runtimes,
     conversations,
+    referenceProviders: bundle.referenceProviders,
     queue: {
       ...bundle.conversations,
       async resume(context: RequestContext) {

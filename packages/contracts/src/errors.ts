@@ -8,6 +8,7 @@ export type ErrorCode =
   | 'background_target_mismatch'
   | 'conflict'
   | 'local_data_conflict'
+  | 'model_switch_busy'
   | 'codex_thread_busy'
   | 'sidechat_running'
   | 'sidechat_model_required'

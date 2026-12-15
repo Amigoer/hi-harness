@@ -7,34 +7,23 @@ import type { OpenCodeAcpOptions } from '../contract.js';
 
 const exec = promisify(execFile);
 const nativeId = /^ses_[a-zA-Z0-9_-]+$/;
-const part = z.object({
-  type: z.string(),
-  text: z.string().optional(),
-  state: z
-    .object({
-      status: z.string(),
-      metadata: z
-        .object({
-          toolCalls: z.array(z.object({ tool: z.string(), status: z.string() })).optional(),
-        })
-        .nullish(),
-      content: z.array(z.object({ type: z.string(), text: z.string().optional() })).optional(),
-    })
-    .optional(),
-});
-const nativeMessage = z.object({
-  id: z.string(),
-  type: z.string(),
-  text: z.string().optional(),
-  outcome: z.string().optional(),
-  time: z.object({ created: z.number(), completed: z.number().optional() }),
-  content: z.array(part).optional(),
-});
-// Drop reasoning, tool inputs and unrelated tool results as each native page is decoded.
-const message = nativeMessage.transform(({ content, ...row }) => ({
-  ...row,
-  ...(row.type === 'assistant' && { output: assistantOutput(content) }),
-}));
+const message = z
+  .object({
+    id: z.string(),
+    type: z.string(),
+    text: z.string().optional(),
+    outcome: z.string().optional(),
+    time: z.object({ created: z.number(), completed: z.number().optional() }),
+    content: z.array(z.object({ type: z.string(), text: z.string().optional() })).optional(),
+  })
+  .transform(({ content, ...row }) => ({
+    ...row,
+    // Only native text parts belong to the assistant transcript. Ignore reasoning and tool data.
+    text:
+      row.type === 'assistant'
+        ? (content ?? []).map((part) => (part.type === 'text' ? part.text : '')).join('')
+        : (row.text ?? ''),
+  }));
 const infoSchema = z.object({
   id: z.string(),
   title: z.string().optional(),
@@ -46,11 +35,7 @@ const pageSchema = z.object({
   cursor: z.object({ next: z.string().nullish() }),
 });
 export type Message = z.infer<typeof message>;
-const deliveredReply = z.object({
-  status: z.literal('written'),
-  expression: z.object({ conversation: z.string() }),
-  deliveries: z.array(z.object({ channelId: z.string(), state: z.string() })),
-});
+
 async function query(options: OpenCodeAcpOptions, id: string, suffix = '', single = false) {
   if (!nativeId.test(id)) throw new WorkspaceError('rejected', 'Invalid OpenCode session ID');
   const { stdout } = await exec(
@@ -133,39 +118,4 @@ export async function* nativeMessages(
     skip = 0;
     size = Math.min(preferredSize, size * 2);
   }
-}
-
-function assistantOutput(content: z.infer<typeof nativeMessage>['content']) {
-  const text: string[] = [];
-  let requestedOutput = false;
-  const delivered: string[] = [];
-  for (const item of content ?? []) {
-    if (item.type === 'text' && item.text) text.push(item.text);
-    const tool = item.state;
-    if (
-      item.type !== 'tool' ||
-      !tool?.metadata?.toolCalls?.some((call) => call.tool === 'hh.request_output')
-    )
-      continue;
-    requestedOutput = true;
-    if (tool.status !== 'completed') continue;
-    for (const result of tool.content ?? []) {
-      for (const line of result.text?.split('\n') ?? []) {
-        if (!line.startsWith('{')) continue;
-        try {
-          const receipt = deliveredReply.safeParse(JSON.parse(line));
-          if (
-            receipt.success &&
-            receipt.data.deliveries.some(
-              (d) => d.channelId === 'conversation' && d.state === 'written',
-            )
-          )
-            delivered.push(receipt.data.expression.conversation);
-        } catch {
-          /* Native tool logs may contain ordinary text. */
-        }
-      }
-    }
-  }
-  return { requestedOutput, text: text.join(''), delivered };
 }

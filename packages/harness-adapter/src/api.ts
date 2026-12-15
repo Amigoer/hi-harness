@@ -409,6 +409,11 @@ export interface DriverPort {
   fork?(nativeId: string, snapshot: Snapshot): Promise<string>;
   /** Replace the system instructions of an idle native session in place. */
   setSystemPrompt?(nativeId: string, systemPrompt: string): Promise<void>;
+  /**
+   * Return false when a new session is needed. Throw ModelSwitchBusyError for a running turn.
+   * Omit for next-turn-only updates.
+   */
+  canSetModel?(nativeId: string, model?: ModelSelection): boolean;
   /** Select a model for subsequent turns without replacing native history. */
   setModel?(nativeId: string, model?: ModelSelection): void | Promise<void>;
   close(nativeId: string): Promise<void>;

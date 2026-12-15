@@ -16,6 +16,7 @@ const reasoning = {
   defaultReasoningEffort: 'default',
 };
 let selection;
+let busy = false;
 export function configureOpenCodeChat() {
   let chat = {
     conversationId: 'fixture-open',
@@ -38,6 +39,7 @@ export function configureOpenCodeChat() {
     selectRuntime: async (id, input) => {
       if (id !== chat.conversationId || input.profileId !== profileId)
         throw Error('Incorrect conversation');
+      if (busy) throw Error('model_switch_busy');
       selection = input.model;
       return (chat = { ...chat, model: selection });
     },
@@ -59,7 +61,18 @@ export async function verifyOpenCodeModelPicker(waitFor, changeLanguage) {
   reasoner.click();
   (await waitFor(() => levels().find((level) => level.textContent.trim() === '高'))).click();
   await waitFor(() => selection?.id === reasoning.id && selection.reasoningEffort === 'high');
+  busy = true;
+  (await waitFor(picker)).click();
+  (await waitFor(() => choice(mimo.name))).click();
+  await waitFor(() => document.body.innerText.includes('请等当前回合结束后再切换模型。'));
+  await waitFor(() => picker()?.textContent.includes(reasoning.name));
   await changeLanguage('en');
+  await waitFor(() =>
+    document.body.innerText.includes(
+      'Wait for the current turn to finish before switching models.',
+    ),
+  );
+  busy = false;
   picker().click();
   await waitFor(() =>
     levels().some(

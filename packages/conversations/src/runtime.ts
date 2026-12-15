@@ -32,7 +32,7 @@ import {
   type RuntimeSession,
   type RunTrigger,
 } from '@hi-harness/contracts';
-import type { StorageTransaction } from '@hi-harness/storage';
+import { conversationMessageKey, type StorageTransaction } from '@hi-harness/storage';
 import { createExecutionService, executionRunId } from '@hi-harness/execution';
 import { compileConversationContext } from '@hi-harness/context';
 import type { RuntimeConversationOptions, ChatService } from './chat-api.js';
@@ -53,11 +53,19 @@ import { messageReferenceMetadata } from './message-references.js';
 import { applyEvent, summarize } from './record.js';
 import { initialSidechatPermission } from './runtime-selection.js';
 import { getRunDetail, putRunDetail } from './run-details.js';
+import {
+  bindTranscript,
+  hasTranscriptPrefix,
+  indexTranscriptMessage,
+  readTranscript,
+  type TranscriptBinding,
+} from './session-transcript.js';
 import { createNativeImagePages } from './native-image-pages.js';
 import type { Work } from './conversation-rows.js';
 
 /** Native ledger: idempotency and binding. The Run body has one copy in `conversation-run-details`. */
 interface NativeRecord {
+  transcript?: TranscriptBinding;
   principalId: string;
   /** The host-selected workspace for this run. Never serialized into a chat snapshot. */
   artifactRoot?: string;
@@ -79,6 +87,7 @@ interface PendingContext {
   backgroundBudgetStage?: ContextPack['backgroundBudgetStage'];
 }
 interface LiveSession {
+  transcript?: TranscriptBinding;
   adapter: RuntimeAdapter;
   session: RuntimeSession;
   view: ConversationSession;
@@ -166,12 +175,16 @@ function sameModelSelection(
 
 /** One queue and one execution ledger. Desktop snapshots are projections of that queue. */
 export function createRuntimeConversationService(options: RuntimeConversationOptions) {
-  function supportsPermission(profile: { kind: string; acp?: boolean } | undefined) {
-    return (
-      !!profile &&
-      (['codex', 'pi', 'claude-code', 'antigravity'].includes(profile.kind) ||
-        (profile.kind === 'opencode' && profile.acp))
-    );
+  function permissionModes(
+    profile:
+      | Pick<import('@hi-harness/runtime').RuntimeProfile, 'kind' | 'permissionModes'>
+      | undefined,
+  ): readonly import('@hi-harness/contracts').RuntimePermission[] {
+    if (profile?.permissionModes) return profile.permissionModes;
+    if (profile?.kind === 'pi' || profile?.kind === 'antigravity') return ['ask', 'full'];
+    if (profile?.kind === 'codex' || profile?.kind === 'claude-code')
+      return ['ask', 'auto', 'full'];
+    return [];
   }
   function normalizePermission(
     kind: ChatSnapshot['kind'] | undefined,
@@ -264,7 +277,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const profileId =
         input.conversation.runtimeProfileId ?? options.runtimeProfileId ?? 'default';
       const selectedProfile = options.runtimes.list(context).find((p) => p.profileId === profileId);
-      const userPermission = supportsPermission(selectedProfile)
+      const userPermission = permissionModes(selectedProfile).length
         ? input.conversation.runtimePermission
         : undefined;
       if (input.conversation.purpose === 'history') {
@@ -476,6 +489,12 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       return open(context, id, profileId, pack, freshRunId);
     }
     const current = live.get(key);
+    if (
+      current?.transcript &&
+      current.principalId === context.principalId &&
+      current.transcript.delegationRef !== context.delegationRef
+    )
+      throw new ApplicationError('forbidden', 'Session delegation changed');
     const configuration = runtimeSessionConfigurationKey(pack.runtime);
     if (
       current?.view.profileId === profileId &&
@@ -517,8 +536,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       if (
         canReuse &&
         current.configurationWithoutModel === runtimeSessionConfigurationKey(pack.runtime, false) &&
-        current.view.model?.provider === pack.runtime?.model?.provider &&
-        current.adapter.updateSessionModel
+        current.adapter.updateSessionModel &&
+        (current.adapter.canUpdateSessionModel?.(current.session, pack.runtime?.model) ??
+          current.view.model?.provider === pack.runtime?.model?.provider)
       ) {
         await current.adapter.updateSessionModel(current.session, pack);
         const view = { ...current.view };
@@ -652,9 +672,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         ...(pack.runtime?.permission ? { permission: pack.runtime.permission } : {}),
         createdAt: now(),
       };
+      let transcript: TranscriptBinding | undefined;
       try {
-        if (!freshRunId)
+        if (!freshRunId || selectedProfile.useConversationTranscript)
           await options.storage.transaction(context, async (tx) => {
+            if (selectedProfile.useConversationTranscript)
+              transcript = await bindTranscript(tx, context, view, id, Boolean(binding));
+            if (freshRunId) return;
             const previous = await tx.get<ConversationSession[]>(sessionsCollection, id);
             const history = previous?.value ?? [];
             const last = history.at(-1);
@@ -671,6 +695,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         throw error;
       }
       live.set(key, {
+        ...(transcript && { transcript }),
         adapter,
         session,
         view,
@@ -1145,6 +1170,29 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             expectedRevision: counter?.revision ?? null,
             value: seq,
           });
+          if (entry?.transcript) {
+            if (entry.transcript.delegationRef !== context.delegationRef)
+              throw new ApplicationError('forbidden', 'Session delegation changed');
+            ledger.transcript = entry.transcript;
+            const [trigger] = await tx.conversationRows<MessageView>({
+              kind: 'messages',
+              conversationId: record.run.conversationId,
+              messageId: request.triggerMessageId,
+              limit: 1,
+            });
+            if (trigger)
+              await indexTranscriptMessage(tx, trigger.value, { binding: entry.transcript });
+            if (request.heldMessageSeqs?.length) {
+              const held = await tx.getMany<MessageView>(
+                'conversation-messages',
+                request.heldMessageSeqs.map((seq) =>
+                  conversationMessageKey(record.run.conversationId, seq),
+                ),
+              );
+              for (const row of held)
+                await indexTranscriptMessage(tx, row.value, { binding: entry.transcript });
+            }
+          }
           await tx.put(records, { id, expectedRevision: null, value: ledger });
           await putRunDetail(tx, record);
         })
@@ -1442,6 +1490,33 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     return (await options.runtimes.historyRoute?.(context, profileId, nativeSessionId)) ?? 'native';
   }
   const nativeImagePages = createNativeImagePages(options.runtimes);
+  async function readHistory(
+    context: RequestContext,
+    conversationId: string,
+    profileId: string,
+    nativeId: string,
+    cursor?: string,
+    limit?: number,
+  ) {
+    const local = profile(context, profileId).useConversationTranscript
+      ? await readTranscript(options.storage, context, profileId, nativeId, {
+          sidechatId: conversationId,
+          ...(cursor && { cursor }),
+          ...(limit && { limit }),
+        })
+      : undefined;
+    if (local && !local.external) return local;
+    const page = await options.runtimes.readHistorySession(
+      context,
+      profileId,
+      nativeId,
+      cursor,
+      limit,
+    );
+    if (!local) return page;
+    // The external prefix precedes the imported sidechat's own persisted messages.
+    return { ...page, messages: page.messages.filter((message) => !message.nativeRunId) };
+  }
   async function snapshot(
     context: RequestContext,
     id: string,
@@ -1488,7 +1563,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const configuredProfile = options.runtimes.list(context).find((p) => p.profileId === profileId);
     const kind = configuredProfile?.kind ?? session?.kind ?? profile(context, profileId).kind;
     const codexSidechat = conversation.purpose === 'history' && kind === 'codex';
-    const selectedPermission = supportsPermission(configuredProfile ?? { kind })
+    const selectedPermission = permissionModes(configuredProfile ?? { kind }).length
       ? (conversation.runtimePermission ??
         (codexSidechat ? undefined : configuredProfile?.defaultPermission))
       : undefined;
@@ -1683,20 +1758,33 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           : 'runtime_preparation_failed'
         : undefined);
     const status = latest?.state === 'cancelling' ? 'starting' : (latest?.state ?? 'idle');
-    let remoteHasEarlier = false;
+    // For continued transcripts the local suffix has its own sequence cursor. Only read the
+    // older source once the local window is exhausted, including pages made of hidden rows.
+    const continuedTranscript =
+      configuredProfile?.useConversationTranscript && !conversation.historySession?.summaryOnly
+        ? conversation.historySession
+        : undefined;
+    const localSuffix = continuedTranscript && (state.hasEarlier || nativePage?.localOnly);
+    let remoteHasEarlier = localSuffix
+      ? await hasTranscriptPrefix(options.storage, context, id, continuedTranscript)
+      : false;
     let nativeWindow: ChatSnapshot['nativeWindow'];
     let localHistoryWindow =
-      (!conversation.historySession && conversation.purpose !== 'history') || nativePage?.localOnly;
+      (!conversation.historySession && conversation.purpose !== 'history') ||
+      nativePage?.localOnly ||
+      localSuffix;
     let title = conversation.title;
     if (
       conversation.historySession &&
       !conversation.historySession.summaryOnly &&
+      !localSuffix &&
       !nativePage?.localOnly
     ) {
       const remote =
         historyPage ??
-        (await options.runtimes.readHistorySession(
+        (await readHistory(
           context,
+          id,
           conversation.historySession.profileId,
           conversation.historySession.nativeSessionId,
           nativePage?.cursor,
@@ -1712,22 +1800,29 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         nativePage?.cursor,
         nativePage?.limit,
       );
+      const visited = new Set<string>(nativePage?.cursor ? [nativePage.cursor] : []);
       let cursor = remote.nextCursor;
-      if (nativePage?.cursor && nativePage.cursor === cursor)
-        throw new Error('Invalid native history pagination');
-      while (!nativePage?.limit && cursor && remote.messages.length < limit) {
-        const previous = await options.runtimes.readHistorySession(
+      // The desktop expands a message window. A cursor client needs only one visible page,
+      // even if several pages of native echoes precede it.
+      const target = nativePage?.limit ? (continuedTranscript ? 1 : 0) : limit;
+      const localCount = continuedTranscript ? messages.length : 0;
+      while (cursor) {
+        if (visited.has(cursor)) throw new Error('Invalid native history pagination');
+        if (remote.messages.length + localCount >= target) break;
+        visited.add(cursor);
+        const previous = await readHistory(
           context,
+          id,
           conversation.historySession.profileId,
           conversation.historySession.nativeSessionId,
           cursor,
+          nativePage?.limit,
         );
         if (
           previous.session.nativeSessionVersion !== conversation.historySession.nativeSessionVersion
         )
           throw new ApplicationError('conflict', 'Native session identity changed');
-        if (previous.nextCursor === cursor) throw new Error('Invalid native history pagination');
-        nativeImagePages.remember(context, conversation, previous, cursor);
+        nativeImagePages.remember(context, conversation, previous, cursor, nativePage?.limit);
         remote.messages.unshift(...previous.messages);
         cursor = previous.nextCursor;
       }
@@ -1763,7 +1858,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const nativeFloor = remote.messages[0]?.createdAt;
       const allLocalAccountedFor =
         !state.hasEarlier &&
-        (!state.messages.length ||
+        (continuedTranscript ||
+          !state.messages.length ||
           !cursor ||
           (conversation.sidechatOrigin === 'hh' &&
             nativeFloor &&
@@ -1792,6 +1888,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         // The native echo contains the compiled prompt. Keep the saved body and quote.
         if (
           nativePage &&
+          !continuedTranscript &&
           message.role === 'user' &&
           (nativePage.nativeOnly ||
             conversation.sidechatOrigin === 'hh' ||
@@ -1895,7 +1992,12 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     let original = last?.model;
     if (conversation.historySession && !conversation.historySession.summaryOnly) {
       const { nativeSessionId, nativeSessionVersion } = last ?? conversation.historySession;
-      const page = await options.runtimes.readHistorySession(context, profileId, nativeSessionId);
+      const page = await readHistory(
+        context,
+        conversation.conversationId,
+        profileId,
+        nativeSessionId,
+      );
       if (
         page.session.nativeSessionId !== nativeSessionId ||
         (nativeSessionVersion && page.session.nativeSessionVersion !== nativeSessionVersion)
@@ -1937,12 +2039,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     permission?: import('@hi-harness/contracts').RuntimePermission | null,
   ) {
     const selectedProfile = profile(context, profileId);
-    if (permission != null && !supportsPermission(selectedProfile))
+    const modes = permissionModes(selectedProfile);
+    if (permission != null && !modes.length)
       throw new ApplicationError(
         'invalid_request',
         'Session permissions are unavailable on this profile',
       );
-    if (['pi', 'antigravity', 'opencode'].includes(selectedProfile.kind) && permission === 'auto')
+    if (permission != null && !modes.includes(permission))
       throw new ApplicationError('invalid_request', 'This profile supports ask or full permission');
     const previous = await conversations.get(context, id);
     // OpenClaw has no in-place model update, and its native session label embeds a configuration
@@ -2003,9 +2106,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           m.available !== false,
       );
       if (
-        selectedProfile.acp &&
         model.reasoningEffort === 'default' &&
-        available.some((m) => !m.reasoningEfforts?.length)
+        available.some((m) => !m.reasoningEfforts?.length && m.defaultReasoningEffort === 'default')
       ) {
         const { reasoningEffort: _legacyDefault, ...base } = model;
         resolvedModel = base;
@@ -2022,9 +2124,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         ? previous.runtimeModel
         : (resolvedModel ?? undefined);
     const existingLive = live.get(identity(context, id));
-    const confirmModel =
-      selectedProfile.kind === 'dsh' ||
-      (selectedProfile.kind === 'opencode' && selectedProfile.acp);
     let confirmedLiveUpdate:
       | {
           entry: LiveSession;
@@ -2034,66 +2133,61 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         }
       | undefined;
     if (
-      confirmModel &&
       existingLive &&
       existingLive.view.profileId === profileId &&
       existingLive.adapter.isCurrent?.() !== false &&
       existingLive.principalId === context.principalId &&
+      (!existingLive.transcript ||
+        existingLive.transcript.delegationRef === context.delegationRef) &&
       !existingLive.unconfirmedRunId &&
       !existingLive.promptUpdateUnconfirmed &&
+      existingLive.adapter.canUpdateSessionModel &&
       existingLive.adapter.updateSessionModel
     ) {
       const candidateModel =
         effectiveModel && options.modelSelection
           ? await options.modelSelection(context, effectiveModel)
           : effectiveModel;
-      const modelChanged =
-        existingLive.view.model?.id !== candidateModel?.id ||
-        existingLive.view.model?.provider !== candidateModel?.provider ||
-        existingLive.view.model?.reasoningEffort !== candidateModel?.reasoningEffort;
-      const canUseLiveCatalog =
-        selectedProfile.kind === 'opencode'
-          ? !previous.runtimeModel?.configurationId &&
-            !previous.runtimeModel?.accountProviderId &&
-            !effectiveModel?.configurationId &&
-            !effectiveModel?.accountProviderId
-          : existingLive.view.model?.provider === candidateModel?.provider;
-      if (modelChanged && canUseLiveCatalog) {
-        const nextRuntime: NonNullable<ContextPack['runtime']> = {
-          ...(existingLive.runtimeConfig ?? {}),
-        };
-        if (candidateModel) nextRuntime.model = candidateModel;
-        else delete nextRuntime.model;
-        const nextPack: ContextPack = {
-          scope: existingLive.scope,
-          owner: existingLive.owner,
-          contextId: randomUUID(),
-          checkpointVersion: 0,
-          promptRef: { id: 'session.model-update', version: '1.0.0' },
-          instruction: '',
-          sourceRefs: [],
-          inputVersions: {},
-          tokenBudget: 0,
-          runtime: nextRuntime,
-        };
-        try {
+      try {
+        if (
+          !sameModelSelection(existingLive.view.model, candidateModel) &&
+          existingLive.adapter.canUpdateSessionModel(existingLive.session, candidateModel)
+        ) {
+          const nextRuntime: NonNullable<ContextPack['runtime']> = {
+            ...(existingLive.runtimeConfig ?? {}),
+          };
+          if (candidateModel) nextRuntime.model = candidateModel;
+          else delete nextRuntime.model;
+          const nextPack: ContextPack = {
+            scope: existingLive.scope,
+            owner: existingLive.owner,
+            contextId: randomUUID(),
+            checkpointVersion: 0,
+            promptRef: { id: 'session.model-update', version: '1.0.0' },
+            instruction: '',
+            sourceRefs: [],
+            inputVersions: {},
+            tokenBudget: 0,
+            runtime: nextRuntime,
+          };
           await existingLive.adapter.updateSessionModel(existingLive.session, nextPack);
-        } catch (error) {
-          reportError(context, selectedProfile.kind, 'conversation.model_update', error);
-          throw new ApplicationError(
-            'unavailable',
-            error instanceof Error ? error.message : 'Runtime rejected model update',
-          );
+          const nextView = { ...existingLive.view };
+          if (candidateModel) nextView.model = candidateModel;
+          else delete nextView.model;
+          confirmedLiveUpdate = {
+            entry: existingLive,
+            previousRuntime: existingLive.runtimeConfig,
+            nextRuntime,
+            view: nextView,
+          };
         }
-        const nextView = { ...existingLive.view };
-        if (candidateModel) nextView.model = candidateModel;
-        else delete nextView.model;
-        confirmedLiveUpdate = {
-          entry: existingLive,
-          previousRuntime: existingLive.runtimeConfig,
-          nextRuntime,
-          view: nextView,
-        };
+      } catch (error) {
+        if (error instanceof ApplicationError) throw error;
+        reportError(context, selectedProfile.kind, 'conversation.model_update', error);
+        throw new ApplicationError(
+          'unavailable',
+          error instanceof Error ? error.message : 'Runtime rejected model update',
+        );
       }
     }
     try {
@@ -2102,7 +2196,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         id,
         profileId,
         resolvedModel,
-        supportsPermission(selectedProfile) ? permission : null,
+        modes.length ? permission : null,
         sidechatDefault,
       );
       if (confirmedLiveUpdate) {
@@ -2169,8 +2263,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       current.view.model?.provider === selected.runtimeModel?.provider &&
       current.view.model?.reasoningEffort === selected.runtimeModel?.reasoningEffort &&
       current.view.permission === (selected.runtimePermission ?? selectedProfile.defaultPermission);
-    // ACP session creation can require CLI credentials. Open the session on the first turn.
-    if (sameSelection || confirmModel) return (await snapshot(context, id))!;
+    if (sameSelection || selectedProfile.deferSessionCreation)
+      return (await snapshot(context, id))!;
     const state = await conversations.runtimeState(context, id);
     if (!state.turns.length) {
       const conversation = state.conversations[0]!;
@@ -2770,6 +2864,11 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
   });
   return {
     conversations,
+    referenceProviders(context: RequestContext) {
+      return options.runtimes.referenceProviders(context, (profileId, nativeId) =>
+        readTranscript(options.storage, context, profileId, nativeId),
+      );
+    },
     chatImageSource,
     chat,
     execution: port,

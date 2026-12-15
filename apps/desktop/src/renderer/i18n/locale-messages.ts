@@ -2884,6 +2884,7 @@ export const zhCN = {
   'desktop.chat.finalAnswer': '最终回答',
   'desktop.chat.codexFixFirst': 'Codex 组件无法启动，请先在下方修复 Codex。',
   'desktop.chat.switchTimedOut': '切换超时，已恢复为当前实际设置，请稍后重试。',
+  'desktop.chat.modelSwitchBusy': '请等当前回合结束后再切换模型。',
   'desktop.chat.switchFailed': '暂时无法切换或打开会话，请刷新后重试。',
   'desktop.chat.modelListUnavailable': '模型列表暂不可用',
   'desktop.chat.refreshingRuntime': '正在更新 Runtime 列表…',
@@ -6578,6 +6579,7 @@ export const en = {
   'desktop.chat.codexFixFirst': 'Codex components could not start. Repair Codex below.',
   'desktop.chat.switchTimedOut':
     'The switch timed out. The current settings were restored. Try again later.',
+  'desktop.chat.modelSwitchBusy': 'Wait for the current turn to finish before switching models.',
   'desktop.chat.switchFailed': 'Couldn’t switch to or open this chat. Refresh and try again.',
   'desktop.chat.modelListUnavailable': 'The model list is temporarily unavailable',
   'desktop.chat.refreshingRuntime': 'Refreshing the runtime list…',

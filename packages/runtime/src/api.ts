@@ -4,6 +4,12 @@ import type {
   RuntimeCapabilities,
   RuntimeKind,
 } from '@hi-harness/contracts';
+export type ReadConversationTranscript = (
+  nativeSessionId: string,
+) => Promise<
+  (import('@hi-harness/contracts').RuntimeHistoryPage & { external: boolean }) | undefined
+>;
+
 export interface RuntimeProfile {
   profileId: string;
   kind: RuntimeKind;
@@ -11,8 +17,12 @@ export interface RuntimeProfile {
   /** Set to false when the native protocol has no hi harness tool bridge. */
   hostTools?: boolean;
 
-  /** The profile uses the native ACP session protocol. */
-  acp?: boolean;
+  /** Opening a session may require credentials that are unavailable at selection time. */
+  deferSessionCreation?: boolean;
+  permissionModes?: readonly import('@hi-harness/contracts').RuntimePermission[];
+  reportsChildSessions?: boolean;
+  /** Native history can list both product conversations and external sessions. */
+  useConversationTranscript?: boolean;
   modelProtocols?: readonly import('@hi-harness/contracts').RuntimeModelProtocol[];
   /** Derived product default; omitted preserves an explicit native profile policy. */
   defaultPermission?: import('@hi-harness/contracts').RuntimePermission;
@@ -84,6 +94,7 @@ export interface RuntimeProfileConfiguration extends RuntimeProfile {
       | Promise<import('@hi-harness/harness-adapter').Harness>;
     provider?(
       resource: () => Promise<import('@hi-harness/harness-adapter').Harness>,
+      readTranscript?: ReadConversationTranscript,
     ): import('@hi-harness/contracts').SessionReferenceProvider;
   };
   resourceEndpoint?: string;
@@ -220,6 +231,10 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
   ): Promise<string>;
   referenceProviders(
     context: RequestContext,
+    readTranscript?: (
+      profileId: string,
+      nativeId: string,
+    ) => ReturnType<ReadConversationTranscript>,
   ): import('@hi-harness/contracts').SessionReferenceProvider[];
   workspace(
     context: RequestContext,

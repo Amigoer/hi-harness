@@ -1,6 +1,6 @@
 import { posix, win32 } from 'node:path';
 import { ApplicationError, type SessionReferenceProvider } from '@hi-harness/contracts';
-import { WorkspaceError, type Harness } from '@hi-harness/harness-adapter';
+import { formatReferenceContent, WorkspaceError, type Harness } from '@hi-harness/harness-adapter';
 
 const defaultMaxSearchPages = 5;
 
@@ -25,7 +25,10 @@ export function dshReferences(
 export function acpReferences(
   source: import('@hi-harness/contracts').SessionReferenceSource,
   resource: () => Promise<Harness>,
-  options?: { maxSearchPages?: number },
+  options?: {
+    maxSearchPages?: number;
+    readTranscript?: import('./api.js').ReadConversationTranscript | undefined;
+  },
 ): SessionReferenceProvider {
   const maxPages = options?.maxSearchPages ?? defaultMaxSearchPages;
   return {
@@ -67,12 +70,27 @@ export function acpReferences(
     },
     async read({ id, url }) {
       if (!id || url) throw new ApplicationError('invalid_request', 'Expected a native session ID');
+      const stored = await options?.readTranscript?.(id);
+      if (stored && !stored.external)
+        return {
+          id,
+          title: stored.session.title,
+          content: formatReferenceContent(stored.messages),
+        };
       try {
         const reference = await (await resource()).readReference(id);
         return {
           id: reference.id,
           title: reference.title,
-          content: reference.content,
+          // Imported sessions keep their external prefix. Locally submitted turns use saved messages.
+          content: stored
+            ? formatReferenceContent(
+                [
+                  ...reference.messages.filter((message) => !message.nativeRunId),
+                  ...stored.messages,
+                ].sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? '')),
+              )
+            : reference.content,
           ...(reference.updatedAt ? { updatedAt: reference.updatedAt } : {}),
         };
       } catch (error) {

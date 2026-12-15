@@ -35,7 +35,7 @@ import type {
 } from './api.js';
 import { serveAcpTools } from './driver-acp-tools.js';
 import { AcpTurn } from './driver-acp-turn.js';
-import { modelSelectionSchema } from './models.js';
+import { ModelSwitchBusyError, modelSelectionSchema } from './models.js';
 
 export type { ContentBlock as AcpContentBlock };
 export type AcpTurnUsage = NonNullable<PromptResponse['usage']>;
@@ -531,9 +531,29 @@ export class AcpDriver implements DriverPort {
     if (code === -32000) return 'model_authorization_failed';
   }
 
-  protected modelId(model: ModelSelection): string {
-    if (model.provider) throw new Error('ACP session model selection unavailable');
-    return model.id;
+  protected modelId(model: ModelSelection): string | undefined {
+    return model.provider ? undefined : model.id;
+  }
+
+  private modelSession(id: string) {
+    const session = this.session(id);
+    if (session.turn || this.pendingPrompts.has(id)) throw new ModelSwitchBusyError();
+    return session;
+  }
+
+  canSetModel(id: string, model?: ModelSelection) {
+    const session = this.modelSession(id);
+    if (session.process.connection.signal.aborted) return false;
+    const target = model ?? session.defaultSelection;
+    const config = modelConfig(session.configOptions);
+    if (!target || !config) return false;
+    const requested = this.modelId(target);
+    if (!requested) return false;
+    // Reasoning levels can change with the model. Confirm both settings in setModel.
+    return (
+      config.currentValue === requested ||
+      flattenSelectOptions(config).some(({ value }) => value === requested)
+    );
   }
 
   private async applyModelSelection(
@@ -546,7 +566,7 @@ export class AcpDriver implements DriverPort {
     const idToSelect = this.modelId(model);
     let options = currentOptions ?? undefined;
     const config = modelConfig(options);
-    if (!config) throw new Error('ACP session model selection unavailable');
+    if (!config || !idToSelect) throw new Error('ACP session model selection unavailable');
     if (config.currentValue !== idToSelect) {
       onChange?.();
       options = await this.setConfigOption(native, id, config, idToSelect);
@@ -742,10 +762,8 @@ export class AcpDriver implements DriverPort {
   }
 
   async setModel(id: string, model?: ModelSelection) {
-    this.requireSettledPrompt(id);
-    const session = this.session(id);
-    if (session.turn || session.process.connection.signal.aborted)
-      throw new Error('ACP session unavailable');
+    const session = this.modelSession(id);
+    if (session.process.connection.signal.aborted) throw new Error('ACP session disconnected');
     if (session.modelSelectionUnconfirmed) await this.restoreModelSelection(id, session);
     const target = model ?? session.defaultSelection;
     if (target) await this.updateModelSelection(id, session, target);

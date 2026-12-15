@@ -131,9 +131,16 @@ test('new sessions can reconnect without sending older sessions to the replaceme
   const harness = fixture(t);
   const idle = await harness.createConversation();
   const interrupted = await harness.createConversation();
+  const model = { id: 'fixture-alternate' };
+  assert.equal(harness.canSetSessionModel(idle.id, model), true);
   assert.equal((await harness.run(interrupted.id, 'disconnect')).status, 'unknown');
-  const next = await harness.createConversation();
+  assert.equal(harness.canSetSessionModel(idle.id, model), false);
+  const next = await harness.createConversation({ model });
   assert.notEqual(next.nativeId, idle.nativeId);
+  assert.equal(harness.canSetSessionModel(idle.id, model), false);
+  const selected = JSON.parse((await harness.run(next.id, 'inspect-selection')).text);
+  assert.equal(selected.sessionId, next.nativeId);
+  assert.equal(selected.model, model.id);
   await assert.rejects(harness.run(idle.id, 'do not dispatch'), /ACP session disconnected/);
   const run = harness.startRun(next.id, 'wait');
   await run.accepted;
@@ -150,10 +157,19 @@ test('a timed-out cancellation isolates its session until the peer settles the p
   const other = await harness.createConversation();
   const pending = harness.startRun(stalled.id, 'ignore-cancel');
   await pending.accepted;
+  const model = { id: 'fixture-alternate' };
+  assert.throws(() => harness.canSetSessionModel(stalled.id, model), /Session busy/);
+  assert.throws(() => driver.canSetModel(stalled.nativeId, model), {
+    name: 'ModelSwitchBusyError',
+  });
+  await assert.rejects(harness.setSessionModel(stalled.id, model), /Session busy/);
   await harness.interrupt(pending.id);
   const result = await pending.result;
   assert.equal(result.status, 'unknown');
   assert.equal(result.failureReason, 'runtime_timeout');
+  assert.throws(() => driver.canSetModel(stalled.nativeId, model), {
+    name: 'ModelSwitchBusyError',
+  });
   await assert.rejects(driver.prepareRun(stalled.nativeId), /pending prompt/);
   await assert.rejects(driver.run(stalled.nativeId, 'do not dispatch'), /pending prompt/);
   await driver.close(stalled.nativeId);
@@ -254,12 +270,20 @@ test('ACP switches model and reasoning effort in-session and rolls back rejected
   const session = await harness.createConversation({
     model: { id: 'fixture-default', reasoningEffort: 'high' },
   });
-  const first = JSON.parse((await harness.run(session.id, 'inspect-selection')).text);
-  assert.deepEqual(first, {
-    sessionId: session.nativeId,
-    model: 'fixture-default',
-    reasoningEffort: 'high',
-  });
+  assert.equal(harness.canSetSessionModel(session.id, { id: 'fixture-alternate' }), true);
+  assert.equal(harness.canSetSessionModel(session.id, { id: 'missing' }), false);
+  assert.equal(
+    harness.canSetSessionModel(session.id, { id: 'fixture-default', provider: 'other' }),
+    false,
+  );
+  for (let turn = 0; turn < 10; turn++) {
+    const first = JSON.parse((await harness.run(session.id, 'inspect-selection')).text);
+    assert.deepEqual(first, {
+      sessionId: session.nativeId,
+      model: 'fixture-default',
+      reasoningEffort: 'high',
+    });
+  }
 
   const switched = await harness.setSessionModel(session.id, {
     id: 'fixture-alternate',

@@ -243,11 +243,15 @@ export class OpenCodeAcpDriver extends AcpDriver {
   override async listModels() {
     const models = await super.listModels();
     return models.map((model) => {
+      // Older selections persisted the picker default even for models with no effort selector.
+      const entry = model.reasoningEfforts?.length
+        ? model
+        : { ...model, defaultReasoningEffort: 'default' };
       const split = model.id.indexOf('/');
-      if (split < 1) return model;
+      if (split < 1) return entry;
       const provider = model.id.slice(0, split);
       return {
-        ...model,
+        ...entry,
         provider,
         id: model.id.slice(split + 1),
         source: this.customProviders.has(provider) ? ('custom' as const) : ('native' as const),

@@ -143,7 +143,9 @@ function configureRuntimeProfile(
             configured.options.command === configured.kind ||
             (configured.kind === 'antigravity' && configured.options.command === 'agy') ||
             (configured.kind === 'claude-code' && configured.options.command === 'claude'))),
-    ...(openCodeAcp && { acp: true }),
+    ...((configured.kind === 'dsh' || openCodeAcp) && { deferSessionCreation: true }),
+    ...(openCodeAcp && { permissionModes: ['ask', 'full'] as const, reportsChildSessions: true }),
+    ...(openCodeAcp && nativeHistory && { useConversationTranscript: true }),
     modelProtocols: protocols,
     desktopDefaultConnection: requireConnection === true,
     boundToolOrigin:
@@ -205,7 +207,8 @@ function configureRuntimeProfile(
                   ...openCodeAcp,
                   ...(await entry('opencode', openCodeAcp)),
                 }),
-              provider: (resource) => acpReferences(openCodeSource, resource),
+              provider: (resource, readTranscript) =>
+                acpReferences(openCodeSource, resource, { readTranscript }),
             },
           }
         : configured.kind === 'dsh' && nativeHistory

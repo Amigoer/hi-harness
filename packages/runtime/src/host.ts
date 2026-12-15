@@ -146,8 +146,11 @@ export function createRuntimeHost(
     hostId: p.hostId,
     kind: p.kind,
     modelProtocols: p.modelProtocols ?? [],
+    ...(p.useConversationTranscript && { useConversationTranscript: true }),
     ...(p.hostTools === false ? { hostTools: false } : {}),
-    ...(p.acp && { acp: true }),
+    ...(p.deferSessionCreation && { deferSessionCreation: true }),
+    ...(p.permissionModes && { permissionModes: p.permissionModes }),
+    ...(p.reportsChildSessions && { reportsChildSessions: true }),
     ...(p.defaultPermission ? { defaultPermission: p.defaultPermission } : {}),
   });
   const connectionKey = (context: RequestContext, id: string) =>
@@ -741,6 +744,12 @@ export function createRuntimeHost(
           throw error;
         }
       },
+      ...(adapter.canUpdateSessionModel
+        ? {
+            canUpdateSessionModel: (session, model) =>
+              bySession(session.runtimeSessionId).canUpdateSessionModel!(session, model),
+          }
+        : {}),
       ...(adapter.updateSessionModel
         ? {
             updateSessionModel: (session, context) =>
@@ -1033,7 +1042,7 @@ export function createRuntimeHost(
       const { harness } = await (writer ?? historyConnection(context, profile));
       return harness.isHistoryWriteLocked(nativeId);
     },
-    referenceProviders(context) {
+    referenceProviders(context, readTranscript) {
       assertDataScope(context.scope);
       if (closed) throw new Error('runtime_host_closed');
       return [...profiles.values()].flatMap((profile) => {
@@ -1065,7 +1074,17 @@ export function createRuntimeHost(
           referenceReaders.set(key, reader);
           return reader;
         };
-        if (provider) return [provider(resource)];
+        if (provider)
+          return [
+            provider(
+              resource,
+              readTranscript &&
+                ((id) => {
+                  authorized(context, profile.profileId);
+                  return readTranscript(profile.profileId, id);
+                }),
+            ),
+          ];
         return [
           {
             ...source,

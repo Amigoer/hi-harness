@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
+import { channel } from 'node:diagnostics_channel';
 import { createServer } from 'node:http';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -27,7 +28,8 @@ test(
     let quotaExhausted = false;
     const replyCode = (text) => {
       const args = { reason: 'direct_reply', content: { type: 'text', text } };
-      return 'console.log(await tools.hh.request_output(' + JSON.stringify(args) + '))';
+      // The conversation receives the reply even when the native tool log omits its receipt.
+      return 'await tools.hh.request_output(' + JSON.stringify(args) + ')';
     };
     const provider = createServer(async (req, res) => {
       const chunks = [];
@@ -360,8 +362,15 @@ test(
     assert.equal(sessions.supportsTranscript, true);
     const summary = sessions.items.find((item) => item.nativeSessionId === first);
     assert.ok(summary);
+    assert.notEqual(next, first);
     const resumedHistory = await client.resumeHistorySession(profileId, summary);
-    assert.ok(resumedHistory.messages.some((item) => item.text === 'Hello from OpenCode 2.'));
+    assert.deepEqual(
+      resumedHistory.messages.map(({ role, text }) => [role, text]),
+      [
+        ['user', literal],
+        ['assistant', 'Hello from OpenCode 2.'],
+      ],
+    );
     assert.ok((await client.historySources()).some((item) => item.profileId === profileId));
     const source = (await client.referenceSources()).find((item) => item.profileId === profileId);
     assert.ok(source);
@@ -370,20 +379,31 @@ test(
         (item) => item.id === first,
       ),
     );
-    const history = await client.prepareReference({ sourceId: source.id, id: next });
-    const original = await client.prepareReference({ sourceId: source.id, id: first });
-    const reference = JSON.parse(
-      original.contextText.slice(original.contextText.lastIndexOf('\n') + 1),
-    );
-    assert.ok(reference.excerpt.includes(literal), 'Lost literal user markup');
-    assert.ok((await readFile(reference.path, 'utf8')).includes(literal));
-    assert.match(history.contextText, /HH_SECOND_TURN/);
-    assert.match(history.contextText, /Received the follow-up/);
-    assert.doesNotMatch(
-      JSON.parse(
-        history.contextText.slice(history.contextText.lastIndexOf('\n') + 1),
-      ).excerpt.replace(literal, ''),
-      /Runtime instructions:|<system-reminder>|hi-harness (turn|input)/,
+    async function checkReference(id, expected) {
+      const children = channel('child_process');
+      const reads = [];
+      const observe = ({ process: child }) => {
+        child.once('spawn', () => {
+          for (const arg of child.spawnargs)
+            if (arg.startsWith('/api/session/' + id + '/message')) reads.push(arg);
+        });
+      };
+      children.subscribe(observe);
+      try {
+        const ref = await client.prepareReference({ sourceId: source.id, id });
+        assert.deepEqual(reads, [], 'HH references should not read the native transcript');
+        const material = JSON.parse(ref.contextText.slice(ref.contextText.lastIndexOf('\n') + 1));
+        assert.equal(material.excerpt, expected);
+        assert.equal(await readFile(material.path, 'utf8'), expected);
+      } finally {
+        children.unsubscribe(observe);
+      }
+    }
+    const firstTranscript = '用户：\n' + literal + '\n\n助手：\nHello from OpenCode 2.';
+    await checkReference(first, firstTranscript);
+    await checkReference(
+      next,
+      '用户：\nHH_SECOND_TURN: continue.\n\n助手：\nReceived the follow-up.',
     );
     managed.close();
     await service.stop();
@@ -423,6 +443,7 @@ test(
       'saved-chat-completions',
       'saved-responses',
     ]);
+    await checkReference(first, firstTranscript);
     for (const { model, usage } of providerTurns) {
       assert.deepEqual(
         usage,
@@ -641,6 +662,8 @@ test(
       await harness.dispose();
       await rm(directory, { recursive: true, force: true });
     });
+    assert.equal(harness.canSetSessionModel(saved.id, other), true);
+    assert.equal(harness.canSetSessionModel(saved.id, { ...selected, id: 'missing-model' }), false);
     const seed = await harness.createConversation({});
     const { info } = JSON.parse(
       (await cli('session', 'export', '--standalone', seed.nativeId)).stdout,

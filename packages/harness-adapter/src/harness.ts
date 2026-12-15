@@ -9,7 +9,7 @@ import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { Execution } from './execution.js';
 import { Observer } from './observation.js';
-import { modelSelectionSchema } from './models.js';
+import { ModelSwitchBusyError, modelSelectionSchema } from './models.js';
 import type { ValidateFunction } from 'ajv';
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -108,10 +108,20 @@ export class Harness {
   private pending = 0;
   private readonly validators = new WeakMap<Tool, ValidateFunction>();
   private readonly ajv = createSchemaValidator();
+  /** An explicit answer concerns this session's catalog. A failed update must still surface. */
+  readonly canSetSessionModel?: (id: string, model?: ModelSelection) => boolean;
   constructor(
     private readonly driver: DriverPort,
     observation?: Observation,
   ) {
+    if (driver.canSetModel && driver.setModel) {
+      this.canSetSessionModel = (id, model) => {
+        const { session, busy, pendingTools } = this.binding(id);
+        if (busy || pendingTools) throw new ModelSwitchBusyError();
+        if (session.closed) return false;
+        return driver.canSetModel!(session.nativeId, model);
+      };
+    }
     this.observer = new Observer(observation, {
       'hh.harness': driver.name,
       'hh.origin': 'control',
@@ -571,7 +581,7 @@ export class Harness {
         ? undefined
         : (modelSelectionSchema.parse(model) as import('./api.js').ModelSelection);
     if (!this.driver.setModel) throw new Error('In-session model change unsupported');
-    if (binding.busy || binding.pendingTools) throw new Error('Session busy');
+    if (binding.busy || binding.pendingTools) throw new ModelSwitchBusyError();
     if (binding.session.outcomeUnknown) throw new Error('Native execution reconciliation required');
     if (binding.session.closed) throw new Error('Session closed');
     binding.busy = true;

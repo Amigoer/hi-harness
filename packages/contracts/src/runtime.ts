@@ -316,6 +316,11 @@ export interface RuntimeAdapter {
   /** With a run handle, query the connection executing that run. */
   capabilities(handle?: RuntimeRunHandle): Promise<RuntimeCapabilities>;
   createSession(input: CreateRuntimeSessionInput): Promise<RuntimeSession>;
+  /** Check an immediate model switch. False requires a new session; omission preserves next-turn updates. */
+  canUpdateSessionModel?(
+    session: RuntimeSession,
+    model?: import('./model.js').RuntimeModelSelection,
+  ): boolean;
   /** Change only the model of an idle native session; preserve its history and identity. */
   updateSessionModel?(session: RuntimeSession, context: ContextPack): Promise<void>;
   /** Change only system instructions of an idle native session and preserve history. */
