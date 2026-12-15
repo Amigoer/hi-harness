@@ -21,3 +21,5 @@ Gateway 的 `/v1/notifications` 使用可信账号作用域返回投影，不接
 点名催回复经渠道核实后可在会话写入前抑制，或者在桌面领取时仅撤下待发通知。来源复核失败保留原审核决定，规则与契约见[统一输出](../../packages/notifications/output-source-recheck.md)。
 
 行动窗口内的会话写入、桌面延后恢复、逐动作筛选和审核证据规则见[逐动作复核与行动窗口](../../packages/notifications/output-source-recheck.md#逐动作复核与行动窗口)。
+
+`createVoiceCallService` 管理紧急电话外呼通知：默认关闭，必须通过语音验证码完成本人手机号校验后才允许启用，修改手机号后自动清空验证态并停用。支持审批超时升级（挂接 `approval_required` / `approval_resolved` / `terminal` 事件及会话级 watch 规则）与紧急告警呼叫；触发前二次核验原条件与静默时段，已处理则自动取消。外呼前通过 Storage CAS 写入 `dialing` 屏障，重启或网络不确定失败转入 `unknown_outcome` 绝不自动重拨。播报文案严格使用预设脱敏短模板，不包含任务敏感内容，且接听电话绝不视为审批通过；呼叫失败或无人接听保留原通知并记录结果。支持 Twilio Programmable Voice 与通用 HTTP Voice Webhook 两种 BYOK 外呼 Provider，凭据仅保存于宿主 `SecretStore`。

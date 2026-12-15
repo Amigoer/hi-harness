@@ -27,3 +27,22 @@ export {
   type OutputDependencies,
   type OutputFacts,
 } from './output-service.js';
+export {
+  createVoiceCallService,
+  createTwilioVoiceCallProvider,
+  createWebhookVoiceCallProvider,
+  isVoiceCallQuiet,
+  maskPhoneNumber,
+  renderAlertSpokenText,
+  renderTestSpokenText,
+  renderVerificationSpokenText,
+  type ManagedVoiceCallService,
+  type PendingApprovalMatch,
+  type ResolvedVoiceCallProviderConfig,
+  type VoiceCallDispatchInput,
+  type VoiceCallDispatchResult,
+  type VoiceCallProvider,
+  type VoiceCallSecretStore,
+  type VoiceCallServiceDependencies,
+  type VoiceCallStatusResult,
+} from './voice-call/index.js';

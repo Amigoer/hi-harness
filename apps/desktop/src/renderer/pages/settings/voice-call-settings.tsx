@@ -1,0 +1,824 @@
+import { useEffect, useId, useState } from 'react';
+import { I18nProvider } from '@heroui/react/rac';
+import { Button } from '@heroui/react/button';
+import { Switch } from '@heroui/react/switch';
+import {
+  E164_PHONE_PATTERN,
+  type VoiceCallEventCategory,
+  type VoiceCallLocale,
+  type VoiceCallProviderInput,
+  type VoiceCallProviderKind,
+  type VoiceCallQuietMode,
+  type VoiceCallRecord,
+  type VoiceCallRecordState,
+  type VoiceCallSettings,
+  type VoiceCallSettingsUpdate,
+} from '@hi-harness/contracts';
+import { client } from '../../host/chat-client.js';
+import { desktopLanguage, t } from '../../i18n/locale.js';
+import { LoadingLabel } from '../../ui/loading.js';
+import { FeedbackToast } from '../../ui/result-toast.js';
+import { SettingsChoice } from './settings-choice.js';
+import { SettingsFieldGroup } from './settings-field-group.js';
+import { SettingsFormRow } from './settings-form-row.js';
+import { SettingsTimeSelect } from './settings-time-select.js';
+import './voice-call-settings.css';
+
+const delayPresets = [5, 10, 15, 30, 60];
+
+function formatCategory(category: VoiceCallEventCategory): string {
+  if (category === 'approval_pending') return t('settings.voiceCall.category.approvalPending');
+  if (category === 'urgent_alert') return t('settings.voiceCall.category.urgentAlert');
+  return t('settings.voiceCall.category.taskAttention');
+}
+
+function formatState(state: VoiceCallRecordState): string {
+  switch (state) {
+    case 'scheduled':
+      return t('settings.voiceCall.state.scheduled');
+    case 'dialing':
+      return t('settings.voiceCall.state.dialing');
+    case 'placed':
+      return t('settings.voiceCall.state.placed');
+    case 'answered':
+      return t('settings.voiceCall.state.answered');
+    case 'unanswered':
+      return t('settings.voiceCall.state.unanswered');
+    case 'failed':
+      return t('settings.voiceCall.state.failed');
+    case 'unknown_outcome':
+      return t('settings.voiceCall.state.unknownOutcome');
+    case 'skipped':
+      return t('settings.voiceCall.state.skipped');
+    case 'cancelled':
+      return t('settings.voiceCall.state.cancelled');
+  }
+}
+
+function stateToneClass(state: VoiceCallRecordState): string {
+  if (state === 'answered' || state === 'placed') return 'voice-call-status-ok';
+  if (state === 'failed' || state === 'unanswered' || state === 'unknown_outcome') {
+    return 'voice-call-status-danger';
+  }
+  return 'voice-call-status-muted';
+}
+
+function providerReady(settings: VoiceCallSettings): boolean {
+  if (!settings.provider) return false;
+  if (settings.provider.kind === 'twilio') return settings.provider.hasAuthToken;
+  return Boolean(settings.provider.endpointUrl);
+}
+
+export function VoiceCallSettings() {
+  const [settings, setSettings] = useState<VoiceCallSettings>();
+  const [records, setRecords] = useState<readonly VoiceCallRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ tone: 'default' | 'danger'; text: string } | null>(
+    null,
+  );
+
+  const [phoneInput, setPhoneInput] = useState('');
+  const [providerKind, setProviderKind] = useState<VoiceCallProviderKind>('twilio');
+  const [twilioAccountSid, setTwilioAccountSid] = useState('');
+  const [twilioFromNumber, setTwilioFromNumber] = useState('');
+  const [twilioBaseUrl, setTwilioBaseUrl] = useState('');
+  const [twilioAuthToken, setTwilioAuthToken] = useState('');
+  const [webhookEndpointUrl, setWebhookEndpointUrl] = useState('');
+  const [webhookAuthToken, setWebhookAuthToken] = useState('');
+  const [webhookSigningSecret, setWebhookSigningSecret] = useState('');
+
+  const [verificationSentTo, setVerificationSentTo] = useState<string | null>(null);
+  const [verificationCode, setVerificationCode] = useState('');
+  const [invalidCustomQuiet, setInvalidCustomQuiet] = useState(false);
+  const quietErrorId = useId();
+
+  function syncDrafts(next: VoiceCallSettings) {
+    setPhoneInput(next.phoneNumber ?? '');
+    if (next.provider?.kind === 'twilio') {
+      setProviderKind('twilio');
+      setTwilioAccountSid(next.provider.accountSid);
+      setTwilioFromNumber(next.provider.fromNumber);
+      setTwilioBaseUrl(next.provider.baseUrl ?? '');
+    } else if (next.provider?.kind === 'webhook') {
+      setProviderKind('webhook');
+      setWebhookEndpointUrl(next.provider.endpointUrl);
+    }
+  }
+
+  async function refreshRecords() {
+    try {
+      const page = await client.voiceCallRecords({ limit: 10 });
+      setRecords(page.items);
+    } catch {
+      // Keep previously loaded call history visible on transient refresh failure.
+    }
+  }
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setLoadFailed(false);
+    Promise.all([client.voiceCallSettings(), client.voiceCallRecords({ limit: 10 })]).then(
+      ([loadedSettings, loadedRecords]) => {
+        if (!active) return;
+        setSettings(loadedSettings);
+        syncDrafts(loadedSettings);
+        setRecords(loadedRecords.items);
+        setLoading(false);
+      },
+      () => {
+        if (!active) return;
+        setLoadFailed(true);
+        setLoading(false);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [attempt]);
+
+  async function saveUpdate(update: VoiceCallSettingsUpdate, successMessage?: string) {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const updated = await client.saveVoiceCallSettings(update);
+      setSettings(updated);
+      syncDrafts(updated);
+      if (successMessage) setFeedback({ tone: 'default', text: successMessage });
+      await refreshRecords();
+      return updated;
+    } catch (error) {
+      setFeedback({
+        tone: 'danger',
+        text:
+          error instanceof Error && error.message
+            ? error.message
+            : t('settings.voiceCall.saveFailed'),
+      });
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (loadFailed) {
+    return (
+      <SettingsFieldGroup
+        title={t('settings.voiceCall.groupTitle')}
+        description={t('settings.voiceCall.groupHint')}
+        cardClassName="settings-form-group settings-rows-card"
+      >
+        <FeedbackToast
+          tone="danger"
+          timeout={0}
+          action={{
+            children: t('settings.connections.retry'),
+            onPress: () => setAttempt((count) => count + 1),
+          }}
+        >
+          {t('settings.voiceCall.loadFailed')}
+        </FeedbackToast>
+      </SettingsFieldGroup>
+    );
+  }
+
+  if (loading || !settings) {
+    return (
+      <SettingsFieldGroup
+        title={t('settings.voiceCall.groupTitle')}
+        description={t('settings.voiceCall.groupHint')}
+        cardClassName="settings-form-group settings-rows-card"
+      >
+        <LoadingLabel>{t('settings.memory.loading')}</LoadingLabel>
+      </SettingsFieldGroup>
+    );
+  }
+
+  const canVerify = Boolean(settings.phoneNumber && providerReady(settings));
+  const canEnable = Boolean(
+    settings.phoneNumber && settings.phoneNumberVerified && providerReady(settings),
+  );
+  const delayChoices = delayPresets.includes(settings.events.approvalDelayMinutes)
+    ? delayPresets
+    : [...delayPresets, settings.events.approvalDelayMinutes].sort((a, b) => a - b);
+
+  async function handleSavePhone() {
+    const trimmed = phoneInput.trim();
+    if (!trimmed) {
+      setVerificationSentTo(null);
+      setVerificationCode('');
+      await saveUpdate({ phoneNumber: null }, t('settings.voiceCall.phoneCleared'));
+      return;
+    }
+    if (!E164_PHONE_PATTERN.test(trimmed)) {
+      setFeedback({ tone: 'danger', text: t('settings.voiceCall.invalidPhone') });
+      return;
+    }
+    setVerificationSentTo(null);
+    setVerificationCode('');
+    await saveUpdate({ phoneNumber: trimmed }, t('settings.voiceCall.phoneSaved'));
+  }
+
+  async function handleSaveProvider() {
+    let provider: VoiceCallProviderInput;
+    if (providerKind === 'twilio') {
+      const accountSid = twilioAccountSid.trim();
+      const fromNumber = twilioFromNumber.trim();
+      const baseUrl = twilioBaseUrl.trim();
+      const authToken = twilioAuthToken.trim();
+      const hasExistingToken =
+        settings?.provider?.kind === 'twilio' && settings.provider.hasAuthToken;
+      if (
+        !accountSid ||
+        !E164_PHONE_PATTERN.test(fromNumber) ||
+        (!authToken && !hasExistingToken)
+      ) {
+        setFeedback({ tone: 'danger', text: t('settings.voiceCall.twilioIncomplete') });
+        return;
+      }
+      provider = {
+        kind: 'twilio',
+        accountSid,
+        fromNumber,
+        ...(baseUrl ? { baseUrl } : {}),
+        ...(authToken ? { authToken } : {}),
+      };
+    } else {
+      const endpointUrl = webhookEndpointUrl.trim();
+      const authToken = webhookAuthToken.trim();
+      const signingSecret = webhookSigningSecret.trim();
+      if (!endpointUrl.startsWith('https://') && !endpointUrl.startsWith('http://')) {
+        setFeedback({ tone: 'danger', text: t('settings.voiceCall.webhookIncomplete') });
+        return;
+      }
+      provider = {
+        kind: 'webhook',
+        endpointUrl,
+        ...(authToken ? { authToken } : {}),
+        ...(signingSecret ? { signingSecret } : {}),
+      };
+    }
+    const updated = await saveUpdate({ provider }, t('settings.voiceCall.providerSaved'));
+    if (updated) {
+      setTwilioAuthToken('');
+      setWebhookAuthToken('');
+      setWebhookSigningSecret('');
+    }
+  }
+
+  async function handleStartVerification() {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const started = await client.startVoiceCallVerification();
+      setVerificationSentTo(started.maskedPhoneNumber);
+      setVerificationCode('');
+      setFeedback({
+        tone: 'default',
+        text: t('settings.voiceCall.verificationSent', { phone: started.maskedPhoneNumber }),
+      });
+    } catch (error) {
+      setFeedback({
+        tone: 'danger',
+        text:
+          error instanceof Error && error.message
+            ? error.message
+            : t('settings.voiceCall.verificationFailed'),
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleConfirmVerification() {
+    const code = verificationCode.trim();
+    if (!/^\d{6}$/.test(code)) {
+      setFeedback({ tone: 'danger', text: t('settings.voiceCall.invalidCode') });
+      return;
+    }
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const updated = await client.confirmVoiceCallVerification(code);
+      setSettings(updated);
+      setVerificationSentTo(null);
+      setVerificationCode('');
+      setFeedback({ tone: 'default', text: t('settings.voiceCall.verifiedFeedback') });
+    } catch (error) {
+      setFeedback({
+        tone: 'danger',
+        text:
+          error instanceof Error && error.message
+            ? error.message
+            : t('settings.voiceCall.verificationFailed'),
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleTestCall() {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const record = await client.sendVoiceCallTest();
+      await refreshRecords();
+      setFeedback({
+        tone: record.state === 'failed' ? 'danger' : 'default',
+        text:
+          record.state === 'failed'
+            ? (record.errorMessage ?? t('settings.voiceCall.testFailed'))
+            : t('settings.voiceCall.testPlaced'),
+      });
+    } catch (error) {
+      setFeedback({
+        tone: 'danger',
+        text:
+          error instanceof Error && error.message
+            ? error.message
+            : t('settings.voiceCall.testFailed'),
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCancelCall(callId: string) {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await client.cancelVoiceCall(callId);
+      await refreshRecords();
+      setFeedback({ tone: 'default', text: t('settings.voiceCall.callCancelled') });
+    } catch (error) {
+      setFeedback({
+        tone: 'danger',
+        text:
+          error instanceof Error && error.message
+            ? error.message
+            : t('settings.voiceCall.saveFailed'),
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function updateCustomQuiet(patch: Partial<VoiceCallSettings['quietHours']>) {
+    if (!settings) return;
+    const next = { ...settings.quietHours, ...patch };
+    if (
+      next.mode === 'custom' &&
+      next.quietStart === next.quietEnd &&
+      next.quietStartMinute === next.quietEndMinute
+    ) {
+      setInvalidCustomQuiet(true);
+      return;
+    }
+    setInvalidCustomQuiet(false);
+    void saveUpdate({ quietHours: next });
+  }
+
+  const customStart = settings.quietHours.quietStart * 60 + settings.quietHours.quietStartMinute;
+  const customEnd = settings.quietHours.quietEnd * 60 + settings.quietHours.quietEndMinute;
+
+  return (
+    <div className="voice-call-settings">
+      <SettingsFieldGroup
+        title={t('settings.voiceCall.groupTitle')}
+        description={t('settings.voiceCall.groupHint')}
+        cardClassName="settings-form-group settings-rows-card"
+      >
+        <SettingsFormRow
+          label={t('settings.voiceCall.enable')}
+          description={
+            canEnable
+              ? t('settings.voiceCall.enableReady')
+              : t('settings.voiceCall.enableRequiresVerification')
+          }
+          action={
+            <Switch
+              aria-label={t('settings.voiceCall.enable')}
+              isSelected={settings.enabled}
+              isDisabled={busy || (!settings.enabled && !canEnable)}
+              onChange={(enabled) => void saveUpdate({ enabled })}
+            >
+              <Switch.Content>
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
+              </Switch.Content>
+            </Switch>
+          }
+        />
+
+        <SettingsFormRow
+          label={t('settings.voiceCall.phoneNumber')}
+          description={
+            settings.phoneNumberVerified ? (
+              <span className="voice-call-status-ok">{t('settings.voiceCall.phoneVerified')}</span>
+            ) : (
+              t('settings.voiceCall.phoneHint')
+            )
+          }
+          action={
+            <div className="voice-call-inline-form">
+              <input
+                type="tel"
+                className="voice-call-input"
+                aria-label={t('settings.voiceCall.phoneNumber')}
+                placeholder="+14155550199"
+                value={phoneInput}
+                disabled={busy}
+                onChange={(event) => setPhoneInput(event.target.value)}
+              />
+              <Button
+                className="pill"
+                size="sm"
+                variant="secondary"
+                isDisabled={busy}
+                onPress={() => void handleSavePhone()}
+              >
+                {t('settings.voiceCall.save')}
+              </Button>
+            </div>
+          }
+        >
+          {settings.phoneNumber && (
+            <div className="voice-call-actions">
+              {!settings.phoneNumberVerified && (
+                <Button
+                  className="pill"
+                  size="sm"
+                  variant="secondary"
+                  isDisabled={busy || !canVerify}
+                  onPress={() => void handleStartVerification()}
+                >
+                  {t('settings.voiceCall.sendVerification')}
+                </Button>
+              )}
+              {settings.phoneNumberVerified && (
+                <Button
+                  className="pill"
+                  size="sm"
+                  variant="secondary"
+                  isDisabled={busy || !canVerify}
+                  onPress={() => void handleTestCall()}
+                >
+                  {t('settings.voiceCall.testCall')}
+                </Button>
+              )}
+            </div>
+          )}
+          {verificationSentTo && !settings.phoneNumberVerified && (
+            <div className="voice-call-actions">
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                className="voice-call-input voice-call-input-code"
+                aria-label={t('settings.voiceCall.verificationCode')}
+                placeholder="123456"
+                value={verificationCode}
+                disabled={busy}
+                onChange={(event) => setVerificationCode(event.target.value)}
+              />
+              <Button
+                className="pill"
+                size="sm"
+                variant="primary"
+                isDisabled={busy}
+                onPress={() => void handleConfirmVerification()}
+              >
+                {t('settings.voiceCall.confirmCode')}
+              </Button>
+            </div>
+          )}
+        </SettingsFormRow>
+
+        <SettingsFormRow
+          label={t('settings.voiceCall.provider')}
+          description={t('settings.voiceCall.providerHint')}
+          action={
+            <SettingsChoice
+              label={t('settings.voiceCall.provider')}
+              value={providerKind}
+              options={[
+                { value: 'twilio', label: t('settings.voiceCall.provider.twilio') },
+                { value: 'webhook', label: t('settings.voiceCall.provider.webhook') },
+              ]}
+              onChange={(value) => setProviderKind(value as VoiceCallProviderKind)}
+            />
+          }
+        >
+          <div className="voice-call-fields">
+            {providerKind === 'twilio' ? (
+              <>
+                <label className="voice-call-field">
+                  {t('settings.voiceCall.twilioAccountSid')}
+                  <input
+                    type="text"
+                    className="voice-call-input"
+                    placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                    value={twilioAccountSid}
+                    disabled={busy}
+                    onChange={(event) => setTwilioAccountSid(event.target.value)}
+                  />
+                </label>
+                <label className="voice-call-field">
+                  {t('settings.voiceCall.twilioFromNumber')}
+                  <input
+                    type="tel"
+                    className="voice-call-input"
+                    placeholder="+14155550100"
+                    value={twilioFromNumber}
+                    disabled={busy}
+                    onChange={(event) => setTwilioFromNumber(event.target.value)}
+                  />
+                </label>
+                <label className="voice-call-field">
+                  {t('settings.voiceCall.twilioAuthToken')}
+                  <input
+                    type="password"
+                    className="voice-call-input"
+                    placeholder={
+                      settings.provider?.kind === 'twilio' && settings.provider.hasAuthToken
+                        ? t('settings.voiceCall.secretSavedPlaceholder')
+                        : ''
+                    }
+                    value={twilioAuthToken}
+                    disabled={busy}
+                    onChange={(event) => setTwilioAuthToken(event.target.value)}
+                  />
+                </label>
+              </>
+            ) : (
+              <>
+                <label className="voice-call-field">
+                  {t('settings.voiceCall.webhookEndpoint')}
+                  <input
+                    type="url"
+                    className="voice-call-input"
+                    placeholder="https://voice.example.com/call"
+                    value={webhookEndpointUrl}
+                    disabled={busy}
+                    onChange={(event) => setWebhookEndpointUrl(event.target.value)}
+                  />
+                </label>
+                <label className="voice-call-field">
+                  {t('settings.voiceCall.webhookBearer')}
+                  <input
+                    type="password"
+                    className="voice-call-input"
+                    placeholder={
+                      settings.provider?.kind === 'webhook' && settings.provider.hasAuthToken
+                        ? t('settings.voiceCall.secretSavedPlaceholder')
+                        : t('settings.voiceCall.optional')
+                    }
+                    value={webhookAuthToken}
+                    disabled={busy}
+                    onChange={(event) => setWebhookAuthToken(event.target.value)}
+                  />
+                </label>
+                <label className="voice-call-field">
+                  {t('settings.voiceCall.webhookSecret')}
+                  <input
+                    type="password"
+                    className="voice-call-input"
+                    placeholder={
+                      settings.provider?.kind === 'webhook' && settings.provider.hasSigningSecret
+                        ? t('settings.voiceCall.secretSavedPlaceholder')
+                        : t('settings.voiceCall.optional')
+                    }
+                    value={webhookSigningSecret}
+                    disabled={busy}
+                    onChange={(event) => setWebhookSigningSecret(event.target.value)}
+                  />
+                </label>
+              </>
+            )}
+            <div className="voice-call-actions">
+              <Button
+                className="pill"
+                size="sm"
+                variant="secondary"
+                isDisabled={busy}
+                onPress={() => void handleSaveProvider()}
+              >
+                {t('settings.voiceCall.saveProvider')}
+              </Button>
+            </div>
+          </div>
+        </SettingsFormRow>
+
+        <SettingsFormRow
+          label={t('settings.voiceCall.eventApproval')}
+          description={t('settings.voiceCall.eventApprovalHint')}
+          action={
+            <Switch
+              aria-label={t('settings.voiceCall.eventApproval')}
+              isSelected={settings.events.approvalPending}
+              isDisabled={busy}
+              onChange={(approvalPending) => void saveUpdate({ events: { approvalPending } })}
+            >
+              <Switch.Content>
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
+              </Switch.Content>
+            </Switch>
+          }
+        />
+
+        <SettingsFormRow
+          className="output-cooldown"
+          label={t('settings.voiceCall.approvalDelay')}
+          description={t('settings.voiceCall.approvalDelayHint')}
+          action={
+            <SettingsChoice
+              label={t('settings.voiceCall.approvalDelay')}
+              value={String(settings.events.approvalDelayMinutes)}
+              options={delayChoices.map((minutes) => ({
+                value: String(minutes),
+                label: t('settings.output.minutes', { minutes }),
+              }))}
+              onChange={(value) =>
+                void saveUpdate({ events: { approvalDelayMinutes: Number(value) } })
+              }
+            />
+          }
+        />
+
+        <SettingsFormRow
+          label={t('settings.voiceCall.eventUrgent')}
+          description={t('settings.voiceCall.eventUrgentHint')}
+          action={
+            <Switch
+              aria-label={t('settings.voiceCall.eventUrgent')}
+              isSelected={settings.events.urgentAlert}
+              isDisabled={busy}
+              onChange={(urgentAlert) => void saveUpdate({ events: { urgentAlert } })}
+            >
+              <Switch.Content>
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
+              </Switch.Content>
+            </Switch>
+          }
+        />
+
+        <SettingsFormRow
+          label={t('settings.voiceCall.eventTaskAttention')}
+          description={t('settings.voiceCall.eventTaskAttentionHint')}
+          action={
+            <Switch
+              aria-label={t('settings.voiceCall.eventTaskAttention')}
+              isSelected={settings.events.taskAttention}
+              isDisabled={busy}
+              onChange={(taskAttention) => void saveUpdate({ events: { taskAttention } })}
+            >
+              <Switch.Content>
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
+              </Switch.Content>
+            </Switch>
+          }
+        />
+
+        <SettingsFormRow
+          className="output-cooldown"
+          label={t('settings.voiceCall.quietMode')}
+          description={t('settings.voiceCall.quietModeHint')}
+          action={
+            <SettingsChoice
+              label={t('settings.voiceCall.quietMode')}
+              value={settings.quietHours.mode}
+              options={[
+                { value: 'inherit', label: t('settings.voiceCall.quietMode.inherit') },
+                { value: 'custom', label: t('settings.voiceCall.quietMode.custom') },
+                { value: 'off', label: t('settings.voiceCall.quietMode.off') },
+              ]}
+              onChange={(value) => updateCustomQuiet({ mode: value as VoiceCallQuietMode })}
+            />
+          }
+        />
+
+        {settings.quietHours.mode === 'custom' && (
+          <I18nProvider locale={desktopLanguage()}>
+            <SettingsFormRow
+              label={t('settings.output.start')}
+              action={
+                <SettingsTimeSelect
+                  label={t('settings.output.start')}
+                  hideLabel
+                  hour={settings.quietHours.quietStart}
+                  minute={settings.quietHours.quietStartMinute}
+                  errorId={invalidCustomQuiet ? quietErrorId : undefined}
+                  onTime={(quietStart, quietStartMinute) =>
+                    updateCustomQuiet({ quietStart, quietStartMinute })
+                  }
+                />
+              }
+            />
+            <SettingsFormRow
+              label={t('settings.output.end')}
+              action={
+                <div className="settings-inline-actions">
+                  {customEnd < customStart && (
+                    <small className="settings-form-description">
+                      {t('settings.output.nextDay')}
+                    </small>
+                  )}
+                  <SettingsTimeSelect
+                    label={t('settings.output.end')}
+                    hideLabel
+                    hour={settings.quietHours.quietEnd}
+                    minute={settings.quietHours.quietEndMinute}
+                    errorId={invalidCustomQuiet ? quietErrorId : undefined}
+                    onTime={(quietEnd, quietEndMinute) =>
+                      updateCustomQuiet({ quietEnd, quietEndMinute })
+                    }
+                  />
+                </div>
+              }
+            />
+          </I18nProvider>
+        )}
+
+        <SettingsFormRow
+          className="output-cooldown"
+          label={t('settings.voiceCall.locale')}
+          description={t('settings.voiceCall.localeHint')}
+          action={
+            <SettingsChoice
+              label={t('settings.voiceCall.locale')}
+              value={settings.locale}
+              options={[
+                { value: 'en', label: t('settings.voiceCall.locale.en') },
+                { value: 'zh-CN', label: t('settings.voiceCall.locale.zhCN') },
+              ]}
+              onChange={(value) => void saveUpdate({ locale: value as VoiceCallLocale })}
+            />
+          }
+        />
+
+        {invalidCustomQuiet && (
+          <FeedbackToast tone="danger" id={quietErrorId}>
+            {t('settings.output.invalid')}
+          </FeedbackToast>
+        )}
+        {feedback && <FeedbackToast tone={feedback.tone}>{feedback.text}</FeedbackToast>}
+      </SettingsFieldGroup>
+
+      <SettingsFieldGroup
+        title={t('settings.voiceCall.historyGroup')}
+        description={t('settings.voiceCall.historyHint')}
+        cardClassName="settings-form-group settings-rows-card"
+        actions={
+          <Button size="sm" variant="ghost" isDisabled={busy} onPress={() => void refreshRecords()}>
+            {t('settings.voiceCall.refresh')}
+          </Button>
+        }
+      >
+        {records.length === 0 ? (
+          <div className="voice-call-history-empty">{t('settings.voiceCall.historyEmpty')}</div>
+        ) : (
+          <div className="voice-call-history-list">
+            {records.map((record) => (
+              <div className="voice-call-history-row" key={record.callId}>
+                <div className="voice-call-history-copy">
+                  <span className="voice-call-history-title">
+                    {formatCategory(record.category)}
+                  </span>
+                  <div className="voice-call-history-meta">
+                    <span className={stateToneClass(record.state)}>
+                      {formatState(record.state)}
+                    </span>
+                    {record.maskedPhoneNumber && <span>{record.maskedPhoneNumber}</span>}
+                    <span>{new Date(record.updatedAt).toLocaleString()}</span>
+                    {record.errorMessage && <span>{record.errorMessage}</span>}
+                  </div>
+                </div>
+                {record.state === 'scheduled' && (
+                  <Button
+                    className="pill"
+                    size="sm"
+                    variant="secondary"
+                    isDisabled={busy}
+                    onPress={() => void handleCancelCall(record.callId)}
+                  >
+                    {t('settings.voiceCall.cancelCall')}
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </SettingsFieldGroup>
+    </div>
+  );
+}
