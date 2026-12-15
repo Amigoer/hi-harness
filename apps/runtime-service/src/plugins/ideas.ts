@@ -7,6 +7,19 @@ import {
 import { createPromptService } from '@hi-harness/prompts';
 import type { PluginRegistration } from '@hi-harness/plugin-sdk';
 
+const timezoneSchema = z
+  .string()
+  .min(1)
+  .max(100)
+  .refine((timezone) => {
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: timezone });
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
 type BuiltInIdeaSpec = {
   definition: IdeaDefinition;
   prompt?: { id: string; version: string };
@@ -325,16 +338,32 @@ export const builtInIdeas = (prompts = createPromptService()): PluginRegistratio
             throw new ApplicationError('invalid_request', 'This idea navigates directly');
           const fields =
             spec.definition.form === 'github-pr-review'
-              ? z.strictObject({ repository: githubRepositorySchema }).safeParse(selection)
+              ? z
+                  .strictObject({
+                    repository: githubRepositorySchema,
+                    timezone: timezoneSchema.optional(),
+                  })
+                  .safeParse(selection)
               : z.strictObject({}).safeParse(selection);
           if (!fields.success)
             throw new ApplicationError('invalid_request', 'Invalid idea selection');
+          const variables: Record<string, string> = {};
+          if ('repository' in fields.data) {
+            variables.repository = fields.data.repository;
+            variables.timezoneInstruction = fields.data.timezone
+              ? locale === 'en'
+                ? `Use the selected local time zone ${fields.data.timezone}`
+                : `使用所选本地时区 ${fields.data.timezone}`
+              : locale === 'en'
+                ? 'The local time zone could not be determined; ask me for it'
+                : '无法获取本地时区，请向我询问';
+          }
           return {
             draft: (
               await prompts.render({
                 id: spec.prompt.id + (locale === 'en' ? '.en' : ''),
                 version: spec.prompt.version,
-                variables: fields.data,
+                variables,
               })
             ).text.trim(),
           };

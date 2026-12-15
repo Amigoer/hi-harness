@@ -1,6 +1,6 @@
 帮我设置定时 Goal「GitHub PR Review」。按以下配置执行：
 仓库：{{repository}}
-调度：设置时使用我的本地时区，每小时 :20 和 :50；保存前确认使用的时区。
+调度：{{timezoneInstruction}}，每小时 :20 和 :50。提交本请求即授权按这些设置创建或更新；已知时区时直接执行，不再询问确认。
 已有同仓库的评审 Goal 就更新，不重复创建。保存后告诉我 Goal 链接和下次运行时间。
 
 1. 默认只审仍开放、且 GitHub 当前明确向本 Goal 使用的 GitHub 账号发出 Review Request 的 PR，以 Requested reviewers 为准。无法确认账号或请求状态时不评审。

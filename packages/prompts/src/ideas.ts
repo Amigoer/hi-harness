@@ -38,7 +38,8 @@ export const ideaPrompts = {
   'intro-work': introWork.trim(),
   'github-pr-review': githubPrReview
     .trim()
-    .replace('{{repository}}', 'https://github.com/hi-harness/hi-harness'),
+    .replace('{{repository}}', 'https://github.com/hi-harness/hi-harness')
+    .replace('{{timezoneInstruction}}', '无法获取本地时区，请向我询问'),
   projects: projects.trim(),
   messages: messages.trim(),
   meetings: meetings.trim(),
@@ -61,7 +62,11 @@ export const ideaPromptsByLocale = {
     'intro-work': introWorkEn.trim(),
     'github-pr-review': githubPrReviewEn
       .trim()
-      .replace('{{repository}}', 'https://github.com/hi-harness/hi-harness'),
+      .replace('{{repository}}', 'https://github.com/hi-harness/hi-harness')
+      .replace(
+        '{{timezoneInstruction}}',
+        'The local time zone could not be determined; ask me for it',
+      ),
     projects: projectsEn.trim(),
     messages: messagesEn.trim(),
     meetings: meetingsEn.trim(),

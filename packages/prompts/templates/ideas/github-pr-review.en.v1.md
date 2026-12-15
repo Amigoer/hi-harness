@@ -1,6 +1,6 @@
 Set up a scheduled Goal called “GitHub PR Review”. Use this configuration:
 Repository: {{repository}}
-Schedule: :20 and :50 every hour in my local time zone at setup; confirm the time zone before saving.
+Schedule: {{timezoneInstruction}}, at :20 and :50 every hour. Sending this request authorizes creation or update with these settings; proceed without asking again when the time zone is known.
 Update an existing review Goal for the same repository instead of creating a duplicate. After saving, give me the Goal link and next run time.
 
 1. By default review only open PRs with a current explicit GitHub review request to the GitHub account used by this Goal, according to Requested reviewers. Do not review if the account or request cannot be confirmed.

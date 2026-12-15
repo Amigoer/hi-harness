@@ -79,11 +79,31 @@ test('Ideas use the requesting desktop language through draft rendering and Main
     for (const idea of chatPresets) {
       const selection =
         idea.id === 'github-pr-review'
-          ? { repository: 'https://github.com/example/another-repo' }
+          ? { repository: 'https://github.com/example/another-repo', timezone: 'America/New_York' }
           : {};
       const { draft } = await client.startIdea(idea, randomUUID(), selection, locale);
       if (idea.id === 'github-pr-review') {
         assert.ok(draft.includes(selection.repository));
+        assert.ok(draft.includes('America/New_York'));
+        assert.doesNotMatch(draft, /保存前确认使用的时区|confirm the time zone before saving/);
+        const fallback = await client.startIdea(
+          idea,
+          randomUUID(),
+          { repository: selection.repository },
+          locale,
+        );
+        assert.match(
+          fallback.draft,
+          locale === 'en' ? /could not be determined/ : /无法获取本地时区/,
+        );
+        await assert.rejects(
+          client.startIdea(
+            idea,
+            randomUUID(),
+            { repository: selection.repository, timezone: 'Bad/Zone' },
+            locale,
+          ),
+        );
         assert.ok(!draft.includes('https://github.com/hi-harness/hi-harness'));
         await assert.rejects(
           client.startIdea(idea, randomUUID(), { repository: 'https://evil.example/repo' }, locale),

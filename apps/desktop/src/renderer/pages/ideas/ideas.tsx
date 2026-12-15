@@ -215,7 +215,15 @@ export function IdeaDialog({
           onSubmit={(event) => {
             event.preventDefault();
             setRepositoryTouched(true);
-            if (valid) void start({ repository: repository.trim() });
+            if (valid) {
+              let timezone: string | undefined;
+              try {
+                timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+              } catch {
+                /* Ask when local time zone is unavailable. */
+              }
+              void start({ repository: repository.trim(), ...(timezone ? { timezone } : {}) });
+            }
           }}
         >
           <p>{description}</p>
