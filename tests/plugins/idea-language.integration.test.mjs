@@ -77,7 +77,18 @@ test('Ideas use the requesting desktop language through draft rendering and Main
   const main = await gateway.main();
   for (const locale of ['en', 'zh-CN']) {
     for (const idea of chatPresets) {
-      const { draft } = await client.startIdea(idea, randomUUID(), {}, locale);
+      const selection =
+        idea.id === 'github-pr-review'
+          ? { repository: 'https://github.com/example/another-repo' }
+          : {};
+      const { draft } = await client.startIdea(idea, randomUUID(), selection, locale);
+      if (idea.id === 'github-pr-review') {
+        assert.ok(draft.includes(selection.repository));
+        assert.ok(!draft.includes('https://github.com/hi-harness/hi-harness'));
+        await assert.rejects(
+          client.startIdea(idea, randomUUID(), { repository: 'https://evil.example/repo' }, locale),
+        );
+      }
       assert.ok(draft.length > 0);
       assert.equal(/\p{Script=Han}/u.test(draft), locale === 'zh-CN', idea.id);
       if (idea.id === 'meetings') {

@@ -36,7 +36,9 @@ import approvalsEn from '../templates/ideas/approvals.en.v1.md?raw';
 export const ideaPrompts = {
   'sync-memory': syncMemory.trim(),
   'intro-work': introWork.trim(),
-  'github-pr-review': githubPrReview.trim(),
+  'github-pr-review': githubPrReview
+    .trim()
+    .replace('{{repository}}', 'https://github.com/hi-harness/hi-harness'),
   projects: projects.trim(),
   messages: messages.trim(),
   meetings: meetings.trim(),
@@ -57,7 +59,9 @@ export const ideaPromptsByLocale = {
   en: {
     'sync-memory': syncMemoryEn.trim(),
     'intro-work': introWorkEn.trim(),
-    'github-pr-review': githubPrReviewEn.trim(),
+    'github-pr-review': githubPrReviewEn
+      .trim()
+      .replace('{{repository}}', 'https://github.com/hi-harness/hi-harness'),
     projects: projectsEn.trim(),
     messages: messagesEn.trim(),
     meetings: meetingsEn.trim(),

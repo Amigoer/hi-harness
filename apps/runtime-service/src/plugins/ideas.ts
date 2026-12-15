@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { ApplicationError, type IdeaDefinition } from '@hi-harness/contracts';
+import {
+  ApplicationError,
+  githubRepositorySchema,
+  type IdeaDefinition,
+} from '@hi-harness/contracts';
 import { createPromptService } from '@hi-harness/prompts';
 import type { PluginRegistration } from '@hi-harness/plugin-sdk';
 
@@ -82,6 +86,7 @@ const builtInSpecs: readonly BuiltInIdeaSpec[] = [
   {
     definition: {
       id: 'github-pr-review',
+      form: 'github-pr-review',
       group: 'projects',
       placements: ['ideas', 'inspiration'],
       order: 105,
@@ -318,14 +323,18 @@ export const builtInIdeas = (prompts = createPromptService()): PluginRegistratio
         api.ideas.register(spec.definition, async (_context, selection, _signal, locale) => {
           if (!spec.prompt)
             throw new ApplicationError('invalid_request', 'This idea navigates directly');
-          if (!z.strictObject({}).safeParse(selection).success)
-            throw new ApplicationError('invalid_request', 'Unexpected idea selection');
+          const fields =
+            spec.definition.form === 'github-pr-review'
+              ? z.strictObject({ repository: githubRepositorySchema }).safeParse(selection)
+              : z.strictObject({}).safeParse(selection);
+          if (!fields.success)
+            throw new ApplicationError('invalid_request', 'Invalid idea selection');
           return {
             draft: (
               await prompts.render({
                 id: spec.prompt.id + (locale === 'en' ? '.en' : ''),
                 version: spec.prompt.version,
-                variables: {},
+                variables: fields.data,
               })
             ).text.trim(),
           };

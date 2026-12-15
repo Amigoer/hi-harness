@@ -7,6 +7,11 @@ export type IdeaLocale = z.infer<typeof ideaLocale>;
 export const ideaGroups = ['suggested', 'getting-started', 'projects', 'daily'] as const;
 export const ideaGroupSchema = z.enum(ideaGroups);
 export type IdeaGroup = z.infer<typeof ideaGroupSchema>;
+export const githubRepositorySchema = z
+  .string()
+  .trim()
+  .max(256)
+  .regex(/^https:\/\/github\.com\/[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,38})\/[a-zA-Z0-9_.-]+\/?$/i);
 export const ideaActionSchema = z.strictObject({
   kind: z.literal('navigate'),
   target: z.enum(['connections']),
@@ -69,7 +74,7 @@ export const ideaDefinitionSchema = z.strictObject({
     .string()
     .regex(/^[a-z][a-z0-9-]{0,63}$/)
     .optional(),
-  form: z.literal('goal').optional(),
+  form: z.enum(['goal', 'github-pr-review']).optional(),
 });
 export type IdeaDefinition = z.infer<typeof ideaDefinitionSchema>;
 export type IdeaView = IdeaDefinition & { pluginId: string; activationId: string };

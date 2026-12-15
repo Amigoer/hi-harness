@@ -786,14 +786,14 @@ export const promptManifest = [
     version: '1.0.0',
     status: 'draft',
     templatePath: 'templates/ideas/github-pr-review.en.v1.md',
-    variables: [],
+    variables: ['repository'],
   },
   {
     id: 'ideas.github-pr-review',
     version: '1.0.0',
     status: 'draft',
     templatePath: 'templates/ideas/github-pr-review.v1.md',
-    variables: [],
+    variables: ['repository'],
   },
   {
     id: 'ideas.projects.en',
