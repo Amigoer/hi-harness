@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { CodexDriver } from '@hh/harness-driver-codex';
+import { CodexDriver } from '@hi-harness/harness-driver-codex';
 
 test(
   'a Codex account lookup deadline keeps the saved API model',
