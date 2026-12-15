@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   ApplicationError,
   githubRepositorySchema,
+  ideaScheduleSchema,
   type IdeaDefinition,
 } from '@hi-harness/contracts';
 import { createPromptService } from '@hi-harness/prompts';
@@ -342,6 +343,9 @@ export const builtInIdeas = (prompts = createPromptService()): PluginRegistratio
                   .strictObject({
                     repository: githubRepositorySchema,
                     timezone: timezoneSchema.optional(),
+                    schedule: ideaScheduleSchema.optional(),
+                    reviewLanguage: z.enum(['en', 'zh-CN', 'preference']).optional(),
+                    notificationLanguage: z.enum(['en', 'zh-CN', 'preference']).optional(),
                   })
                   .safeParse(selection)
               : z.strictObject({}).safeParse(selection);
@@ -350,6 +354,25 @@ export const builtInIdeas = (prompts = createPromptService()): PluginRegistratio
           const variables: Record<string, string> = {};
           if ('repository' in fields.data) {
             variables.repository = fields.data.repository;
+            const english = locale === 'en';
+            variables.schedule =
+              fields.data.schedule ?? (english ? 'At :20 and :50 every hour' : '每小时 :20 和 :50');
+            const language = (value: string | undefined, fallback: 'en' | 'zh-CN') => {
+              const choice = value ?? fallback;
+              if (choice === 'preference')
+                return english
+                  ? 'my saved communication language, or my UI language if unset'
+                  : '我保存的沟通语言偏好，未设置时使用界面语言';
+              return choice === 'en'
+                ? english
+                  ? 'English'
+                  : '英语'
+                : english
+                  ? 'Chinese'
+                  : '中文';
+            };
+            variables.reviewLanguage = language(fields.data.reviewLanguage, 'en');
+            variables.notificationLanguage = language(fields.data.notificationLanguage, 'zh-CN');
             variables.timezoneInstruction = fields.data.timezone
               ? locale === 'en'
                 ? `Use the selected local time zone ${fields.data.timezone}`

@@ -39,7 +39,10 @@ export const ideaPrompts = {
   'github-pr-review': githubPrReview
     .trim()
     .replace('{{repository}}', 'https://github.com/hi-harness/hi-harness')
-    .replace('{{timezoneInstruction}}', '无法获取本地时区，请向我询问'),
+    .replace('{{timezoneInstruction}}', '无法获取本地时区，请向我询问')
+    .replace('{{schedule}}', '每小时 :20 和 :50')
+    .replace('{{reviewLanguage}}', '英语')
+    .replace('{{notificationLanguage}}', '中文'),
   projects: projects.trim(),
   messages: messages.trim(),
   meetings: meetings.trim(),
@@ -66,7 +69,10 @@ export const ideaPromptsByLocale = {
       .replace(
         '{{timezoneInstruction}}',
         'The local time zone could not be determined; ask me for it',
-      ),
+      )
+      .replace('{{schedule}}', 'At :20 and :50 every hour')
+      .replace('{{reviewLanguage}}', 'English')
+      .replace('{{notificationLanguage}}', 'Chinese'),
     projects: projectsEn.trim(),
     messages: messagesEn.trim(),
     meetings: meetingsEn.trim(),

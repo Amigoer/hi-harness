@@ -12,6 +12,12 @@ export const githubRepositorySchema = z
   .trim()
   .max(256)
   .regex(/^https:\/\/github\.com\/[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,38})\/[a-zA-Z0-9_.-]+\/?$/i);
+export const ideaScheduleSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .regex(/^[^\r\n\u0000-\u001f]+$/);
 export const ideaActionSchema = z.strictObject({
   kind: z.literal('navigate'),
   target: z.enum(['connections']),

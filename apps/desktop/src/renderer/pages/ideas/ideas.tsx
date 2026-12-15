@@ -5,11 +5,13 @@ import { LoadingLabel } from '../../ui/loading.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   githubRepositorySchema,
+  ideaScheduleSchema,
   type IdeaGroup,
   type IdeaView,
   type JsonValue,
 } from '@hi-harness/contracts';
 import { Input } from '@heroui/react/input';
+import { UiSelect } from '../../ui/ui-select.js';
 import { CreateGoalDialog } from '../goals/goal-page.js';
 import { client } from '../../host/chat-client.js';
 import { Drawer, Icon, IconButton, type IconName } from '../../ui/components.js';
@@ -164,6 +166,9 @@ export function IdeaDialog({
   const [failed, setFailed] = useState(false);
   const [repository, setRepository] = useState('https://github.com/hi-harness/hi-harness');
   const [repositoryTouched, setRepositoryTouched] = useState(false);
+  const [schedule, setSchedule] = useState(() => t('desktop.ideas.reviewScheduleDefault'));
+  const [reviewLanguage, setReviewLanguage] = useState('en');
+  const [notificationLanguage, setNotificationLanguage] = useState('zh-CN');
   const error = failed ? t('desktop.ideas.draftUnavailable') : '';
   const preparation = useRef(0);
   useEffect(
@@ -202,7 +207,13 @@ export function IdeaDialog({
       />
     );
   if (idea.form === 'github-pr-review') {
-    const valid = githubRepositorySchema.safeParse(repository).success;
+    const repositoryValid = githubRepositorySchema.safeParse(repository).success;
+    const valid = repositoryValid && ideaScheduleSchema.safeParse(schedule).success;
+    const languages = [
+      { value: 'en', label: t('desktop.ideas.languageEnglish') },
+      { value: 'zh-CN', label: t('desktop.ideas.languageChinese') },
+      { value: 'preference', label: t('desktop.ideas.languagePreference') },
+    ];
     return (
       <Drawer
         title={title}
@@ -222,7 +233,13 @@ export function IdeaDialog({
               } catch {
                 /* Ask when local time zone is unavailable. */
               }
-              void start({ repository: repository.trim(), ...(timezone ? { timezone } : {}) });
+              void start({
+                repository: repository.trim(),
+                schedule: schedule.trim(),
+                reviewLanguage,
+                notificationLanguage,
+                ...(timezone ? { timezone } : {}),
+              });
             }
           }}
         >
@@ -237,15 +254,40 @@ export function IdeaDialog({
               onBlur={() => setRepositoryTouched(true)}
               maxLength={256}
               required
-              aria-invalid={repositoryTouched && !valid}
-              aria-describedby={repositoryTouched && !valid ? 'idea-repository-error' : undefined}
+              aria-invalid={repositoryTouched && !repositoryValid}
+              aria-describedby={
+                repositoryTouched && !repositoryValid ? 'idea-repository-error' : undefined
+              }
             />
           </label>
-          {repositoryTouched && !valid && (
+          {repositoryTouched && !repositoryValid && (
             <p id="idea-repository-error" role="alert">
               {t('desktop.ideas.repositoryInvalid')}
             </p>
           )}
+          <label>
+            {t('desktop.ideas.reviewSchedule')}
+            <Input
+              variant="secondary"
+              fullWidth
+              value={schedule}
+              onChange={(event) => setSchedule(event.target.value)}
+              maxLength={100}
+              required
+            />
+          </label>
+          <UiSelect
+            label={t('desktop.ideas.reviewLanguage')}
+            value={reviewLanguage}
+            options={languages}
+            onChange={setReviewLanguage}
+          />
+          <UiSelect
+            label={t('desktop.ideas.notificationLanguage')}
+            value={notificationLanguage}
+            options={languages}
+            onChange={setNotificationLanguage}
+          />
           {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
           <footer>
             <button type="submit" className="pill primary" disabled={preparing || !valid}>
