@@ -23,3 +23,9 @@ Codex 可以复用本机已就绪的环境。Pi 驱动连接服务主机上兼�
 | Gemini CLI  | 本机已安装的 Gemini CLI（`gemini`）及已登录账号。      | `packages/harness-driver-gemini`      |
 
 构建选择见 `distributions/public/harness.build.json`。针对实际使用的会话和运行时版本，检查当前驱动的能力响应。
+
+## Gemini CLI 凭证
+
+保存 Gemini API Key 时，运行服务会先用新密钥查询 Gemini 模型目录。验证失败会保留原密钥。此检查不会发送聊天消息。要确认模型能否回复，请在 Gemini 会话中发送一条消息。
+
+保存密钥后，运行服务使用独立的 Gemini CLI 目录保存设置和会话历史。清除密钥后恢复原来的 CLI 环境。没有保存密钥也可以使用已有的 Google 登录。设置页无法确认时会显示“CLI 登录状态未验证”。

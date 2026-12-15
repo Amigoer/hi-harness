@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -296,7 +297,98 @@ test('Claude Code discovery requires a stream-json control handshake', async (t)
   );
 });
 
+async function geminiCatalog(t) {
+  const requests = [];
+  const server = createServer((req, res) => {
+    const key = req.headers['x-goog-api-key'];
+    requests.push(key);
+    if (!req.url.startsWith('/v1beta/models?') || !key || key === 'rejected-by-server') {
+      res.writeHead(401).end();
+      return;
+    }
+    if (key === 'invalid-response') {
+      res.writeHead(200).end('{}');
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' }).end(
+      JSON.stringify({
+        models: [
+          { name: 'models/gemini-2.5-pro', supportedGenerationMethods: ['generateContent'] },
+        ],
+      }),
+    );
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const old = process.env.GEMINI_API_BASE_URL;
+  process.env.GEMINI_API_BASE_URL = 'http://127.0.0.1:' + server.address().port;
+  t.after(() => {
+    if (old === undefined) delete process.env.GEMINI_API_BASE_URL;
+    else process.env.GEMINI_API_BASE_URL = old;
+    server.close();
+  });
+  return requests;
+}
+
+test('Gemini rejects an unverified replacement even when ACP still lists models', async (t) => {
+  const requests = await geminiCatalog(t);
+  const directory = await temporary(t);
+  const mock = join(
+    dirname(fileURLToPath(import.meta.url)),
+    '../../packages/harness-driver-gemini/tests/fixtures/mock-acp.mjs',
+  );
+  let invalidated = 0;
+  const manager = createGeminiSetupManager({
+    directory,
+    localRuntime: true,
+    invalidate: async () => {
+      invalidated++;
+    },
+    discover: async () => ({ command: process.execPath, args: [mock, '--acp'], version: '0.73.0' }),
+  });
+  assert.equal((await manager.configure({ apiKey: 'original-key' }, true)).status, 'completed');
+  for (const key of ['rejected-by-server', 'invalid-response', 'rejected-by-server']) {
+    const result = await manager.configure({ apiKey: key }, true);
+    assert.equal(result.status, 'failed');
+    assert.equal(result.setup.maskedCredential, 'orig••••-key');
+    assert.equal(result.setup.apiKeyVerified, true);
+    assert.equal(result.setup.modelReady, false);
+    assert.equal(await readSavedGeminiApiKey(directory), 'original-key');
+    assert.equal(invalidated, 1);
+  }
+  assert.deepEqual(requests, [
+    'original-key',
+    'rejected-by-server',
+    'invalid-response',
+    'rejected-by-server',
+  ]);
+});
+
+test('Gemini reports native sign-in and inference as unverified without a managed key', async (t) => {
+  for (const name of ['GEMINI_API_KEY', 'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_PROJECT_ID']) {
+    const old = process.env[name];
+    delete process.env[name];
+    t.after(() => {
+      if (old !== undefined) process.env[name] = old;
+      else delete process.env[name];
+    });
+  }
+  const directory = await temporary(t);
+  const manager = createGeminiSetupManager({
+    directory,
+    localRuntime: true,
+    invalidate: async () => {},
+    discover: async () => ({ command: process.execPath, args: [], version: '0.73.0' }),
+  });
+  const status = await manager.status('gemini', true);
+  assert.equal(status.installed, true);
+  assert.equal(status.maskedCredential, undefined);
+  assert.equal(status.providerConfigured, undefined);
+  assert.equal(status.apiKeyVerified, undefined);
+  assert.equal(status.modelReady, false);
+});
+
 test('Gemini setup stores credentials in SecretStore, prioritizes saved key over env, enforces canManage, and caches probes', async (t) => {
+  await geminiCatalog(t);
   const dir = await temporary(t);
   const countFile = join(dir, 'acp-invocations.txt');
   const mockAcp = join(
@@ -309,14 +401,23 @@ test('Gemini setup stores credentials in SecretStore, prioritizes saved key over
     `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(countFile)}, process.env.GEMINI_API_KEY + '|' + (process.env.GEMINI_CLI_AUTH_OVERRIDE ?? '') + '\\n');\nawait import(${JSON.stringify('file://' + mockAcp)});\n`,
   );
 
-  const merged = applyGeminiAuthEnvironment(
+  const merged = await applyGeminiAuthEnvironment(
     { GEMINI_API_KEY: 'AIza-ambient-old' },
+    dir,
     'AIza-saved-new',
   );
   assert.equal(merged.GEMINI_API_KEY, 'AIza-saved-new');
   assert.equal(merged.GEMINI_CLI_AUTH_OVERRIDE, 'gemini-api-key');
 
-  const untouched = applyGeminiAuthEnvironment({ GEMINI_API_KEY: 'AIza-ambient-old' }, undefined);
+  const settingsPath = join(merged.GEMINI_CLI_HOME, '.gemini', 'settings.json');
+  const settings = await readFile(settingsPath, 'utf8');
+  assert.equal(JSON.parse(settings).security.auth.selectedType, 'gemini-api-key');
+  assert.ok(!settings.includes('AIza'));
+  const untouched = await applyGeminiAuthEnvironment(
+    { GEMINI_API_KEY: 'AIza-ambient-old' },
+    dir,
+    undefined,
+  );
   assert.equal(untouched.GEMINI_API_KEY, 'AIza-ambient-old');
   assert.equal(untouched.GEMINI_CLI_AUTH_OVERRIDE, undefined);
 
@@ -341,7 +442,8 @@ test('Gemini setup stores credentials in SecretStore, prioritizes saved key over
 
   const configured = await manager.configure({ apiKey: 'AIza-saved-secret-9999' }, true);
   assert.equal(configured.status, 'completed');
-  assert.equal(configured.setup.modelReady, true);
+  assert.equal(configured.setup.apiKeyVerified, true);
+  assert.equal(configured.setup.modelReady, false);
   assert.equal(configured.setup.maskedCredential, 'AIza••••9999');
   assert.equal(invalidated, 1);
   assert.equal(await readSavedGeminiApiKey(dir), 'AIza-saved-secret-9999');
@@ -350,8 +452,8 @@ test('Gemini setup stores credentials in SecretStore, prioritizes saved key over
   // Repeated GET status calls reuse the cached probe without spawning another ACP process.
   const s1 = await manager.status('gemini', true);
   const s2 = await manager.status('gemini', true);
-  assert.equal(s1.modelReady, true);
-  assert.equal(s2.modelReady, true);
+  assert.equal(s1.apiKeyVerified, true);
+  assert.equal(s2.apiKeyVerified, true);
   const lines = (await readFile(countFile, 'utf8')).trim().split('\n');
   assert.equal(lines.length, 1);
   assert.equal(lines[0], 'AIza-saved-secret-9999|gemini-api-key');
@@ -363,6 +465,7 @@ test('Gemini setup stores credentials in SecretStore, prioritizes saved key over
 });
 
 test('Gemini setup caches failed probes only briefly so transient errors recover automatically', async (t) => {
+  await geminiCatalog(t);
   const dir = await temporary(t);
   const countFile = join(dir, 'probe-count.txt');
   const failFlag = join(dir, 'fail-flag');
@@ -398,25 +501,28 @@ test('Gemini setup caches failed probes only briefly so transient errors recover
     now: () => currentTime,
   });
 
-  // Initial failure returns modelReady: false and caches briefly within the failure TTL.
-  assert.equal((await manager.status('gemini', true)).modelReady, false);
+  // Initial failure returns apiKeyVerified: false and caches briefly within the failure TTL.
+  assert.equal((await manager.status('gemini', true)).apiKeyVerified, false);
   currentTime += 5_000;
-  assert.equal((await manager.status('gemini', true)).modelReady, false);
+  assert.equal((await manager.status('gemini', true)).apiKeyVerified, false);
   assert.equal((await readFile(countFile, 'utf8')).trim().split('\n').length, 1);
 
   // Once the transient error clears and the failure TTL expires, the next status recovers cleanly.
   await rm(failFlag, { force: true });
   currentTime += 5_000;
-  assert.equal((await manager.status('gemini', true)).modelReady, true);
+  const recovered = await manager.status('gemini', true);
+  assert.equal(recovered.apiKeyVerified, true);
+  assert.equal(recovered.maskedCredential, undefined);
   assert.equal((await readFile(countFile, 'utf8')).trim().split('\n').length, 2);
 
   // Successful probes remain cached afterwards.
   currentTime += 60_000;
-  assert.equal((await manager.status('gemini', true)).modelReady, true);
+  assert.equal((await manager.status('gemini', true)).apiKeyVerified, true);
   assert.equal((await readFile(countFile, 'utf8')).trim().split('\n').length, 2);
 });
 
 test('Gemini setup rejected API key preserves prior OAuth config and saved credentials', async (t) => {
+  await geminiCatalog(t);
   const dir = await temporary(t);
   const fakeHome = join(dir, 'home');
   const geminiDir = join(fakeHome, '.gemini');
@@ -461,7 +567,8 @@ test('Gemini setup rejected API key preserves prior OAuth config and saved crede
   // Rejected key when unconfigured fails cleanly and leaves ~/.gemini/settings.json untouched.
   const firstReject = await manager.configure({ apiKey: 'AIza-rejected-key' }, true);
   assert.equal(firstReject.status, 'failed');
-  assert.equal(firstReject.setup.providerConfigured, false);
+  assert.equal(firstReject.setup.providerConfigured, undefined);
+  assert.equal(firstReject.setup.apiKeyVerified, undefined);
   assert.equal(firstReject.setup.modelReady, false);
   assert.equal(await readSavedGeminiApiKey(dir), undefined);
   assert.equal(await readFile(settingsPath, 'utf8'), initialSettings);
@@ -469,11 +576,11 @@ test('Gemini setup rejected API key preserves prior OAuth config and saved crede
   // Saving a valid key succeeds, and a later rejected key preserves both the saved key and OAuth settings.
   const validSave = await manager.configure({ apiKey: 'AIza-valid-existing-9999' }, true);
   assert.equal(validSave.status, 'completed');
-  assert.equal(validSave.setup.modelReady, true);
+  assert.equal(validSave.setup.apiKeyVerified, true);
 
   const secondReject = await manager.configure({ apiKey: 'AIza-rejected-key' }, true);
   assert.equal(secondReject.status, 'failed');
-  assert.equal(secondReject.setup.modelReady, true);
+  assert.equal(secondReject.setup.apiKeyVerified, true);
   assert.equal(await readSavedGeminiApiKey(dir), 'AIza-valid-existing-9999');
   assert.equal(await readFile(settingsPath, 'utf8'), initialSettings);
   assert.equal(

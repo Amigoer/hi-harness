@@ -196,7 +196,7 @@ export async function assembleRuntime(
     memoryEvidence?: import('./memory/memory-read.js').IssuedMemoryEvidence;
     sharedProfiles?: boolean;
     harnessInstallations?: import('../api.js').RuntimeServiceDependencies['harnessInstallations'];
-    geminiApiKey?: () => Promise<string | undefined>;
+    geminiDataRoot?: string;
     backgroundSubagentRecovery?: boolean;
     shellEnvironment?: import('../api.js').RuntimeServiceDependencies['shellEnvironment'];
     localCodexTools?: import('../api.js').RuntimeServiceDependencies['localCodexTools'];
@@ -744,7 +744,7 @@ export async function assembleRuntime(
     ...(integration?.harnessInstallations
       ? { harnessInstallations: integration.harnessInstallations }
       : {}),
-    ...(integration?.geminiApiKey ? { geminiApiKey: integration.geminiApiKey } : {}),
+    ...(integration?.geminiDataRoot ? { geminiDataRoot: integration.geminiDataRoot } : {}),
     bindRuntime: createHarnessRuntime,
     completeInference: runHarnessInference,
     get sidechatToolNames() {

@@ -349,3 +349,85 @@ test('Gemini MCP bridge sanitizes recursive $defs/$ref tool schemas for Gemini D
 
   await harness.closeSession(session.id);
 });
+
+test('Gemini recognizes only tools mounted for the current HH bridge', async (t) => {
+  const h = createScriptedHarness();
+  t.after(() => h.dispose());
+  let calls = 0;
+  h.mount({
+    id: 'echo',
+    version: '1.0.0',
+    tools: [
+      {
+        name: 'echo_tool',
+        description: 'Echo',
+        inputSchema: { type: 'object' },
+        execute: async () => {
+          calls++;
+          return { ok: true };
+        },
+      },
+    ],
+  });
+  const session = await h.createConversation({ permission: 'ask' });
+  const metadata = (server_name, tool_name) => ({
+    _meta: { 'gemini-cli': { mcp: { server_name, tool_name } } },
+  });
+  for (const [toolCall, local] of [
+    [{ name: 'mcp__hh__echo_tool' }, true],
+    [metadata('hh', 'echo_tool'), true],
+    [metadata('third', 'echo_tool'), false],
+    [metadata('hh', 'missing'), false],
+    [{ name: 'mcp__hh__missing' }, false],
+    [{ name: 'hh__echo_tool', ...metadata('third', 'echo_tool') }, false],
+  ]) {
+    const before = calls;
+    let approvals = 0;
+    const run = h.startRun(session.id, 'CHECK_MCP ' + JSON.stringify(toolCall));
+    for await (const event of run.events()) {
+      if (event.type === 'approval.requested') {
+        approvals++;
+        await h.respondApproval(run.id, event.request.id, 'deny');
+      }
+    }
+    const result = await run.result;
+    assert.equal(approvals, local ? 0 : 1, JSON.stringify(toolCall));
+    assert.equal(calls - before, local ? 1 : 0);
+    assert.equal(result.text, local ? 'MCP={"ok":true}' : 'DENIED');
+  }
+});
+
+for (const config of ['', 'unsupported', 'supported']) {
+  test(
+    'Gemini confirms live model changes with ' + (config || 'no') + ' config fallback',
+    async (t) => {
+      const h = createScriptedHarness({
+        env: { MOCK_ACP_NO_SET_MODEL: '1', MOCK_ACP_MODEL_CONFIG: config },
+      });
+      t.after(() => h.dispose());
+      const session = await h.createConversation({ model: { id: 'gemini-2.5-flash' } });
+      assert.match((await h.run(session.id, 'before')).text, /model=gemini-2.5-flash/);
+      const change = () => h.setSessionModel(session.id, { id: 'gemini-2.5-pro' });
+      if (config === 'supported') {
+        await change();
+        assert.match((await h.run(session.id, 'after')).text, /model=gemini-2.5-pro/);
+      } else {
+        await assert.rejects(change, /model change unsupported/i);
+        await assert.rejects(change, /model change unsupported/i);
+        assert.equal(h.getSession(session.id).config, session.config);
+        assert.match((await h.run(session.id, 'after')).text, /model=gemini-2.5-flash/);
+      }
+    },
+  );
+}
+
+test('Gemini cannot accept a more permissive mode after native rejection', async (t) => {
+  for (const code of ['-32601', '-32602']) {
+    const h = createScriptedHarness({
+      env: { MOCK_ACP_INITIAL_MODE: 'yolo', MOCK_ACP_REJECT_MODE: code },
+    });
+    t.after(() => h.dispose());
+    await assert.rejects(h.createConversation({ permission: 'ask' }), /Mode unavailable/);
+    assert.equal(h.listSessions().length, 0);
+  }
+});

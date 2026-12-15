@@ -9,7 +9,7 @@ let currentModel =
   modelFlagIndex >= 0 && process.argv[modelFlagIndex + 1]
     ? process.argv[modelFlagIndex + 1]
     : 'gemini-2.5-pro';
-let currentMode = 'default';
+let currentMode = process.env.MOCK_ACP_INITIAL_MODE || 'default';
 let activePromptId = null;
 let ignoreCancel = false;
 let cancelTimer = null;
@@ -71,6 +71,11 @@ rl.on('line', async (line) => {
                 { modelId: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash' },
               ],
             },
+            ...(process.env.MOCK_ACP_MODEL_CONFIG
+              ? {
+                  configOptions: [{ id: 'model', category: 'model', currentValue: currentModel }],
+                }
+              : {}),
             modes: {
               currentModeId: currentMode,
               availableModes: [
@@ -120,7 +125,27 @@ rl.on('line', async (line) => {
         currentModel = msg.params?.modelId;
         send({ jsonrpc: '2.0', id: msg.id, result: {} });
         break;
+      case 'session/set_config_option':
+        if (process.env.MOCK_ACP_MODEL_CONFIG !== 'supported' || msg.params?.configId !== 'model') {
+          send({
+            jsonrpc: '2.0',
+            id: msg.id,
+            error: { code: -32601, message: 'Method not found' },
+          });
+          break;
+        }
+        currentModel = msg.params.value;
+        send({ jsonrpc: '2.0', id: msg.id, result: {} });
+        break;
       case 'session/set_mode':
+        if (process.env.MOCK_ACP_REJECT_MODE) {
+          send({
+            jsonrpc: '2.0',
+            id: msg.id,
+            error: { code: Number(process.env.MOCK_ACP_REJECT_MODE), message: 'Mode unavailable' },
+          });
+          break;
+        }
         currentMode = msg.params?.modeId;
         send({ jsonrpc: '2.0', id: msg.id, result: {} });
         break;
@@ -209,6 +234,25 @@ rl.on('line', async (line) => {
           return;
         }
 
+        if (text.startsWith('CHECK_MCP ') && session?.mcpServers?.length) {
+          const toolCall = JSON.parse(text.slice('CHECK_MCP '.length));
+          const id = 'perm-' + permissionId++;
+          pendingPermissions.set(id, { sid, promptMsgId: msg.id, mcp: true });
+          send({
+            jsonrpc: '2.0',
+            id,
+            method: 'session/request_permission',
+            params: {
+              sessionId: sid,
+              toolCall: { toolCallId: 'tc-mcp', kind: 'other', ...toolCall },
+              options: [
+                { optionId: 'allow-once', kind: 'allow_once', name: 'Allow once' },
+                { optionId: 'reject-once', kind: 'reject_once', name: 'Reject' },
+              ],
+            },
+          });
+          return;
+        }
         if (text === 'CALL_MCP' && session?.mcpServers?.length) {
           const mcp = session.mcpServers[0];
           const headers = { 'content-type': 'application/json' };
@@ -396,10 +440,21 @@ rl.on('line', async (line) => {
   }
 
   if (msg.id !== undefined && pendingPermissions.has(msg.id)) {
-    const { sid, promptMsgId } = pendingPermissions.get(msg.id);
+    const { sid, promptMsgId, mcp } = pendingPermissions.get(msg.id);
     pendingPermissions.delete(msg.id);
     const outcome = msg.result?.outcome;
     const allowed = outcome?.outcome === 'selected' && outcome?.optionId?.startsWith('allow');
+    if (mcp && allowed) {
+      rl.emit(
+        'line',
+        JSON.stringify({
+          id: promptMsgId,
+          method: 'session/prompt',
+          params: { sessionId: sid, prompt: [{ type: 'text', text: 'CALL_MCP' }] },
+        }),
+      );
+      return;
+    }
     send({
       jsonrpc: '2.0',
       method: 'session/update',

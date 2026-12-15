@@ -23,3 +23,9 @@ Driver selection makes a runtime available for configuration. Its live capabilit
 | Gemini CLI  | An installed Gemini CLI (`gemini`) and an authenticated local session.         | `packages/harness-driver-gemini`      |
 
 The build selection is in `distributions/public/harness.build.json`. Check the active driver’s capability response for the session and runtime version you actually use.
+
+## Gemini CLI credentials
+
+When you save a Gemini API key, the Runtime checks it against the Gemini model catalog before replacing the previous key. A failed check keeps the previous key. This check does not send a chat message. To verify a model response, send a message in a Gemini conversation.
+
+With a saved key, the Runtime uses a separate Gemini CLI home for settings and session history. Clearing the saved key restores the normal CLI environment. A native Google sign-in can work without a saved key. Settings shows an unverified sign-in when it cannot confirm that login.

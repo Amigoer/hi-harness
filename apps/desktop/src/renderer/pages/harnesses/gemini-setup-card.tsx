@@ -68,7 +68,13 @@ export function GeminiSetupCard({
       if (!mounted.current) return;
       setSetup(result.setup);
       if (result.status === 'failed') {
-        setError(t('settings.harnessSettings.geminiConfigureFailed'));
+        setError(
+          t(
+            result.setup.maskedCredential
+              ? 'settings.harnessSettings.geminiKeyPreserved'
+              : 'settings.harnessSettings.geminiConfigureFailed',
+          ),
+        );
       } else {
         setApiKey('');
         setNotice(t('settings.harnessSettings.geminiConfigureSuccess'));
@@ -121,16 +127,14 @@ export function GeminiSetupCard({
               )}
               {' · '}
               {t(
-                setup.providerConfigured
-                  ? 'settings.harnessSettings.geminiProviderConfigured'
-                  : 'settings.harnessSettings.geminiProviderUnconfigured',
+                setup.apiKeyVerified
+                  ? 'settings.harnessSettings.geminiKeyVerified'
+                  : setup.providerConfigured
+                    ? 'settings.harnessSettings.geminiKeyUnverified'
+                    : 'settings.harnessSettings.geminiLoginUnverified',
               )}
               {' · '}
-              {t(
-                setup.modelReady
-                  ? 'settings.harnessSettings.dshModelReady'
-                  : 'settings.harnessSettings.dshModelUnavailable',
-              )}
+              {t('settings.harnessSettings.geminiInferenceUnverified')}
             </p>
             {setup.maskedCredential && (
               <p>

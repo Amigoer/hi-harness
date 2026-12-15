@@ -28,6 +28,8 @@ export interface NativeCliSetupStatus {
   installed: boolean;
   /** Whether provider/credentials are configured in the Runtime environment. */
   providerConfigured?: boolean;
+  /** Gemini key accepted by the model catalog. Absent when no check was possible. */
+  apiKeyVerified?: boolean;
   /** True while a local interactive sign-in or configuration flow is running. */
   actionPending?: boolean;
   modelReady: boolean;

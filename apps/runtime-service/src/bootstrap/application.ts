@@ -9,7 +9,7 @@ import {
 } from '../install/harness-tools.js';
 import { runPluginCommandFromChat } from '../plugins/install-command.js';
 import { createDshSetupManager } from '../install/dsh-setup.js';
-import { createGeminiSetupManager, readSavedGeminiApiKey } from '../install/gemini-setup.js';
+import { createGeminiSetupManager } from '../install/gemini-setup.js';
 import { builtInIdeas } from '../plugins/ideas.js';
 import { createRuntimeFollowups } from './conversations/followups.js';
 import { modelSettingsRoutes } from './conversations/inference-model-catalog.js';
@@ -1261,7 +1261,7 @@ async function startWithProvider(
           ...(dependencies.harnessInstallations
             ? { harnessInstallations: dependencies.harnessInstallations }
             : {}),
-          geminiApiKey: () => readSavedGeminiApiKey(config.storage.dataRoot),
+          geminiDataRoot: config.storage.dataRoot,
           backgroundSubagentRecovery:
             dependencies.backgroundSubagentRecovery === true ||
             dependencies.deferBackgroundStartup === true,

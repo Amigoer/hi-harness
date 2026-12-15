@@ -1203,8 +1203,11 @@ export const zhCN = {
   'settings.harnessSettings.geminiSetupHeading': 'API Key 自动配置',
   'settings.harnessSettings.geminiCliInstalled': '已安装 Gemini CLI',
   'settings.harnessSettings.geminiCliMissing': '未检测到 Gemini CLI',
-  'settings.harnessSettings.geminiProviderConfigured': '已配置凭证',
-  'settings.harnessSettings.geminiProviderUnconfigured': '未配置凭证',
+  'settings.harnessSettings.geminiKeyVerified': '密钥已验证',
+  'settings.harnessSettings.geminiKeyUnverified': '密钥未验证',
+  'settings.harnessSettings.geminiLoginUnverified': 'CLI 登录状态未验证',
+  'settings.harnessSettings.geminiInferenceUnverified': '模型响应未验证',
+  'settings.harnessSettings.geminiKeyPreserved': '新密钥验证失败，已保留原密钥。',
   'settings.harnessSettings.geminiSavedKeyHint': '当前已保存密钥：{masked}',
   'settings.harnessSettings.geminiGetApiKey': '前往 Google AI Studio 获取 ↗',
   'settings.harnessSettings.geminiApiKeySourceHint':
@@ -1215,8 +1218,7 @@ export const zhCN = {
   'settings.harnessSettings.geminiShowKey': '显示',
   'settings.harnessSettings.geminiHideKey': '隐藏',
   'settings.harnessSettings.geminiClearKey': '清除密钥',
-  'settings.harnessSettings.geminiConfigureSuccess':
-    '已完成配置，Gemini CLI 认证与模型目录已就绪。',
+  'settings.harnessSettings.geminiConfigureSuccess': '已验证并保存 Gemini API Key。',
   'settings.harnessSettings.geminiKeyCleared': '已清除已保存的 Gemini API Key。',
   'settings.harnessSettings.geminiConfigureFailed':
     'Gemini API Key 校验或自动配置失败，请检查密钥是否有效后重试。',
@@ -4742,8 +4744,12 @@ export const en = {
   'settings.harnessSettings.geminiSetupHeading': 'API key setup',
   'settings.harnessSettings.geminiCliInstalled': 'Gemini CLI installed',
   'settings.harnessSettings.geminiCliMissing': 'Gemini CLI missing',
-  'settings.harnessSettings.geminiProviderConfigured': 'Credentials configured',
-  'settings.harnessSettings.geminiProviderUnconfigured': 'Credentials not configured',
+  'settings.harnessSettings.geminiKeyVerified': 'API key verified',
+  'settings.harnessSettings.geminiKeyUnverified': 'API key not verified',
+  'settings.harnessSettings.geminiLoginUnverified': 'CLI sign-in not verified',
+  'settings.harnessSettings.geminiInferenceUnverified': 'Model response not verified',
+  'settings.harnessSettings.geminiKeyPreserved':
+    'Could not verify the new API key. Your saved key was kept.',
   'settings.harnessSettings.geminiSavedKeyHint': 'Saved key: {masked}',
   'settings.harnessSettings.geminiGetApiKey': 'Get key in Google AI Studio ↗',
   'settings.harnessSettings.geminiApiKeySourceHint':
@@ -4755,8 +4761,7 @@ export const en = {
   'settings.harnessSettings.geminiShowKey': 'Show',
   'settings.harnessSettings.geminiHideKey': 'Hide',
   'settings.harnessSettings.geminiClearKey': 'Clear key',
-  'settings.harnessSettings.geminiConfigureSuccess':
-    'Gemini CLI is configured and ready with available models.',
+  'settings.harnessSettings.geminiConfigureSuccess': 'Gemini API key verified and saved.',
   'settings.harnessSettings.geminiKeyCleared': 'Saved Gemini API key cleared.',
   'settings.harnessSettings.geminiConfigureFailed':
     'Could not verify or configure the Gemini API key. Check the key and try again.',

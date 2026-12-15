@@ -35,6 +35,7 @@ async function fetchGeminiApiModels(apiKey?: string, baseUrl?: string): Promise<
   try {
     const response = await fetch(`${origin}/v1beta/models?pageSize=200`, {
       headers: { 'x-goog-api-key': key },
+      redirect: 'error',
       signal: AbortSignal.timeout(5_000),
     });
     if (!response.ok) return [];
@@ -92,8 +93,11 @@ function mergeDiscoveredModels(
 export class GeminiDriver extends AcpSessionDriver {
   static readonly customModelProtocols = [] as const;
 
+  private readonly requireAuthenticatedCatalog: boolean;
+
   constructor(options: GeminiOptions) {
     super('gemini', options, 'gemini', 'Gemini');
+    this.requireAuthenticatedCatalog = options.requireAuthenticatedCatalog === true;
   }
 
   protected override buildStartArgs(context: { hasTools: boolean; modelId?: string }): string[] {
@@ -117,12 +121,28 @@ export class GeminiDriver extends AcpSessionDriver {
     };
   }
 
-  protected override isHostMcpToolCall(update: Record<string, unknown>): boolean {
-    if (super.isHostMcpToolCall(update)) return true;
-    return (
-      typeof update.name === 'string' &&
-      (update.name.startsWith(`mcp__${MCP_SERVER_NAME}__`) ||
-        update.name.startsWith(`${MCP_SERVER_NAME}__`))
+  protected override isHostMcpToolCall(
+    update: Record<string, unknown>,
+    tools: Snapshot['tools'],
+  ): boolean {
+    // Structured identity takes precedence over legacy display names.
+    const meta = asAcpRecord(asAcpRecord(update._meta)?.['gemini-cli']);
+    if (meta && 'mcp' in meta) {
+      const mcp = asAcpRecord(meta.mcp);
+      return (
+        mcp?.server_name === MCP_SERVER_NAME && tools.some((tool) => tool.name === mcp.tool_name)
+      );
+    }
+    if (update.name === 'call_mcp_tool') {
+      const args = asAcpRecord(update.args) ?? asAcpRecord(update.rawInput);
+      return (
+        args?.ServerName === MCP_SERVER_NAME && tools.some((tool) => tool.name === args.ToolName)
+      );
+    }
+    return tools.some(
+      (tool) =>
+        update.name === `mcp__${MCP_SERVER_NAME}__${tool.name}` ||
+        update.name === `${MCP_SERVER_NAME}__${tool.name}`,
     );
   }
 
@@ -143,13 +163,6 @@ export class GeminiDriver extends AcpSessionDriver {
       return 'default';
     }
     return 'default';
-  }
-
-  protected override shouldSkipSetMode(
-    modeId: string,
-    availableModes?: readonly AcpModeInfo[],
-  ): boolean {
-    return Boolean(availableModes?.length && !availableModes.some((mode) => mode.id === modeId));
   }
 
   protected override mapFailureReason(error: unknown): RunFailureReason {
@@ -198,6 +211,9 @@ export class GeminiDriver extends AcpSessionDriver {
     env: NodeJS.ProcessEnv,
   ): Promise<{ models: HarnessModel[]; cacheable: boolean }> {
     const apiModels = await fetchGeminiApiModels(env.GEMINI_API_KEY, env.GEMINI_API_BASE_URL);
+    if (this.requireAuthenticatedCatalog && !apiModels.length) {
+      return { models: [], cacheable: false };
+    }
     const models = mergeDiscoveredModels(extractAcpModels(created), apiModels);
     return {
       models,

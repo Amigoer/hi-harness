@@ -640,6 +640,7 @@ export interface AcpManagedSession {
   capabilities?: AcpInitializeResult['agentCapabilities'];
   availableModes?: readonly AcpModeInfo[];
   activeModelId?: string;
+  initialModelId?: string;
   modelConfigId?: string;
   activePermission?: Snapshot['permission'];
   activeSystemPrompt: string;
@@ -826,7 +827,7 @@ export abstract class AcpSessionDriver implements DriverPort {
     };
   }
 
-  protected isHostMcpToolCall(update: Record<string, unknown>): boolean {
+  protected isHostMcpToolCall(update: Record<string, unknown>, _tools: Snapshot['tools']): boolean {
     if (update.name === 'call_mcp_tool') {
       const args = asAcpRecord(update.args) ?? asAcpRecord(update.rawInput);
       return args?.ServerName === MCP_SERVER_NAME;
@@ -838,10 +839,6 @@ export abstract class AcpSessionDriver implements DriverPort {
     permission: Snapshot['permission'],
     availableModes?: readonly AcpModeInfo[],
   ): string;
-
-  protected shouldSkipSetMode(_modeId: string, _availableModes?: readonly AcpModeInfo[]): boolean {
-    return false;
-  }
 
   protected mapFailureReason(error: unknown): RunFailureReason {
     if (error instanceof AcpTransportError) return error.reason;
@@ -902,35 +899,28 @@ export abstract class AcpSessionDriver implements DriverPort {
     modelConfigId?: string,
     preferConfigOption = false,
   ): Promise<void> {
-    if (preferConfigOption && modelConfigId) {
-      await client.request(
-        'session/set_config_option',
-        { sessionId: nativeId, configId: modelConfigId, value: modelId },
-        15_000,
-      );
-      return;
-    }
-    try {
-      await client.request('session/set_model', { sessionId: nativeId, modelId }, 15_000);
-    } catch (error) {
-      if (error instanceof AcpRpcError && error.code === -32601) {
-        if (modelConfigId) {
-          try {
-            await client.request(
-              'session/set_config_option',
-              { sessionId: nativeId, configId: modelConfigId, value: modelId },
-              15_000,
-            );
-            return;
-          } catch (nested) {
-            if (nested instanceof AcpRpcError && nested.code === -32601) return;
-            throw nested;
-          }
-        }
+    const unsupported = (error: unknown) => error instanceof AcpRpcError && error.code === -32601;
+    if (!preferConfigOption || !modelConfigId) {
+      try {
+        await client.request('session/set_model', { sessionId: nativeId, modelId }, 15_000);
         return;
+      } catch (error) {
+        if (!unsupported(error)) throw error;
       }
-      throw error;
     }
+    if (modelConfigId) {
+      try {
+        await client.request(
+          'session/set_config_option',
+          { sessionId: nativeId, configId: modelConfigId, value: modelId },
+          15_000,
+        );
+        return;
+      } catch (error) {
+        if (!unsupported(error)) throw error;
+      }
+    }
+    throw new Error('In-session model change unsupported');
   }
 
   protected async applySessionMode(
@@ -938,17 +928,11 @@ export abstract class AcpSessionDriver implements DriverPort {
     nativeId: string,
     permission: Snapshot['permission'],
     availableModes?: readonly AcpModeInfo[],
+    currentModeId?: string,
   ): Promise<void> {
     const modeId = this.mapPermissionMode(permission, availableModes);
-    if (this.shouldSkipSetMode(modeId, availableModes)) return;
-    try {
-      await client.request('session/set_mode', { sessionId: nativeId, modeId }, 15_000);
-    } catch (error) {
-      if (error instanceof AcpRpcError && (error.code === -32601 || error.code === -32602)) {
-        return;
-      }
-      throw error;
-    }
+    if (modeId === currentModeId) return;
+    await client.request('session/set_mode', { sessionId: nativeId, modeId }, 15_000);
   }
 
   protected async startClient(
@@ -1204,6 +1188,7 @@ export abstract class AcpSessionDriver implements DriverPort {
       let activeModelId = hasNativeModels
         ? result.models?.currentModelId
         : (modelConfig?.currentValue ?? result.models?.currentModelId ?? targetModelId);
+      const initialModelId = activeModelId;
       if (targetModelId && targetModelId !== activeModelId) {
         await this.applySessionModel(
           client,
@@ -1217,7 +1202,13 @@ export abstract class AcpSessionDriver implements DriverPort {
 
       const availableModes = result.modes?.availableModes;
       const activePermission = snapshot.permission ?? 'ask';
-      await this.applySessionMode(client, nativeId, activePermission, availableModes);
+      await this.applySessionMode(
+        client,
+        nativeId,
+        activePermission,
+        availableModes,
+        result.modes?.currentModeId,
+      );
 
       if (this.disposed || this.sessions.has(nativeId)) {
         await client.request('session/close', { sessionId: nativeId }, 5_000).catch(() => {});
@@ -1232,6 +1223,7 @@ export abstract class AcpSessionDriver implements DriverPort {
         capabilities: started.info.agentCapabilities,
         ...(availableModes ? { availableModes } : {}),
         ...(activeModelId ? { activeModelId } : {}),
+        ...(initialModelId ? { initialModelId } : {}),
         ...(modelConfigId ? { modelConfigId } : {}),
         ...(activePermission ? { activePermission } : {}),
         activeSystemPrompt: snapshot.systemPrompt ?? '',
@@ -1281,10 +1273,16 @@ export abstract class AcpSessionDriver implements DriverPort {
     }
   }
 
-  setModel(nativeId: string, model?: ModelSelection): void {
+  async setModel(nativeId: string, model?: ModelSelection): Promise<void> {
     const session = this.sessions.get(nativeId);
     if (!session) throw new Error('Native session not found');
     if (session.quarantined) throw new Error(`${this.label} session retired after cancellation`);
+    const target = model?.id ?? this.options.model ?? session.initialModelId;
+    if (target !== session.activeModelId) {
+      if (!target) throw new Error('In-session model change unsupported');
+      await this.applySessionModel(session.client, nativeId, target, session.modelConfigId);
+      session.activeModelId = target;
+    }
     if (model) session.snapshot.model = model;
     else delete session.snapshot.model;
   }
@@ -1391,7 +1389,7 @@ export abstract class AcpSessionDriver implements DriverPort {
         if (!callId) return;
         run.activity();
         if (kind === 'tool_call') run.notifyPeerActivity();
-        if (this.isHostMcpToolCall(update)) return;
+        if (this.isHostMcpToolCall(update, session.snapshot.tools)) return;
         const name =
           typeof update.name === 'string'
             ? update.name
@@ -1463,7 +1461,7 @@ export abstract class AcpSessionDriver implements DriverPort {
       run.notifyPeerActivity();
 
       const toolCall = asAcpRecord(rec?.toolCall);
-      if (session.bridge && toolCall && this.isHostMcpToolCall(toolCall)) {
+      if (session.bridge && toolCall && this.isHostMcpToolCall(toolCall, session.snapshot.tools)) {
         return selected(allowOnceOption?.optionId);
       }
 

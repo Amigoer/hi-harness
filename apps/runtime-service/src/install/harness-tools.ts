@@ -43,7 +43,6 @@ import {
   systemTool,
 } from './codex.js';
 import { antigravityRelease, antigravityCliVersion } from './antigravity.js';
-import { readSavedGeminiApiKey } from './gemini-setup.js';
 import { installEnvironment } from './environment.js';
 import { createNpmBootstrap } from './npm-bootstrap.js';
 import type { RuntimeLaunchInput } from '../launch/control.js';
@@ -764,7 +763,7 @@ export function createHarnessInstallations(
       return saveSelection(path);
     },
     discover,
-    geminiApiKey: () => readSavedGeminiApiKey(directory),
+    geminiDataRoot: directory,
     install(kind: InstallKind) {
       let task = pending.get(kind);
       if (!task) {

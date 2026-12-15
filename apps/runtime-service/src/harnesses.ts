@@ -11,7 +11,7 @@ import {
 import { startCodexNativeTiming, createLogger } from '@hi-harness/observability';
 import type { CodexStartupEvent } from '@hi-harness/harness-adapter/harness/codex';
 import { acpEntryIdentity } from './install/harness-tools.js';
-import { applyGeminiAuthEnvironment } from './install/gemini-setup.js';
+import { applyGeminiAuthEnvironment, readSavedGeminiApiKey } from './install/gemini-setup.js';
 import { localHarnessEnvironment } from './launch/environment.js';
 import { withPrivateTempDirectory } from '@hi-harness/fs';
 import { createCodexInferenceConnection } from './codex-inference.js';
@@ -92,14 +92,18 @@ function configureRuntimeProfile(
       native.command && native.command !== kind && native.command !== commandAlias
         ? undefined
         : options.harnessInstallations;
+    const geminiRoot =
+      kind === 'gemini'
+        ? (options.geminiDataRoot ?? options.harnessInstallations?.geminiDataRoot)
+        : undefined;
     const [baseEnv, selected, savedGeminiKey] = await Promise.all([
       localHarnessEnvironment(native.env),
       installations?.discover(kind),
-      kind === 'gemini'
-        ? (options.geminiApiKey?.() ?? options.harnessInstallations?.geminiApiKey?.())
-        : undefined,
+      geminiRoot ? readSavedGeminiApiKey(geminiRoot) : undefined,
     ]);
-    const env = kind === 'gemini' ? applyGeminiAuthEnvironment(baseEnv, savedGeminiKey) : baseEnv;
+    const env = geminiRoot
+      ? await applyGeminiAuthEnvironment(baseEnv, geminiRoot, savedGeminiKey)
+      : baseEnv;
     if (!installations) return { env };
     if (!selected) throw missingCliError();
     const commandArgs = [...selected.args, ...(native.commandArgs ?? [])];
