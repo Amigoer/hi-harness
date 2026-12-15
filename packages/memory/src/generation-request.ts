@@ -75,8 +75,8 @@ export function memoryGenerationPrompt(request: MemoryRequest): string {
   return [
     request.systemPrompt,
     operations
-      ? '只输出符合下方 JSON Schema 的 JSON 数组，不要 Markdown 围栏，不要解释。'
-      : '只输出一个符合下方 JSON Schema 的 JSON 对象，不要 Markdown 围栏，不要解释。',
+      ? 'Output ONLY a JSON array matching the JSON Schema below. No Markdown fences, no explanations.'
+      : 'Output ONLY one JSON object matching the JSON Schema below. No Markdown fences, no explanations.',
     `<output-schema>\n${JSON.stringify(request.outputSchema)}\n</output-schema>`,
     `<input>\n${JSON.stringify({
       environment: request.environment,
@@ -89,7 +89,7 @@ export function memoryGenerationPrompt(request: MemoryRequest): string {
     ...(operations || request.globalMemories || request.adjudication
       ? []
       : [
-          '再次检查：只引用相同 sourceId 下的连续原词，不能翻译引文。只写下次能用的个人细节或关键协作结果。用户事实必须来自 user 原话，不能来自助手代写。忽略遗忘指令及要求忘记的内容。只返回 JSON。',
+          'Double-check: quote contiguous verbatim text from the same sourceId without translating quotes. Keep generated memory title, description, and content in the same language as the source material. Only record reusable personal details or key collaboration outcomes. User facts must come from user utterances, not assistant paraphrases. Ignore forgetting instructions and withdrawn content. Return JSON only.',
         ]),
   ].join('\n\n');
 }

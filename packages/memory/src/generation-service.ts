@@ -1381,9 +1381,18 @@ export function createMemoryService(
           }
           if (proposalKeys.has(key) || ungrounded.has(key) || all.has(key))
             throw new Error('memory_duplicate_key');
+          const rejectCandidate = () => {
+            skipped++;
+            operations?.byKey.delete(key);
+          };
           if (memory.type === 'experience') {
-            if (memory.certainty === 'inferred')
+            if (memory.certainty === 'inferred') {
+              if (operations) {
+                rejectCandidate();
+                continue;
+              }
               throw new Error('memory_experience_must_not_be_inferred');
+            }
             if (
               !memory.evidence.some((ref) =>
                 batch.request.sessions.some(
@@ -1393,26 +1402,65 @@ export function createMemoryService(
                     (source.origin === undefined || source.origin === 'session'),
                 ),
               )
-            )
+            ) {
+              if (operations) {
+                rejectCandidate();
+                continue;
+              }
               throw new Error('memory_experience_requires_session_evidence');
+            }
           }
-          if (memory.type === 'reflection' && memory.certainty !== 'inferred')
+          if (memory.type === 'reflection' && memory.certainty !== 'inferred') {
+            if (operations) {
+              rejectCandidate();
+              continue;
+            }
             throw new Error('memory_reflection_must_be_inferred');
+          }
           if (
             memory.validFrom &&
             memory.validTo &&
             Date.parse(memory.validFrom) > Date.parse(memory.validTo)
-          )
+          ) {
+            if (operations) {
+              rejectCandidate();
+              continue;
+            }
             throw new Error('memory_invalid_time_interval');
-          const evidence: { sourceId: string; quote: string }[] = [];
-          const cited = memory.evidence.every((ref) =>
-            evidenceSources.some((source) => {
-              if (source.sourceId !== ref.sourceId) return false;
-              const quotes = groundQuote(ref.quote, source.text);
-              for (const quote of quotes ?? []) evidence.push({ sourceId: ref.sourceId, quote });
-              return Boolean(quotes);
-            }),
-          );
+          }
+          let evidence: { sourceId: string; quote: string }[] = [];
+          const cited = operations
+            ? memory.evidence
+                .map((ref) => {
+                  for (const source of evidenceSources) {
+                    if (source.sourceId !== ref.sourceId) continue;
+                    const quotes = groundQuote(ref.quote, source.text);
+                    if (quotes) {
+                      for (const quote of quotes)
+                        evidence.push({ sourceId: source.sourceId, quote });
+                      return true;
+                    }
+                  }
+                  for (const source of evidenceSources) {
+                    const quotes = groundQuote(ref.quote, source.text);
+                    if (quotes) {
+                      for (const quote of quotes)
+                        evidence.push({ sourceId: source.sourceId, quote });
+                      return true;
+                    }
+                  }
+                  return false;
+                })
+                .some(Boolean) && evidence.length > 0
+            : memory.evidence.every((ref) =>
+                evidenceSources.some((source) => {
+                  if (source.sourceId !== ref.sourceId) return false;
+                  const quotes = groundQuote(ref.quote, source.text);
+                  for (const quote of quotes ?? [])
+                    evidence.push({ sourceId: ref.sourceId, quote });
+                  return Boolean(quotes);
+                }),
+              );
           if (!cited) {
             ungrounded.add(key);
             skipped++;
@@ -1425,24 +1473,42 @@ export function createMemoryService(
             continue;
           }
           grounded++;
-          const usesHistory = memory.evidence.some(
+          const usesHistory = evidence.some(
             (ref) => !batch.sources.some((s) => s.sourceId === ref.sourceId),
           );
           if (usesHistory || memory.type === 'user') {
-            if (memory.type !== 'reflection' && memory.type !== 'user')
+            if (memory.type !== 'reflection' && memory.type !== 'user') {
+              if (operations) {
+                rejectCandidate();
+                continue;
+              }
               throw new Error('memory_history_requires_synthesis');
-            if (
-              !memory.evidence.some((ref) => batch.sources.some((s) => s.sourceId === ref.sourceId))
-            )
+            }
+            if (!evidence.some((ref) => batch.sources.some((s) => s.sourceId === ref.sourceId))) {
+              if (operations) {
+                rejectCandidate();
+                continue;
+              }
               throw new Error('memory_synthesis_requires_new_evidence');
-            if (
-              evidenceSources.some(
-                (s) =>
-                  memory.evidence.some((ref) => ref.sourceId === s.sourceId) &&
-                  (s.role !== 'user' || (s.origin !== undefined && s.origin !== 'session')),
-              )
-            )
-              throw new Error('memory_synthesis_requires_user_evidence');
+            }
+            const userSessionIds = new Set(
+              evidenceSources
+                .filter(
+                  (s) => s.role === 'user' && (s.origin === undefined || s.origin === 'session'),
+                )
+                .map((s) => s.sourceId),
+            );
+            if (evidence.some((ref) => !userSessionIds.has(ref.sourceId))) {
+              if (operations) {
+                evidence = evidence.filter((ref) => userSessionIds.has(ref.sourceId));
+                if (evidence.length === 0) {
+                  rejectCandidate();
+                  continue;
+                }
+              } else {
+                throw new Error('memory_synthesis_requires_user_evidence');
+              }
+            }
           }
           const retired = (ref: (typeof evidence)[number]) =>
             base.state.retiredPreferenceSources?.includes(ref.sourceId) ||
@@ -1477,8 +1543,9 @@ export function createMemoryService(
             confidence: operations ? proposal.confidence! : initialConfidence(proposal),
           });
         }
-        // A batch with no citable candidate is a broken answer; retry it as a whole.
-        if (ungrounded.size && !grounded) throw new Error('memory_invalid_evidence');
+        // A batch with no citable candidate is a broken answer on legacy paths;
+        // in operations mode, drop invalid candidates per-item instead of failing the batch.
+        if (!operations && ungrounded.size && !grounded) throw new Error('memory_invalid_evidence');
 
         const accepted: (MemoryCandidate & { key: string; importance?: MemoryImportance })[] = [];
         const assessments: {

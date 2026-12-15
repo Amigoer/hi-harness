@@ -69,10 +69,10 @@ test('organizer keeps single actions as observations without a suggested batch q
   const { batches } = await prepareMemoryBatches(fixture, config);
   const { systemPrompt } = batches[0].request;
   assert.doesNotMatch(systemPrompt, /先在心里比较整批材料|通常只需最值得复用|1–3 条/);
-  assert.match(systemPrompt, /^# hi harness 记忆生成 Agent/);
-  assert.match(systemPrompt, /### observation[^#]*单次行为/);
-  assert.match(systemPrompt, /### user[^#]*关注方向[^#]*用户偏好吃水饺/);
-  assert.match(systemPrompt, /### reflection[^#]*用户可能比较关注健康信息/);
+  assert.match(systemPrompt, /^# hi harness Memory Generation Agent/);
+  assert.match(systemPrompt, /### observation[^#]*single actions/);
+  assert.match(systemPrompt, /### user[^#]*User prefers eating dumplings/);
+  assert.match(systemPrompt, /### reflection[^#]*care about health information/);
   const examples = JSON.parse(systemPrompt.split('```json')[1].split('```')[0]);
   assert.deepEqual(
     examples.map((op) => op.type),
@@ -83,8 +83,8 @@ test('organizer keeps single actions as observations without a suggested batch q
   const { operationsSchema } = await import('../dist/generation-operations.js');
   assert.deepEqual(operationsSchema.parse(examples), examples);
   assert.equal(batches[0].request.outputSchema.items.anyOf[1].properties.type.const, 'delete');
-  assert.match(systemPrompt, /用户今天吃了西红柿/);
-  assert.match(systemPrompt, /用户认为吃西红柿对身体好/);
+  assert.match(systemPrompt, /User ate tomatoes today/);
+  assert.match(systemPrompt, /User believes eating tomatoes daily is healthy/);
   assert.equal(batches[0].request.outputSchema.type, 'array');
   assert.doesNotMatch(systemPrompt, /同一主题合并/);
 });
