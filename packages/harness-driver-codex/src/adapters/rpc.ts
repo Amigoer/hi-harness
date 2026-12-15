@@ -4,6 +4,7 @@ import {
   type SpawnOptionsWithoutStdio,
 } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
 import { UserInputDeniedError } from '@hi-harness/harness-adapter/driver';
 import type { CodexStartupEvent } from '@hi-harness/harness-driver-codex/contract';
 type Message = {
@@ -13,6 +14,8 @@ type Message = {
   result?: unknown;
   error?: unknown;
 };
+const COMPUTER_USE_CLEANUP_MS = 750;
+
 export class NativeRpcError extends Error {
   constructor(
     readonly code: number | undefined,
@@ -40,9 +43,11 @@ export class Rpc {
   >();
   private readonly listeners = new Set<(message: Message) => void>();
   private readonly exits = new Set<() => void>();
+  private readonly computerUseThreads = new Map<string, number>();
   private sequence = 0;
   private stopped = false;
   private disposing?: Promise<void>;
+  private computerUseCleanupUntil = 0;
   private stdoutBytes = 0;
   private stderrBytes = 0;
   constructor(
@@ -224,12 +229,33 @@ export class Rpc {
   get closed(): boolean {
     return this.stopped;
   }
+  finishComputerUseTurn(threadId: string): void {
+    if (process.platform !== 'darwin') return;
+    // The macOS Computer Use client can send turn-ended after app-server reports completion.
+    // Leave a bounded drain window on this process because the notification has no RPC receipt.
+    const now = performance.now();
+    for (const [id, until] of this.computerUseThreads) {
+      if (until <= now) this.computerUseThreads.delete(id);
+    }
+    this.computerUseCleanupUntil = now + COMPUTER_USE_CLEANUP_MS;
+    this.computerUseThreads.set(threadId, this.computerUseCleanupUntil);
+  }
+  async unsubscribe(threadId: string): Promise<void> {
+    const draining = (this.computerUseThreads.get(threadId) ?? 0) > performance.now();
+    await this.request('thread/unsubscribe', { threadId });
+    this.computerUseThreads.delete(threadId);
+    // A slow unsubscribe can consume the original grace period while native cleanup is still pending.
+    if (draining) this.computerUseCleanupUntil = performance.now() + COMPUTER_USE_CLEANUP_MS;
+  }
   dispose(): Promise<void> {
     return (this.disposing ??= this.disposeChild());
   }
   private async disposeChild(): Promise<void> {
-    if (!this.child.pid || this.child.exitCode !== null || this.child.signalCode) return;
+    if (!this.child.pid || this.processExited) return;
     this.fail('宿主主动释放连接', 'host_close');
+    const cleanupMs = this.computerUseCleanupUntil - performance.now();
+    if (cleanupMs > 0) await delay(Math.ceil(cleanupMs));
+    if (this.processExited) return;
     if (process.platform === 'win32') this.child.stdin.end();
     else this.child.kill('SIGTERM');
     await new Promise<void>((resolve) => {
