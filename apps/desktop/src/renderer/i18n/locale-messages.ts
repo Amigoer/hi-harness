@@ -1193,9 +1193,37 @@ export const zhCN = {
     '服务主机上未检测到可用的 Claude Code CLI（claude）。请先在本机安装并完成登录，再点击「重新检查」。',
   'settings.harnessSettings.usesYourConfiguredAntigravity':
     '使用本机已安装的 Antigravity CLI（agy）及其账号模型。',
+  'settings.harnessSettings.usesYourConfiguredGemini':
+    '使用本机已安装的 Gemini CLI（gemini）及其账号或 API Key 模型。',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI 已安装。',
   'settings.harnessSettings.antigravitySignIn':
     '首次对话前，请在服务主机终端运行 agy acp --login 登录 Antigravity 账号，再点击「重新检查」。',
+  'settings.harnessSettings.geminiSignIn':
+    '首次对话前，请在服务主机终端配置 GEMINI_API_KEY，或使用 Google Workspace / Enterprise 账号登录 gemini 并设置 GOOGLE_CLOUD_PROJECT，再点击「重新检查」。',
+  'settings.harnessSettings.geminiSetupHeading': 'API Key 自动配置',
+  'settings.harnessSettings.geminiCliInstalled': '已安装 Gemini CLI',
+  'settings.harnessSettings.geminiCliMissing': '未检测到 Gemini CLI',
+  'settings.harnessSettings.geminiKeyVerified': '密钥已验证',
+  'settings.harnessSettings.geminiKeyUnverified': '密钥未验证',
+  'settings.harnessSettings.geminiLoginUnverified': 'CLI 登录状态未验证',
+  'settings.harnessSettings.geminiInferenceUnverified': '模型响应未验证',
+  'settings.harnessSettings.geminiKeyPreserved': '新密钥验证失败，已保留原密钥。',
+  'settings.harnessSettings.geminiSavedKeyHint': '当前已保存密钥：{masked}',
+  'settings.harnessSettings.geminiGetApiKey': '前往 Google AI Studio 获取 ↗',
+  'settings.harnessSettings.geminiApiKeySourceHint':
+    '获取位置：登录 Google AI Studio（https://aistudio.google.com/apikey），点击「创建 API 密钥」后复制粘贴到上方输入框。',
+  'settings.harnessSettings.geminiApiKeyPlaceholder': '粘贴 Gemini API Key（例如 AQ.… 或 AIza…）',
+  'settings.harnessSettings.geminiConfigureButton': '保存并自动配置',
+  'settings.harnessSettings.geminiConfiguring': '正在校验并配置…',
+  'settings.harnessSettings.geminiShowKey': '显示',
+  'settings.harnessSettings.geminiHideKey': '隐藏',
+  'settings.harnessSettings.geminiClearKey': '清除密钥',
+  'settings.harnessSettings.geminiConfigureSuccess': '已验证并保存 Gemini API Key。',
+  'settings.harnessSettings.geminiKeyCleared': '已清除已保存的 Gemini API Key。',
+  'settings.harnessSettings.geminiConfigureFailed':
+    'Gemini API Key 校验或自动配置失败，请检查密钥是否有效后重试。',
+  'settings.harnessSettings.geminiRemoteGuidance':
+    '当前账号没有远程配置权限。请在服务主机 {host}（用户 {user}）上配置环境变量后重试：',
   'settings.harnessSettings.startsADedicatedGatewayWith':
     '使用已安装的 OpenClaw CLI 启动独立的 Gateway。',
   'settings.harnessSettings.startsADedicatedServiceWith':
@@ -4706,9 +4734,39 @@ export const en = {
     'No usable Claude Code CLI (claude) was found on the service host. Install and sign in locally, then click Check again.',
   'settings.harnessSettings.usesYourConfiguredAntigravity':
     'Uses your installed Antigravity CLI (agy) and account models.',
+  'settings.harnessSettings.usesYourConfiguredGemini':
+    'Uses your installed Gemini CLI (gemini) and account or API key models.',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI is installed.',
   'settings.harnessSettings.antigravitySignIn':
     'Before the first conversation, run agy acp --login as the Runtime Service host user to sign in, then click Check again.',
+  'settings.harnessSettings.geminiSignIn':
+    'Before the first conversation, set GEMINI_API_KEY on the Runtime Service host, or sign in to gemini with a Google Workspace / Enterprise account and set GOOGLE_CLOUD_PROJECT, then click Check again.',
+  'settings.harnessSettings.geminiSetupHeading': 'API key setup',
+  'settings.harnessSettings.geminiCliInstalled': 'Gemini CLI installed',
+  'settings.harnessSettings.geminiCliMissing': 'Gemini CLI missing',
+  'settings.harnessSettings.geminiKeyVerified': 'API key verified',
+  'settings.harnessSettings.geminiKeyUnverified': 'API key not verified',
+  'settings.harnessSettings.geminiLoginUnverified': 'CLI sign-in not verified',
+  'settings.harnessSettings.geminiInferenceUnverified': 'Model response not verified',
+  'settings.harnessSettings.geminiKeyPreserved':
+    'Could not verify the new API key. Your saved key was kept.',
+  'settings.harnessSettings.geminiSavedKeyHint': 'Saved key: {masked}',
+  'settings.harnessSettings.geminiGetApiKey': 'Get key in Google AI Studio ↗',
+  'settings.harnessSettings.geminiApiKeySourceHint':
+    'Where to find it: Sign in to Google AI Studio (https://aistudio.google.com/apikey), click Create API key, and paste it above.',
+  'settings.harnessSettings.geminiApiKeyPlaceholder':
+    'Paste your Gemini API key (e.g. AQ.… or AIza…)',
+  'settings.harnessSettings.geminiConfigureButton': 'Save and configure',
+  'settings.harnessSettings.geminiConfiguring': 'Verifying and configuring…',
+  'settings.harnessSettings.geminiShowKey': 'Show',
+  'settings.harnessSettings.geminiHideKey': 'Hide',
+  'settings.harnessSettings.geminiClearKey': 'Clear key',
+  'settings.harnessSettings.geminiConfigureSuccess': 'Gemini API key verified and saved.',
+  'settings.harnessSettings.geminiKeyCleared': 'Saved Gemini API key cleared.',
+  'settings.harnessSettings.geminiConfigureFailed':
+    'Could not verify or configure the Gemini API key. Check the key and try again.',
+  'settings.harnessSettings.geminiRemoteGuidance':
+    'Your account cannot configure credentials remotely. Set the environment variable on {host} as {user}:',
   'settings.harnessSettings.startsADedicatedGatewayWith': 'Uses your installed OpenClaw CLI.',
   'settings.harnessSettings.startsADedicatedServiceWith': 'Uses your installed OpenCode CLI.',
   'settings.harnessSettings.cliInstalling':

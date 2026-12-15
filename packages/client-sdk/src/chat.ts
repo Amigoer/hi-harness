@@ -498,9 +498,15 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       ),
     installHarness: (kind: InstallableHarnessKind) =>
       request<{ version: string }>('/v1/harness-installations/' + kind + '/install', 'POST', {}),
-    harnessSetupStatus: (kind: 'dsh') =>
+    harnessSetupStatus: (kind: 'dsh' | 'gemini') =>
       request<import('@hi-harness/contracts').NativeCliSetupStatus>(
         '/v1/harness-installations/' + kind + '/setup',
+      ),
+    configureGemini: (input: { apiKey?: string; clear?: boolean }) =>
+      request<import('@hi-harness/contracts').NativeCliActionResult>(
+        '/v1/harness-installations/gemini/configure',
+        'POST',
+        input,
       ),
     startDshConfigure: () =>
       request<import('@hi-harness/contracts').NativeCliActionResult>(

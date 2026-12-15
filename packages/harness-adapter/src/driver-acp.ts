@@ -32,6 +32,28 @@ import { serveAcpTools } from './driver-acp-tools.js';
 import { AcpTurn } from './driver-acp-turn.js';
 import { modelSelectionSchema } from './models.js';
 
+export {
+  AcpClient,
+  AcpMcpHttpBridge,
+  AcpRpcError,
+  AcpSessionDriver,
+  AcpTransportError,
+  asAcpRecord,
+  extractAcpModels,
+  findAcpModelConfig,
+  mapAcpUsage,
+  type AcpConfigOption,
+  type AcpConfigOptionValue,
+  type AcpInitializeResult,
+  type AcpManagedSession,
+  type AcpMcpBridgeOptions,
+  type AcpModeInfo,
+  type AcpModelInfo,
+  type AcpSessionDriverOptions,
+  type AcpSessionResult,
+  type AcpStartOptions,
+} from './acp-session-driver.js';
+
 export type {
   InitializeResponse as AcpInitializeResponse,
   SessionInfo as AcpSessionInfo,

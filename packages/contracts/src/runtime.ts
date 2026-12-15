@@ -8,6 +8,7 @@ export const runtimeKinds = [
   'opencode',
   'claude-code',
   'antigravity',
+  'gemini',
   'dsh',
 ] as const;
 export const installableHarnessKinds = [
@@ -17,15 +18,18 @@ export const installableHarnessKinds = [
   'opencode',
   'claude-code',
   'antigravity',
+  'gemini',
   'dsh',
 ] as const;
 export type InstallableHarnessKind = (typeof installableHarnessKinds)[number];
 export type HarnessInstallationStatus = Partial<Record<InstallableHarnessKind, boolean>>;
 export interface NativeCliSetupStatus {
-  kind: 'dsh';
+  kind: 'dsh' | 'gemini';
   installed: boolean;
-  /** For DSH: whether provider/credentials are configured in the Runtime environment. */
+  /** Whether provider/credentials are configured in the Runtime environment. */
   providerConfigured?: boolean;
+  /** Gemini key accepted by the model catalog. Absent when no check was possible. */
+  apiKeyVerified?: boolean;
   /** True while a local interactive sign-in or configuration flow is running. */
   actionPending?: boolean;
   modelReady: boolean;
@@ -33,6 +37,8 @@ export interface NativeCliSetupStatus {
   user: string;
   /** Environment home directory (e.g. DSH_HOME) used by the Runtime Service, for administrators. */
   configHome?: string;
+  /** Safe masked representation of a saved credential (never the raw secret). */
+  maskedCredential?: string;
   /** Safe setup or sign-in command hint for the Runtime host. */
   commandHint?: string;
   canManage: boolean;
