@@ -107,12 +107,12 @@ const builtInSpecs: readonly BuiltInIdeaSpec[] = [
       icon: 'checklist',
       defaultLocale: 'zh-CN',
       copy: {
-        title: '定时评审 GitHub PR',
+        title: '自动评审 GitHub PR',
         description: '按指定仓库和时间检查请求我评审的 PR，只发布有依据的行内意见。',
       },
       translations: {
         en: {
-          title: 'Review GitHub PRs on a schedule',
+          title: 'Automatically review GitHub PRs',
           description:
             'Check review requests in a chosen repository on a schedule and post evidence-backed inline feedback.',
         },
