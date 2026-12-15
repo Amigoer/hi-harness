@@ -9,6 +9,10 @@ export interface AntigravityOptions {
   /** Maximum wait for an ACP turn or startup handshake, excluding interactive approvals. */
   timeoutMs?: number;
   model?: string;
+  /** Isolated native configuration for a key managed by the Runtime host. */
+  geminiDir?: string;
+  /** Only the authenticated Gemini API catalog can verify a newly entered key. */
+  requireAuthenticatedCatalog?: boolean;
   /** Host-owned environment, prepared for this driver lifecycle. */
   shellEnvironment?: ShellEnvironment;
 }

@@ -166,11 +166,12 @@ export async function routeRuntime(
       send(await service.openCodeSetup(context));
       return true;
     }
+    // Antigravity connection settings are host credentials and require management access.
+    const antigravityConnection = kind === 'antigravity' && parts[3] === 'connect';
     if (
       parts.length === 4 &&
-      parts[3] === 'setup' &&
       request.method === 'GET' &&
-      kind === 'gemini' &&
+      ((kind === 'gemini' && parts[3] === 'setup') || antigravityConnection) &&
       service.setupStatus
     ) {
       send(await service.setupStatus(kind, true));
@@ -191,22 +192,30 @@ export async function routeRuntime(
         send(await service.startConfigure('dsh'));
         return true;
       }
-      if (kind === 'gemini' && parts[3] === 'configure' && service.configureGemini) {
+      if (
+        ((kind === 'gemini' && parts[3] === 'configure') || antigravityConnection) &&
+        service.configureGemini
+      ) {
         const value = await input();
         const apiKey = typeof value.apiKey === 'string' ? value.apiKey : undefined;
         const clear = value.clear === true;
         if (
-          (!clear && (!apiKey || apiKey.length > 4096)) ||
+          (clear
+            ? value.apiKey !== undefined
+            : !apiKey?.trim() || apiKey.length > 4096 || /[\r\n\0]/.test(apiKey)) ||
           (value.apiKey !== undefined && typeof value.apiKey !== 'string') ||
           (value.clear !== undefined && typeof value.clear !== 'boolean')
         ) {
           throw new ChannelError('invalid_input');
         }
         send(
-          await service.configureGemini({
-            ...(apiKey ? { apiKey } : {}),
-            ...(clear ? { clear } : {}),
-          }),
+          await service.configureGemini(
+            {
+              ...(apiKey ? { apiKey } : {}),
+              ...(clear ? { clear } : {}),
+            },
+            kind,
+          ),
         );
         return true;
       }

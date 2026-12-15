@@ -36,7 +36,7 @@ export type HarnessInstallationStatus = Partial<Record<InstallableHarnessKind, b
   unsupportedOpenCode?: { version: string; managedVersion: string };
 };
 export interface NativeCliSetupStatus {
-  kind: 'dsh' | 'gemini';
+  kind: 'dsh' | 'gemini' | 'antigravity';
   installed: boolean;
   /** Whether provider/credentials are configured in the Runtime environment. */
   providerConfigured?: boolean;

@@ -635,7 +635,7 @@ export function HarnessSettingsPanel({
       setLocalError(false);
       setProfiles((previous) => ({ ...previous, [kind]: items }));
       if (kind === 'dsh') setDshRevision((value) => value + 1);
-      if (kind === 'gemini') setGeminiRevision((value) => value + 1);
+      if (kind === 'gemini' || kind === 'antigravity') setGeminiRevision((value) => value + 1);
       onProfilesChanged?.();
     } catch {
       if (!current()) return;
@@ -1404,36 +1404,27 @@ export function HarnessSettingsPanel({
                           </Button>
                         </>
                       )}
-                      {isAntigravity && (ready || localHarnesses?.[kind]) && !progress && (
-                        <p>{t('settings.harnessSettings.antigravitySignIn')}</p>
-                      )}
-                      {isAntigravity && !progress && (
-                        <Button
-                          variant="secondary"
-                          isDisabled={reconnecting || result === undefined}
-                          onPress={() => void recheckCli('antigravity')}
-                        >
-                          {t('settings.connections.checkAgain')}
-                        </Button>
-                      )}
-                      {isGemini && (ready || localHarnesses?.[kind]) && !progress && (
-                        <GeminiSetupCard
-                          kind={kind}
-                          revision={revision + geminiRevision}
-                          canManage={localHarnesses?.canManage === true}
-                          disabled={reconnecting || switching || result === undefined}
-                          onRefreshed={() => {
-                            void recheckCli(kind);
-                            onModelsChanged();
-                            onProfilesChanged?.();
-                          }}
-                        />
-                      )}
-                      {isGemini && !progress && (
+                      {(isGemini || isAntigravity) &&
+                        (ready || localHarnesses?.[kind]) &&
+                        !progress && (
+                          <GeminiSetupCard
+                            key={kind}
+                            kind={kind}
+                            revision={revision + geminiRevision}
+                            canManage={localHarnesses?.canManage === true}
+                            disabled={reconnecting || switching || result === undefined}
+                            onRefreshed={() => {
+                              void recheckCli(kind);
+                              onModelsChanged();
+                              onProfilesChanged?.();
+                            }}
+                          />
+                        )}
+                      {(isGemini || isAntigravity) && !progress && (
                         <Button
                           variant="secondary"
                           isDisabled={reconnecting || switching || result === undefined}
-                          onPress={() => void recheckCli('gemini')}
+                          onPress={() => void recheckCli(kind)}
                         >
                           {t('settings.connections.checkAgain')}
                         </Button>

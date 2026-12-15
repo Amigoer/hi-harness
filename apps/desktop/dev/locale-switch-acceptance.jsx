@@ -3,6 +3,7 @@ import {
   DshReferenceChat,
   verifyDshReferences,
 } from './dsh-reference-acceptance.jsx';
+import { configureAntigravity, verifyAntigravity } from './antigravity-acceptance.js';
 import { configureOpenCodeChat, verifyOpenCodeModelPicker } from './opencode-model-acceptance.js';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -250,11 +251,13 @@ Object.assign(client, {
 const root = document.querySelector('#root');
 const screen = new URLSearchParams(location.search).get('screen') ?? 'tasks';
 const referenceChat =
-  screen === 'references'
-    ? configureDshReferenceChat(mode)
-    : screen === 'opencode-chat'
-      ? configureOpenCodeChat()
-      : null;
+  mode === 'antigravity'
+    ? configureAntigravity(screen)
+    : screen === 'references'
+      ? configureDshReferenceChat(mode)
+      : screen === 'opencode-chat'
+        ? configureOpenCodeChat()
+        : null;
 function App() {
   const language = useDesktopLanguage();
   const [currentProfileId, setCurrentProfileId] = useState('pi');
@@ -420,6 +423,7 @@ async function verifyToast(fail, en, zh) {
 }
 
 async function verify() {
+  if (mode === 'antigravity') return verifyAntigravity(screen, waitFor, changeLanguage);
   if (screen === 'opencode-chat') return verifyOpenCodeModelPicker(waitFor, changeLanguage);
   if (screen === 'references') return verifyDshReferences(waitFor, changeLanguage, mode);
   await waitFor(() =>

@@ -39,7 +39,11 @@ _Check the model ID and protocol on the saved row. A saved row alone does not te
 
 ## Verify the selection
 
-For Antigravity and Claude Code, Models lists the options returned by the connected CLI on the Runtime Service host. In chat, Antigravity reasoning levels returned by the CLI appear beside their model and keep their original execution IDs. Claude Code preserves its own local permission settings by default unless you choose an explicit session permission mode.
+In **Settings → Runtime → Antigravity**, you can use the existing CLI sign-in or enter a Gemini API key and choose **Verify and save**. The Runtime checks access to the model catalog without sending a chat message. If verification fails, the previous key stays in use.
+
+The model picker keeps the reasoning levels and execution IDs reported by Antigravity. With an API key, hi harness adds chat models from the Gemini API only when the installed CLI accepts their IDs in a temporary session. If the API is unavailable, the CLI model list remains available.
+
+Claude Code lists the models returned by the connected CLI on the Runtime Service host. It preserves its own local permission settings by default unless you choose an explicit session permission mode.
 
 If Models reports an unavailable assistant, check the connection or choose another assistant there. Closing Settings dismisses the warning from the chat view.
 
@@ -55,7 +59,13 @@ Under **Settings → Models → Side chat title model**, you can pick a lightwei
 
 ## Antigravity permissions
 
-Antigravity conversations offer **Request approval** and **Full access** in the chat permission menu. Request approval is the default and shows native requests requiring a decision; HH-managed tools retain their own authorization checks. Full access automatically allows native requests that offer a one-time approval. The actual file and network access depends on the runtime environment. Background contexts that explicitly require approval remain restricted.
+Choose a permission mode from the chat menu.
+
+- **Request approval** is the default. You decide which requests to approve.
+- **Accept edits** lets Antigravity edit files in the workspace automatically. Other actions, including commands, keep their approval rules.
+- **Full access** requires confirmation. hi harness approves native requests that offer a one-time approval, even when the CLI lacks Auto mode.
+
+The host still controls file and network access. hi harness tools keep their own authorization checks, and background tasks that explicitly require approval still ask.
 
 ## Check background usage
 

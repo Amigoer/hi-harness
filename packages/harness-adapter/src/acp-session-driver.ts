@@ -883,6 +883,7 @@ export abstract class AcpSessionDriver implements DriverPort {
   protected async resolveDiscoveredModels(
     created: AcpSessionResult,
     _env: NodeJS.ProcessEnv,
+    _client: AcpClient,
   ): Promise<{ models: HarnessModel[]; cacheable: boolean }> {
     const models = extractAcpModels(created);
     return { models, cacheable: models.length > 0 };
@@ -898,11 +899,12 @@ export abstract class AcpSessionDriver implements DriverPort {
     modelId: string,
     modelConfigId?: string,
     preferConfigOption = false,
+    timeoutMs = 15_000,
   ): Promise<void> {
     const unsupported = (error: unknown) => error instanceof AcpRpcError && error.code === -32601;
     if (!preferConfigOption || !modelConfigId) {
       try {
-        await client.request('session/set_model', { sessionId: nativeId, modelId }, 15_000);
+        await client.request('session/set_model', { sessionId: nativeId, modelId }, timeoutMs);
         return;
       } catch (error) {
         if (!unsupported(error)) throw error;
@@ -913,7 +915,7 @@ export abstract class AcpSessionDriver implements DriverPort {
         await client.request(
           'session/set_config_option',
           { sessionId: nativeId, configId: modelConfigId, value: modelId },
-          15_000,
+          timeoutMs,
         );
         return;
       } catch (error) {
@@ -1084,7 +1086,7 @@ export abstract class AcpSessionDriver implements DriverPort {
             { cwd: this.options.cwd, mcpServers: [] },
             30_000,
           );
-          const { models, cacheable } = await this.resolveDiscoveredModels(created, env);
+          const { models, cacheable } = await this.resolveDiscoveredModels(created, env, client);
           if (cacheable && models.length) this.cachedModels = models;
           await client
             .request('session/close', { sessionId: created.sessionId }, 5_000)

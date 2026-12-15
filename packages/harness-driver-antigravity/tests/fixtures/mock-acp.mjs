@@ -98,7 +98,8 @@ rl.on('line', async (line) => {
               currentModeId: currentMode,
               availableModes: [
                 { id: 'default', name: 'Default' },
-                { id: 'auto', name: 'Auto' },
+                { id: 'accept-edits', name: 'Accept edits' },
+                ...(process.env.MOCK_ACP_NO_AUTO ? [] : [{ id: 'auto', name: 'Auto' }]),
               ],
             },
           },
@@ -124,6 +125,14 @@ rl.on('line', async (line) => {
         break;
       }
       case 'session/set_model':
+        if (msg.params.modelId === process.env.MOCK_REJECT_MODEL) {
+          send({
+            jsonrpc: '2.0',
+            id: msg.id,
+            error: { code: -32602, message: 'Unknown model ID' },
+          });
+          break;
+        }
         if (configOnly) {
           send({
             jsonrpc: '2.0',
@@ -142,6 +151,17 @@ rl.on('line', async (line) => {
         send({ jsonrpc: '2.0', id: msg.id, result: {} });
         break;
       case 'session/set_mode':
+        if (
+          (process.env.MOCK_ACP_NO_AUTO && msg.params.modeId === 'auto') ||
+          msg.params.modeId === process.env.MOCK_REJECT_MODE
+        ) {
+          send({
+            jsonrpc: '2.0',
+            id: msg.id,
+            error: { code: -32602, message: 'Mode unavailable' },
+          });
+          break;
+        }
         currentMode = msg.params?.modeId;
         send({ jsonrpc: '2.0', id: msg.id, result: {} });
         break;

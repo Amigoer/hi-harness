@@ -1,4 +1,14 @@
-import { AcpSessionDriver, type AcpInitializeResult } from '@hi-harness/harness-adapter/driver-acp';
+import {
+  AcpRpcError,
+  AcpSessionDriver,
+  extractAcpModels,
+  fetchGeminiApiModels,
+  findAcpModelConfig,
+  type AcpClient,
+  type AcpInitializeResult,
+  type AcpModeInfo,
+  type AcpSessionResult,
+} from '@hi-harness/harness-adapter/driver-acp';
 import type { Snapshot } from '@hi-harness/harness-adapter/driver';
 import type { AntigravityOptions } from '@hi-harness/harness-driver-antigravity/contract';
 export type { AntigravityOptions } from '@hi-harness/harness-driver-antigravity/contract';
@@ -21,8 +31,13 @@ function supportsAntigravitySteer(
 export class AntigravityDriver extends AcpSessionDriver {
   static readonly customModelProtocols = [] as const;
 
+  private readonly geminiDir?: string;
+  private readonly requireAuthenticatedCatalog: boolean;
+
   constructor(options: AntigravityOptions) {
     super('antigravity', options, 'agy', 'Antigravity');
+    if (options.geminiDir) this.geminiDir = options.geminiDir;
+    this.requireAuthenticatedCatalog = options.requireAuthenticatedCatalog === true;
   }
 
   protected override buildStartArgs(context: { hasTools: boolean; modelId?: string }): string[] {
@@ -31,6 +46,7 @@ export class AntigravityDriver extends AcpSessionDriver {
     if (context.hasTools && !args.includes('--process-per-session')) {
       args.push('--process-per-session');
     }
+    if (this.geminiDir) args.push('--gemini-dir', this.geminiDir);
     return args;
   }
 
@@ -41,9 +57,89 @@ export class AntigravityDriver extends AcpSessionDriver {
     return supportsAntigravitySteer(version, capabilities);
   }
 
-  protected override mapPermissionMode(permission: Snapshot['permission']): string {
-    if (permission === 'auto') throw new Error('Antigravity supports ask or full permission');
-    if (permission === 'full') return 'auto';
+  protected override mapPermissionMode(
+    permission: Snapshot['permission'],
+    availableModes?: readonly AcpModeInfo[],
+  ): string {
+    if (permission === 'auto') return 'accept-edits';
+    // Full approves individual requests in the ACP client. Native Auto is optional.
+    if (
+      permission === 'full' &&
+      (!availableModes?.length || availableModes.some((mode) => mode.id === 'auto'))
+    )
+      return 'auto';
     return 'default';
+  }
+
+  protected override async applySessionMode(
+    client: AcpClient,
+    nativeId: string,
+    permission: Snapshot['permission'],
+    availableModes?: readonly AcpModeInfo[],
+    currentModeId?: string,
+  ): Promise<void> {
+    try {
+      await super.applySessionMode(client, nativeId, permission, availableModes, currentModeId);
+    } catch (error) {
+      // A resumed peer can omit the mode list, or revoke Auto if the OS sandbox is unavailable.
+      if (
+        permission !== 'full' ||
+        this.mapPermissionMode(permission, availableModes) !== 'auto' ||
+        !(error instanceof AcpRpcError) ||
+        error.code !== -32602
+      )
+        throw error;
+      await super.applySessionMode(client, nativeId, 'ask', availableModes, currentModeId);
+    }
+  }
+
+  protected override async resolveDiscoveredModels(
+    created: AcpSessionResult,
+    env: NodeJS.ProcessEnv,
+    client: AcpClient,
+  ) {
+    const models = extractAcpModels(created);
+    const catalog = await fetchGeminiApiModels(
+      env.GEMINI_API_KEY,
+      env.GOOGLE_GEMINI_BASE_URL || env.GEMINI_API_BASE_URL,
+    );
+    if (this.requireAuthenticatedCatalog) return { models: catalog, cacheable: false };
+    if (!env.GEMINI_API_KEY?.trim()) return { models, cacheable: models.length > 0 };
+    if (!catalog.length) return { models, cacheable: false };
+
+    // agy can expose effort variants instead of the API's base model ID.
+    const byId = new Map(catalog.map((model) => [model.id, model]));
+    const nativeIds = new Set<string>();
+    for (const model of models) {
+      const base = model.id.replace(/-(?:off|none|minimal|low|medium|high|xhigh|max|ultra)$/, '');
+      nativeIds.add(model.id);
+      nativeIds.add(base);
+      const match = byId.get(model.id) ?? byId.get(base);
+      if (!model.description && match?.description) model.description = match.description;
+    }
+
+    // An API key can list IDs that agy refuses. Only probe the disposable discovery session.
+    const deadline = Date.now() + 5_000;
+    const configId = findAcpModelConfig(created)?.id;
+    for (const model of byId.values()) {
+      if (nativeIds.has(model.id)) continue;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return { models, cacheable: false };
+      try {
+        await this.applySessionModel(
+          client,
+          created.sessionId,
+          model.id,
+          configId,
+          !created.models?.availableModels?.length,
+          remaining,
+        );
+        models.push(model);
+      } catch (error) {
+        if (error instanceof AcpRpcError && error.code === -32602) continue;
+        return { models, cacheable: false };
+      }
+    }
+    return { models, cacheable: models.length > 0 };
   }
 }

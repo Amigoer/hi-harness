@@ -1199,12 +1199,15 @@ export const zhCN = {
   'settings.harnessSettings.claudeCodeInstallHint':
     '服务主机上未检测到可用的 Claude Code CLI（claude）。请先在本机安装并完成登录，再点击「重新检查」。',
   'settings.harnessSettings.usesYourConfiguredAntigravity':
-    '使用本机已安装的 Antigravity CLI（agy）及其账号模型。',
+    '使用服务主机上的 Antigravity CLI（agy），可用已有登录或 Gemini API Key。',
   'settings.harnessSettings.usesYourConfiguredGemini':
     '使用本机已安装的 Gemini CLI（gemini）及其账号或 API Key 模型。',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI 已安装。',
   'settings.harnessSettings.antigravitySignIn':
-    '首次对话前，请在服务主机终端运行 agy acp --login 登录 Antigravity 账号，再点击「重新检查」。',
+    '可沿用已有登录。如需登录，在服务主机运行 agy acp --login，然后重新检查。',
+  'settings.harnessSettings.antigravityApiKeyHint':
+    '密钥仅用于 Antigravity，保存后使用独立的配置和会话目录。清除后恢复原有 CLI 配置。',
+  'settings.harnessSettings.antigravityVerifyKey': '验证并保存',
   'settings.harnessSettings.geminiSignIn':
     '首次对话前，请在服务主机终端配置 GEMINI_API_KEY，或使用 Google Workspace / Enterprise 账号登录 gemini 并设置 GOOGLE_CLOUD_PROJECT，再点击「重新检查」。',
   'settings.harnessSettings.geminiSetupHeading': 'API Key 自动配置',
@@ -2797,6 +2800,8 @@ export const zhCN = {
   'desktop.chat.accessScope': '授权范围',
   'desktop.chat.requestApproval': '请求批准',
   'desktop.chat.requestApprovalHint': '编辑外部文件和使用互联网时始终询问',
+  'desktop.chat.antigravityAcceptEdits': '自动批准编辑',
+  'desktop.chat.antigravityAcceptEditsHint': '自动允许工作区内的文件编辑，其他操作仍按原有规则审批',
   'desktop.chat.antigravityAskHint': '对运行时提交审批的操作由你决定是否批准',
   'desktop.chat.antigravityFullHint': '自动允许运行时请求的操作，实际访问范围由运行环境决定',
   'desktop.chat.antigravityFullConfirmHint': '确认自动允许运行时请求的操作？',
@@ -4751,12 +4756,15 @@ export const en = {
   'settings.harnessSettings.claudeCodeInstallHint':
     'No usable Claude Code CLI (claude) was found on the service host. Install and sign in locally, then click Check again.',
   'settings.harnessSettings.usesYourConfiguredAntigravity':
-    'Uses your installed Antigravity CLI (agy) and account models.',
+    'Uses Antigravity CLI (agy) on the Runtime host with your existing sign-in or a Gemini API key.',
   'settings.harnessSettings.usesYourConfiguredGemini':
     'Uses your installed Gemini CLI (gemini) and account or API key models.',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI is installed.',
   'settings.harnessSettings.antigravitySignIn':
-    'Before the first conversation, run agy acp --login as the Runtime Service host user to sign in, then click Check again.',
+    'You can use your existing sign-in. To sign in, run agy acp --login on the Runtime host, then click Check again.',
+  'settings.harnessSettings.antigravityApiKeyHint':
+    'Saving a key gives Antigravity its own settings and session directory. Clear the key to restore the original CLI configuration.',
+  'settings.harnessSettings.antigravityVerifyKey': 'Verify and save',
   'settings.harnessSettings.geminiSignIn':
     'Before the first conversation, set GEMINI_API_KEY on the Runtime Service host, or sign in to gemini with a Google Workspace / Enterprise account and set GOOGLE_CLOUD_PROJECT, then click Check again.',
   'settings.harnessSettings.geminiSetupHeading': 'API key setup',
@@ -6506,6 +6514,9 @@ export const en = {
   'desktop.chat.requestApproval': 'Request approval',
   'desktop.chat.requestApprovalHint':
     'Always ask before editing external files or using the internet',
+  'desktop.chat.antigravityAcceptEdits': 'Accept edits',
+  'desktop.chat.antigravityAcceptEditsHint':
+    'Automatically allow file edits in the workspace. Other actions follow the existing permission rules.',
   'desktop.chat.antigravityAskHint':
     'Decide whether to approve operations submitted for approval by the runtime.',
   'desktop.chat.antigravityFullHint':

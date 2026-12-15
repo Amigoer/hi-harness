@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { createChatClient } from '../../packages/client-sdk/dist/index.js';
 import { desktopAccounts } from '../../apps/desktop/dev/accounts.mjs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -98,6 +99,8 @@ test('zero-profile Runtime separates installation privileges from account-scoped
   assert.equal((await request(member.token, '/codex')).status, 403);
   assert.equal((await request(member.token, '/opencode/setup')).status, 403);
   assert.equal((await request(member.token, '/gemini/setup')).status, 403);
+  assert.equal((await request(member.token, '/antigravity/connect')).status, 403);
+  assert.equal((await request(member.token, '/antigravity/connect', { clear: true })).status, 403);
   for (const kind of ['dsh']) {
     const before = probes.length;
     assert.deepEqual(await request(member.token, '/' + kind + '/status'), {
@@ -443,6 +446,32 @@ test('single-harness status endpoint checks antigravity readiness and desktop pr
   });
   assert.equal(proxied.status, 200);
   assert.deepEqual(await proxied.json(), { antigravity: true, canManage: true });
+
+  const client = createChatClient({
+    async request(path, method, body) {
+      const response = await fetch(origin + '/hh-api' + path, {
+        method,
+        headers: {
+          origin,
+          cookie: 'hh_desktop_session=' + Buffer.from(proxyIdentity).toString('base64url'),
+          'x-hh-identity': createHash('sha256').update(proxyIdentity).digest('hex'),
+          'content-type': 'application/json',
+        },
+        ...(body && { body: JSON.stringify(body) }),
+      });
+      assert.equal(response.status, 200);
+      return response.json();
+    },
+  });
+  const setup = await client.harnessSetupStatus('antigravity');
+  assert.equal(setup.kind, 'antigravity');
+  assert.equal(setup.installed, true);
+  const cleared = await client.configureGemini({ clear: true }, 'antigravity');
+  assert.equal(cleared.status, 'completed');
+  assert.equal(cleared.setup.kind, 'antigravity');
+  for (const body of [{ apiKey: ' ' }, { apiKey: 'sample', clear: true }, { apiKey: 'bad\nkey' }]) {
+    assert.equal((await request(admin.token, '/antigravity/connect', body)).status, 400);
+  }
 
   const proxiedClaude = await fetch(
     origin + '/hh-api/v1/harness-installations/claude-code/status',

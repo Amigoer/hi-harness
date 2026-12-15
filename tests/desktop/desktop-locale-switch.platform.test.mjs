@@ -44,6 +44,8 @@ onunhandledrejection = e => { document.querySelector('#result').textContent = St
     ['tasks', 'toast'],
     ['tasks', 'confirmation'],
     ['runtime', 'error'],
+    ['runtime', 'antigravity'],
+    ['chat', 'antigravity'],
     ['runtime', 'opencode-missing'],
     ['runtime', 'opencode-unsupported'],
     ['runtime', 'opencode-acp'],

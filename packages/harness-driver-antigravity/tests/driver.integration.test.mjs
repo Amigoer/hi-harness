@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -61,11 +62,6 @@ test('Antigravity driver discovers version, models, runs turns with systemPrompt
     ],
   });
 
-  await assert.rejects(
-    () => harness.createConversation({ permission: 'auto' }),
-    /Antigravity supports ask or full permission/,
-  );
-
   const session = await harness.createConversation({
     model: { id: 'claude-opus-5-5-high' },
     permission: 'full',
@@ -85,6 +81,76 @@ test('Antigravity driver discovers version, models, runs turns with systemPrompt
   assert.equal(res2.text, 'MCP={"echoed":"hello-mcp"}');
 
   await harness.closeSession(session.id);
+});
+
+test('Antigravity accepts edits but still asks about commands, and Full works without native Auto', async (t) => {
+  const harness = createScriptedHarness({ env: { MOCK_ACP_NO_AUTO: '1' } });
+  t.after(() => harness.dispose());
+  const edits = await harness.createConversation({ permission: 'auto' });
+  assert.match((await harness.run(edits.id, 'HELLO')).text, /mode=accept-edits/);
+  const command = harness.startRun(edits.id, 'NEED_PERMISSION');
+  const request = await waitForEvent(command, (e) => e.type === 'approval.requested');
+  await harness.respondApproval(command.id, request.request.id, 'deny');
+  assert.equal((await command.result).text, 'DENIED');
+  await harness.closeSession(edits.id);
+  const full = await harness.createConversation({ permission: 'full' });
+  assert.equal((await harness.run(full.id, 'NEED_PERMISSION')).text, 'APPROVED');
+  await harness.closeSession(full.id);
+  const resumed = await harness.resumeSession(full, { permission: 'full' });
+  assert.equal((await harness.run(resumed.id, 'NEED_PERMISSION')).text, 'APPROVED');
+  await harness.closeSession(resumed.id);
+  const unsupported = createScriptedHarness({ env: { MOCK_REJECT_MODE: 'accept-edits' } });
+  t.after(() => unsupported.dispose());
+  await assert.rejects(unsupported.createConversation({ permission: 'auto' }), /Mode unavailable/);
+});
+
+test('Antigravity only offers extra API models accepted by the discovery session', async (t) => {
+  const keys = [];
+  const server = createServer((req, res) => {
+    keys.push(req.headers['x-goog-api-key']);
+    if (!req.url.startsWith('/v1beta/models?') || keys.length === 1)
+      return res.writeHead(503).end();
+    const secondPage =
+      new URL(req.url, 'http://localhost').searchParams.get('pageToken') === 'page 2';
+    const ids = secondPage
+      ? ['gemini-verified', 'gemini-refused', 'gemini-tts', 'imagen']
+      : ['gemini-4-neon', 'gemini-4-neon-high'];
+    const models = ids.map((id) => ({
+      name: 'models/' + id,
+      displayName: 'API ' + id,
+      description: 'Description ' + id,
+      supportedGenerationMethods: ['generateContent'],
+    }));
+    models.push({ name: 'models/gemini-nonchat', supportedGenerationMethods: ['embedContent'] });
+    res
+      .writeHead(200, { 'Content-Type': 'application/json' })
+      .end(JSON.stringify({ models, ...(!secondPage && { nextPageToken: 'page 2' }) }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const harness = createScriptedHarness({
+    env: {
+      MOCK_REJECT_MODEL: 'gemini-refused',
+      GEMINI_API_KEY: 'mock-credential',
+      GOOGLE_GEMINI_BASE_URL: 'http://127.0.0.1:' + server.address().port,
+    },
+  });
+  t.after(() => harness.dispose());
+  const chat = await harness.createConversation();
+  const native = await harness.listModels();
+  assert.equal(native.length, 2);
+  const models = await harness.listModels();
+  assert.deepEqual(
+    models.map((x) => x.id),
+    [...native.map((x) => x.id), 'gemini-verified'],
+  );
+  assert.equal(models[0].name, native[0].name);
+  assert.equal(models[0].description, 'Description gemini-4-neon-high');
+  assert.deepEqual(await harness.listModels(), models);
+  assert.deepEqual(keys, ['mock-credential', 'mock-credential', 'mock-credential']);
+  assert.match((await harness.run(chat.id, 'unchanged')).text, /model=gemini-4-neon-high/);
+  await harness.setSessionModel(chat.id, { id: 'gemini-verified' });
+  assert.match((await harness.run(chat.id, 'updated')).text, /model=gemini-verified/);
 });
 
 test('Antigravity driver routes ACP permission requests and supports cancellation & resume', async (t) => {

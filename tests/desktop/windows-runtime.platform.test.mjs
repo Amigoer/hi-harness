@@ -221,6 +221,8 @@ test('Windows client bridge forwards Runtime, approval, task and Goal draft requ
     ]),
     ['GET', '/v1/harness-installations/codex?view=selected'],
     ['GET', '/v1/harness-installations/opencode/setup'],
+    ['GET', '/v1/harness-installations/antigravity/connect'],
+    ['POST', '/v1/harness-installations/antigravity/connect'],
     ['GET', '/v1/runtime-profiles?view=main&profileId=pi'],
     ['GET', '/v1/runtime-profiles?view=selection'],
     ['GET', '/v1/runtime-profiles?view=selection&profileId=pi'],
