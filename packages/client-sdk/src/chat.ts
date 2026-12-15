@@ -192,8 +192,6 @@ export function chatAttachmentContentPath(attachmentId: string): string {
   return '/v1/chat/attachments/' + encodeURIComponent(attachmentId) + '/content';
 }
 
-const antigravityConnection = '/v1/harness-installations/antigravity/connect';
-
 export function createChatClient(transport: ChatTransport, options?: { includeEvents?: boolean }) {
   const subscriptions = new Set<ChatSubscription>();
   let closed = false;
@@ -506,18 +504,14 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       ),
     harnessSetupStatus: (kind: 'dsh' | 'gemini' | 'antigravity') =>
       request<import('@hi-harness/contracts').NativeCliSetupStatus>(
-        kind === 'antigravity'
-          ? antigravityConnection
-          : '/v1/harness-installations/' + kind + '/setup',
+        '/v1/harness-installations/' + kind + '/setup',
       ),
     configureGemini: (
       input: { apiKey?: string; clear?: boolean },
       kind: 'gemini' | 'antigravity' = 'gemini',
     ) =>
       request<import('@hi-harness/contracts').NativeCliActionResult>(
-        kind === 'antigravity'
-          ? antigravityConnection
-          : '/v1/harness-installations/gemini/configure',
+        '/v1/harness-installations/' + kind + '/configure',
         'POST',
         input,
       ),

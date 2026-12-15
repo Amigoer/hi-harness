@@ -51,6 +51,8 @@ export interface NativeCliSetupStatus {
   configHome?: string;
   /** Safe masked representation of a saved credential (never the raw secret). */
   maskedCredential?: string;
+  /** The saved key could not be decoded. An administrator can explicitly reset it. */
+  savedCredentialUnreadable?: boolean;
   /** Safe setup or sign-in command hint for the Runtime host. */
   commandHint?: string;
   canManage: boolean;

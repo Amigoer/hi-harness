@@ -2797,7 +2797,7 @@ async function startWithProvider(
         discover: (target) => installs.discover(target),
         localRuntime: localGatewayHost,
         invalidate: async () => {
-          await nativeRuntime?.runtimes.invalidateManagedEntry(kind);
+          await nativeRuntime?.runtimes.invalidateManagedCredentials(kind);
         },
       });
     const keySetups = { gemini: googleSetup('gemini'), antigravity: googleSetup('antigravity') };

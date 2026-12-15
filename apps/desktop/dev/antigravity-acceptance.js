@@ -5,10 +5,12 @@ let chat;
 export function configureAntigravity(screen) {
   if (screen === 'runtime') {
     let saved = false;
+    let unreadable = true;
     const status = () => ({
       kind,
       installed: true,
       canManage: true,
+      savedCredentialUnreadable: unreadable,
       providerConfigured: saved,
       apiKeyVerified: saved,
       maskedCredential: saved ? 'test••••cret' : undefined,
@@ -24,6 +26,8 @@ export function configureAntigravity(screen) {
     };
     client.configureGemini = async (input, id) => {
       if (id !== kind) throw Error('Wrong credential target');
+      if (unreadable && !input.clear) throw Error('Expected an explicit reset');
+      if (input.clear) unreadable = false;
       if (input.apiKey === 'invalid') return { status: 'failed', setup: status() };
       saved = !input.clear && input.apiKey === 'test-secret';
       unavailable = saved;
@@ -73,7 +77,11 @@ export async function verifyAntigravity(screen, waitFor, changeLanguage) {
     await changeLanguage('en');
     await waitFor(() => text().includes('Could not load API key settings'));
     (await button('dialog[open] button', 'Retry')).click();
+    await waitFor(() => text().includes('The saved key is unreadable'));
+    if (field()) throw Error('Damaged credentials must be reset before replacement');
     await changeLanguage('zh-CN');
+    await waitFor(() => text().includes('已保存的密钥无法读取'));
+    (await button('dialog[open] button', '重置密钥')).click();
     await waitFor(() => field()?.type === 'password' && text().includes('agy acp --login'));
     const enter = (value) => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field(), value);

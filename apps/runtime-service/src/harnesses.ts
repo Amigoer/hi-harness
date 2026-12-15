@@ -90,6 +90,7 @@ function configureRuntimeProfile(
     iconUrl: '/source-opencode.png',
     searchable: true,
   };
+  const geminiRoot = options.geminiDataRoot ?? options.harnessInstallations?.geminiDataRoot;
   async function entry(
     kind: 'pi' | 'codex' | 'dsh' | 'antigravity' | 'claude-code' | 'opencode' | 'gemini',
     native: { command?: string; commandArgs?: readonly string[]; env?: NodeJS.ProcessEnv },
@@ -107,9 +108,6 @@ function configureRuntimeProfile(
         ? undefined
         : options.harnessInstallations;
     const googleCli = kind === 'gemini' || kind === 'antigravity';
-    const geminiRoot = googleCli
-      ? (options.geminiDataRoot ?? options.harnessInstallations?.geminiDataRoot)
-      : undefined;
     const [baseEnv, selected, savedGeminiKey] = await Promise.all([
       localHarnessEnvironment(native.env),
       kind === 'opencode'
@@ -142,6 +140,8 @@ function configureRuntimeProfile(
   const protocols = configured.kind === 'registered' ? [] : harnessModelProtocols(configured.kind);
   return {
     ...base,
+    managedCredentials:
+      !!geminiRoot && (configured.kind === 'antigravity' || configured.kind === 'gemini'),
     managedEntry:
       !!options.harnessInstallations &&
       (openCodeAcp

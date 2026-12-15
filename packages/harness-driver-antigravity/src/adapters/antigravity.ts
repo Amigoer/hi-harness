@@ -8,9 +8,11 @@ import {
   type AcpInitializeResult,
   type AcpModeInfo,
   type AcpSessionResult,
+  type AcpStartOptions,
 } from '@hi-harness/harness-adapter/driver-acp';
 import type { Snapshot } from '@hi-harness/harness-adapter/driver';
 import type { AntigravityOptions } from '@hi-harness/harness-driver-antigravity/contract';
+import { AntigravityKeySettings } from './antigravity-settings.js';
 export type { AntigravityOptions } from '@hi-harness/harness-driver-antigravity/contract';
 
 function supportsAntigravitySteer(
@@ -31,6 +33,7 @@ function supportsAntigravitySteer(
 export class AntigravityDriver extends AcpSessionDriver {
   static readonly customModelProtocols = [] as const;
 
+  private readonly keySettings = new AntigravityKeySettings();
   private readonly useGeminiApiKey: boolean;
   private readonly requireAuthenticatedCatalog: boolean;
 
@@ -49,19 +52,17 @@ export class AntigravityDriver extends AcpSessionDriver {
     return args;
   }
 
-  protected override async startClient(...args: Parameters<AcpSessionDriver['startClient']>) {
-    const started = await super.startClient(...args);
-    if (!this.useGeminiApiKey) return started;
-    // Select the provider for this process while retaining agy's host rules and history.
+  protected override async launchClient(options: AcpStartOptions) {
+    if (!this.useGeminiApiKey && !this.requireAuthenticatedCatalog)
+      return super.launchClient(options);
+    // ACP authenticate persists the chosen method even when a later key check fails.
+    const settings = await this.keySettings.prepare(options, this.requireAuthenticatedCatalog);
     try {
-      await started.client.request(
-        'authenticate',
-        { methodId: 'gemini-api-key' },
-        Math.min(this.options.timeoutMs ?? 30_000, 30_000),
-      );
+      const started = await super.launchClient({ ...options, args: settings.args });
+      started.client.disposeOnClose(settings.close);
       return started;
     } catch (error) {
-      await started.client.stop();
+      await settings.close();
       throw error;
     }
   }

@@ -3,7 +3,7 @@ import { homedir, hostname, userInfo } from 'node:os';
 import { join } from 'node:path';
 import type { NativeCliActionResult, NativeCliSetupStatus } from '@hi-harness/contracts';
 import { ApplicationError } from '@hi-harness/contracts';
-import { createRuntimeSecretStore } from '@hi-harness/credentials';
+import { createRuntimeSecretStore, isUnreadableCredentialError } from '@hi-harness/credentials';
 import {
   ensurePrivateDirectory,
   updatePrivateTextFile,
@@ -29,12 +29,26 @@ function safeUsername(): string {
   }
 }
 
+async function readGeminiCredential(
+  directory: string,
+  kind: GeminiRuntime,
+): Promise<{ key?: string; unreadable?: true }> {
+  try {
+    const key = (await geminiSecretStore(directory, kind).read(GEMINI_API_KEY_SECRET))?.trim();
+    if (key && /[\r\n\0]/.test(key)) return { unreadable: true };
+    return key ? { key } : {};
+  } catch (error) {
+    if (!isUnreadableCredentialError(error)) throw error;
+    // Keep the file intact and let the CLI use its native sign-in.
+    return { unreadable: true };
+  }
+}
+
 export async function readSavedGeminiApiKey(
   directory: string,
   kind: GeminiRuntime = 'gemini',
 ): Promise<string | undefined> {
-  const raw = await geminiSecretStore(directory, kind).read(GEMINI_API_KEY_SECRET);
-  return raw?.trim() || undefined;
+  return (await readGeminiCredential(directory, kind)).key;
 }
 
 export async function saveGeminiApiKey(
@@ -47,7 +61,7 @@ export async function saveGeminiApiKey(
   if (trimmed) {
     await store.write(GEMINI_API_KEY_SECRET, trimmed);
   } else {
-    await store.delete(GEMINI_API_KEY_SECRET);
+    await store.delete(GEMINI_API_KEY_SECRET, { resetInvalidFile: true });
   }
 }
 
@@ -156,7 +170,7 @@ export function createGeminiSetupManager(options: {
   const failureProbeTtlMs = options.failureProbeTtlMs ?? DEFAULT_FAILURE_PROBE_TTL_MS;
   const now = options.now ?? Date.now;
   let generation = 0;
-  let writes = Promise.resolve();
+  let writes: Promise<unknown> = Promise.resolve();
   let cachedProbe: { signature: string; apiKeyVerified: boolean; expiresAt?: number } | undefined;
   let inFlightProbe: { signature: string; promise: Promise<boolean> } | undefined;
 
@@ -200,9 +214,9 @@ export function createGeminiSetupManager(options: {
     if (kind !== target) throw new ApplicationError('invalid_request', 'Mismatched runtime');
     const host = hostname();
     const user = safeUsername();
-    const [entry, savedKey, baseEnv] = await Promise.all([
+    const [entry, { key: savedKey, unreadable }, baseEnv] = await Promise.all([
       options.discover(kind),
-      readSavedGeminiApiKey(options.directory, target),
+      readGeminiCredential(options.directory, target),
       localHarnessEnvironment(process.env),
     ]);
     const launch = await geminiLaunch(target, baseEnv, options.directory, savedKey);
@@ -225,6 +239,7 @@ export function createGeminiSetupManager(options: {
       user,
       configHome: join((kind === 'gemini' && effectiveEnv.GEMINI_CLI_HOME) || homedir(), '.gemini'),
       ...(savedKey ? { maskedCredential: maskApiKey(savedKey) } : {}),
+      ...(unreadable && { savedCredentialUnreadable: true }),
       ...(kind === 'gemini' && { commandHint: 'export GEMINI_API_KEY="<your-api-key>"' }),
       canManage,
       localRuntime: options.localRuntime,
@@ -248,6 +263,12 @@ export function createGeminiSetupManager(options: {
     const request = ++generation;
     let verified: typeof cachedProbe;
     if (key) {
+      if ((await readGeminiCredential(options.directory, target)).unreadable) {
+        return {
+          status: request === generation ? 'failed' : 'cancelled',
+          setup: await status(target, canManage),
+        };
+      }
       const entry = await options.discover(target);
       if (!entry) throw new ApplicationError('unavailable', 'harness_cli_missing');
       const baseEnv = await localHarnessEnvironment(process.env);
@@ -267,17 +288,25 @@ export function createGeminiSetupManager(options: {
 
     // Verification can run concurrently. Serialize only writes so clear never waits
     // for an older network request, even when a secret-store write is already in progress.
-    const commit = async () => {
-      if (key && request !== generation) return;
-      await saveGeminiApiKey(options.directory, key, target);
+    const commit = async (): Promise<NativeCliActionResult['status']> => {
+      if (key && request !== generation) return 'cancelled';
+      try {
+        await saveGeminiApiKey(options.directory, key, target);
+      } catch (error) {
+        // Verification can outlive a change to the credential file. Keep unreadable data intact.
+        if (key && isUnreadableCredentialError(error)) return 'failed';
+        throw error;
+      }
       inFlightProbe = undefined;
       cachedProbe = verified;
       await options.invalidate();
+      // Later requests cannot cancel a write that has already reached disk.
+      return 'completed';
     };
-    writes = writes.then(commit, commit);
-    await writes;
+    const result = writes.then(commit, commit);
+    writes = result;
     return {
-      status: request === generation ? 'completed' : 'cancelled',
+      status: await result,
       setup: await status(target, canManage),
     };
   }

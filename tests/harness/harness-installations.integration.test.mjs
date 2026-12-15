@@ -471,6 +471,105 @@ test(
   },
 );
 
+test(
+  'a committed save or clear stays completed when a later key is rejected',
+  { timeout: 15000 },
+  async (t) => {
+    const { directory, mock } = await antigravitySetup(t);
+    for (const input of [{ apiKey: 'first' }, { clear: true }]) {
+      const written = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const manager = createGeminiSetupManager({
+        directory,
+        kind: 'antigravity',
+        localRuntime: true,
+        discover: async () => ({
+          command: process.execPath,
+          args: [mock, 'acp'],
+          version: '1.5.31',
+        }),
+        invalidate: async () => {
+          written.resolve();
+          await release.promise;
+        },
+      });
+      const pending = manager.configure(input, true);
+      try {
+        await written.promise;
+        const failed = await manager.configure({ apiKey: 'rejected-by-server' }, true);
+        assert.equal(failed.status, 'failed');
+      } finally {
+        release.resolve();
+      }
+      assert.equal((await pending).status, 'completed');
+      assert.equal(await readSavedGeminiApiKey(directory, 'antigravity'), input.apiKey);
+    }
+  },
+);
+
+test('credential corruption during verification leaves the file intact until an explicit reset', async (t) => {
+  const damaged = Buffer.from('{"api-key":');
+  const { directory, mock } = await antigravitySetup(t, async () => {
+    await writeFile(file, damaged);
+  });
+  const file = join(directory, 'auth', 'antigravity.json');
+  await mkdir(dirname(file), { recursive: true });
+  let invalidated = 0;
+  const manager = createGeminiSetupManager({
+    directory,
+    kind: 'antigravity',
+    localRuntime: true,
+    discover: async () => ({ command: process.execPath, args: [mock, 'acp'], version: '1.5.31' }),
+    invalidate: async () => {
+      invalidated++;
+    },
+  });
+  const result = await manager.configure({ apiKey: 'valid' }, true);
+  assert.equal(result.status, 'failed');
+  assert.equal(result.setup.savedCredentialUnreadable, true);
+  assert.equal(invalidated, 0);
+  assert.deepEqual(await readFile(file), damaged);
+  assert.equal((await manager.configure({ clear: true }, true)).status, 'completed');
+  assert.equal(invalidated, 1);
+});
+
+test('Antigravity key probes leave the host ACP login alone on failure, save, status and clear', async (t) => {
+  const { directory, mock } = await antigravitySetup(t);
+  const home = join(directory, 'host');
+  const cache = join(home, '.gemini', 'antigravity-cli', 'cache');
+  await mkdir(cache, { recursive: true });
+  const path = join(cache, 'acp-auth-state.json');
+  const login = JSON.stringify({ methodId: 'oauth-personal' });
+  await writeFile(path, login);
+  for (const [name, value] of Object.entries({
+    HOME: home,
+    USERPROFILE: home,
+    MOCK_REQUIRE_GEMINI_AUTH: 'probe',
+  })) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+  }
+  const create = () =>
+    createGeminiSetupManager({
+      directory,
+      kind: 'antigravity',
+      localRuntime: true,
+      discover: async () => ({ command: process.execPath, args: [mock, 'acp'], version: '1.5.31' }),
+      invalidate: async () => {},
+    });
+  const manager = create();
+  assert.equal((await manager.configure({ apiKey: 'rejected-by-server' }, true)).status, 'failed');
+  assert.equal(await readFile(path, 'utf8'), login);
+  assert.equal((await manager.configure({ apiKey: 'valid' }, true)).status, 'completed');
+  assert.equal((await create().status('antigravity', true)).apiKeyVerified, true);
+  await manager.configure({ clear: true }, true);
+  assert.equal(await readFile(path, 'utf8'), login);
+});
+
 test('Antigravity verifies its own API key and clearing restores the original CLI environment', async (t) => {
   const { directory, mock, requests } = await antigravitySetup(t);
   await saveGeminiApiKey(directory, 'other-secret');

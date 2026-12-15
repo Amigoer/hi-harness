@@ -166,12 +166,12 @@ export async function routeRuntime(
       send(await service.openCodeSetup(context));
       return true;
     }
-    // Antigravity connection settings are host credentials and require management access.
-    const antigravityConnection = kind === 'antigravity' && parts[3] === 'connect';
+    const supportsGeminiKey = kind === 'gemini' || kind === 'antigravity';
     if (
       parts.length === 4 &&
       request.method === 'GET' &&
-      ((kind === 'gemini' && parts[3] === 'setup') || antigravityConnection) &&
+      supportsGeminiKey &&
+      parts[3] === 'setup' &&
       service.setupStatus
     ) {
       send(await service.setupStatus(kind, true));
@@ -192,10 +192,7 @@ export async function routeRuntime(
         send(await service.startConfigure('dsh'));
         return true;
       }
-      if (
-        ((kind === 'gemini' && parts[3] === 'configure') || antigravityConnection) &&
-        service.configureGemini
-      ) {
+      if (supportsGeminiKey && parts[3] === 'configure' && service.configureGemini) {
         const value = await input();
         const apiKey = typeof value.apiKey === 'string' ? value.apiKey : undefined;
         const clear = value.clear === true;

@@ -1208,6 +1208,9 @@ export const zhCN = {
   'settings.harnessSettings.antigravityApiKeyHint':
     '密钥仅用于 Antigravity，沿用主机上的权限规则和会话记录。清除后恢复 CLI 原有的登录方式。',
   'settings.harnessSettings.geminiSetupLoadFailed': '无法读取 API Key 设置。',
+  'settings.harnessSettings.geminiKeyUnreadable':
+    '已保存的密钥无法读取。当前沿用 CLI 原有的登录方式。重置会清除本地保存的密钥，之后可以重新配置。',
+  'settings.harnessSettings.geminiResetKey': '重置密钥',
   'settings.harnessSettings.geminiUpdateSuperseded': '已收到更新的请求，本次操作已取消。',
   'settings.harnessSettings.antigravityVerifyKey': '验证并保存',
   'settings.harnessSettings.geminiSignIn':
@@ -4767,6 +4770,9 @@ export const en = {
   'settings.harnessSettings.antigravityApiKeyHint':
     'Only Antigravity uses this key. It keeps the host’s permission rules and session history. Clear the key to restore the original CLI sign-in method.',
   'settings.harnessSettings.geminiSetupLoadFailed': 'Could not load API key settings.',
+  'settings.harnessSettings.geminiKeyUnreadable':
+    'The saved key is unreadable. The CLI will use its usual sign-in method. Reset the key to remove the saved copy and set up a new one.',
+  'settings.harnessSettings.geminiResetKey': 'Reset saved key',
   'settings.harnessSettings.geminiUpdateSuperseded': 'A newer request cancelled this change.',
   'settings.harnessSettings.antigravityVerifyKey': 'Verify and save',
   'settings.harnessSettings.geminiSignIn':

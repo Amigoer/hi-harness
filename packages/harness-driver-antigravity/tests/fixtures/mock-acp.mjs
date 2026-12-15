@@ -1,4 +1,6 @@
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
 
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -13,7 +15,22 @@ const hangSteer = process.env.MOCK_ACP_HANG_STEER === '1';
 const mockVersion = process.env.MOCK_ACP_VERSION || '1.5.27';
 const hasProcessPerSession = process.argv.includes('--process-per-session');
 let currentModel = 'gemini-4-neon-high';
-let authenticated = false;
+const arg = (name) =>
+  process.argv.includes(name) ? process.argv[process.argv.lastIndexOf(name) + 1] : undefined;
+const root = arg('--gemini-dir') ?? join(homedir(), '.gemini');
+const app = join(root, 'antigravity-cli');
+const settingsPath = join(app, arg('--cli_dir_name') ?? '', 'settings.json');
+function checkSettings() {
+  const settings = JSON.parse(readFileSync(settingsPath, 'utf8'));
+  if (!process.env.GEMINI_API_KEY || settings.modelProvider !== 'gemini') return false;
+  if (process.env.MOCK_REQUIRE_GEMINI_AUTH === 'probe')
+    return !!arg('--gemini-dir') && !!arg('--cli_dir_name');
+  const expected = JSON.parse(readFileSync(join(app, 'settings.json'), 'utf8'));
+  return (
+    !arg('--gemini-dir') &&
+    JSON.stringify(settings) === JSON.stringify({ ...expected, modelProvider: 'gemini' })
+  );
+}
 let currentMode = 'default';
 let activePromptId = null;
 let thirdId;
@@ -36,7 +53,7 @@ rl.on('line', async (line) => {
     if (
       process.env.MOCK_REQUIRE_GEMINI_AUTH &&
       ['session/new', 'session/resume', 'session/load'].includes(msg.method) &&
-      (!authenticated || process.argv.includes('--gemini-dir'))
+      !checkSettings()
     ) {
       send({
         jsonrpc: '2.0',
@@ -50,8 +67,16 @@ rl.on('line', async (line) => {
     }
     switch (msg.method) {
       case 'authenticate':
-        authenticated = msg.params?.methodId === 'gemini-api-key' && !!process.env.GEMINI_API_KEY;
-        if (authenticated) send({ jsonrpc: '2.0', id: msg.id, result: {} });
+        // agy remembers the auth method before validating the key against the catalog.
+        if (process.env.MOCK_REQUIRE_GEMINI_AUTH) {
+          mkdirSync(join(app, 'cache'), { recursive: true });
+          writeFileSync(
+            join(app, 'cache', 'acp-auth-state.json'),
+            JSON.stringify({ methodId: msg.params?.methodId }),
+          );
+        }
+        if (msg.params?.methodId === 'gemini-api-key' && process.env.GEMINI_API_KEY)
+          send({ jsonrpc: '2.0', id: msg.id, result: {} });
         else
           send({
             jsonrpc: '2.0',

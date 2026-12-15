@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createHarness, RunNotActiveError } from '@hi-harness/harness-adapter';
+import {
+  ActionUnavailableError,
+  createHarness,
+  RunNotActiveError,
+} from '@hi-harness/harness-adapter';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures/mock-acp.mjs');
 
@@ -105,9 +110,27 @@ test('Antigravity accepts edits but still asks about commands, and Full works wi
 });
 
 test('Antigravity authenticates new and resumed sessions in the host directory with a managed key', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'hh-agy-key-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const app = join(home, '.gemini', 'antigravity-cli');
+  mkdirSync(join(app, 'cache'), { recursive: true });
+  const state = join(app, 'cache', 'acp-auth-state.json');
+  const login = JSON.stringify({ methodId: 'oauth-personal' });
+  writeFileSync(state, login);
+  const settings = JSON.stringify({
+    modelProvider: 'google',
+    permissions: { deny: ['command(*)'], ask: ['write_file(*)'] },
+    sandbox: { enabled: true },
+  });
+  writeFileSync(join(app, 'settings.json'), settings);
   const harness = createScriptedHarness({
     useGeminiApiKey: true,
-    env: { GEMINI_API_KEY: 'mock-credential', MOCK_REQUIRE_GEMINI_AUTH: '1' },
+    env: {
+      HOME: home,
+      USERPROFILE: home,
+      GEMINI_API_KEY: 'mock-credential',
+      MOCK_REQUIRE_GEMINI_AUTH: '1',
+    },
   });
   t.after(() => harness.dispose());
   const session = await harness.createConversation();
@@ -115,6 +138,54 @@ test('Antigravity authenticates new and resumed sessions in the host directory w
   const resumed = await harness.resumeSession(session);
   assert.equal((await harness.run(resumed.id, 'HELLO')).status, 'completed');
   await harness.closeSession(resumed.id);
+  assert.equal(readFileSync(state, 'utf8'), login);
+  assert.equal(readFileSync(join(app, 'settings.json'), 'utf8'), settings);
+  assert.deepEqual(readdirSync(app).sort(), ['cache', 'settings.json']);
+  writeFileSync(join(app, 'settings.json'), '{');
+  // The capability probe must fail closed if the host's rules cannot be read.
+  await assert.rejects(harness.createConversation(), ActionUnavailableError);
+  assert.equal(readFileSync(join(app, 'settings.json'), 'utf8'), '{');
+  assert.deepEqual(readdirSync(app).sort(), ['cache', 'settings.json']);
+});
+
+test('Antigravity reclaims settings after an interrupted Runtime without disturbing live sessions', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'hh-agy-recovery-'));
+  const app = join(home, '.gemini', 'antigravity-cli');
+  const env = { HOME: home, USERPROFILE: home, GEMINI_API_KEY: 'mock-credential' };
+  const harness = createScriptedHarness({ useGeminiApiKey: true, env });
+  const next = createScriptedHarness({ useGeminiApiKey: true, env });
+  t.after(async () => {
+    await Promise.all([harness.dispose(), next.dispose()]);
+    rmSync(home, { recursive: true, force: true });
+  });
+  const live = await harness.createConversation();
+  const userDir = join(app, 'hh-agy-manual');
+  mkdirSync(userDir);
+  const before = readdirSync(app).sort();
+
+  // Leave a real session directory behind without running the Runtime's dispose hooks.
+  execFileSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
+    import {createHarness} from '@hi-harness/harness-adapter';
+    const h = createHarness('antigravity', {
+      command:process.execPath,commandArgs:[process.argv[1],'acp'],
+      cwd:process.env.HOME,useGeminiApiKey:true,
+    });
+    await h.createConversation();
+    process.exit(0);
+  `,
+      fixture,
+    ],
+    { cwd: dirname(fixture), env: { ...process.env, ...env }, timeout: 10000 },
+  );
+  assert.ok(readdirSync(app).length > before.length);
+  assert.equal((await next.describe()).availability, 'ready');
+  assert.deepEqual(readdirSync(app).sort(), before);
+  assert.equal((await harness.run(live.id, 'HELLO')).status, 'completed');
 });
 
 test('Antigravity never sends a key to a base URL configured only for Gemini CLI', async (t) => {

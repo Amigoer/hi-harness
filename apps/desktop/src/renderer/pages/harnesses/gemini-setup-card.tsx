@@ -121,6 +121,7 @@ export function GeminiSetupCard({
   if (!setup) return retryPrompt || <p role="status">{t('settings.harnessSettings.loading2')}</p>;
 
   const canConfigure = canManage && setup.installed && setup.canManage;
+  const unreadable = setup.savedCredentialUnreadable === true;
 
   return (
     <div className="grouped-settings cr-groups">
@@ -160,8 +161,24 @@ export function GeminiSetupCard({
         </div>
 
         {retryPrompt}
-        {agy && !loadFailed && !setup.maskedCredential && <p>{t(signIn)}</p>}
-        {canConfigure && (
+        {unreadable && (
+          <div className="cr-row">
+            <p role="alert">{t('settings.harnessSettings.geminiKeyUnreadable')}</p>
+            {setup.canManage && (
+              <Button
+                size="sm"
+                variant="secondary"
+                type="button"
+                isDisabled={disabled || busy !== null}
+                onPress={() => void configure('clear')}
+              >
+                {t('settings.harnessSettings.geminiResetKey')}
+              </Button>
+            )}
+          </div>
+        )}
+        {agy && !loadFailed && !unreadable && !setup.maskedCredential && <p>{t(signIn)}</p>}
+        {canConfigure && !unreadable && (
           <form
             className="settings-form-body cr-gemini-form"
             onSubmit={(event) => {

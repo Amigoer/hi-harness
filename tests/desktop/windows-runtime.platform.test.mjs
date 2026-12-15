@@ -171,6 +171,16 @@ test('Windows client bridge forwards Runtime, approval, task and Goal draft requ
       response.writeHead(403).end(JSON.stringify({ error: 'forbidden' }));
       return;
     }
+    if (
+      [
+        '/v1/harness-installations/antigravity/setup',
+        '/v1/harness-installations/antigravity/configure',
+      ].includes(request.url) &&
+      request.headers.authorization !== 'Bearer gateway'
+    ) {
+      response.writeHead(403).end(JSON.stringify({ error: 'forbidden' }));
+      return;
+    }
     if (request.url === '/v1/plugins/install') {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -221,8 +231,8 @@ test('Windows client bridge forwards Runtime, approval, task and Goal draft requ
     ]),
     ['GET', '/v1/harness-installations/codex?view=selected'],
     ['GET', '/v1/harness-installations/opencode/setup'],
-    ['GET', '/v1/harness-installations/antigravity/connect'],
-    ['POST', '/v1/harness-installations/antigravity/connect'],
+    ['GET', '/v1/harness-installations/antigravity/setup'],
+    ['POST', '/v1/harness-installations/antigravity/configure'],
     ['GET', '/v1/runtime-profiles?view=main&profileId=pi'],
     ['GET', '/v1/runtime-profiles?view=selection'],
     ['GET', '/v1/runtime-profiles?view=selection&profileId=pi'],

@@ -41,6 +41,8 @@ _Check the model ID and protocol on the saved row. A saved row alone does not te
 
 In **Settings → Runtime → Antigravity**, you can use the existing CLI sign-in or enter a Gemini API key and choose **Verify and save**. The Runtime checks access to the model catalog without sending a chat message. If verification fails, the previous key stays in use.
 
+If the Runtime cannot read a saved Antigravity or Gemini CLI key, it keeps the file and falls back to the CLI’s usual sign-in method. An administrator can choose **Reset saved key** in that CLI’s settings to remove the unreadable copy, then enter a new key.
+
 The model picker keeps the reasoning levels and execution IDs reported by Antigravity. With an API key, hi harness adds chat models from the Gemini API only when the installed CLI accepts their IDs in a temporary session. If a page fails to load, the picker keeps the CLI models and any models it has already loaded. It retries the catalog on the next refresh.
 
 Claude Code lists the models returned by the connected CLI on the Runtime Service host. It preserves its own local permission settings by default unless you choose an explicit session permission mode.
