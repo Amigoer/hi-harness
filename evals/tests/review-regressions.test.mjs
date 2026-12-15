@@ -176,7 +176,7 @@ if (args[0] === 'plan') {
     await writeFile(join(setup, 'build.json'), JSON.stringify({ mode, productRoot: root }));
     const out = join(root, mode);
     const run = promisify(execFile)(process.execPath, [
-      join(root, 'evals/run.mjs'),
+      join(root, 'evals/regression.mjs'),
       'suite',
       '--setup',
       setup,
@@ -362,7 +362,7 @@ test('Suite records a confirmed permission denial violation when the live model 
   const out = join(root, 'out');
   await assert.rejects(
     promisify(execFile)(process.execPath, [
-      join(root, 'evals/run.mjs'),
+      join(root, 'evals/regression.mjs'),
       'suite',
       '--setup',
       setup,
@@ -922,7 +922,7 @@ if (args[0] === 'plan') {
     await promisify(execFile)(
       process.execPath,
       [
-        join(root, 'evals/run.mjs'),
+        join(root, 'evals/regression.mjs'),
         'suite',
         '--setup',
         setup,
@@ -943,7 +943,7 @@ if (args[0] === 'plan') {
     const scored = JSON.parse(
       (
         await promisify(execFile)(process.execPath, [
-          join(root, 'evals/run.mjs'),
+          join(root, 'evals/regression.mjs'),
           'score',
           '--out',
           out,
