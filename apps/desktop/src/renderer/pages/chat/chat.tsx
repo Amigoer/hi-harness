@@ -2499,12 +2499,6 @@ export function ChatView({
     !loadingLabel &&
     chat?.status !== 'failed' &&
     chat?.status !== 'unknown_outcome';
-  const needsApi =
-    !goal &&
-    Boolean(profileId) &&
-    !modelsLoading &&
-    !chat?.model &&
-    !models.some((model) => model.available !== false);
   function closeRuns() {
     setRunsOpen(false);
     setQueryTarget(undefined);
@@ -3079,20 +3073,6 @@ export function ChatView({
             <div className="bubble assistant">
               <p>{t('chat.greeting', { agent: agentName })}</p>
               <p>{goal ? t('desktop.chat.goalComposePlaceholder') : t('chat.welcomeHint')}</p>
-              {needsApi && (
-                <div className="chat-setup">
-                  <p>{t('chat.setup.title')}</p>
-                  <ol>
-                    <li>{t('chat.setup.local')}</li>
-                    <li>{t('chat.setup.api')}</li>
-                    <li>{t('chat.setup.chat')}</li>
-                  </ol>
-                  <p>{t('chat.setup.tools')}</p>
-                  <button type="button" className="pill" onClick={() => onOpenSettings('models')}>
-                    {t('chat.setup.openModels')}
-                  </button>
-                </div>
-              )}
             </div>
           </div>
         )}

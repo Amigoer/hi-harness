@@ -201,6 +201,29 @@ test('Pi can be selected when default model discovery is temporarily unavailable
   assert.equal((await bundle.conversations.main(owner)).runtimeProfileId, 'codex');
 });
 
+test('Codex selection without a default model returns the snapshot and does not open a session', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    async defaultModel() {
+      return undefined;
+    },
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+
+  const selected = await bundle.chat.main(owner, 'codex');
+  assert.equal(selected.profileId, 'codex');
+  assert.equal(selected.model, undefined);
+  assert.equal(runtimes.sessions.length, 0);
+  assert.equal((await bundle.conversations.main(owner)).runtimeProfileId, 'codex');
+});
+
 test('Nest HTTP and WS project one durable queue through Runtime tools, approval and two serial runs', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   const runtimes = fakeRuntimes({ approvals: true });
