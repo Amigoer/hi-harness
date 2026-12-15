@@ -140,7 +140,7 @@ test('global edits and removals update visible links without rerunning the organ
       title: '结论优先',
     },
   ]);
-  assert.equal(calls[1].existing_memories[0].memory_path, path);
+  assert.equal(calls[1].existing_memories[0].memory_path, 'M1');
   assert.equal((await list()).length, 1);
   const updated = await svc.get(ctx, m.memoryId);
   assert.equal(updated.confidence, 0.94);
@@ -242,25 +242,37 @@ test('false and null on observations and experiences produce the same unpinned r
   assert.equal(indexes.length, 0);
   assert.equal(await user(), '# 人工维护内容\n');
 });
-test('invalid action, source, target or unauthorized global write fails before committing', async (t) => {
+test('invalid items are gracefully degraded or dropped per-item while unauthorized global write still fails', async (t) => {
   const { send, list, user } = await setup(t);
-  for (const p of [
-    { edit_target: '../other.md', type: 'edit' },
-    { memory_type: 'experience' },
-    { confidence: 1 },
-    { title: 'X'.repeat(21) },
-    { evidence: [{ sourceId: 'a', quote: '伪造' }] },
-    { occur_date: '2026|02|30' },
-    { target: [{ memory_path: 'bad', type: 'merge', global: false }] },
-  ]) {
-    await assert.rejects(send('a', '凭证', [{ global: true, ...p }]));
-  }
-  await assert.rejects(
-    send('a', '凭证', [{ global: true }], { preferenceEligible: false }),
-    /untrusted_global/,
+  assert.equal(
+    (await send('a', '凭证', [{ global: true, evidence: [{ sourceId: 'a', quote: '伪造' }] }]))
+      .created,
+    0,
   );
   assert.equal((await list()).length, 0);
   assert.equal(await user(), '# 人工维护内容\n');
+  const degraded = await send('b', '凭证', [
+    {
+      global: true,
+      type: 'edit',
+      edit_target: '../other.md',
+      confidence: 1,
+      title: 'X'.repeat(21),
+      occur_date: '2026|02|30',
+      target: [{ memory_path: 'bad', type: 'merge', global: false }],
+    },
+    { global: true, evidence: [{ sourceId: 'b', quote: '伪造' }] },
+  ]);
+  assert.equal(degraded.created, 1);
+  const [saved] = await list();
+  assert.equal(saved.title.length, 20);
+  assert.equal(saved.confidence, 0.95);
+  assert.equal(saved.occurredAt, null);
+  await assert.rejects(
+    send('c', '凭证', [{ global: true }], { preferenceEligible: false }),
+    /untrusted_global/,
+  );
+  assert.equal((await list()).length, 1);
   assert.deepEqual(parseMemoryGenerationOutput('[]'), []);
 });
 
