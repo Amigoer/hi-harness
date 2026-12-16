@@ -105,7 +105,7 @@ Decision 各候选 Goal 保留完整职责、规则和执行状态，todo 仅提
 
 每次 Decision 快照通过 AgentDirectory 定位当前账号、当前 Agent 的 workspace，复用 Context 的记忆读取接口，将 USER.md 原文追加到 user_profile；原有外部注入的偏好和订阅保持不变。文件修改在下一次判断生效，缺失时沿用记忆模板；不读取其他账号或 Agent 的文件。
 
-内置 Runtime 链支持 Pi / Codex / OpenClaw / OpenCode，复用 hh.json 的 models.providers 或账号模型设置注册自定义执行模型，详见[配置](../../docs/zh/reference/config.md)。Pi 配置为 `{profileId:"pi",kind:"pi",cwd:"./workspace"}`，不需要 CLI 或原生桥；Prompt、skill 和 memory 沿用 hi harness 原有上下文与工具。其他原生服务器由宿主维护。OpenCode 1.x 使用 Agent 独占的 HTTP 服务和 hi harness 原生桥插件，2.x 使用 ACP。托管连接优先查找服务主机 `PATH` 里的 `opencode`。本地私有服务的单一设备管理员默认复用服务进程的 OpenCode 登录和配置，共享服务仍按账号和 Agent 隔离。
+内置 Runtime 链支持 Pi / Codex / OpenClaw / OpenCode，复用 hh.json 的 models.providers 或账号模型设置注册自定义执行模型，详见[配置](../../docs/zh/reference/config.md)。Pi 配置为 `{profileId:"pi",kind:"pi",cwd:"./workspace"}`，通过外部 Pi CLI 的 RPC 和 Extension 运行；Prompt、skill 和 memory 沿用 hi harness 原有上下文与工具。其他原生服务器由宿主维护。OpenCode 1.x 使用 Agent 独占的 HTTP 服务和 hi harness 原生桥插件，2.x 使用 ACP。托管连接优先查找服务主机 `PATH` 里的 `opencode`。本地私有服务的单一设备管理员默认复用服务进程的 OpenCode 登录和配置，共享服务仍按账号和 Agent 隔离。
 
 Runtime Model Settings 由 @hi-harness/runtime 提供，本应用装配 Storage、独立 auth/runtime-models.json SecretStore、账号模型发行贡献和 Conversation 引用校验。模型页面可在未配置 Harness 时管理配置；已有 hh.json 部署级模型继续只读供 Harness 使用。默认无账号模型贡献。
 
