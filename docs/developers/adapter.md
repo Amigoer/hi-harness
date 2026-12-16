@@ -30,6 +30,10 @@ DSH can receive a file as an ACP resource link. For a PNG added or dropped into 
 
 A lost connection can leave the caller uncertain whether a tool produced a side effect. Preserve the session and run identity. Use the driver’s reconciliation capability if available. Repeating an instruction that may already have succeeded could perform it twice.
 
+## Read subscription limits
+
+Call `await harness.readRateLimits()` on a connected harness. Each window includes `remainingPercent` and may provide a model or limit name, `windowMinutes`, and `resetsAt` in Unix seconds. Codex reads the current account's limits from its app server. Drivers without a quota source return an empty list. Display missing data as unavailable and keep the provider's limits separate from local token accounting.
+
 ## Choose a reference module
 
 Read `packages/harness-adapter/api.html` for the caller API and `packages/harness-adapter/driver-api.html` to implement a driver. Both manuals include an English view. In the same directory, `examples/` contains runnable examples and the README explains how to pack the adapter from a checkout. Driver-specific configuration is owned by the relevant `packages/harness-driver-*/src/contract.ts`. The public driver selection is in `distributions/public/harness.build.json`.
