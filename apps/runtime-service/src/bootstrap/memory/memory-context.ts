@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { clipMemoryPreview } from '@hi-harness/memory';
 import {
   DecisionProviderError,
   type PromptMemoryRecall,
@@ -85,29 +86,7 @@ function centerExcerpt(content: string, query: string, maxBytes = memoryInjectio
     }
     center = bestPos;
   }
-  const chars = Array.from(content);
-  let charCenter = 0;
-  let utf16 = 0;
-  while (charCenter < chars.length && utf16 < center) {
-    utf16 += chars[charCenter]!.length;
-    charCenter++;
-  }
-  let start = Math.max(0, charCenter - Math.floor(maxBytes / 3));
-  let end = start;
-  let bytes = 0;
-  while (end < chars.length) {
-    const b = Buffer.byteLength(chars[end]!, 'utf8');
-    if (bytes + b > maxBytes) break;
-    bytes += b;
-    end++;
-  }
-  while (start > 0 && bytes < maxBytes - 32) {
-    const b = Buffer.byteLength(chars[start - 1]!, 'utf8');
-    if (bytes + b > maxBytes) break;
-    start--;
-    bytes += b;
-  }
-  return (start > 0 ? '…' : '') + chars.slice(start, end).join('') + '…（全文见路径）';
+  return clipMemoryPreview(content, center, maxBytes);
 }
 /** Optional relevance scoring must leave room for the surrounding conversation preparation. */
 const memoryRelevanceTimeoutMs = 5_000;

@@ -290,6 +290,43 @@ test('long recalled excerpts center around query matches instead of prefix-trunc
   assert.match(item.content, /全文见路径/);
 });
 
+test('recall previews keep a late literal match after multibyte text', async () => {
+  for (const prefix of ['周一核对排期，周二完成交接。'.repeat(35), '📌'.repeat(400)]) {
+    const content = prefix + '项目代号是 NEBULA。' + '交接记录。'.repeat(80);
+    const result = await compileMemoryInjection(context, {
+      query: '项目代号',
+      recalls: [recall([{ memoryId: 'handoff', content, confidence: 0.95 }])],
+    });
+    for (const text of [result.initialText, result.text]) {
+      const [item] = parse(text).items;
+      assert.match(item.content, /项目代号是 NEBULA/);
+      assert.equal(item.path, 'local/handoff');
+      assert.ok(item.content.isWellFormed());
+      assert.ok(Buffer.byteLength(item.content) <= 1024);
+      assert.ok(Buffer.byteLength(text) + 32 <= 18000);
+    }
+  }
+});
+
+test('recall preserves a short note and falls back to a bounded prefix without matches', async () => {
+  const short = 'a'.repeat(1024);
+  const long = '开头' + '📌'.repeat(400);
+  const { text } = await compileMemoryInjection(context, {
+    query: 'absent',
+    recalls: [
+      recall([
+        { memoryId: 'short', content: short, confidence: 0.95 },
+        { memoryId: 'long', content: long, confidence: 0.9 },
+      ]),
+    ],
+  });
+  const [whole, prefix] = parse(text).items;
+  assert.equal(whole.content, short);
+  assert.ok(prefix.content.startsWith('开头'));
+  assert.ok(prefix.content.isWellFormed());
+  assert.ok(Buffer.byteLength(prefix.content) <= 1024);
+});
+
 test('a recalled excerpt follows the budget of each prompt when a previous item is omitted', async () => {
   const first = { content: 'a'.repeat(17000), confidence: 0.95 };
   const previous = await compileMemoryInjection(context, {
