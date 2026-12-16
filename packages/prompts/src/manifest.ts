@@ -236,9 +236,9 @@ export const promptManifest = [
   },
   {
     id: 'conversation.task-due',
-    version: '1.7.0',
+    version: '1.8.0',
     status: 'draft',
-    templatePath: 'templates/conversation/task-due.v1.7.md',
+    templatePath: 'templates/conversation/task-due.v1.8.md',
     variables: ['tasks', 'handoff'],
   },
   {
