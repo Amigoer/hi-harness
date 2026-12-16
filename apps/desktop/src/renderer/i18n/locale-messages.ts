@@ -3125,6 +3125,16 @@ export const zhCN = {
   'desktop.chat.assistantPanel': '助手面板',
   'desktop.chat.collapseAssistantPanel': '收起助手面板',
 
+  'desktop.ideas.repository': 'GitHub 仓库地址',
+  'desktop.ideas.reviewSchedule': '检查时间（本地时区）',
+  'desktop.ideas.reviewScheduleDefault': '每小时 :20 和 :50',
+  'desktop.ideas.reviewLanguage': '行内意见语言',
+  'desktop.ideas.notificationLanguage': '通知语言',
+  'desktop.ideas.languageEnglish': '英语',
+  'desktop.ideas.languageChinese': '中文',
+  'desktop.ideas.languagePreference': '遵循我的语言偏好',
+  'desktop.ideas.repositoryInvalid':
+    '请输入完整的 GitHub 仓库地址，例如 https://github.com/owner/repo。',
   'desktop.ideas.draftUnavailable': '暂时无法准备草稿，请重试。',
   'desktop.ideas.includes': '包含哪些内容',
   'desktop.ideas.how': '如何运作',
@@ -6872,6 +6882,16 @@ export const en = {
   'desktop.chat.assistantPanel': 'Assistant panel',
   'desktop.chat.collapseAssistantPanel': 'Collapse assistant panel',
 
+  'desktop.ideas.repository': 'GitHub repository URL',
+  'desktop.ideas.reviewSchedule': 'Check schedule (local time)',
+  'desktop.ideas.reviewScheduleDefault': 'At :20 and :50 every hour',
+  'desktop.ideas.reviewLanguage': 'Inline comment language',
+  'desktop.ideas.notificationLanguage': 'Notification language',
+  'desktop.ideas.languageEnglish': 'English',
+  'desktop.ideas.languageChinese': 'Chinese',
+  'desktop.ideas.languagePreference': 'Follow my language preference',
+  'desktop.ideas.repositoryInvalid':
+    'Enter a GitHub repository URL, such as https://github.com/owner/repo.',
   'desktop.ideas.draftUnavailable': 'Could not prepare the draft. Please retry.',
   'desktop.ideas.includes': 'What’s included',
   'desktop.ideas.how': 'How it works',
