@@ -87,12 +87,16 @@ hi harness 将原始对话、目标状态和长期记忆分开管理。在后台
 
 ### 安装
 
-| 平台                                                                                         | 系统要求                 | 安装方式                                                      |
-| -------------------------------------------------------------------------------------------- | ------------------------ | ------------------------------------------------------------- |
-| <img src="docs/assets/readme/links/apple.svg" width="16" height="16" alt=""> **macOS**       | Apple Silicon，macOS 14+ | [安装指南](docs/zh/guides/install.md)                         |
-| <img src="docs/assets/readme/links/windows11.svg" width="16" height="16" alt=""> **Windows** | x64                      | [从源码构建](docs/zh/developers/source-dev.md#构建独立桌面端) |
+| 平台                | 系统要求                             | 安装方式及发布状态                                                                                                                                                                              |
+| ------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **macOS**           | Apple 芯片，macOS 14 及以上          | [已签名并公证的 DMG](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-macos-arm64.dmg)                                                                              |
+| **Windows**         | 仅限 Windows 11 x64 测试设备         | [测试版 EXE](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-windows-x64-TEST.exe) 使用自签名证书，安装前请阅读[证书信任范围](docs/zh/guides/install.md#windows)。 |
+| **Android**         | Android 7.0 及以上，ARM64 或 ARMv7   | [下载 APK](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-android.apk)                                                                                            |
+| **iOS**             | TestFlight                           | 正在筹备，暂未开放外部测试。                                                                                                                                                                    |
+| **Web**             | 支持 WebCrypto 和 IndexedDB 的浏览器 | [打开 Web 客户端](https://web.hi-harness.com/)                                                                                                                                                  |
+| **Runtime Service** | macOS 或 Windows                     | 随桌面安装包提供，也可[从源码独立构建](docs/zh/developers/source-dev.md#构建并启动运行服务)。                                                                                                   |
 
-[GitHub Releases](https://github.com/hi-harness/hi-harness/releases)
+校验和安装步骤见[下载和安装](docs/zh/guides/install.md)。要在手机或浏览器上继续电脑里的对话，请按照[多端连接指南](docs/zh/guides/multi-device.md)配对，并保持 Runtime 所在主机在线。手机或浏览器能访问电脑的局域网地址或公网 HTTPS 地址时，可用 Direct 直连。无法直达时，可[申请官方 Hub](https://apply.hi-harness.com/zh/) 或[自行部署 Hub](apps/hub/README.zh-CN.md)。
 
 <p align="center"><strong>加入 hi harness 微信交流群</strong><br>和开发团队交流使用体验、反馈问题、讨论新功能。</p>
 

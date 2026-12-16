@@ -87,12 +87,16 @@ hi harness then checks your current activity, quiet hours, and notification budg
 
 ### Installation
 
-| Platform                                                                                     | Requirements             | Installation                                                                           |
-| -------------------------------------------------------------------------------------------- | ------------------------ | -------------------------------------------------------------------------------------- |
-| <img src="docs/assets/readme/links/apple.svg" width="16" height="16" alt=""> **macOS**       | Apple silicon, macOS 14+ | [Installation guide](docs/guides/install.md)                                           |
-| <img src="docs/assets/readme/links/windows11.svg" width="16" height="16" alt=""> **Windows** | x64                      | [Build from source](docs/developers/source-dev.md#build-the-standalone-desktop-client) |
+| Platform            | Requirements                           | Installation and availability                                                                                                                                                                                              |
+| ------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **macOS**           | Apple silicon, macOS 14+               | [Signed and notarized DMG](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-macos-arm64.dmg)                                                                                                   |
+| **Windows**         | Windows 11 x64, test devices only      | [Test EXE](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-windows-x64-TEST.exe) with a self-signed certificate. [Review the trust change](docs/guides/install.md#windows) before installing. |
+| **Android**         | Android 7.0+, ARM64 or ARMv7           | [Download APK](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-android.apk)                                                                                                                   |
+| **iOS**             | TestFlight                             | External testing is not yet open.                                                                                                                                                                                          |
+| **Web**             | A browser with WebCrypto and IndexedDB | [Open the Web client](https://web.hi-harness.com/)                                                                                                                                                                         |
+| **Runtime Service** | macOS or Windows                       | Included with the desktop installers or [built from source](docs/developers/source-dev.md#build-and-start-the-runtime-service)                                                                                             |
 
-[GitHub Releases](https://github.com/hi-harness/hi-harness/releases)
+See [Download and install](docs/guides/install.md) for checksums and setup. To continue a conversation from a phone or browser, [pair with Direct or Relay Hub](docs/guides/multi-device.md). Use Direct if your device can reach the Runtime over the local network or at a public HTTPS address. Otherwise, [request official Hub access](https://apply.hi-harness.com/), or [run your own Hub](apps/hub/README.md). Keep the Runtime host online.
 
 <p align="center"><strong>Join our WeChat group</strong><br>Chat with the team in Chinese, ask questions, and share feedback.</p>
 
