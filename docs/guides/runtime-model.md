@@ -92,3 +92,9 @@ If the Runtime cannot read a saved Antigravity or Gemini CLI key, it keeps the f
 With an API key, hi harness adds chat models from the Gemini API only when the installed CLI accepts their IDs in a temporary session. If a page fails to load, the picker keeps the CLI models and any models it has already loaded. It retries the catalog on the next refresh.
 
 Saving or clearing an API key keeps your existing Antigravity side chats and host settings. Development builds install CLI version 1.5.31. The new **Accept edits** mode lets Antigravity edit files in the workspace automatically. Other actions, including commands, keep their approval rules.
+
+### Claude Code in development builds
+
+During initial setup, hi harness checks whether the Claude Code profile can start on the Runtime host, including profiles with a custom command. If no working CLI is available, a host administrator can select **Install** during setup or in **Settings → Runtime**. The Runtime installs and checks a private copy without changing the system `PATH`.
+
+Claude Code uses the host’s existing sign-in and settings. If you need to sign in, run the command shown in Claude Code’s setup drawer or details on the Runtime host, then select **Check again**. Choose **Set as runtime** when the profile is ready.
