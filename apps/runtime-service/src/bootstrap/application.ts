@@ -26,6 +26,7 @@ import {
   withMemoryRead,
   type LocalMemoryReader,
 } from './memory/memory-read.js';
+import { createRecalledMemoryTags } from './memory/recalled-tags.js';
 import { createMemoryModifyTools } from './memory/memory-modify.js';
 import {
   createModelUsageService,
@@ -935,6 +936,7 @@ async function startWithProvider(
     getConversation: (context, id) => conversations.get(context, id),
   });
   const memoryEvidence = createIssuedMemoryEvidence(() => localMemoryReader);
+  const recalledTags = createRecalledMemoryTags();
   const memoryTools = withMemoryRead(
     plugins.tools,
     () => localMemoryReader,
@@ -942,6 +944,7 @@ async function startWithProvider(
       getConversation: (context, id) => conversations.get(context, id),
       goals: storage.goals,
       evidence: memoryEvidence,
+      recalledTags,
     },
     dependencies.verifyLocalMemorySource
       ? {
@@ -1103,6 +1106,7 @@ async function startWithProvider(
                           local: memoryRecall,
                           followup,
                           assessor: chatMemoryAssessor ?? memoryAssessor,
+                          recalledTags,
                         },
                     backgroundBudget.executionPolicy,
                     currentTime,
