@@ -77,6 +77,38 @@ test('query analysis finds the time window and intent flags deterministically', 
   assert.equal(analyzeQuery('DAU 口径', { now }).timeWindow, undefined);
 });
 
+test('query ranges include both endpoints and keep the matched text', () => {
+  const now = '2026-11-11T09:00:00+08:00';
+  for (const [query, literal, from, to] of [
+    ['总结上周五到本周一的会议', '上周五到本周一', '2026-11-06', '2026-11-10'],
+    ['查 2026-11-05 至 2026-11-07 的记录', '2026-11-05 至 2026-11-07', '2026-11-05', '2026-11-08'],
+    ['11月6日～11月9日', '11月6日~11月9日', '2026-11-06', '2026-11-10'],
+  ]) {
+    assert.deepEqual(analyzeQuery(query, { now }).timeWindow, {
+      ...range(from, to, 'range'),
+      source: 'query',
+      literal,
+    });
+  }
+});
+
+test('separate dates and invalid ranges keep the first query date', () => {
+  const now = '2026-11-11T09:00:00+08:00';
+  for (const query of [
+    '昨天和今天',
+    '昨天到前天',
+    '昨天到2026-02-30',
+    '昨天到11月31',
+    '昨天到公司，今天回家',
+  ]) {
+    assert.deepEqual(analyzeQuery(query, { now }).timeWindow, {
+      ...range('2026-11-10', '2026-11-11', 'day'),
+      source: 'query',
+      literal: '昨天',
+    });
+  }
+});
+
 test('chrono-node fallback resolves English relative weekdays, months and backward spans', () => {
   assert.deepEqual(
     analyzeQuery('I received a piece of jewelry last Saturday from whom?', {
