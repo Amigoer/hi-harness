@@ -1164,8 +1164,7 @@ export const zhCN = {
   'settings.connections.revokeAffectsAccount':
     '这会清除本机保存的账号凭证，影响所有共用授权的 Agent。平台端可在应用授权管理中撤权。',
   'settings.connections.disconnect': '断开连接',
-  'settings.harnessSettings.hhIncludesThisRuntimeSelect':
-    'hi harness 内置执行器，选择模型后即可使用。',
+  'settings.harnessSettings.usesInstalledPi': '使用服务主机上已安装的 Pi CLI，选择模型后即可使用。',
   'settings.codex.cliAvailable': '本机 CLI 可用',
   'settings.codex.cliUnavailable': '本机 CLI 不可用',
   'settings.codex.cliUnknown': '本机 CLI 状态未知',
@@ -4737,8 +4736,8 @@ export const en = {
   'settings.connections.revokeAffectsAccount':
     'This clears the credentials on this device for every agent sharing the grant. You can also revoke access in the provider’s app settings.',
   'settings.connections.disconnect': 'Disconnect',
-  'settings.harnessSettings.hhIncludesThisRuntimeSelect':
-    'hi harness includes this runtime. Select a model to get started.',
+  'settings.harnessSettings.usesInstalledPi':
+    'Uses your installed Pi CLI. Select a model to get started.',
   'settings.codex.cliAvailable': 'Local CLI available',
   'settings.codex.cliUnavailable': 'Local CLI unavailable',
   'settings.codex.cliUnknown': 'Local CLI status unknown',
