@@ -583,6 +583,9 @@ export class ConversationController {
       throw new ApplicationError('unavailable', 'Voice call notification service unavailable');
     return this.deps.voiceCalls;
   }
+  @Get('notifications/voice-call/providers') voiceCallProviders() {
+    return this.voiceCalls().listProviders();
+  }
   @Get('notifications/voice-call/settings') voiceCallSettings(@Req() request: GatewayRequest) {
     return this.voiceCalls().settings(request.context);
   }
@@ -670,7 +673,27 @@ export class ConversationController {
     @Req() request: GatewayRequest,
     @Param('conversationId') conversationId: string,
   ) {
-    await this.voiceCalls().cancelWatch(request.context, conversationId);
+    const raw = await body(request);
+    const scope =
+      raw &&
+      typeof raw === 'object' &&
+      'scope' in raw &&
+      (raw.scope === 'run' || raw.scope === 'conversation')
+        ? raw.scope
+        : undefined;
+    const runId =
+      raw &&
+      typeof raw === 'object' &&
+      'runId' in raw &&
+      typeof raw.runId === 'string' &&
+      raw.runId.trim()
+        ? raw.runId.trim()
+        : undefined;
+    await this.voiceCalls().cancelWatch(
+      request.context,
+      conversationId,
+      scope || runId ? { ...(scope ? { scope } : {}), ...(runId ? { runId } : {}) } : undefined,
+    );
     return { ok: true };
   }
   @Get('outputs/channels') outputChannels(@Req() request: GatewayRequest) {

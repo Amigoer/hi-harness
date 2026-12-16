@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { allowsFreshBackgroundTool } from '../../packages/contracts/dist/index.js';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import {
   createRuntimeSecretStore,
@@ -19,7 +20,7 @@ const context = {
   traceId: 'trace-1',
 };
 
-const origin = {
+const humanOrigin = {
   conversationId: 'conv-main',
   runId: 'run-1',
   trigger: { kind: 'human', messageId: 'msg-1' },
@@ -29,16 +30,28 @@ async function startMockVoiceServer(t) {
   const state = {
     calls: [],
     twilioStatus: 'no-answer',
+    webhookStatus: 'no_answer',
     failNextWith: null,
+    delayMs: 0,
   };
   const server = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = Buffer.concat(chunks).toString('utf8');
 
-    if (req.method === 'POST' && req.url === '/voice-webhook') {
+    if (state.delayMs > 0 && req.method === 'POST') {
+      await new Promise((resolve) => setTimeout(resolve, state.delayMs));
+    }
+
+    if (req.method === 'GET' && req.url?.startsWith('/voice-status/')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: state.webhookStatus }));
+      return;
+    }
+
+    if (req.method === 'POST' && req.url?.startsWith('/voice-webhook')) {
       const payload = JSON.parse(body);
-      state.calls.push({ kind: 'webhook', payload, headers: req.headers });
+      state.calls.push({ kind: 'webhook', url: req.url, payload, headers: req.headers });
       if (state.failNextWith) {
         const code = state.failNextWith;
         state.failNextWith = null;
@@ -55,6 +68,7 @@ async function startMockVoiceServer(t) {
       const params = new URLSearchParams(body);
       const entry = {
         kind: 'twilio',
+        url: req.url,
         to: params.get('To'),
         from: params.get('From'),
         twiml: params.get('Twiml'),
@@ -98,7 +112,7 @@ function extractSixDigitCode(spokenText) {
   return digits.slice(0, 6).join('');
 }
 
-async function createFixture(t, mockServer) {
+async function createFixture(t, mockServer, options = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'hh-voice-call-'));
   const storage = await openSqliteStorage({ dataRoot: directory });
   const secretFile = join(directory, 'auth', 'voice-calls.json');
@@ -117,11 +131,14 @@ async function createFixture(t, mockServer) {
       quietEndMinute: 0,
       mutedItems: [],
     },
-    pendingCondition: true,
-    runMap: new Map([['run-1', { conversationId: 'conv-main' }]]),
+    conditionVerdict: { pending: true },
+    pendingApprovals: [],
+    runMap: new Map([
+      ['run-1', { conversationId: 'conv-main' }],
+      ['run-2', { conversationId: 'conv-main' }],
+    ]),
     scheduled: new Map(),
     outcomes: [],
-    approvalResolvedCount: 0,
   };
 
   function makeService() {
@@ -136,11 +153,15 @@ async function createFixture(t, mockServer) {
           createScopedSecretStore(rawSecrets, ctx, 'notifications', 'voice-call').delete(key),
       },
       now: () => harness.now,
-      verificationCooldownMs: 0,
+      verificationCooldownMs: options.verificationCooldownMs ?? 0,
       statusPollDelaysMs: [50],
       getOutputSettings: async () => harness.outputQuiet,
       resolveRun: async (_ctx, runId) => harness.runMap.get(runId) ?? null,
-      isConditionStillPending: async () => harness.pendingCondition,
+      listPendingApprovalsForConversation: async (_ctx, _convId, runId) =>
+        runId
+          ? harness.pendingApprovals.filter((item) => item.runId === runId)
+          : harness.pendingApprovals,
+      isConditionStillPending: async () => harness.conditionVerdict,
       onCallOutcome: (_ctx, record) => {
         harness.outcomes.push(record);
       },
@@ -172,14 +193,23 @@ async function createFixture(t, mockServer) {
     }
   }
 
-  async function setupVerifiedWebhook(phoneNumber = '+14155550199') {
+  async function setupVerifiedWebhook(
+    phoneNumber = '+14155550199',
+    endpointPath = '/voice-webhook',
+    statusUrl,
+  ) {
     await service.settings(context, {
       phoneNumber,
       provider: {
-        kind: 'webhook',
-        endpointUrl: `${mockServer.baseUrl}/voice-webhook`,
-        authToken: 'secret-webhook-token',
-        signingSecret: 'secret-hmac-key',
+        id: 'webhook',
+        config: {
+          endpointUrl: `${mockServer.baseUrl}${endpointPath}`,
+          ...(statusUrl ? { statusUrl } : {}),
+        },
+        secrets: {
+          authToken: 'secret-webhook-token',
+          signingSecret: 'secret-hmac-key',
+        },
       },
     });
     const started = await service.startVerification(context);
@@ -210,187 +240,231 @@ async function createFixture(t, mockServer) {
   };
 }
 
-test('calls are off by default, require phone verification, redact secrets, and reset verification on phone change', async (t) => {
+test('P0: registered tool catalog always mounts voice tools, while live session exposure and background authorization are enforced', async (t) => {
   const mockServer = await startMockVoiceServer(t);
   const fx = await createFixture(t, mockServer);
   const tools = createVoiceCallToolService(fx.service);
 
-  const initial = await fx.service.settings(context);
-  assert.equal(initial.enabled, false);
-  assert.equal(initial.phoneNumberVerified, false);
-  assert.deepEqual(await tools.list(context), []);
+  // Fresh background sessions must disallow all voice call tools.
+  assert.equal(allowsFreshBackgroundTool('voice_call_watch_approval'), false);
+  assert.equal(allowsFreshBackgroundTool('voice_call_schedule_urgent'), false);
+  assert.equal(allowsFreshBackgroundTool('voice_call_cancel'), false);
 
-  // Cannot enable before verifying phone number.
-  await fx.service.settings(context, {
-    phoneNumber: '+14155550199',
-    provider: {
-      kind: 'webhook',
-      endpointUrl: `${mockServer.baseUrl}/voice-webhook`,
-      authToken: 'top-secret-token',
-    },
-  });
-  await assert.rejects(
-    () => fx.service.settings(context, { enabled: true }),
-    /Verify your phone number/,
-  );
-
-  // Start verification -> wrong code rejected -> right code succeeds.
-  await fx.service.startVerification(context);
-  const verifyPayload = mockServer.state.calls.at(-1).payload;
-  assert.equal(verifyPayload.kind, 'verification');
-  const code = extractSixDigitCode(verifyPayload.message);
-
-  await assert.rejects(
-    () =>
-      fx.service.confirmVerification(context, { code: code === '000000' ? '111111' : '000000' }),
-    /Invalid verification code/,
-  );
-
-  const verified = await fx.service.confirmVerification(context, { code });
-  assert.equal(verified.phoneNumberVerified, true);
-  assert.ok(verified.verifiedAt);
-  assert.equal(verified.provider.hasAuthToken, true);
-  assert.ok(!JSON.stringify(verified).includes('top-secret-token'));
-
-  const enabled = await fx.service.settings(context, { enabled: true });
-  assert.equal(enabled.enabled, true);
-  const listedTools = await tools.list(context);
-  assert.deepEqual(listedTools.map((tool) => tool.name).sort(), [
+  // Registered catalog MUST include all 3 tools even while calls are disabled, preventing "Session tool not mounted".
+  const registered = await tools.list(context, 'native', 'registered');
+  assert.deepEqual(registered.map((tool) => tool.name).sort(), [
     'voice_call_cancel',
     'voice_call_schedule_urgent',
     'voice_call_watch_approval',
   ]);
 
-  // Verify secrets live in SecretStore file, not in settings view.
-  const secretRaw = await readFile(fx.secretFile, 'utf8');
-  assert.ok(secretRaw.includes('top-secret-token'));
+  // Per-session tool list remains empty until enabled & verified.
+  assert.deepEqual(await tools.list(context, 'run-1'), []);
 
-  // Changing phone number immediately invalidates verification and turns calls off.
-  const changed = await fx.service.settings(context, { phoneNumber: '+14155550188' });
-  assert.equal(changed.phoneNumberVerified, false);
-  assert.equal(changed.enabled, false);
-  assert.deepEqual(await tools.list(context), []);
+  await fx.setupVerifiedWebhook();
+  const activeTools = await tools.list(context, 'run-1');
+  assert.equal(activeTools.length, 3);
+
+  // Isolated fresh background run is rejected at invocation time.
+  const freshDenied = await tools.invoke(context, {
+    name: 'voice_call_schedule_urgent',
+    callId: 'c1',
+    runId: 'run-bg',
+    origin: { ...humanOrigin, freshBackground: true },
+    input: { category: 'urgent_alert' },
+  });
+  assert.equal(freshDenied.isError, true);
+  assert.equal(freshDenied.output.error, 'tool_not_available_in_fresh_session');
+
+  // Non-human background trigger is rejected at invocation time.
+  const eventDenied = await tools.invoke(context, {
+    name: 'voice_call_schedule_urgent',
+    callId: 'c2',
+    runId: 'run-ev',
+    origin: {
+      conversationId: 'conv-main',
+      runId: 'run-ev',
+      trigger: { kind: 'event', sourceId: 'e1', summary: 'event' },
+    },
+    input: { category: 'urgent_alert', itemRef: { type: 'task', id: 'task-1' } },
+  });
+  assert.equal(eventDenied.isError, true);
+  assert.equal(eventDenied.output.error, 'forbidden');
 });
 
-test('delayed approval watch calls once when still pending, deduplicates repeated events, and omits sensitive content', async (t) => {
+test('P0: provider credential isolation and verification trust boundary reset on destination or provider change', async (t) => {
+  const mockServer = await startMockVoiceServer(t);
+  const fx = await createFixture(t, mockServer);
+
+  await fx.setupVerifiedWebhook('+14155550199', '/voice-webhook-a');
+  const secretRawBefore = await readFile(fx.secretFile, 'utf8');
+  assert.ok(secretRawBefore.includes('secret-webhook-token'));
+
+  // Changing webhook endpoint URL invalidates verification, disables calls, AND deletes the old destination secret.
+  const moved = await fx.service.settings(context, {
+    provider: {
+      id: 'webhook',
+      config: { endpointUrl: `${mockServer.baseUrl}/voice-webhook-b` },
+    },
+  });
+  assert.equal(moved.phoneNumberVerified, false);
+  assert.equal(moved.enabled, false);
+  assert.equal(moved.provider.configuredSecrets.authToken, false);
+  assert.equal(moved.provider.configuredSecrets.signingSecret, false);
+
+  // Old destination secret was purged and is NOT reused for the new endpoint.
+  const secretRawAfter = await readFile(fx.secretFile, 'utf8');
+  assert.ok(!secretRawAfter.includes('secret-webhook-token'));
+
+  // Start verification on endpoint B, then switch endpoint before confirming -> stale code must be rejected.
+  await fx.service.startVerification(context);
+  const codeB = extractSixDigitCode(mockServer.state.calls.at(-1).payload.message);
+  await fx.service.settings(context, {
+    provider: {
+      id: 'webhook',
+      config: { endpointUrl: `${mockServer.baseUrl}/voice-webhook-c` },
+    },
+  });
+  await assert.rejects(
+    () => fx.service.confirmVerification(context, { code: codeB }),
+    /No active phone verification|changed/,
+  );
+});
+
+test('P0: concurrent verification requests enforce rate limiting atomically and place only one call', async (t) => {
+  const mockServer = await startMockVoiceServer(t);
+  mockServer.state.delayMs = 40;
+  const fx = await createFixture(t, mockServer, { verificationCooldownMs: 60_000 });
+
+  await fx.service.settings(context, {
+    phoneNumber: '+14155550199',
+    provider: {
+      id: 'webhook',
+      config: { endpointUrl: `${mockServer.baseUrl}/voice-webhook` },
+    },
+  });
+
+  const results = await Promise.allSettled(
+    Array.from({ length: 5 }, () => fx.service.startVerification(context)),
+  );
+  const fulfilled = results.filter((r) => r.status === 'fulfilled');
+  const rejected = results.filter((r) => r.status === 'rejected');
+
+  assert.equal(fulfilled.length, 1);
+  assert.equal(rejected.length, 4);
+  assert.equal(mockServer.state.calls.length, 1);
+  for (const failure of rejected) {
+    assert.equal(failure.reason.code, 'rate_limited');
+  }
+});
+
+test('P1: run-scoped watch expires on run terminal while conversation-scoped watch persists; delay updates reschedule and cancelled escalations reopen', async (t) => {
   const mockServer = await startMockVoiceServer(t);
   const fx = await createFixture(t, mockServer);
   await fx.setupVerifiedWebhook();
   const tools = createVoiceCallToolService(fx.service);
 
-  // User asks agent: "If this task needs my approval and I haven't responded in 10 minutes, call me."
+  // Default tool watch is run-scoped (bound to run-1) with 2-minute delay.
   const watchRes = await tools.invoke(context, {
     name: 'voice_call_watch_approval',
-    callId: 'tool-call-1',
+    callId: 'tc-1',
     runId: 'run-1',
-    origin,
-    input: { delayMinutes: 10 },
+    origin: humanOrigin,
+    input: { delayMinutes: 2 },
   });
   assert.equal(watchRes.isError, false);
+  assert.equal(watchRes.output.scope, 'run');
 
-  const callsBeforeApproval = mockServer.state.calls.length;
-  const approvalEvent = {
+  // Finish run-1 -> run-scoped watch must expire automatically.
+  await fx.service.onRunEvent(context, 'run-1', { type: 'terminal', state: 'succeeded' });
+
+  // Now run-2 in the SAME conversation requests approval -> must use global default (10 min), NOT run-1's 2 min!
+  const startMs = +fx.harness.now;
+  await fx.service.onRunEvent(context, 'run-2', {
     type: 'approval_required',
-    approvalRef: 'ref-1',
-    request: {
-      id: 'apr-1',
-      title: 'SUPER_SECRET_DB_PASSWORD_ROTATION',
-      command: 'rotate --secret=DO_NOT_SPEAK_THIS',
-    },
-  };
-  await fx.service.onRunEvent(context, 'run-1', approvalEvent);
-  // Duplicate event must not schedule or dial a second call.
-  await fx.service.onRunEvent(context, 'run-1', approvalEvent);
+    approvalRef: 'ref-r2',
+    request: { id: 'apr-r2', title: 'Approve' },
+  });
+  const activeRun2 = (await fx.service.listCalls(context, { state: 'active' })).items[0];
+  assert.equal(Date.parse(activeRun2.scheduledFor), startMs + 10 * 60_000);
 
-  const active = await fx.service.listCalls(context, { state: 'active' });
-  assert.equal(active.items.length, 1);
-  assert.equal(active.items[0].state, 'scheduled');
-  assert.equal(active.items[0].approvalId, 'apr-1');
-  assert.equal(mockServer.state.calls.length, callsBeforeApproval);
+  // P1: Updating global approvalDelayMinutes from 10 -> 1 updates the existing scheduled call!
+  await fx.service.settings(context, { events: { approvalDelayMinutes: 1 } });
+  const rescheduled = await fx.service.getCall(context, activeRun2.callId);
+  assert.equal(Date.parse(rescheduled.scheduledFor), startMs + 1 * 60_000);
 
-  // Advance clock 10 minutes and fire due timer.
-  fx.harness.now = new Date(+fx.harness.now + 10 * 60_000);
+  // P1: Cancelling and re-creating a watch for the same pending approval reopens the cancelled record!
+  await fx.service.cancelCall(context, activeRun2.callId);
+  const afterCancel = await fx.service.getCall(context, activeRun2.callId);
+  assert.equal(afterCancel.state, 'cancelled');
+
+  fx.harness.pendingApprovals = [{ runId: 'run-2', approvalRef: 'ref-r2', approvalId: 'apr-r2' }];
+  await fx.service.setWatch(context, {
+    conversationId: 'conv-main',
+    scope: 'run',
+    runId: 'run-2',
+    category: 'approval_pending',
+    delayMinutes: 3,
+  });
+  const reopened = await fx.service.getCall(context, activeRun2.callId);
+  assert.equal(reopened.state, 'scheduled');
+
+  const callsBefore = mockServer.state.calls.length;
+  fx.harness.now = new Date(+fx.harness.now + 3 * 60_000);
   await fx.fireDueTimers();
-
-  assert.equal(mockServer.state.calls.length, callsBeforeApproval + 1);
-  const placedPayload = mockServer.state.calls.at(-1).payload;
-  assert.equal(placedPayload.category, 'approval_pending');
-  assert.match(placedPayload.message, /approval/i);
-  assert.ok(!placedPayload.message.includes('SUPER_SECRET_DB_PASSWORD_ROTATION'));
-  assert.ok(!placedPayload.message.includes('DO_NOT_SPEAK_THIS'));
-
-  const updated = await fx.service.getCall(context, active.items[0].callId);
-  assert.equal(updated.state, 'placed');
-  assert.equal(updated.providerCallId, 'wh_2');
-  // Call never counts as approval.
-  assert.equal(fx.harness.approvalResolvedCount, 0);
+  assert.equal(mockServer.state.calls.length, callsBefore + 1);
+  assert.equal((await fx.service.getCall(context, activeRun2.callId)).state, 'placed');
 });
 
-test('skips call when approval is already handled before due time or during quiet hours', async (t) => {
+test('P1: revalidates condition before dialing for non-approval categories and skips unverifiable conditions', async (t) => {
   const mockServer = await startMockVoiceServer(t);
   const fx = await createFixture(t, mockServer);
   await fx.setupVerifiedWebhook();
   const baseCalls = mockServer.state.calls.length;
 
-  // Case 1: approval_resolved cancels scheduled call before timer fires.
-  await fx.service.onRunEvent(context, 'run-1', {
-    type: 'approval_required',
-    approvalRef: 'ref-cancel',
-    request: { id: 'apr-cancel', title: 'Approve' },
-  });
-  await fx.service.onRunEvent(context, 'run-1', {
-    type: 'approval_resolved',
-    approvalRef: 'ref-cancel',
-    decision: 'allow',
-  });
-  fx.harness.now = new Date(+fx.harness.now + 15 * 60_000);
-  await fx.fireDueTimers();
-  assert.equal(mockServer.state.calls.length, baseCalls);
-  const listAfterResolve = await fx.service.listCalls(context);
-  assert.equal(listAfterResolve.items[0].state, 'cancelled');
-  assert.equal(listAfterResolve.items[0].reason, 'already_handled');
-
-  // Case 2: condition becomes handled by due time even without approval_resolved event.
-  fx.harness.pendingCondition = false;
-  await fx.service.onRunEvent(context, 'run-1', {
-    type: 'approval_required',
-    approvalRef: 'ref-recheck',
-    request: { id: 'apr-recheck', title: 'Approve' },
-  });
-  fx.harness.now = new Date(+fx.harness.now + 15 * 60_000);
-  await fx.fireDueTimers();
-  assert.equal(mockServer.state.calls.length, baseCalls);
-
-  // Case 3: quiet hours suppresses call at due time.
-  fx.harness.pendingCondition = true;
-  fx.harness.now = new Date(2026, 10, 23, 23, 0, 0); // inside 22:00-08:00 inherited quiet hours
-  const quietRecord = await fx.service.scheduleCall(context, {
+  // Completed task -> cancelled before dialing.
+  fx.harness.conditionVerdict = { pending: false, reason: 'already_handled' };
+  const resolvedTaskCall = await fx.service.scheduleCall(context, {
     category: 'urgent_alert',
     delayMinutes: 0,
-    conversationId: 'conv-main',
-    dedupeKey: 'alert:quiet-test',
+    itemRef: { type: 'task', id: 'task-done' },
   });
-  assert.equal(quietRecord.state, 'skipped');
-  assert.equal(quietRecord.reason, 'quiet_hours');
+  assert.equal(resolvedTaskCall.state, 'cancelled');
+  assert.equal(resolvedTaskCall.reason, 'already_handled');
+  assert.equal(mockServer.state.calls.length, baseCalls);
+
+  // Unverifiable condition -> skipped before dialing.
+  fx.harness.conditionVerdict = { pending: false, reason: 'unverifiable_condition' };
+  const unverifiableCall = await fx.service.scheduleCall(context, {
+    category: 'urgent_alert',
+    delayMinutes: 0,
+    dedupeKey: 'alert:unverifiable',
+  });
+  assert.equal(unverifiableCall.state, 'skipped');
+  assert.equal(unverifiableCall.reason, 'unverifiable_condition');
   assert.equal(mockServer.state.calls.length, baseCalls);
 });
 
-test('restart recovers pending scheduled calls without duplicating and never redials interrupted dialing calls', async (t) => {
+test('P2: restart recovers pending calls without redialing dialing calls AND resumes status polling for placed calls', async (t) => {
   const mockServer = await startMockVoiceServer(t);
   const fx = await createFixture(t, mockServer);
-  await fx.setupVerifiedWebhook();
-  const baseCalls = mockServer.state.calls.length;
 
-  // Schedule an approval call due in 10 minutes, then simulate a Runtime restart.
-  await fx.service.onRunEvent(context, 'run-1', {
-    type: 'approval_required',
-    approvalRef: 'ref-restart',
-    request: { id: 'apr-restart', title: 'Approve' },
+  await fx.setupVerifiedWebhook(
+    '+14155550199',
+    '/voice-webhook',
+    `${mockServer.baseUrl}/voice-status/{providerCallId}`,
+  );
+
+  // Place a call that stays in 'placed' before restart.
+  mockServer.state.webhookStatus = 'answered';
+  const placed = await fx.service.scheduleCall(context, {
+    category: 'urgent_alert',
+    delayMinutes: 0,
+    dedupeKey: 'alert:poll-after-restart',
   });
-  const scheduled = (await fx.service.listCalls(context, { state: 'scheduled' })).items[0];
-  assert.ok(scheduled);
+  assert.equal(placed.state, 'placed');
 
-  // Also inject a persisted dialing record to simulate a crash mid-HTTP call.
+  // Inject an interrupted dialing record into storage & active index.
   await fx.storage.transaction(context, async (tx) => {
     await tx.put('voice-call-requests', {
       id: 'vc_mid_crash',
@@ -408,82 +482,96 @@ test('restart recovers pending scheduled calls without duplicating and never red
         attemptedAt: fx.harness.now.toISOString(),
       },
     });
+    const idx = await tx.get('voice-call-active-index', context.principalId);
+    await tx.put('voice-call-active-index', {
+      id: context.principalId,
+      expectedRevision: idx?.revision ?? null,
+      value: { ids: ['vc_mid_crash', ...(idx?.value.ids ?? [])] },
+    });
   });
 
-  // Restart service and resume.
+  const callsBeforeRestart = mockServer.state.calls.length;
   await fx.restart();
+
+  // Interrupted dialing call becomes unknown_outcome and is never redialed.
   const crashed = await fx.service.getCall(context, 'vc_mid_crash');
   assert.equal(crashed.state, 'unknown_outcome');
   assert.equal(crashed.reason, 'unknown_after_restart');
-  // Never redialed!
-  assert.equal(mockServer.state.calls.length, baseCalls);
+  assert.equal(mockServer.state.calls.length, callsBeforeRestart);
 
-  // Scheduled call fires exactly once after advancing clock past due time.
+  // Resumed status poll completes the placed call to answered.
+  fx.harness.now = new Date(+fx.harness.now + 1_000);
+  await fx.fireDueTimers();
+  const afterPoll = await fx.service.getCall(context, placed.callId);
+  assert.equal(afterPoll.state, 'answered');
+
+  // Active list is now empty while history still contains the answered call.
+  assert.equal((await fx.service.listCalls(context, { state: 'active' })).items.length, 0);
+  const history = await fx.service.listCalls(context, { limit: 10 });
+  assert.ok(
+    history.items.some((item) => item.callId === placed.callId && item.state === 'answered'),
+  );
+});
+
+test('deduplicates repeated approval events, omits sensitive text, enforces quiet hours, and cancels on approval_resolved or kill switch', async (t) => {
+  const mockServer = await startMockVoiceServer(t);
+  const fx = await createFixture(t, mockServer);
+  await fx.setupVerifiedWebhook();
+  const baseCalls = mockServer.state.calls.length;
+
+  // Duplicate approval_required events schedule only one call and spoken text omits sensitive details.
+  const sensitiveEvent = {
+    type: 'approval_required',
+    approvalRef: 'ref-priv',
+    request: {
+      id: 'apr-priv',
+      title: 'ROTATE_PROD_SECRET_TOKEN',
+      command: 'secret-cmd --token=DO_NOT_SPEAK',
+    },
+  };
+  await fx.service.onRunEvent(context, 'run-1', sensitiveEvent);
+  await fx.service.onRunEvent(context, 'run-1', sensitiveEvent);
+  assert.equal((await fx.service.listCalls(context, { state: 'active' })).items.length, 1);
+
   fx.harness.now = new Date(+fx.harness.now + 10 * 60_000);
   await fx.fireDueTimers();
   assert.equal(mockServer.state.calls.length, baseCalls + 1);
-  const afterRestart = await fx.service.getCall(context, scheduled.callId);
-  assert.equal(afterRestart.state, 'placed');
-});
+  const spoken = mockServer.state.calls.at(-1).payload.message;
+  assert.ok(!spoken.includes('ROTATE_PROD_SECRET_TOKEN'));
+  assert.ok(!spoken.includes('DO_NOT_SPEAK'));
 
-test('records failure and unanswered Twilio status outcomes visibly and turning calls off cancels pending calls', async (t) => {
-  const mockServer = await startMockVoiceServer(t);
-  const fx = await createFixture(t, mockServer);
-
-  // Configure Twilio provider pointing to local mock server.
-  await fx.service.settings(context, {
-    phoneNumber: '+14155550199',
-    provider: {
-      kind: 'twilio',
-      accountSid: 'AC_LOCAL_TEST',
-      fromNumber: '+14155550100',
-      baseUrl: mockServer.baseUrl,
-      authToken: 'twilio-secret',
-    },
+  // approval_resolved before due time cancels the scheduled call.
+  await fx.service.onRunEvent(context, 'run-1', {
+    type: 'approval_required',
+    approvalRef: 'ref-done',
+    request: { id: 'apr-done', title: 'Approve' },
   });
-  await fx.service.startVerification(context);
-  const verifyTwiml = mockServer.state.calls.at(-1).twiml;
-  const code = extractSixDigitCode(verifyTwiml);
-  await fx.service.confirmVerification(context, { code });
-  await fx.service.settings(context, { enabled: true });
-
-  // 1) Failed call records failed outcome cleanly.
-  mockServer.state.failNextWith = 400;
-  const failed = await fx.service.scheduleCall(context, {
-    category: 'urgent_alert',
-    delayMinutes: 0,
-    conversationId: 'conv-main',
-    dedupeKey: 'alert:fail-1',
+  await fx.service.onRunEvent(context, 'run-1', {
+    type: 'approval_resolved',
+    approvalRef: 'ref-done',
+    decision: 'allow',
   });
-  assert.equal(failed.state, 'failed');
-  assert.equal(failed.reason, 'provider_error');
-  assert.equal(failed.errorCode, 'twilio_21211');
-  assert.ok(fx.harness.outcomes.some((o) => o.callId === failed.callId && o.state === 'failed'));
-
-  // 2) Placed Twilio call polls status and records unanswered outcome.
-  mockServer.state.twilioStatus = 'no-answer';
-  const placed = await fx.service.scheduleCall(context, {
-    category: 'urgent_alert',
-    delayMinutes: 0,
-    conversationId: 'conv-main',
-    dedupeKey: 'alert:unanswered-1',
-  });
-  assert.equal(placed.state, 'placed');
-
-  fx.harness.now = new Date(+fx.harness.now + 1_000);
+  fx.harness.now = new Date(+fx.harness.now + 15 * 60_000);
   await fx.fireDueTimers();
-  const polled = await fx.service.getCall(context, placed.callId);
-  assert.equal(polled.state, 'unanswered');
-  assert.ok(
-    fx.harness.outcomes.some((o) => o.callId === placed.callId && o.state === 'unanswered'),
-  );
+  assert.equal(mockServer.state.calls.length, baseCalls + 1);
 
-  // 3) Turning calls off immediately cancels pending scheduled calls.
+  // Quiet hours skips due call without dialing.
+  fx.harness.now = new Date(2026, 10, 23, 23, 0, 0);
+  const quietSkipped = await fx.service.scheduleCall(context, {
+    category: 'urgent_alert',
+    delayMinutes: 0,
+    dedupeKey: 'alert:quiet-skip',
+  });
+  assert.equal(quietSkipped.state, 'skipped');
+  assert.equal(quietSkipped.reason, 'quiet_hours');
+  assert.equal(mockServer.state.calls.length, baseCalls + 1);
+
+  // Turning calls off cancels pending scheduled calls immediately.
+  fx.harness.now = new Date(2026, 10, 23, 15, 0, 0);
   const pending = await fx.service.scheduleCall(context, {
     category: 'urgent_alert',
-    delayMinutes: 30,
-    conversationId: 'conv-main',
-    dedupeKey: 'alert:pending-disable',
+    delayMinutes: 20,
+    dedupeKey: 'alert:kill-switch',
   });
   assert.equal(pending.state, 'scheduled');
   await fx.service.settings(context, { enabled: false });

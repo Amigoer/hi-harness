@@ -9,6 +9,7 @@ import type { ChatService, ConversationService } from '@hi-harness/conversations
 import { createScopedSecretStore, type SecretStore } from '@hi-harness/credentials';
 import {
   createVoiceCallService,
+  type ConditionCheckResult,
   type ManagedVoiceCallService,
   type PendingApprovalMatch,
 } from '@hi-harness/notifications';
@@ -59,6 +60,28 @@ export function createRuntimeVoiceCalls(options: {
       }
     }
     return [...pending.values()];
+  }
+
+  async function verifyItemRefPending(
+    context: RequestContext,
+    itemRef: NonNullable<VoiceCallRecord['itemRef']>,
+  ): Promise<ConditionCheckResult> {
+    if (itemRef.type === 'task') {
+      const task = await options.storage.tasks.get(context.scope, itemRef.id);
+      if (!task) return { pending: false, reason: 'already_handled' };
+      const resolved = task.state === 'done' || task.state === 'closed';
+      return resolved ? { pending: false, reason: 'already_handled' } : { pending: true };
+    }
+    if (itemRef.type === 'goal') {
+      const goal = await options.storage.goals.get(context.scope, itemRef.id);
+      if (!goal) return { pending: false, reason: 'already_handled' };
+      return goal.state === 'active'
+        ? { pending: true }
+        : { pending: false, reason: 'already_handled' };
+    }
+    // Event reference: verify the event record still exists in storage.
+    const event = await options.storage.readRecordValue(context, 'events', itemRef.id);
+    return event ? { pending: true } : { pending: false, reason: 'already_handled' };
   }
 
   const fallbackTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -133,14 +156,15 @@ export function createRuntimeVoiceCalls(options: {
       const conversationId = detail?.run?.conversationId;
       return typeof conversationId === 'string' && conversationId ? { conversationId } : null;
     },
-    async listPendingApprovalsForConversation(context, conversationId) {
+    async listPendingApprovalsForConversation(context, conversationId, runId) {
       const snapshot = await options.conversations.snapshot(context);
       const matches: PendingApprovalMatch[] = [];
       for (const turn of snapshot.turns) {
         if (
           turn.conversationId !== conversationId ||
           turn.state !== 'awaiting_approval' ||
-          !turn.runId
+          !turn.runId ||
+          (runId && turn.runId !== runId)
         ) {
           continue;
         }
@@ -153,34 +177,54 @@ export function createRuntimeVoiceCalls(options: {
     async isConditionStillPending(
       context,
       record: VoiceCallRecord & { approvalRef?: string },
-    ): Promise<boolean> {
-      if (record.category !== 'approval_pending') return true;
-      if (!record.runId) return true;
-      if (record.conversationId && options.chat?.pendingApprovals) {
-        try {
-          const pending = await options.chat.pendingApprovals(
-            context,
-            record.conversationId,
-            record.runId,
-          );
-          if (record.approvalId) {
-            return pending.some((item) => item.id === record.approvalId);
-          }
-          return pending.length > 0;
-        } catch (error) {
-          if (error instanceof ApplicationError && error.code === 'not_found') return false;
+    ): Promise<ConditionCheckResult> {
+      if (record.category === 'approval_pending') {
+        if (!record.runId) {
+          return { pending: false, reason: 'unverifiable_condition' };
         }
+        if (record.conversationId && options.chat?.pendingApprovals) {
+          try {
+            const pending = await options.chat.pendingApprovals(
+              context,
+              record.conversationId,
+              record.runId,
+            );
+            const stillOpen = record.approvalId
+              ? pending.some((item) => item.id === record.approvalId)
+              : pending.length > 0;
+            return stillOpen ? { pending: true } : { pending: false, reason: 'already_handled' };
+          } catch (error) {
+            if (error instanceof ApplicationError && error.code === 'not_found') {
+              return { pending: false, reason: 'already_handled' };
+            }
+          }
+        }
+        const detail = await readRunDetail(context, record.runId);
+        if (!detail) return { pending: false, reason: 'already_handled' };
+        const pending = extractPendingApprovals(detail, record.runId);
+        const stillOpen = record.approvalRef
+          ? pending.some((item) => item.approvalRef === record.approvalRef)
+          : record.approvalId
+            ? pending.some((item) => item.approvalId === record.approvalId)
+            : pending.length > 0;
+        return stillOpen ? { pending: true } : { pending: false, reason: 'already_handled' };
       }
-      const detail = await readRunDetail(context, record.runId);
-      if (!detail) return false;
-      const pending = extractPendingApprovals(detail, record.runId);
-      if (record.approvalRef) {
-        return pending.some((item) => item.approvalRef === record.approvalRef);
+
+      if (record.itemRef) {
+        return verifyItemRefPending(context, record.itemRef);
       }
-      if (record.approvalId) {
-        return pending.some((item) => item.approvalId === record.approvalId);
+
+      if (record.category === 'task_attention') {
+        return { pending: false, reason: 'unverifiable_condition' };
       }
-      return pending.length > 0;
+
+      // Immediate urgent_alert requested directly without delay can proceed once;
+      // delayed urgent_alert without an itemRef cannot be revalidated at due time.
+      const delayed = Date.parse(record.scheduledFor) > Date.parse(record.createdAt);
+      if (delayed) {
+        return { pending: false, reason: 'unverifiable_condition' };
+      }
+      return { pending: true };
     },
     async onCallOutcome(context, record) {
       if (

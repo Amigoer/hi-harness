@@ -1,5 +1,6 @@
 export {
   createVoiceCallService,
+  type ConditionCheckResult,
   type ManagedVoiceCallService,
   type PendingApprovalMatch,
   type VoiceCallSecretStore,
@@ -7,11 +8,13 @@ export {
 } from './service.js';
 export {
   createTwilioVoiceCallProvider,
+  createVoiceCallProviderRegistry,
   createWebhookVoiceCallProvider,
-  type ResolvedVoiceCallProviderConfig,
+  providerSecretFields,
   type VoiceCallDispatchInput,
   type VoiceCallDispatchResult,
   type VoiceCallProvider,
+  type VoiceCallProviderRegistry,
   type VoiceCallStatusResult,
 } from './providers.js';
 export {

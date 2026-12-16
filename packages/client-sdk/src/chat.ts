@@ -371,6 +371,10 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         'POST',
         input,
       ),
+    voiceCallProviders: () =>
+      request<readonly import('@hi-harness/contracts').VoiceCallProviderDescriptor[]>(
+        '/v1/notifications/voice-call/providers',
+      ),
     voiceCallSettings: () =>
       request<import('@hi-harness/contracts').VoiceCallSettings>(
         '/v1/notifications/voice-call/settings',

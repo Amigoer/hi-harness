@@ -2,14 +2,18 @@ import { z } from 'zod';
 import {
   ApplicationError,
   VoiceCallItemRefSchema,
+  voiceCallWatchScopes,
   type JsonValue,
+  type RequestContext,
   type ToolDefinition,
+  type ToolOrigin,
   type VoiceCallService,
 } from '@hi-harness/contracts';
 import type { ToolService } from './api.js';
 
 const watchApprovalInput = z.strictObject({
   delayMinutes: z.number().int().min(1).max(1440),
+  scope: z.enum(voiceCallWatchScopes).default('run'),
 });
 
 const scheduleUrgentInput = z.strictObject({
@@ -21,6 +25,7 @@ const scheduleUrgentInput = z.strictObject({
 const cancelInput = z.strictObject({
   callId: z.string().trim().min(1).max(160).optional(),
   cancelWatch: z.boolean().optional(),
+  scope: z.enum(voiceCallWatchScopes).optional(),
 });
 
 const jsonSchema = (schema: z.ZodType) => {
@@ -32,31 +37,47 @@ export const voiceCallToolDefinitions: readonly ToolDefinition[] = [
   {
     name: 'voice_call_watch_approval',
     description:
-      "Set a phone-call escalation watch on the current conversation. If a task requires the user's approval and remains unanswered for delayMinutes, hi harness places one brief privacy-safe voice call to the user's verified phone number. The spoken message never includes sensitive task details, and answering a call never approves a task.",
+      "Set a phone-call escalation watch for unanswered approvals. Defaults to scope='run' (expires automatically when this task/run finishes); set scope='conversation' only when the user explicitly asks for a persistent policy across future tasks in the conversation. Spoken messages never include sensitive task details, and answering a call never approves a task.",
     inputSchema: jsonSchema(watchApprovalInput),
   },
   {
     name: 'voice_call_schedule_urgent',
     description:
-      "Schedule a one-time urgent phone call alert to the user's verified phone number for an urgent alert or task needing immediate attention. Only call this when the user explicitly asked to be called for an urgent alert or condition. Phone numbers and spoken text are controlled strictly by the host.",
+      "Schedule a one-time urgent phone call alert to the user's verified phone number. Provide itemRef (task/goal/event) whenever escalating a tracked condition so the host can revalidate that it is still pending before dialing. Phone numbers and spoken text are controlled strictly by the host.",
     inputSchema: jsonSchema(scheduleUrgentInput),
   },
   {
     name: 'voice_call_cancel',
     description:
-      'Cancel a pending scheduled phone call by callId, or remove the approval phone-call watch on the current conversation.',
+      'Cancel a pending scheduled phone call by callId, or remove the approval phone-call watch on the current run or conversation.',
     inputSchema: jsonSchema(cancelInput),
   },
 ];
+
+export interface VoiceCallToolOptions {
+  /**
+   * Host-enforced origin authorization (e.g. blocking background Goal runs or
+   * non-human triggers). Returns a denial message when forbidden, or null/undefined to allow.
+   */
+  authorizeOrigin?(
+    context: RequestContext,
+    origin: ToolOrigin,
+    toolName: string,
+  ): Promise<string | null | undefined>;
+}
 
 export function createVoiceCallToolService(
   service: Pick<
     VoiceCallService,
     'settings' | 'setWatch' | 'cancelWatch' | 'scheduleCall' | 'cancelCall'
   >,
+  options: VoiceCallToolOptions = {},
 ): ToolService {
   return {
-    async list(context) {
+    async list(context, _runId, catalog) {
+      // Always expose the full static tool catalog when Runtime mounts extensions so
+      // enabling voice calls later never causes "Session tool not mounted" errors.
+      if (catalog === 'registered') return voiceCallToolDefinitions;
       const settings = await service.settings(context);
       if (!settings.enabled || !settings.phoneNumberVerified) return [];
       return voiceCallToolDefinitions.filter((tool) => {
@@ -81,12 +102,27 @@ export function createVoiceCallToolService(
         return fail('unknown_tool');
       }
       if (!invocation.origin) return fail('managed_run_required');
+      if (invocation.origin.freshBackground) {
+        return fail('tool_not_available_in_fresh_session');
+      }
+
+      if (options.authorizeOrigin) {
+        const denial = await options.authorizeOrigin(context, invocation.origin, invocation.name);
+        if (denial) return fail('forbidden', denial);
+      } else if (invocation.origin.trigger?.kind !== 'human') {
+        return fail(
+          'forbidden',
+          'Direct outbound phone calls cannot be requested from background runs without host authorization.',
+        );
+      }
 
       try {
         if (invocation.name === 'voice_call_watch_approval') {
           const parsed = watchApprovalInput.parse(invocation.input);
           const watch = await service.setWatch(context, {
             conversationId: invocation.origin.conversationId,
+            scope: parsed.scope,
+            ...(parsed.scope === 'run' ? { runId: invocation.origin.runId } : {}),
             category: 'approval_pending',
             delayMinutes: parsed.delayMinutes,
           });
@@ -98,6 +134,18 @@ export function createVoiceCallToolService(
         }
         if (invocation.name === 'voice_call_schedule_urgent') {
           const parsed = scheduleUrgentInput.parse(invocation.input);
+          if (parsed.category === 'task_attention' && !parsed.itemRef) {
+            return fail(
+              'invalid_input',
+              'itemRef (task, goal, or event) is required for task_attention calls so the condition can be revalidated before dialing',
+            );
+          }
+          if (parsed.delayMinutes !== undefined && parsed.delayMinutes > 0 && !parsed.itemRef) {
+            return fail(
+              'invalid_input',
+              'itemRef is required for delayed urgent_alert calls so the condition can be revalidated before dialing',
+            );
+          }
           const record = await service.scheduleCall(context, {
             category: parsed.category,
             ...(parsed.delayMinutes !== undefined ? { delayMinutes: parsed.delayMinutes } : {}),
@@ -124,7 +172,10 @@ export function createVoiceCallToolService(
           result.call = await service.cancelCall(context, parsed.callId, 'user_cancelled');
         }
         if (parsed.cancelWatch) {
-          await service.cancelWatch(context, invocation.origin.conversationId);
+          await service.cancelWatch(context, invocation.origin.conversationId, {
+            ...(parsed.scope ? { scope: parsed.scope } : {}),
+            runId: invocation.origin.runId,
+          });
           result.watchCancelled = true;
         }
         return {

@@ -10,11 +10,11 @@ import {
   type VoiceCallEventCategory,
   type VoiceCallListQuery,
   type VoiceCallLocale,
-  type VoiceCallProviderInput,
-  type VoiceCallProviderKind,
-  type VoiceCallProviderView,
+  type VoiceCallProviderSelectionInput,
+  type VoiceCallProviderSelectionView,
   type VoiceCallQuietHours,
   type VoiceCallRecord,
+  type VoiceCallRecordState,
   type VoiceCallScheduleInput,
   type VoiceCallService,
   type VoiceCallSettings,
@@ -22,14 +22,17 @@ import {
   type VoiceCallVerificationConfirmInput,
   type VoiceCallWatch,
   type VoiceCallWatchInput,
+  type VoiceCallWatchScope,
 } from '@hi-harness/contracts';
 import { createLogger } from '@hi-harness/observability';
 import type { StorageService, StorageTransaction } from '@hi-harness/storage';
 import {
   createTwilioVoiceCallProvider,
+  createVoiceCallProviderRegistry,
   createWebhookVoiceCallProvider,
-  type ResolvedVoiceCallProviderConfig,
+  providerSecretFields,
   type VoiceCallProvider,
+  type VoiceCallProviderRegistry,
 } from './providers.js';
 import {
   isVoiceCallQuiet,
@@ -43,15 +46,16 @@ const SETTINGS_COLLECTION = 'voice-call-settings';
 const VERIFICATIONS_COLLECTION = 'voice-call-verifications';
 const WATCHES_COLLECTION = 'voice-call-watches';
 const REQUESTS_COLLECTION = 'voice-call-requests';
-
-const SECRET_TWILIO_AUTH_TOKEN = 'twilio_auth_token';
-const SECRET_WEBHOOK_AUTH_TOKEN = 'webhook_auth_token';
-const SECRET_WEBHOOK_SIGNING_SECRET = 'webhook_signing_secret';
+const ACTIVE_INDEX_COLLECTION = 'voice-call-active-index';
+const HISTORY_INDEX_COLLECTION = 'voice-call-history-index';
 
 const VERIFICATION_TTL_MS = 10 * 60_000;
+const VERIFICATION_SENDING_LEASE_MS = 30_000;
 const VERIFICATION_MAX_ATTEMPTS = 5;
 const DEFAULT_VERIFICATION_COOLDOWN_MS = 60_000;
 const DEFAULT_STATUS_POLL_DELAYS_MS = [15_000, 45_000, 90_000] as const;
+const DEFAULT_STATUS_POLL_MAX_AGE_MS = 10 * 60_000;
+const MAX_HISTORY_INDEX_IDS = 500;
 
 const log = createLogger('notifications.voice-call');
 
@@ -65,6 +69,11 @@ export interface PendingApprovalMatch {
   runId: string;
   approvalRef: string;
   approvalId: string;
+}
+
+export interface ConditionCheckResult {
+  pending: boolean;
+  reason?: 'already_handled' | 'unverifiable_condition';
 }
 
 export interface VoiceCallServiceDependencies {
@@ -82,51 +91,52 @@ export interface VoiceCallServiceDependencies {
   listPendingApprovalsForConversation?(
     context: RequestContext,
     conversationId: string,
+    runId?: string,
   ): Promise<readonly PendingApprovalMatch[]>;
   isConditionStillPending?(
     context: RequestContext,
     record: VoiceCallRecord & { approvalRef?: string },
-  ): Promise<boolean>;
+  ): Promise<ConditionCheckResult>;
   onCallOutcome?(context: RequestContext, record: VoiceCallRecord): void | Promise<void>;
-  providers?: Partial<Record<VoiceCallProviderKind, VoiceCallProvider>>;
+  registry?: VoiceCallProviderRegistry;
+  providers?: readonly VoiceCallProvider[];
   fetch?: typeof fetch;
   now?: () => Date;
   verificationCooldownMs?: number;
   statusPollDelaysMs?: readonly number[];
+  statusPollMaxAgeMs?: number;
   onError?: (error: unknown) => void;
 }
 
-type StoredProviderConfig =
-  | {
-      kind: 'twilio';
-      accountSid: string;
-      fromNumber: string;
-      baseUrl?: string;
-    }
-  | {
-      kind: 'webhook';
-      endpointUrl: string;
-    };
+interface StoredProviderSelection {
+  id: string;
+  config: Record<string, string>;
+  targetFingerprint: string;
+}
 
 interface StoredVoiceCallSettings {
   enabled: boolean;
   phoneNumber: string | null;
   phoneNumberVerified: boolean;
   verifiedAt: string | null;
+  verifiedTrustKey: string | null;
   locale: VoiceCallLocale;
-  provider: StoredProviderConfig | null;
+  provider: StoredProviderSelection | null;
   events: VoiceCallSettings['events'];
   quietHours: VoiceCallQuietHours;
 }
 
 interface StoredVerification {
+  state: 'sending' | 'pending' | 'failed';
   verificationId: string;
   phoneNumber: string;
-  salt: string;
-  codeHash: string;
-  createdAt: string;
-  expiresAt: string;
-  attemptsLeft: number;
+  trustKey: string;
+  lastAttemptAt: string;
+  sendingUntil?: string;
+  salt?: string;
+  codeHash?: string;
+  expiresAt?: string;
+  attemptsLeft?: number;
 }
 
 interface StoredWatch extends VoiceCallWatch {
@@ -136,6 +146,11 @@ interface StoredWatch extends VoiceCallWatch {
 interface StoredCallRecord extends VoiceCallRecord {
   principalId: string;
   approvalRef?: string;
+  watchScope?: VoiceCallWatchScope;
+}
+
+interface CallIdIndex {
+  ids: string[];
 }
 
 const defaultStoredSettings: StoredVoiceCallSettings = {
@@ -143,6 +158,7 @@ const defaultStoredSettings: StoredVoiceCallSettings = {
   phoneNumber: null,
   phoneNumberVerified: false,
   verifiedAt: null,
+  verifiedTrustKey: null,
   locale: 'en',
   provider: null,
   events: {
@@ -154,8 +170,27 @@ const defaultStoredSettings: StoredVoiceCallSettings = {
   quietHours: { ...defaultVoiceCallQuietHours },
 };
 
+function isActiveState(state: VoiceCallRecordState): boolean {
+  return state === 'scheduled' || state === 'dialing' || state === 'placed';
+}
+
 function hashCode(salt: string, code: string): string {
   return createHash('sha256').update(`${salt}:${code}`).digest('hex');
+}
+
+function computeTrustKey(
+  phoneNumber: string | null,
+  provider: StoredProviderSelection | null,
+): string | null {
+  if (!phoneNumber || !provider) return null;
+  return createHash('sha256')
+    .update(JSON.stringify([phoneNumber, provider.id, provider.targetFingerprint]))
+    .digest('hex')
+    .slice(0, 32);
+}
+
+function secretStorageKey(providerId: string, targetFingerprint: string, fieldKey: string): string {
+  return `${providerId}:${targetFingerprint}:${fieldKey}`;
 }
 
 function deterministicCallId(principalId: string, idempotencyKey: string): string {
@@ -166,8 +201,12 @@ function deterministicCallId(principalId: string, idempotencyKey: string): strin
   return `vc_${digest}`;
 }
 
-function watchStorageId(principalId: string, conversationId: string): string {
-  return `${principalId}:${conversationId}`;
+function runWatchStorageId(principalId: string, runId: string): string {
+  return `${principalId}:run:${runId}`;
+}
+
+function conversationWatchStorageId(principalId: string, conversationId: string): string {
+  return `${principalId}:conv:${conversationId}`;
 }
 
 function timerKey(context: RequestContext, callId: string): string {
@@ -179,7 +218,12 @@ function statusTimerKey(context: RequestContext, callId: string, attempt: number
 }
 
 function toPublicRecord(record: StoredCallRecord): VoiceCallRecord {
-  const { principalId: _principalId, approvalRef: _approvalRef, ...view } = record;
+  const {
+    principalId: _principalId,
+    approvalRef: _approvalRef,
+    watchScope: _watchScope,
+    ...view
+  } = record;
   return view;
 }
 
@@ -220,7 +264,15 @@ function validateQuietHours(quiet: VoiceCallQuietHours): void {
   }
 }
 
+function isVerifiedForCurrentBoundary(settings: StoredVoiceCallSettings): boolean {
+  if (!settings.phoneNumber || !settings.phoneNumberVerified || !settings.provider) return false;
+  const expected = computeTrustKey(settings.phoneNumber, settings.provider);
+  return Boolean(expected && settings.verifiedTrustKey === expected);
+}
+
 export interface ManagedVoiceCallService extends VoiceCallService {
+  readonly registry: VoiceCallProviderRegistry;
+  registerProvider(provider: VoiceCallProvider): () => void;
   onRunEvent(context: RequestContext, runId: string, event: RuntimeEvent): Promise<void>;
 }
 
@@ -230,6 +282,7 @@ export function createVoiceCallService(
   const now = deps.now ?? (() => new Date());
   const verificationCooldownMs = deps.verificationCooldownMs ?? DEFAULT_VERIFICATION_COOLDOWN_MS;
   const statusPollDelaysMs = deps.statusPollDelaysMs ?? DEFAULT_STATUS_POLL_DELAYS_MS;
+  const statusPollMaxAgeMs = deps.statusPollMaxAgeMs ?? DEFAULT_STATUS_POLL_MAX_AGE_MS;
   const onError =
     deps.onError ??
     ((error: unknown) => {
@@ -238,18 +291,42 @@ export function createVoiceCallService(
       });
     });
 
-  const providers: Record<VoiceCallProviderKind, VoiceCallProvider> = {
-    twilio: deps.providers?.twilio ?? createTwilioVoiceCallProvider(deps.fetch),
-    webhook: deps.providers?.webhook ?? createWebhookVoiceCallProvider(deps.fetch),
-  };
+  const registry =
+    deps.registry ??
+    createVoiceCallProviderRegistry(
+      deps.providers ?? [
+        createTwilioVoiceCallProvider(deps.fetch),
+        createWebhookVoiceCallProvider(deps.fetch),
+      ],
+    );
 
   let closed = false;
   const scheduledTimers = new Map<string, RequestContext>();
   const inFlight = new Map<string, Promise<void>>();
   const controllers = new Set<AbortController>();
+  const verificationLocks = new Map<string, Promise<void>>();
 
   function tx<T>(context: RequestContext, fn: (t: StorageTransaction) => Promise<T>): Promise<T> {
     return deps.storage.transaction(context, fn);
+  }
+
+  async function withVerificationLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const previous = verificationLocks.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.then(() => current);
+    verificationLocks.set(key, tail);
+    await previous;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (verificationLocks.get(key) === tail) {
+        verificationLocks.delete(key);
+      }
+    }
   }
 
   function trackWork(key: string, work: () => Promise<void>): Promise<void> {
@@ -285,59 +362,101 @@ export function createVoiceCallService(
     deps.cancel(context, key);
   }
 
+  function getRegisteredProvider(id: string): VoiceCallProvider | undefined {
+    return registry.get(id);
+  }
+
+  async function clearProviderSecrets(
+    context: RequestContext,
+    selection: StoredProviderSelection | null,
+  ): Promise<void> {
+    if (!selection) return;
+    const provider = getRegisteredProvider(selection.id);
+    const fields = provider ? providerSecretFields(provider) : ['authToken', 'signingSecret'];
+    await Promise.all(
+      fields.map((fieldKey) =>
+        deps.secrets.delete(
+          context,
+          secretStorageKey(selection.id, selection.targetFingerprint, fieldKey),
+        ),
+      ),
+    );
+  }
+
+  async function writeProviderSecrets(
+    context: RequestContext,
+    provider: VoiceCallProvider,
+    targetFingerprint: string,
+    secrets: Record<string, string> | undefined,
+  ): Promise<void> {
+    if (!secrets) return;
+    const allowed = new Set(providerSecretFields(provider));
+    for (const [key, value] of Object.entries(secrets)) {
+      if (!allowed.has(key)) {
+        throw new ApplicationError(
+          'invalid_request',
+          `Unknown secret field "${key}" for provider "${provider.descriptor.id}"`,
+        );
+      }
+      if (value) {
+        await deps.secrets.write(
+          context,
+          secretStorageKey(provider.descriptor.id, targetFingerprint, key),
+          value,
+        );
+      }
+    }
+  }
+
   async function resolveProviderView(
     context: RequestContext,
-    provider: StoredProviderConfig | null,
-  ): Promise<VoiceCallProviderView | null> {
-    if (!provider) return null;
-    if (provider.kind === 'twilio') {
-      const token = await deps.secrets.read(context, SECRET_TWILIO_AUTH_TOKEN);
+    selection: StoredProviderSelection | null,
+  ): Promise<VoiceCallProviderSelectionView | null> {
+    if (!selection) return null;
+    const provider = getRegisteredProvider(selection.id);
+    if (!provider) {
       return {
-        kind: 'twilio',
-        accountSid: provider.accountSid,
-        fromNumber: provider.fromNumber,
-        ...(provider.baseUrl ? { baseUrl: provider.baseUrl } : {}),
-        hasAuthToken: Boolean(token),
+        id: selection.id,
+        config: { ...selection.config },
+        configuredSecrets: {},
+        supportsStatusPolling: false,
       };
     }
-    const [token, signingSecret] = await Promise.all([
-      deps.secrets.read(context, SECRET_WEBHOOK_AUTH_TOKEN),
-      deps.secrets.read(context, SECRET_WEBHOOK_SIGNING_SECRET),
-    ]);
+    const secretKeys = providerSecretFields(provider);
+    const entries = await Promise.all(
+      secretKeys.map(async (fieldKey) => {
+        const value = await deps.secrets.read(
+          context,
+          secretStorageKey(selection.id, selection.targetFingerprint, fieldKey),
+        );
+        return [fieldKey, Boolean(value)] as const;
+      }),
+    );
     return {
-      kind: 'webhook',
-      endpointUrl: provider.endpointUrl,
-      hasAuthToken: Boolean(token),
-      hasSigningSecret: Boolean(signingSecret),
+      id: selection.id,
+      config: { ...selection.config },
+      configuredSecrets: Object.fromEntries(entries),
+      supportsStatusPolling: provider.supportsStatusPolling
+        ? provider.supportsStatusPolling(selection.config)
+        : Boolean(provider.fetchStatus),
     };
   }
 
-  async function resolveProviderConfig(
+  async function resolveProviderRuntime(
     context: RequestContext,
-    provider: StoredProviderConfig | null,
-  ): Promise<ResolvedVoiceCallProviderConfig | null> {
+    selection: StoredProviderSelection | null,
+  ): Promise<{ provider: VoiceCallProvider; resolved: unknown } | null> {
+    if (!selection) return null;
+    const provider = getRegisteredProvider(selection.id);
     if (!provider) return null;
-    if (provider.kind === 'twilio') {
-      const authToken = await deps.secrets.read(context, SECRET_TWILIO_AUTH_TOKEN);
-      if (!authToken) return null;
-      return {
-        kind: 'twilio',
-        accountSid: provider.accountSid,
-        fromNumber: provider.fromNumber,
-        ...(provider.baseUrl ? { baseUrl: provider.baseUrl } : {}),
-        authToken,
-      };
-    }
-    const [authToken, signingSecret] = await Promise.all([
-      deps.secrets.read(context, SECRET_WEBHOOK_AUTH_TOKEN),
-      deps.secrets.read(context, SECRET_WEBHOOK_SIGNING_SECRET),
-    ]);
-    return {
-      kind: 'webhook',
-      endpointUrl: provider.endpointUrl,
-      ...(authToken ? { authToken } : {}),
-      ...(signingSecret ? { signingSecret } : {}),
-    };
+    const resolved = await provider.resolveCredentials(selection.config, (fieldKey) =>
+      deps.secrets.read(
+        context,
+        secretStorageKey(selection.id, selection.targetFingerprint, fieldKey),
+      ),
+    );
+    if (resolved === null) return null;
+    return { provider, resolved };
   }
 
   async function readStoredSettings(context: RequestContext): Promise<StoredVoiceCallSettings> {
@@ -351,11 +470,12 @@ export function createVoiceCallService(
     context: RequestContext,
     stored: StoredVoiceCallSettings,
   ): Promise<VoiceCallSettings> {
+    const verified = isVerifiedForCurrentBoundary(stored);
     return {
-      enabled: stored.enabled,
+      enabled: stored.enabled && verified,
       phoneNumber: stored.phoneNumber,
-      phoneNumberVerified: stored.phoneNumberVerified,
-      verifiedAt: stored.verifiedAt,
+      phoneNumberVerified: verified,
+      verifiedAt: verified ? stored.verifiedAt : null,
       locale: stored.locale,
       provider: await resolveProviderView(context, stored.provider),
       events: stored.events,
@@ -363,25 +483,81 @@ export function createVoiceCallService(
     };
   }
 
-  async function listAllPrincipalRecords(context: RequestContext): Promise<StoredCallRecord[]> {
-    const matches: StoredCallRecord[] = [];
-    let cursor: string | undefined;
-    for (;;) {
-      const page = await tx(context, (t) =>
-        t.list<StoredCallRecord>(REQUESTS_COLLECTION, {
-          limit: 100,
-          ...(cursor ? { cursor } : {}),
-        }),
-      );
-      for (const item of page.items) {
-        if (item.value.principalId === context.principalId) {
-          matches.push(item.value);
-        }
-      }
-      if (!page.nextCursor) break;
-      cursor = page.nextCursor;
+  async function updateIndexesInTx(
+    t: StorageTransaction,
+    principalId: string,
+    callId: string,
+    state: VoiceCallRecordState,
+    touchHistory: boolean,
+  ): Promise<void> {
+    const activeRow = await t.get<CallIdIndex>(ACTIVE_INDEX_COLLECTION, principalId);
+    const activeIds = activeRow?.value.ids ?? [];
+    const hasActive = activeIds.includes(callId);
+    const shouldBeActive = isActiveState(state);
+    if (shouldBeActive && !hasActive) {
+      await t.put<CallIdIndex>(ACTIVE_INDEX_COLLECTION, {
+        id: principalId,
+        expectedRevision: activeRow?.revision ?? null,
+        value: { ids: [callId, ...activeIds] },
+      });
+    } else if (!shouldBeActive && hasActive) {
+      await t.put<CallIdIndex>(ACTIVE_INDEX_COLLECTION, {
+        id: principalId,
+        expectedRevision: activeRow?.revision ?? null,
+        value: { ids: activeIds.filter((id) => id !== callId) },
+      });
     }
-    return matches;
+
+    if (touchHistory) {
+      const historyRow = await t.get<CallIdIndex>(HISTORY_INDEX_COLLECTION, principalId);
+      const historyIds = historyRow?.value.ids ?? [];
+      const nextHistory = [callId, ...historyIds.filter((id) => id !== callId)].slice(
+        0,
+        MAX_HISTORY_INDEX_IDS,
+      );
+      await t.put<CallIdIndex>(HISTORY_INDEX_COLLECTION, {
+        id: principalId,
+        expectedRevision: historyRow?.revision ?? null,
+        value: { ids: nextHistory },
+      });
+    }
+  }
+
+  async function loadActivePrincipalRecords(context: RequestContext): Promise<StoredCallRecord[]> {
+    return tx(context, async (t) => {
+      const indexRow = await t.get<CallIdIndex>(ACTIVE_INDEX_COLLECTION, context.principalId);
+      if (!indexRow) {
+        // Fallback for any records persisted before the active index existed.
+        const recovered: StoredCallRecord[] = [];
+        let cursor: string | undefined;
+        for (;;) {
+          const page = await t.list<StoredCallRecord>(REQUESTS_COLLECTION, {
+            limit: 100,
+            ...(cursor ? { cursor } : {}),
+          });
+          for (const item of page.items) {
+            if (item.value.principalId === context.principalId && isActiveState(item.value.state)) {
+              recovered.push(item.value);
+            }
+          }
+          if (!page.nextCursor) break;
+          cursor = page.nextCursor;
+        }
+        if (recovered.length) {
+          await t.put<CallIdIndex>(ACTIVE_INDEX_COLLECTION, {
+            id: context.principalId,
+            expectedRevision: null,
+            value: { ids: recovered.map((r) => r.callId) },
+          });
+        }
+        return recovered;
+      }
+      if (indexRow.value.ids.length === 0) return [];
+      const rows = await t.getMany<StoredCallRecord>(REQUESTS_COLLECTION, indexRow.value.ids);
+      return rows
+        .map((row) => row.value)
+        .filter((record) => record.principalId === context.principalId);
+    });
   }
 
   async function cancelMatchingScheduled(
@@ -389,10 +565,61 @@ export function createVoiceCallService(
     predicate: (record: StoredCallRecord) => boolean,
     reason: string,
   ): Promise<void> {
-    const records = await listAllPrincipalRecords(context);
-    const targets = records.filter((item) => item.state === 'scheduled' && predicate(item));
+    const active = await loadActivePrincipalRecords(context);
+    const targets = active.filter((item) => item.state === 'scheduled' && predicate(item));
     for (const target of targets) {
       await transitionScheduledToTerminal(context, target.callId, 'cancelled', reason);
+    }
+  }
+
+  async function rescheduleMatchingApprovalCalls(
+    context: RequestContext,
+    predicate: (record: StoredCallRecord) => boolean,
+    delayMinutes: number,
+  ): Promise<void> {
+    const active = await loadActivePrincipalRecords(context);
+    const targets = active.filter(
+      (item) =>
+        item.state === 'scheduled' && item.category === 'approval_pending' && predicate(item),
+    );
+    const currentMs = +now();
+    for (const target of targets) {
+      const baseMs = Date.parse(target.createdAt);
+      const nextScheduledFor = new Date(
+        (Number.isFinite(baseMs) ? baseMs : currentMs) + delayMinutes * 60_000,
+      ).toISOString();
+      const updated = await tx(context, async (t) => {
+        const row = await t.get<StoredCallRecord>(REQUESTS_COLLECTION, target.callId);
+        if (
+          !row ||
+          row.value.principalId !== context.principalId ||
+          row.value.state !== 'scheduled'
+        ) {
+          return null;
+        }
+        const next: StoredCallRecord = {
+          ...row.value,
+          scheduledFor: nextScheduledFor,
+          updatedAt: now().toISOString(),
+        };
+        await t.put(REQUESTS_COLLECTION, {
+          id: target.callId,
+          expectedRevision: row.revision,
+          value: next,
+        });
+        return next;
+      });
+      if (!updated) continue;
+      if (Date.parse(updated.scheduledFor) <= currentMs) {
+        cancelTimer(context, timerKey(context, updated.callId));
+        await trackWork(timerKey(context, updated.callId), () =>
+          executeCall(context, updated.callId),
+        );
+      } else {
+        scheduleTimer(context, timerKey(context, updated.callId), updated.scheduledFor, () =>
+          executeCall(context, updated.callId),
+        );
+      }
     }
   }
 
@@ -416,6 +643,7 @@ export function createVoiceCallService(
         completedAt: timestamp,
       };
       await t.put(REQUESTS_COLLECTION, { id: callId, expectedRevision: row.revision, value: next });
+      await updateIndexesInTx(t, context.principalId, callId, state, false);
       return next;
     });
     if (!updated) return null;
@@ -440,26 +668,32 @@ export function createVoiceCallService(
   function scheduleStatusPoll(
     context: RequestContext,
     callId: string,
-    providerKind: VoiceCallProviderKind,
+    providerId: string,
     providerCallId: string,
     attempt: number,
   ): void {
     if (closed || attempt >= statusPollDelaysMs.length) return;
-    const provider = providers[providerKind];
-    if (!provider.fetchStatus) return;
+    const provider = getRegisteredProvider(providerId);
+    if (!provider?.fetchStatus) return;
     const delayMs = statusPollDelaysMs[attempt]!;
     const atIso = new Date(+now() + delayMs).toISOString();
     scheduleTimer(context, statusTimerKey(context, callId, attempt), atIso, async () => {
       const settings = await readStoredSettings(context);
-      const providerConfig = await resolveProviderConfig(context, settings.provider);
-      if (!providerConfig || providerConfig.kind !== providerKind) return;
+      const runtime = await resolveProviderRuntime(context, settings.provider);
+      if (
+        !runtime ||
+        runtime.provider.descriptor.id !== providerId ||
+        !runtime.provider.fetchStatus
+      ) {
+        return;
+      }
 
       const controller = new AbortController();
       controllers.add(controller);
       let statusResult;
       try {
-        statusResult = await provider.fetchStatus!(
-          providerConfig,
+        statusResult = await runtime.provider.fetchStatus(
+          runtime.resolved,
           providerCallId,
           controller.signal,
         );
@@ -467,7 +701,7 @@ export function createVoiceCallService(
         controllers.delete(controller);
       }
       if (!statusResult || statusResult.state === 'placed') {
-        scheduleStatusPoll(context, callId, providerKind, providerCallId, attempt + 1);
+        scheduleStatusPoll(context, callId, providerId, providerCallId, attempt + 1);
         return;
       }
 
@@ -489,6 +723,7 @@ export function createVoiceCallService(
           expectedRevision: row.revision,
           value: next,
         });
+        await updateIndexesInTx(t, context.principalId, callId, statusResult.state, false);
         return next;
       });
       if (updated) {
@@ -508,12 +743,13 @@ export function createVoiceCallService(
     if (current.state !== 'scheduled') return;
 
     const isTest = current.triggerSource === 'test';
+    const boundaryVerified = isVerifiedForCurrentBoundary(settings);
     if (!isTest) {
       if (!settings.enabled) {
         await transitionScheduledToTerminal(context, callId, 'skipped', 'calls_disabled');
         return;
       }
-      if (!settings.phoneNumber || !settings.phoneNumberVerified) {
+      if (!boundaryVerified) {
         await transitionScheduledToTerminal(context, callId, 'skipped', 'phone_unverified');
         return;
       }
@@ -530,39 +766,47 @@ export function createVoiceCallService(
         return;
       }
       if (deps.isConditionStillPending) {
-        const stillPending = await deps.isConditionStillPending(context, current);
-        if (!stillPending) {
-          await transitionScheduledToTerminal(context, callId, 'cancelled', 'already_handled');
+        const verdict = await deps.isConditionStillPending(context, current);
+        if (!verdict.pending) {
+          const reason = verdict.reason ?? 'already_handled';
+          await transitionScheduledToTerminal(
+            context,
+            callId,
+            reason === 'unverifiable_condition' ? 'skipped' : 'cancelled',
+            reason,
+          );
           return;
         }
       }
-    } else if (!settings.phoneNumber || !settings.phoneNumberVerified) {
+    } else if (!boundaryVerified) {
       await transitionScheduledToTerminal(context, callId, 'skipped', 'phone_unverified');
       return;
     }
 
-    const providerConfig = await resolveProviderConfig(context, settings.provider);
-    if (!providerConfig) {
-      await tx(context, async (t) => {
+    const runtime = await resolveProviderRuntime(context, settings.provider);
+    if (!runtime) {
+      const failed = await tx(context, async (t) => {
         const row = await t.get<StoredCallRecord>(REQUESTS_COLLECTION, callId);
-        if (!row || row.value.state !== 'scheduled') return;
+        if (!row || row.value.state !== 'scheduled') return null;
         const timestamp = now().toISOString();
+        const next: StoredCallRecord = {
+          ...row.value,
+          state: 'failed',
+          reason: 'provider_not_configured',
+          errorCode: 'provider_not_configured',
+          errorMessage: 'Voice call provider credentials are not configured',
+          updatedAt: timestamp,
+          completedAt: timestamp,
+        };
         await t.put(REQUESTS_COLLECTION, {
           id: callId,
           expectedRevision: row.revision,
-          value: {
-            ...row.value,
-            state: 'failed',
-            reason: 'provider_not_configured',
-            errorCode: 'provider_not_configured',
-            errorMessage: 'Voice call provider credentials are not configured',
-            updatedAt: timestamp,
-            completedAt: timestamp,
-          },
+          value: next,
         });
+        await updateIndexesInTx(t, context.principalId, callId, 'failed', false);
+        return next;
       });
-      const failed = await tx(context, (t) => t.get<StoredCallRecord>(REQUESTS_COLLECTION, callId));
-      if (failed) await notifyOutcomeSafely(context, toPublicRecord(failed.value));
+      if (failed) await notifyOutcomeSafely(context, toPublicRecord(failed));
       return;
     }
 
@@ -580,7 +824,7 @@ export function createVoiceCallService(
       const dialing: StoredCallRecord = {
         ...row.value,
         state: 'dialing',
-        providerKind: providerConfig.kind,
+        providerId: runtime.provider.descriptor.id,
         maskedPhoneNumber: maskPhoneNumber(settings.phoneNumber!),
         attemptedAt: timestamp,
         updatedAt: timestamp,
@@ -590,6 +834,7 @@ export function createVoiceCallService(
         expectedRevision: row.revision,
         value: dialing,
       });
+      await updateIndexesInTx(t, context.principalId, callId, 'dialing', false);
       return dialing;
     });
     if (!claimed) return;
@@ -602,8 +847,8 @@ export function createVoiceCallService(
     controllers.add(controller);
     let dispatch;
     try {
-      dispatch = await providers[providerConfig.kind].placeCall(
-        providerConfig,
+      dispatch = await runtime.provider.placeCall(
+        runtime.resolved,
         {
           callId: claimed.callId,
           idempotencyKey: claimed.idempotencyKey,
@@ -642,63 +887,49 @@ export function createVoiceCallService(
         ...(dispatch.state === 'unknown_outcome' ? { reason: 'dispatch_unknown' } : {}),
       };
       await t.put(REQUESTS_COLLECTION, { id: callId, expectedRevision: row.revision, value: next });
+      await updateIndexesInTx(t, context.principalId, callId, dispatch.state, false);
       return next;
     });
 
     if (finalRecord) {
       await notifyOutcomeSafely(context, toPublicRecord(finalRecord));
       if (finalRecord.state === 'placed' && finalRecord.providerCallId) {
-        scheduleStatusPoll(
-          context,
-          finalRecord.callId,
-          providerConfig.kind,
-          finalRecord.providerCallId,
-          0,
-        );
+        const supportsPolling = runtime.provider.supportsStatusPolling
+          ? runtime.provider.supportsStatusPolling(settings.provider!.config)
+          : Boolean(runtime.provider.fetchStatus);
+        if (supportsPolling) {
+          scheduleStatusPoll(
+            context,
+            finalRecord.callId,
+            runtime.provider.descriptor.id,
+            finalRecord.providerCallId,
+            0,
+          );
+        }
       }
     }
   }
 
-  async function saveProviderSecrets(
-    context: RequestContext,
-    provider: VoiceCallProviderInput | null | undefined,
-  ): Promise<void> {
-    if (provider === undefined) return;
-    if (provider === null) {
-      await Promise.all([
-        deps.secrets.delete(context, SECRET_TWILIO_AUTH_TOKEN),
-        deps.secrets.delete(context, SECRET_WEBHOOK_AUTH_TOKEN),
-        deps.secrets.delete(context, SECRET_WEBHOOK_SIGNING_SECRET),
-      ]);
-      return;
+  function buildStoredProviderSelection(
+    input: VoiceCallProviderSelectionInput | null,
+  ): { provider: VoiceCallProvider; selection: StoredProviderSelection } | null {
+    if (!input) return null;
+    const provider = getRegisteredProvider(input.id);
+    if (!provider) {
+      throw new ApplicationError(
+        'invalid_request',
+        `Unsupported voice call provider "${input.id}"`,
+      );
     }
-    if (provider.kind === 'twilio') {
-      if (provider.authToken !== undefined) {
-        await deps.secrets.write(context, SECRET_TWILIO_AUTH_TOKEN, provider.authToken);
-      }
-      return;
-    }
-    if (provider.authToken !== undefined) {
-      await deps.secrets.write(context, SECRET_WEBHOOK_AUTH_TOKEN, provider.authToken);
-    }
-    if (provider.signingSecret !== undefined) {
-      await deps.secrets.write(context, SECRET_WEBHOOK_SIGNING_SECRET, provider.signingSecret);
-    }
-  }
-
-  function toStoredProvider(provider: VoiceCallProviderInput | null): StoredProviderConfig | null {
-    if (!provider) return null;
-    if (provider.kind === 'twilio') {
-      return {
-        kind: 'twilio',
-        accountSid: provider.accountSid,
-        fromNumber: provider.fromNumber,
-        ...(provider.baseUrl ? { baseUrl: provider.baseUrl } : {}),
-      };
-    }
+    const config = provider.validateConfig(input.config ?? {});
+    const targetFingerprint = provider.targetFingerprint(config);
     return {
-      kind: 'webhook',
-      endpointUrl: provider.endpointUrl,
+      provider,
+      selection: {
+        id: provider.descriptor.id,
+        config,
+        targetFingerprint,
+      },
     };
   }
 
@@ -707,6 +938,7 @@ export function createVoiceCallService(
     input: VoiceCallScheduleInput & {
       triggerSource?: VoiceCallTriggerSource;
       approvalRef?: string;
+      watchScope?: VoiceCallWatchScope;
     },
   ): Promise<VoiceCallRecord> {
     const settings = await readStoredSettings(context);
@@ -715,7 +947,7 @@ export function createVoiceCallService(
       if (!settings.enabled) {
         throw new ApplicationError('forbidden', 'Phone call notifications are disabled');
       }
-      if (!settings.phoneNumber || !settings.phoneNumberVerified) {
+      if (!isVerifiedForCurrentBoundary(settings)) {
         throw new ApplicationError(
           'invalid_request',
           'Verify your phone number before scheduling phone call notifications',
@@ -748,11 +980,57 @@ export function createVoiceCallService(
     const createdAt = now().toISOString();
     const scheduledFor = new Date(+now() + delayMinutes * 60_000).toISOString();
 
-    const { record, inserted } = await tx(context, async (t) => {
+    const { record, shouldArm } = await tx(context, async (t) => {
       const existing = await t.get<StoredCallRecord>(REQUESTS_COLLECTION, callId);
       if (existing) {
-        return { record: existing.value, inserted: false };
+        // Re-activate a previously cancelled escalation (which was never dialed) or reschedule an active scheduled one.
+        if (existing.value.state === 'cancelled') {
+          const reopened: StoredCallRecord = {
+            callId,
+            principalId: context.principalId,
+            idempotencyKey,
+            category: input.category,
+            triggerSource,
+            state: 'scheduled',
+            ...(input.conversationId ? { conversationId: input.conversationId } : {}),
+            ...(input.runId ? { runId: input.runId } : {}),
+            ...(input.approvalId ? { approvalId: input.approvalId } : {}),
+            ...(input.approvalRef ? { approvalRef: input.approvalRef } : {}),
+            ...(input.watchScope ? { watchScope: input.watchScope } : {}),
+            ...(input.itemRef ? { itemRef: input.itemRef } : {}),
+            scheduledFor,
+            createdAt,
+            updatedAt: createdAt,
+            ...(settings.phoneNumber
+              ? { maskedPhoneNumber: maskPhoneNumber(settings.phoneNumber) }
+              : {}),
+          };
+          await t.put(REQUESTS_COLLECTION, {
+            id: callId,
+            expectedRevision: existing.revision,
+            value: reopened,
+          });
+          await updateIndexesInTx(t, context.principalId, callId, 'scheduled', true);
+          return { record: reopened, shouldArm: true };
+        }
+        if (existing.value.state === 'scheduled' && existing.value.scheduledFor !== scheduledFor) {
+          const rescheduled: StoredCallRecord = {
+            ...existing.value,
+            triggerSource,
+            ...(input.watchScope ? { watchScope: input.watchScope } : {}),
+            scheduledFor,
+            updatedAt: createdAt,
+          };
+          await t.put(REQUESTS_COLLECTION, {
+            id: callId,
+            expectedRevision: existing.revision,
+            value: rescheduled,
+          });
+          return { record: rescheduled, shouldArm: true };
+        }
+        return { record: existing.value, shouldArm: false };
       }
+
       const value: StoredCallRecord = {
         callId,
         principalId: context.principalId,
@@ -764,6 +1042,7 @@ export function createVoiceCallService(
         ...(input.runId ? { runId: input.runId } : {}),
         ...(input.approvalId ? { approvalId: input.approvalId } : {}),
         ...(input.approvalRef ? { approvalRef: input.approvalRef } : {}),
+        ...(input.watchScope ? { watchScope: input.watchScope } : {}),
         ...(input.itemRef ? { itemRef: input.itemRef } : {}),
         scheduledFor,
         createdAt,
@@ -773,18 +1052,20 @@ export function createVoiceCallService(
           : {}),
       };
       await t.put(REQUESTS_COLLECTION, { id: callId, expectedRevision: null, value });
-      return { record: value, inserted: true };
+      await updateIndexesInTx(t, context.principalId, callId, 'scheduled', true);
+      return { record: value, shouldArm: true };
     });
 
-    if (inserted) {
-      if (delayMinutes <= 0) {
+    if (shouldArm) {
+      if (Date.parse(record.scheduledFor) <= +now()) {
+        cancelTimer(context, timerKey(context, callId));
         await trackWork(timerKey(context, callId), () => executeCall(context, callId));
         const latest = await tx(context, (t) =>
           t.get<StoredCallRecord>(REQUESTS_COLLECTION, callId),
         );
         return toPublicRecord(latest?.value ?? record);
       }
-      scheduleTimer(context, timerKey(context, callId), scheduledFor, () =>
+      scheduleTimer(context, timerKey(context, callId), record.scheduledFor, () =>
         executeCall(context, callId),
       );
     }
@@ -793,23 +1074,59 @@ export function createVoiceCallService(
   }
 
   const service: ManagedVoiceCallService = {
+    registry,
+    registerProvider(provider) {
+      return registry.register(provider);
+    },
+    listProviders() {
+      return registry.list();
+    },
+
     async settings(context, update) {
       if (!update) {
         const stored = await readStoredSettings(context);
         return toPublicSettings(context, stored);
       }
 
-      await saveProviderSecrets(context, update.provider);
-
       const previous = await readStoredSettings(context);
-      const phoneChanged =
-        update.phoneNumber !== undefined && update.phoneNumber !== previous.phoneNumber;
+      let nextProviderSelection = previous.provider;
+      let providerChanged = false;
+      let validatedProvider: VoiceCallProvider | null = null;
+
+      if (update.provider !== undefined) {
+        const built = buildStoredProviderSelection(update.provider);
+        nextProviderSelection = built?.selection ?? null;
+        validatedProvider = built?.provider ?? null;
+        providerChanged =
+          previous.provider?.id !== nextProviderSelection?.id ||
+          previous.provider?.targetFingerprint !== nextProviderSelection?.targetFingerprint;
+
+        if (providerChanged) {
+          await clearProviderSecrets(context, previous.provider);
+        }
+        if (built && update.provider?.secrets) {
+          await writeProviderSecrets(
+            context,
+            built.provider,
+            built.selection.targetFingerprint,
+            update.provider.secrets,
+          );
+        }
+      }
+
       const nextPhone =
         update.phoneNumber !== undefined ? update.phoneNumber : previous.phoneNumber;
-      const nextProvider =
-        update.provider !== undefined ? toStoredProvider(update.provider) : previous.provider;
-      const nextVerified = phoneChanged || !nextPhone ? false : previous.phoneNumberVerified;
+      const phoneChanged =
+        update.phoneNumber !== undefined && update.phoneNumber !== previous.phoneNumber;
+      const previousTrustKey = computeTrustKey(previous.phoneNumber, previous.provider);
+      const nextTrustKey = computeTrustKey(nextPhone, nextProviderSelection);
+      const trustBoundaryChanged =
+        phoneChanged || providerChanged || previousTrustKey !== nextTrustKey;
+
+      const nextVerified =
+        !trustBoundaryChanged && Boolean(nextTrustKey) && isVerifiedForCurrentBoundary(previous);
       const nextVerifiedAt = nextVerified ? previous.verifiedAt : null;
+      const nextVerifiedTrustKey = nextVerified ? nextTrustKey : null;
 
       const nextQuietHours: VoiceCallQuietHours = {
         mode: update.quietHours?.mode ?? previous.quietHours.mode,
@@ -830,28 +1147,30 @@ export function createVoiceCallService(
       };
 
       let nextEnabled = update.enabled !== undefined ? update.enabled : previous.enabled;
-      if (!nextPhone || !nextVerified || !nextProvider) {
+      if (!nextPhone || !nextVerified || !nextProviderSelection) {
         if (update.enabled === true) {
           throw new ApplicationError(
             'invalid_request',
             !nextPhone
               ? 'Enter and verify a phone number before enabling phone calls'
-              : !nextVerified
-                ? 'Verify your phone number before enabling phone calls'
-                : 'Configure a voice call provider before enabling phone calls',
+              : !nextProviderSelection
+                ? 'Configure a voice call provider before enabling phone calls'
+                : 'Verify your phone number for the current voice provider before enabling phone calls',
           );
         }
         nextEnabled = false;
       }
 
       if (nextEnabled) {
-        const resolved = await resolveProviderConfig(context, nextProvider);
+        const resolved = await resolveProviderRuntime(context, nextProviderSelection);
         if (!resolved) {
           throw new ApplicationError(
             'invalid_request',
             'Voice call provider credentials are incomplete',
           );
         }
+      } else if (validatedProvider && update.provider?.secrets) {
+        // Provider secrets already saved under the scoped destination fingerprint above.
       }
 
       const stored = await tx(context, async (t) => {
@@ -861,8 +1180,9 @@ export function createVoiceCallService(
           phoneNumber: nextPhone,
           phoneNumberVerified: nextVerified,
           verifiedAt: nextVerifiedAt,
+          verifiedTrustKey: nextVerifiedTrustKey,
           locale: update.locale ?? previous.locale,
-          provider: nextProvider,
+          provider: nextProviderSelection,
           events: nextEvents,
           quietHours: nextQuietHours,
         };
@@ -871,7 +1191,7 @@ export function createVoiceCallService(
           expectedRevision: row?.revision ?? null,
           value,
         });
-        if (phoneChanged || !nextPhone) {
+        if (trustBoundaryChanged || !nextPhone) {
           await t.delete(VERIFICATIONS_COLLECTION, context.principalId);
         }
         return value;
@@ -879,114 +1199,205 @@ export function createVoiceCallService(
 
       if (!stored.enabled) {
         await cancelMatchingScheduled(context, () => true, 'settings_disabled');
+      } else if (
+        update.events?.approvalDelayMinutes !== undefined &&
+        update.events.approvalDelayMinutes !== previous.events.approvalDelayMinutes
+      ) {
+        await rescheduleMatchingApprovalCalls(
+          context,
+          (record) => record.triggerSource === 'policy',
+          stored.events.approvalDelayMinutes,
+        );
       }
 
       return toPublicSettings(context, stored);
     },
 
     async startVerification(context) {
-      const settings = await readStoredSettings(context);
-      if (!settings.phoneNumber) {
-        throw new ApplicationError('invalid_request', 'Save a phone number before verifying it');
-      }
-      const providerConfig = await resolveProviderConfig(context, settings.provider);
-      if (!providerConfig) {
-        throw new ApplicationError(
-          'invalid_request',
-          'Configure a voice call provider and credentials before verifying your phone number',
-        );
-      }
+      const lockKey = `${dataScopeKey(context.scope)}:${context.principalId}`;
+      return withVerificationLock(lockKey, async () => {
+        const settings = await readStoredSettings(context);
+        if (!settings.phoneNumber) {
+          throw new ApplicationError('invalid_request', 'Save a phone number before verifying it');
+        }
+        const trustKey = computeTrustKey(settings.phoneNumber, settings.provider);
+        const runtime = await resolveProviderRuntime(context, settings.provider);
+        if (!runtime || !trustKey) {
+          throw new ApplicationError(
+            'invalid_request',
+            'Configure a voice call provider and credentials before verifying your phone number',
+          );
+        }
 
-      const existing = await tx(context, (t) =>
-        t.get<StoredVerification>(VERIFICATIONS_COLLECTION, context.principalId),
-      );
-      const currentTime = now();
-      if (
-        existing &&
-        +currentTime - Date.parse(existing.value.createdAt) < verificationCooldownMs
-      ) {
-        throw new ApplicationError(
-          'rate_limited',
-          'Please wait before requesting another verification call',
-        );
-      }
+        const currentTime = now();
+        const currentIso = currentTime.toISOString();
+        const verificationId = `vv_${randomUUID().replaceAll('-', '').slice(0, 20)}`;
 
-      const verificationId = `vv_${randomUUID().replaceAll('-', '').slice(0, 20)}`;
-      const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
-      const salt = randomBytes(16).toString('hex');
-      const spokenText = renderVerificationSpokenText(code, settings.locale);
+        // Atomic CAS reservation BEFORE placing the external HTTP call prevents concurrent rate-limit bypass.
+        let reserved;
+        try {
+          reserved = await tx(context, async (t) => {
+            const existing = await t.get<StoredVerification>(
+              VERIFICATIONS_COLLECTION,
+              context.principalId,
+            );
+            if (existing) {
+              if (
+                existing.value.state === 'sending' &&
+                existing.value.sendingUntil &&
+                Date.parse(existing.value.sendingUntil) > +currentTime
+              ) {
+                throw new ApplicationError(
+                  'rate_limited',
+                  'A verification call is already in progress. Please wait before trying again.',
+                );
+              }
+              if (
+                +currentTime - Date.parse(existing.value.lastAttemptAt) <
+                verificationCooldownMs
+              ) {
+                throw new ApplicationError(
+                  'rate_limited',
+                  'Please wait before requesting another verification call',
+                );
+              }
+            }
+            const reservation: StoredVerification = {
+              state: 'sending',
+              verificationId,
+              phoneNumber: settings.phoneNumber!,
+              trustKey,
+              lastAttemptAt: currentIso,
+              sendingUntil: new Date(+currentTime + VERIFICATION_SENDING_LEASE_MS).toISOString(),
+            };
+            return t.put(VERIFICATIONS_COLLECTION, {
+              id: context.principalId,
+              expectedRevision: existing?.revision ?? null,
+              value: reservation,
+            });
+          });
+        } catch (error) {
+          if (error instanceof ApplicationError && error.code === 'conflict') {
+            throw new ApplicationError(
+              'rate_limited',
+              'A verification call is already in progress. Please wait before trying again.',
+            );
+          }
+          throw error;
+        }
 
-      const controller = new AbortController();
-      controllers.add(controller);
-      let dispatch;
-      try {
-        dispatch = await providers[providerConfig.kind].placeCall(
-          providerConfig,
-          {
-            callId: verificationId,
-            idempotencyKey: `verify:${verificationId}`,
-            toPhoneNumber: settings.phoneNumber,
-            kind: 'verification',
-            category: 'verification',
-            locale: settings.locale,
-            spokenText,
-          },
-          controller.signal,
-        );
-      } finally {
-        controllers.delete(controller);
-      }
+        const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+        const salt = randomBytes(16).toString('hex');
+        const spokenText = renderVerificationSpokenText(code, settings.locale);
 
-      if (dispatch.state !== 'placed') {
-        throw new ApplicationError(
-          'unavailable',
-          dispatch.errorMessage ?? 'Unable to place verification call',
-        );
-      }
+        const controller = new AbortController();
+        controllers.add(controller);
+        let dispatch;
+        try {
+          dispatch = await runtime.provider.placeCall(
+            runtime.resolved,
+            {
+              callId: verificationId,
+              idempotencyKey: `verify:${verificationId}`,
+              toPhoneNumber: settings.phoneNumber,
+              kind: 'verification',
+              category: 'verification',
+              locale: settings.locale,
+              spokenText,
+            },
+            controller.signal,
+          );
+        } catch (error) {
+          dispatch = {
+            state: 'failed' as const,
+            errorMessage:
+              error instanceof Error ? error.message.slice(0, 200) : 'Verification call failed',
+          };
+        } finally {
+          controllers.delete(controller);
+        }
 
-      const createdAt = currentTime.toISOString();
-      const expiresAt = new Date(+currentTime + VERIFICATION_TTL_MS).toISOString();
-      await tx(context, async (t) => {
-        const row = await t.get<StoredVerification>(VERIFICATIONS_COLLECTION, context.principalId);
-        await t.put(VERIFICATIONS_COLLECTION, {
-          id: context.principalId,
-          expectedRevision: row?.revision ?? null,
-          value: {
-            verificationId,
-            phoneNumber: settings.phoneNumber!,
-            salt,
-            codeHash: hashCode(salt, code),
-            createdAt,
-            expiresAt,
-            attemptsLeft: VERIFICATION_MAX_ATTEMPTS,
-          },
+        if (dispatch.state !== 'placed') {
+          await tx(context, async (t) => {
+            const row = await t.get<StoredVerification>(
+              VERIFICATIONS_COLLECTION,
+              context.principalId,
+            );
+            if (!row || row.value.verificationId !== verificationId) return;
+            await t.put(VERIFICATIONS_COLLECTION, {
+              id: context.principalId,
+              expectedRevision: row.revision,
+              value: {
+                state: 'failed',
+                verificationId,
+                phoneNumber: settings.phoneNumber!,
+                trustKey,
+                lastAttemptAt: currentIso,
+              },
+            });
+          });
+          throw new ApplicationError(
+            'unavailable',
+            dispatch.errorMessage ?? 'Unable to place verification call',
+          );
+        }
+
+        const expiresAt = new Date(+now() + VERIFICATION_TTL_MS).toISOString();
+        await tx(context, async (t) => {
+          const row = await t.get<StoredVerification>(
+            VERIFICATIONS_COLLECTION,
+            context.principalId,
+          );
+          if (!row || row.value.verificationId !== verificationId) return;
+          await t.put(VERIFICATIONS_COLLECTION, {
+            id: context.principalId,
+            expectedRevision: row.revision ?? reserved.revision,
+            value: {
+              state: 'pending',
+              verificationId,
+              phoneNumber: settings.phoneNumber!,
+              trustKey,
+              lastAttemptAt: currentIso,
+              salt,
+              codeHash: hashCode(salt, code),
+              expiresAt,
+              attemptsLeft: VERIFICATION_MAX_ATTEMPTS,
+            },
+          });
         });
-      });
 
-      return {
-        verificationId,
-        expiresAt,
-        maskedPhoneNumber: maskPhoneNumber(settings.phoneNumber),
-        ...(dispatch.providerCallId ? { providerCallId: dispatch.providerCallId } : {}),
-      };
+        return {
+          verificationId,
+          expiresAt,
+          maskedPhoneNumber: maskPhoneNumber(settings.phoneNumber),
+          ...(dispatch.providerCallId ? { providerCallId: dispatch.providerCallId } : {}),
+        };
+      });
     },
 
     async confirmVerification(context, input: VoiceCallVerificationConfirmInput) {
       const settings = await readStoredSettings(context);
+      const currentTrustKey = computeTrustKey(settings.phoneNumber, settings.provider);
       const verification = await tx(context, (t) =>
         t.get<StoredVerification>(VERIFICATIONS_COLLECTION, context.principalId),
       );
-      if (!verification) {
+      if (
+        !verification ||
+        verification.value.state !== 'pending' ||
+        !verification.value.codeHash ||
+        !verification.value.salt ||
+        !verification.value.expiresAt
+      ) {
         throw new ApplicationError(
           'invalid_request',
           'No active phone verification found. Request a new verification call.',
         );
       }
-      if (!settings.phoneNumber || verification.value.phoneNumber !== settings.phoneNumber) {
+      if (!currentTrustKey || verification.value.trustKey !== currentTrustKey) {
         await tx(context, (t) => t.delete(VERIFICATIONS_COLLECTION, context.principalId));
         throw new ApplicationError(
           'invalid_request',
-          'Phone number changed after verification started. Request a new verification call.',
+          'Phone number or voice provider changed after verification started. Request a new verification call.',
         );
       }
       if (Date.parse(verification.value.expiresAt) <= +now()) {
@@ -1001,7 +1412,7 @@ export function createVoiceCallService(
       const actual = Buffer.from(hashCode(verification.value.salt, input.code), 'hex');
       const matched = expected.length === actual.length && timingSafeEqual(expected, actual);
       if (!matched) {
-        const remaining = verification.value.attemptsLeft - 1;
+        const remaining = (verification.value.attemptsLeft ?? 1) - 1;
         await tx(context, async (t) => {
           if (remaining <= 0) {
             await t.delete(VERIFICATIONS_COLLECTION, context.principalId);
@@ -1024,10 +1435,20 @@ export function createVoiceCallService(
       const verifiedAt = now().toISOString();
       const updated = await tx(context, async (t) => {
         const row = await t.get<StoredVoiceCallSettings>(SETTINGS_COLLECTION, context.principalId);
+        const current = normalizeSettings(row?.value);
+        if (
+          computeTrustKey(current.phoneNumber, current.provider) !== verification.value.trustKey
+        ) {
+          throw new ApplicationError(
+            'invalid_request',
+            'Phone number or voice provider changed during verification. Request a new verification call.',
+          );
+        }
         const next: StoredVoiceCallSettings = {
-          ...normalizeSettings(row?.value),
+          ...current,
           phoneNumberVerified: true,
           verifiedAt,
+          verifiedTrustKey: verification.value.trustKey,
         };
         await t.put(SETTINGS_COLLECTION, {
           id: context.principalId,
@@ -1042,14 +1463,14 @@ export function createVoiceCallService(
 
     async sendTestCall(context) {
       const settings = await readStoredSettings(context);
-      if (!settings.phoneNumber || !settings.phoneNumberVerified) {
+      if (!isVerifiedForCurrentBoundary(settings)) {
         throw new ApplicationError(
           'invalid_request',
-          'Verify your phone number before sending a test call',
+          'Verify your phone number for the current voice provider before sending a test call',
         );
       }
-      const providerConfig = await resolveProviderConfig(context, settings.provider);
-      if (!providerConfig) {
+      const runtime = await resolveProviderRuntime(context, settings.provider);
+      if (!runtime) {
         throw new ApplicationError(
           'invalid_request',
           'Configure a voice call provider and credentials before sending a test call',
@@ -1072,7 +1493,7 @@ export function createVoiceCallService(
       if (!settings.enabled) {
         throw new ApplicationError('forbidden', 'Phone call notifications are disabled');
       }
-      if (!settings.phoneNumber || !settings.phoneNumberVerified) {
+      if (!isVerifiedForCurrentBoundary(settings)) {
         throw new ApplicationError(
           'invalid_request',
           'Verify your phone number before setting a phone call escalation rule',
@@ -1084,7 +1505,19 @@ export function createVoiceCallService(
           'Phone calls for pending approvals are disabled in settings',
         );
       }
-      const id = watchStorageId(context.principalId, input.conversationId);
+
+      const scope: VoiceCallWatchScope = input.scope ?? 'run';
+      if (scope === 'run' && !input.runId) {
+        throw new ApplicationError(
+          'invalid_request',
+          'runId is required for a task/run-scoped approval watch',
+        );
+      }
+
+      const id =
+        scope === 'run'
+          ? runWatchStorageId(context.principalId, input.runId!)
+          : conversationWatchStorageId(context.principalId, input.conversationId);
       const timestamp = now().toISOString();
       const stored = await tx(context, async (t) => {
         const row = await t.get<StoredWatch>(WATCHES_COLLECTION, id);
@@ -1092,6 +1525,8 @@ export function createVoiceCallService(
           watchId: row?.value.watchId ?? `vw_${randomUUID().replaceAll('-', '').slice(0, 20)}`,
           principalId: context.principalId,
           conversationId: input.conversationId,
+          scope,
+          ...(scope === 'run' && input.runId ? { runId: input.runId } : {}),
           category: 'approval_pending',
           delayMinutes: input.delayMinutes,
           createdAt: row?.value.createdAt ?? timestamp,
@@ -1105,13 +1540,25 @@ export function createVoiceCallService(
         return value;
       });
 
-      // If an approval is already waiting in this conversation, schedule its escalation right away.
+      // Reschedule any already-scheduled approval escalations covered by this watch.
+      await rescheduleMatchingApprovalCalls(
+        context,
+        (record) =>
+          scope === 'run'
+            ? record.runId === input.runId
+            : record.conversationId === input.conversationId && record.watchScope !== 'run',
+        input.delayMinutes,
+      );
+
+      // If an approval is already waiting in this conversation/run, schedule (or reopen if cancelled) its escalation.
       if (deps.listPendingApprovalsForConversation) {
         const pending = await deps.listPendingApprovalsForConversation(
           context,
           input.conversationId,
+          scope === 'run' ? input.runId : undefined,
         );
         for (const approval of pending) {
+          if (scope === 'run' && approval.runId !== input.runId) continue;
           await scheduleCallInternal(context, {
             category: 'approval_pending',
             delayMinutes: input.delayMinutes,
@@ -1119,6 +1566,7 @@ export function createVoiceCallService(
             runId: approval.runId,
             approvalId: approval.approvalId,
             approvalRef: approval.approvalRef,
+            watchScope: scope,
             dedupeKey: `approval:${input.conversationId}:${approval.runId}:${approval.approvalRef}`,
             triggerSource: 'agent_request',
           });
@@ -1129,14 +1577,26 @@ export function createVoiceCallService(
       return view;
     },
 
-    async cancelWatch(context, conversationId) {
-      await tx(context, (t) =>
-        t.delete(WATCHES_COLLECTION, watchStorageId(context.principalId, conversationId)),
-      );
+    async cancelWatch(context, conversationId, options) {
+      const scope = options?.scope;
+      await tx(context, async (t) => {
+        if (!scope || scope === 'conversation') {
+          await t.delete(
+            WATCHES_COLLECTION,
+            conversationWatchStorageId(context.principalId, conversationId),
+          );
+        }
+        if ((!scope || scope === 'run') && options?.runId) {
+          await t.delete(WATCHES_COLLECTION, runWatchStorageId(context.principalId, options.runId));
+        }
+      });
       await cancelMatchingScheduled(
         context,
         (record) =>
-          record.category === 'approval_pending' && record.conversationId === conversationId,
+          record.category === 'approval_pending' &&
+          (scope === 'run' && options?.runId
+            ? record.runId === options.runId
+            : record.conversationId === conversationId),
         'user_cancelled',
       );
     },
@@ -1149,25 +1609,68 @@ export function createVoiceCallService(
 
     async listCalls(context, query?: VoiceCallListQuery): Promise<Page<VoiceCallRecord>> {
       const limit = Math.min(Math.max(query?.limit ?? 20, 1), 100);
-      const records = (await listAllPrincipalRecords(context))
-        .filter((item) => {
-          if (query?.conversationId && item.conversationId !== query.conversationId) return false;
-          if (!query?.state) return true;
-          if (query.state === 'active') {
-            return (
-              item.state === 'scheduled' || item.state === 'dialing' || item.state === 'placed'
-            );
-          }
-          return item.state === query.state;
-        })
-        .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
+      const offset = query?.cursor ? Math.max(0, Number.parseInt(query.cursor, 10) || 0) : 0;
 
-      const offset = query?.cursor ? Number.parseInt(query.cursor, 10) || 0 : 0;
-      const slice = records.slice(offset, offset + limit).map(toPublicRecord);
-      const nextOffset = offset + slice.length;
+      if (query?.state === 'active') {
+        const active = (await loadActivePrincipalRecords(context))
+          .filter((item) => !query.conversationId || item.conversationId === query.conversationId)
+          .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
+        const slice = active.slice(offset, offset + limit).map(toPublicRecord);
+        const nextOffset = offset + slice.length;
+        return {
+          items: slice,
+          ...(nextOffset < active.length ? { nextCursor: String(nextOffset) } : {}),
+        };
+      }
+
+      const historyIds = await tx(context, async (t) => {
+        const indexRow = await t.get<CallIdIndex>(HISTORY_INDEX_COLLECTION, context.principalId);
+        return indexRow?.value.ids ?? [];
+      });
+
+      if (historyIds.length === 0) {
+        return { items: [] };
+      }
+
+      if (!query?.state && !query?.conversationId) {
+        const pageIds = historyIds.slice(offset, offset + limit);
+        const rows = await tx(context, (t) =>
+          t.getMany<StoredCallRecord>(REQUESTS_COLLECTION, pageIds),
+        );
+        const items = rows
+          .map((row) => row.value)
+          .filter((record) => record.principalId === context.principalId)
+          .map(toPublicRecord);
+        const nextOffset = offset + pageIds.length;
+        return {
+          items,
+          ...(nextOffset < historyIds.length ? { nextCursor: String(nextOffset) } : {}),
+        };
+      }
+
+      // Bounded batched scan over newest-first history index for filtered queries.
+      const matched: VoiceCallRecord[] = [];
+      let idx = offset;
+      const batchSize = Math.max(limit * 2, 20);
+      while (idx < historyIds.length && matched.length < limit) {
+        const batchIds = historyIds.slice(idx, idx + batchSize);
+        const rows = await tx(context, (t) =>
+          t.getMany<StoredCallRecord>(REQUESTS_COLLECTION, batchIds),
+        );
+        const byId = new Map(rows.map((row) => [row.value.callId, row.value]));
+        for (let i = 0; i < batchIds.length && matched.length < limit; i++) {
+          idx++;
+          const record = byId.get(batchIds[i]!);
+          if (!record || record.principalId !== context.principalId) continue;
+          if (query.conversationId && record.conversationId !== query.conversationId) continue;
+          if (query.state && record.state !== query.state) continue;
+          matched.push(toPublicRecord(record));
+        }
+      }
+
       return {
-        items: slice,
-        ...(nextOffset < records.length ? { nextCursor: String(nextOffset) } : {}),
+        items: matched,
+        ...(idx < historyIds.length ? { nextCursor: String(idx) } : {}),
       };
     },
 
@@ -1185,20 +1688,25 @@ export function createVoiceCallService(
         const settings = await readStoredSettings(context);
         if (
           !settings.enabled ||
-          !settings.phoneNumberVerified ||
+          !isVerifiedForCurrentBoundary(settings) ||
           !settings.events.approvalPending
         ) {
           return;
         }
         const resolved = deps.resolveRun ? await deps.resolveRun(context, runId) : null;
         if (!resolved) return;
-        const watch = await tx(context, (t) =>
-          t.get<StoredWatch>(
-            WATCHES_COLLECTION,
-            watchStorageId(context.principalId, resolved.conversationId),
-          ),
+
+        const [runWatch, convWatch] = await tx(context, (t) =>
+          Promise.all([
+            t.get<StoredWatch>(WATCHES_COLLECTION, runWatchStorageId(context.principalId, runId)),
+            t.get<StoredWatch>(
+              WATCHES_COLLECTION,
+              conversationWatchStorageId(context.principalId, resolved.conversationId),
+            ),
+          ]),
         );
-        const delayMinutes = watch?.value.delayMinutes ?? settings.events.approvalDelayMinutes;
+        const watch = runWatch?.value ?? convWatch?.value;
+        const delayMinutes = watch?.delayMinutes ?? settings.events.approvalDelayMinutes;
         await scheduleCallInternal(context, {
           category: 'approval_pending',
           delayMinutes,
@@ -1206,6 +1714,7 @@ export function createVoiceCallService(
           runId,
           approvalId: event.request.id,
           approvalRef: event.approvalRef,
+          ...(watch ? { watchScope: watch.scope } : {}),
           dedupeKey: `approval:${resolved.conversationId}:${runId}:${event.approvalRef}`,
           triggerSource: watch ? 'agent_request' : 'policy',
         });
@@ -1224,6 +1733,10 @@ export function createVoiceCallService(
       }
 
       if (event.type === 'terminal') {
+        // Expire any run-scoped watch automatically when the task/run finishes.
+        await tx(context, (t) =>
+          t.delete(WATCHES_COLLECTION, runWatchStorageId(context.principalId, runId)),
+        );
         await cancelMatchingScheduled(
           context,
           (record) => record.runId === runId && record.category === 'approval_pending',
@@ -1234,9 +1747,9 @@ export function createVoiceCallService(
 
     async resume(context) {
       if (closed) return;
-      const records = await listAllPrincipalRecords(context);
+      const active = await loadActivePrincipalRecords(context);
       const currentTime = +now();
-      for (const record of records) {
+      for (const record of active) {
         if (record.state === 'dialing') {
           // A call in dialing state across a restart has an unknown external outcome; never redial.
           const updated = await tx(context, async (t) => {
@@ -1255,6 +1768,13 @@ export function createVoiceCallService(
               expectedRevision: row.revision,
               value: next,
             });
+            await updateIndexesInTx(
+              t,
+              context.principalId,
+              record.callId,
+              'unknown_outcome',
+              false,
+            );
             return next;
           });
           if (updated) await notifyOutcomeSafely(context, toPublicRecord(updated));
@@ -1269,6 +1789,13 @@ export function createVoiceCallService(
             scheduleTimer(context, timerKey(context, record.callId), record.scheduledFor, () =>
               executeCall(context, record.callId),
             );
+          }
+          continue;
+        }
+        if (record.state === 'placed' && record.providerId && record.providerCallId) {
+          const placedAt = Date.parse(record.attemptedAt ?? record.updatedAt);
+          if (Number.isFinite(placedAt) && currentTime - placedAt <= statusPollMaxAgeMs) {
+            scheduleStatusPoll(context, record.callId, record.providerId, record.providerCallId, 0);
           }
         }
       }

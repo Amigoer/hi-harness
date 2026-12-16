@@ -27,11 +27,11 @@ On macOS and Windows, open the pet panel to review a short command or an app con
 Urgent phone calls are off by default. When you are away from your computer, you can configure hi harness to call your verified phone number if an approval sits unanswered past a delay or when you ask to be called for a specific urgent alert.
 
 1. Open **Settings → Output rules → Urgent phone calls**.
-2. Configure your own outbound voice provider (**Twilio Voice** with Account SID, From number, and Auth Token, or a **Custom HTTP Webhook** endpoint). Secrets are stored in the local credential store and are never returned to the UI.
-3. Enter your phone number in E.164 format (for example `+14155550199`), request a verification call, and enter the 6-digit code to verify ownership. Changing the phone number clears verification and turns calls off until you verify the new number.
+2. Configure your own outbound voice provider (**Twilio Voice** with Account SID, From number, and Auth Token, or a **Custom HTTP Webhook** endpoint with an optional status polling URL). Secrets are stored per provider destination in the local credential store and are never returned to the UI.
+3. Enter your phone number in E.164 format (for example `+14155550199`), request a verification call, and enter the 6-digit code to verify ownership. Changing the phone number, voice provider, or destination account/endpoint clears verification, removes old destination credentials, and turns calls off until you verify again.
 4. Enable urgent phone calls, choose which events warrant a call (such as unanswered approvals with a wait time, or urgent alerts), and configure quiet hours.
 
-You can also ask in chat—for example, _"If this task needs my approval and I haven’t responded in 10 minutes, call me."_
+You can also ask in chat—for example, _"If this task needs my approval and I haven’t responded in 10 minutes, call me."_ By default, a chat-requested approval watch applies only to the current task run and expires automatically when that run finishes.
 
 - If you handle the approval before the delay expires, hi harness cancels the scheduled call automatically.
 - Spoken prompts stay brief and omit sensitive task content, including when a call reaches voicemail.

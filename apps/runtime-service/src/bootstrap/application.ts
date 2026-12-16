@@ -1238,6 +1238,7 @@ async function startWithProvider(
   const voiceCallSecrets = createRuntimeSecretStore(
     join(config.storage.dataRoot, 'auth', 'voice-calls.json'),
   );
+  let standaloneVoiceCalls: ReturnType<typeof createRuntimeVoiceCalls> | undefined;
   if (config.runtimeConfigPath && !dependencies.execution && !dependencies.createExecution) {
     try {
       nativeRuntime = await assembleRuntime(
@@ -1528,6 +1529,7 @@ async function startWithProvider(
       );
       memoryProcessing?.resume(context);
       await conversations.resume(context);
+      await standaloneVoiceCalls?.resume(context);
       await taskNudge?.resume(context);
       await resumeTaskConfirmations?.(context);
       await goalDefaultSchedules?.resume(context);
@@ -2895,7 +2897,7 @@ async function startWithProvider(
       };
     const { sidechatTitleSettings, outputReviewModels } =
       nativeRuntime ?? modelSettingsRoutes(storage, modelSettings);
-    const standaloneVoiceCalls = nativeRuntime
+    standaloneVoiceCalls = nativeRuntime
       ? undefined
       : createRuntimeVoiceCalls({
           storage,

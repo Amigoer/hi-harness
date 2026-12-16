@@ -41,7 +41,11 @@ import type {
   ToolInvocation,
   ToolOrigin,
 } from '@hi-harness/contracts';
-import { ApplicationError, allowsFreshBackgroundTool } from '@hi-harness/contracts';
+import {
+  ApplicationError,
+  allowsFreshBackgroundTool,
+  goalContactDenial,
+} from '@hi-harness/contracts';
 import { createUnifiedOutput } from './conversations/unified-output.js';
 import { createRuntimeVoiceCalls } from './conversations/voice-calls.js';
 import { modelSettingsRoutes } from './conversations/inference-model-catalog.js';
@@ -648,13 +652,35 @@ export async function assembleRuntime(
     request: (...args) => outputs.request(...args),
     get: (...args) => outputs.get(...args),
   });
-  const voiceCallTools = createVoiceCallToolService({
-    settings: (...args) => voiceCalls.settings(...args),
-    setWatch: (...args) => voiceCalls.setWatch(...args),
-    cancelWatch: (...args) => voiceCalls.cancelWatch(...args),
-    scheduleCall: (...args) => voiceCalls.scheduleCall(...args),
-    cancelCall: (...args) => voiceCalls.cancelCall(...args),
-  });
+  const voiceCallTools = createVoiceCallToolService(
+    {
+      settings: (...args) => voiceCalls.settings(...args),
+      setWatch: (...args) => voiceCalls.setWatch(...args),
+      cancelWatch: (...args) => voiceCalls.cancelWatch(...args),
+      scheduleCall: (...args) => voiceCalls.scheduleCall(...args),
+      cancelCall: (...args) => voiceCalls.cancelCall(...args),
+    },
+    {
+      async authorizeOrigin(context, origin, toolName) {
+        if (origin.freshBackground) {
+          return 'Outbound phone calls are not permitted from isolated background sessions.';
+        }
+        let isGoal = false;
+        try {
+          const conversation = await bundle.conversations.get(context, origin.conversationId);
+          isGoal = Boolean(conversation.goalId);
+        } catch {
+          return 'Conversation context could not be verified for outbound phone calls.';
+        }
+        const goalDenial = goalContactDenial(isGoal, origin.trigger);
+        if (goalDenial) return goalDenial;
+        if (origin.trigger?.kind !== 'human') {
+          return `Tool "${toolName}" requires an explicit human-initiated conversation turn.`;
+        }
+        return null;
+      },
+    },
+  );
   const artifactTools = createArtifactToolService({
     present: (ctx, input, call) =>
       bundle.conversations.presentArtifacts(ctx, { artifacts: artifactItems(input) }, call),

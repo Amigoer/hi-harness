@@ -2,8 +2,7 @@ import { z } from 'zod';
 import type { Page, PageQuery, RequestContext } from './common.js';
 import { defaultOutputQuietHours } from './output.js';
 
-export const voiceCallProviderKinds = ['twilio', 'webhook'] as const;
-export type VoiceCallProviderKind = (typeof voiceCallProviderKinds)[number];
+export const VOICE_CALL_PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 export const voiceCallEventCategories = [
   'approval_pending',
@@ -31,6 +30,9 @@ export type VoiceCallRecordState = (typeof voiceCallRecordStates)[number];
 export const voiceCallQuietModes = ['inherit', 'custom', 'off'] as const;
 export type VoiceCallQuietMode = (typeof voiceCallQuietModes)[number];
 
+export const voiceCallWatchScopes = ['run', 'conversation'] as const;
+export type VoiceCallWatchScope = (typeof voiceCallWatchScopes)[number];
+
 export const E164_PHONE_PATTERN = /^\+[1-9]\d{6,14}$/;
 
 export const VoiceCallPhoneNumberSchema = z
@@ -38,46 +40,44 @@ export const VoiceCallPhoneNumberSchema = z
   .trim()
   .regex(E164_PHONE_PATTERN, 'Phone number must be in E.164 format (for example +14155550100)');
 
-const httpUrlSchema = z
-  .string()
-  .trim()
-  .url()
-  .refine(
-    (value) => value.startsWith('https://') || value.startsWith('http://'),
-    'URL must use http:// or https://',
-  );
+export interface VoiceCallProviderFieldDescriptor {
+  key: string;
+  kind: 'text' | 'tel' | 'url' | 'secret';
+  required: boolean;
+  label: string;
+  placeholder?: string;
+  localization?: {
+    'zh-CN'?: { label?: string; placeholder?: string };
+  };
+}
 
-export const VoiceCallProviderInputSchema = z.discriminatedUnion('kind', [
-  z.strictObject({
-    kind: z.literal('twilio'),
-    accountSid: z.string().trim().min(1).max(128),
-    fromNumber: VoiceCallPhoneNumberSchema,
-    baseUrl: httpUrlSchema.optional(),
-    authToken: z.string().trim().min(1).max(512).optional(),
-  }),
-  z.strictObject({
-    kind: z.literal('webhook'),
-    endpointUrl: httpUrlSchema,
-    authToken: z.string().trim().min(1).max(512).optional(),
-    signingSecret: z.string().trim().min(1).max(512).optional(),
-  }),
-]);
-export type VoiceCallProviderInput = z.infer<typeof VoiceCallProviderInputSchema>;
+export interface VoiceCallProviderDescriptor {
+  id: string;
+  name: string;
+  description: string;
+  supportsStatusPolling: boolean;
+  fields: readonly VoiceCallProviderFieldDescriptor[];
+  localization?: {
+    'zh-CN'?: { name?: string; description?: string };
+  };
+}
 
-export type VoiceCallProviderView =
-  | {
-      kind: 'twilio';
-      accountSid: string;
-      fromNumber: string;
-      baseUrl?: string;
-      hasAuthToken: boolean;
-    }
-  | {
-      kind: 'webhook';
-      endpointUrl: string;
-      hasAuthToken: boolean;
-      hasSigningSecret: boolean;
-    };
+export const VoiceCallProviderSelectionInputSchema = z.strictObject({
+  id: z.string().trim().regex(VOICE_CALL_PROVIDER_ID_PATTERN, 'Invalid voice provider id'),
+  config: z
+    .record(z.string().trim().min(1).max(64), z.string().trim().max(2048))
+    .optional()
+    .default({}),
+  secrets: z.record(z.string().trim().min(1).max(64), z.string().trim().max(2048)).optional(),
+});
+export type VoiceCallProviderSelectionInput = z.infer<typeof VoiceCallProviderSelectionInputSchema>;
+
+export interface VoiceCallProviderSelectionView {
+  id: string;
+  config: Record<string, string>;
+  configuredSecrets: Record<string, boolean>;
+  supportsStatusPolling: boolean;
+}
 
 export const VoiceCallEventsConfigSchema = z.strictObject({
   approvalPending: z.boolean().optional(),
@@ -120,7 +120,7 @@ export interface VoiceCallSettings {
   phoneNumberVerified: boolean;
   verifiedAt: string | null;
   locale: VoiceCallLocale;
-  provider: VoiceCallProviderView | null;
+  provider: VoiceCallProviderSelectionView | null;
   events: VoiceCallEventsConfig;
   quietHours: VoiceCallQuietHours;
 }
@@ -129,7 +129,7 @@ export const VoiceCallSettingsUpdateSchema = z.strictObject({
   enabled: z.boolean().optional(),
   phoneNumber: VoiceCallPhoneNumberSchema.nullable().optional(),
   locale: z.enum(voiceCallLocales).optional(),
-  provider: VoiceCallProviderInputSchema.nullable().optional(),
+  provider: VoiceCallProviderSelectionInputSchema.nullable().optional(),
   events: VoiceCallEventsConfigSchema.optional(),
   quietHours: VoiceCallQuietHoursUpdateSchema.optional(),
 });
@@ -184,7 +184,7 @@ export interface VoiceCallRecord {
   updatedAt: string;
   attemptedAt?: string;
   completedAt?: string;
-  providerKind?: VoiceCallProviderKind;
+  providerId?: string;
   providerCallId?: string;
   maskedPhoneNumber?: string;
   errorCode?: string;
@@ -193,6 +193,8 @@ export interface VoiceCallRecord {
 
 export const VoiceCallWatchInputSchema = z.strictObject({
   conversationId: z.string().trim().min(1).max(160),
+  scope: z.enum(voiceCallWatchScopes).default('run'),
+  runId: z.string().trim().min(1).max(160).optional(),
   category: z.literal('approval_pending').default('approval_pending'),
   delayMinutes: z.number().int().min(1).max(1440),
 });
@@ -201,6 +203,8 @@ export type VoiceCallWatchInput = z.infer<typeof VoiceCallWatchInputSchema>;
 export interface VoiceCallWatch {
   watchId: string;
   conversationId: string;
+  scope: VoiceCallWatchScope;
+  runId?: string;
   category: 'approval_pending';
   delayMinutes: number;
   createdAt: string;
@@ -213,6 +217,7 @@ export interface VoiceCallListQuery extends Partial<PageQuery> {
 }
 
 export interface VoiceCallService {
+  listProviders(): readonly VoiceCallProviderDescriptor[];
   settings(context: RequestContext, update?: VoiceCallSettingsUpdate): Promise<VoiceCallSettings>;
   startVerification(context: RequestContext): Promise<VoiceCallVerificationStartResult>;
   confirmVerification(
@@ -225,7 +230,11 @@ export interface VoiceCallService {
     input: VoiceCallScheduleInput & { triggerSource?: VoiceCallTriggerSource },
   ): Promise<VoiceCallRecord>;
   setWatch(context: RequestContext, input: VoiceCallWatchInput): Promise<VoiceCallWatch>;
-  cancelWatch(context: RequestContext, conversationId: string): Promise<void>;
+  cancelWatch(
+    context: RequestContext,
+    conversationId: string,
+    options?: { scope?: VoiceCallWatchScope; runId?: string },
+  ): Promise<void>;
   cancelCall(context: RequestContext, callId: string, reason?: string): Promise<VoiceCallRecord>;
   listCalls(context: RequestContext, query?: VoiceCallListQuery): Promise<Page<VoiceCallRecord>>;
   getCall(context: RequestContext, callId: string): Promise<VoiceCallRecord>;

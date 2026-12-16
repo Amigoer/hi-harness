@@ -6,8 +6,8 @@ import {
   E164_PHONE_PATTERN,
   type VoiceCallEventCategory,
   type VoiceCallLocale,
-  type VoiceCallProviderInput,
-  type VoiceCallProviderKind,
+  type VoiceCallProviderDescriptor,
+  type VoiceCallProviderFieldDescriptor,
   type VoiceCallQuietMode,
   type VoiceCallRecord,
   type VoiceCallRecordState,
@@ -63,13 +63,54 @@ function stateToneClass(state: VoiceCallRecordState): string {
   return 'voice-call-status-muted';
 }
 
-function providerReady(settings: VoiceCallSettings): boolean {
+function localizedProviderName(descriptor: VoiceCallProviderDescriptor): string {
+  if (desktopLanguage() === 'zh-CN' && descriptor.localization?.['zh-CN']?.name) {
+    return descriptor.localization['zh-CN'].name;
+  }
+  return descriptor.name;
+}
+
+function localizedFieldLabel(field: VoiceCallProviderFieldDescriptor): string {
+  if (desktopLanguage() === 'zh-CN' && field.localization?.['zh-CN']?.label) {
+    return field.localization['zh-CN'].label;
+  }
+  return field.label;
+}
+
+function localizedFieldPlaceholder(field: VoiceCallProviderFieldDescriptor): string | undefined {
+  if (desktopLanguage() === 'zh-CN' && field.localization?.['zh-CN']?.placeholder) {
+    return field.localization['zh-CN'].placeholder;
+  }
+  return field.placeholder;
+}
+
+function providerReady(
+  settings: VoiceCallSettings,
+  providers: readonly VoiceCallProviderDescriptor[],
+): boolean {
   if (!settings.provider) return false;
-  if (settings.provider.kind === 'twilio') return settings.provider.hasAuthToken;
-  return Boolean(settings.provider.endpointUrl);
+  const descriptor = providers.find((item) => item.id === settings.provider?.id);
+  if (!descriptor) return false;
+  for (const field of descriptor.fields) {
+    if (!field.required) continue;
+    if (field.kind === 'secret') {
+      if (!settings.provider.configuredSecrets[field.key]) return false;
+    } else if (!settings.provider.config[field.key]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function inputTypeForField(kind: VoiceCallProviderFieldDescriptor['kind']): string {
+  if (kind === 'secret') return 'password';
+  if (kind === 'tel') return 'tel';
+  if (kind === 'url') return 'url';
+  return 'text';
 }
 
 export function VoiceCallSettings() {
+  const [providers, setProviders] = useState<readonly VoiceCallProviderDescriptor[]>([]);
   const [settings, setSettings] = useState<VoiceCallSettings>();
   const [records, setRecords] = useState<readonly VoiceCallRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -81,31 +122,23 @@ export function VoiceCallSettings() {
   );
 
   const [phoneInput, setPhoneInput] = useState('');
-  const [providerKind, setProviderKind] = useState<VoiceCallProviderKind>('twilio');
-  const [twilioAccountSid, setTwilioAccountSid] = useState('');
-  const [twilioFromNumber, setTwilioFromNumber] = useState('');
-  const [twilioBaseUrl, setTwilioBaseUrl] = useState('');
-  const [twilioAuthToken, setTwilioAuthToken] = useState('');
-  const [webhookEndpointUrl, setWebhookEndpointUrl] = useState('');
-  const [webhookAuthToken, setWebhookAuthToken] = useState('');
-  const [webhookSigningSecret, setWebhookSigningSecret] = useState('');
+  const [selectedProviderId, setSelectedProviderId] = useState('');
+  const [configDrafts, setConfigDrafts] = useState<Record<string, string>>({});
+  const [secretDrafts, setSecretDrafts] = useState<Record<string, string>>({});
 
   const [verificationSentTo, setVerificationSentTo] = useState<string | null>(null);
   const [verificationCode, setVerificationCode] = useState('');
   const [invalidCustomQuiet, setInvalidCustomQuiet] = useState(false);
   const quietErrorId = useId();
 
-  function syncDrafts(next: VoiceCallSettings) {
+  function syncDrafts(
+    next: VoiceCallSettings,
+    availableProviders: readonly VoiceCallProviderDescriptor[],
+  ) {
     setPhoneInput(next.phoneNumber ?? '');
-    if (next.provider?.kind === 'twilio') {
-      setProviderKind('twilio');
-      setTwilioAccountSid(next.provider.accountSid);
-      setTwilioFromNumber(next.provider.fromNumber);
-      setTwilioBaseUrl(next.provider.baseUrl ?? '');
-    } else if (next.provider?.kind === 'webhook') {
-      setProviderKind('webhook');
-      setWebhookEndpointUrl(next.provider.endpointUrl);
-    }
+    const providerId = next.provider?.id ?? availableProviders[0]?.id ?? '';
+    setSelectedProviderId(providerId);
+    setConfigDrafts(next.provider ? { ...next.provider.config } : {});
   }
 
   async function refreshRecords() {
@@ -121,11 +154,16 @@ export function VoiceCallSettings() {
     let active = true;
     setLoading(true);
     setLoadFailed(false);
-    Promise.all([client.voiceCallSettings(), client.voiceCallRecords({ limit: 10 })]).then(
-      ([loadedSettings, loadedRecords]) => {
+    Promise.all([
+      client.voiceCallProviders(),
+      client.voiceCallSettings(),
+      client.voiceCallRecords({ limit: 10 }),
+    ]).then(
+      ([loadedProviders, loadedSettings, loadedRecords]) => {
         if (!active) return;
+        setProviders(loadedProviders);
         setSettings(loadedSettings);
-        syncDrafts(loadedSettings);
+        syncDrafts(loadedSettings, loadedProviders);
         setRecords(loadedRecords.items);
         setLoading(false);
       },
@@ -146,7 +184,7 @@ export function VoiceCallSettings() {
     try {
       const updated = await client.saveVoiceCallSettings(update);
       setSettings(updated);
-      syncDrafts(updated);
+      syncDrafts(updated, providers);
       if (successMessage) setFeedback({ tone: 'default', text: successMessage });
       await refreshRecords();
       return updated;
@@ -197,13 +235,25 @@ export function VoiceCallSettings() {
     );
   }
 
-  const canVerify = Boolean(settings.phoneNumber && providerReady(settings));
+  const activeDescriptor =
+    providers.find((item) => item.id === selectedProviderId) ?? providers[0] ?? null;
+  const canVerify = Boolean(settings.phoneNumber && providerReady(settings, providers));
   const canEnable = Boolean(
-    settings.phoneNumber && settings.phoneNumberVerified && providerReady(settings),
+    settings.phoneNumber && settings.phoneNumberVerified && providerReady(settings, providers),
   );
   const delayChoices = delayPresets.includes(settings.events.approvalDelayMinutes)
     ? delayPresets
     : [...delayPresets, settings.events.approvalDelayMinutes].sort((a, b) => a - b);
+
+  function handleSelectProvider(providerId: string) {
+    setSelectedProviderId(providerId);
+    setSecretDrafts({});
+    if (settings?.provider?.id === providerId) {
+      setConfigDrafts({ ...settings.provider.config });
+    } else {
+      setConfigDrafts({});
+    }
+  }
 
   async function handleSavePhone() {
     const trimmed = phoneInput.trim();
@@ -222,50 +272,72 @@ export function VoiceCallSettings() {
     await saveUpdate({ phoneNumber: trimmed }, t('settings.voiceCall.phoneSaved'));
   }
 
+  const sameTarget = Boolean(
+    activeDescriptor &&
+      settings.provider?.id === activeDescriptor.id &&
+      activeDescriptor.fields
+        .filter((field) => field.kind !== 'secret')
+        .every(
+          (field) =>
+            (configDrafts[field.key] ?? '').trim() ===
+            (settings.provider?.config[field.key] ?? '').trim(),
+        ),
+  );
+
   async function handleSaveProvider() {
-    let provider: VoiceCallProviderInput;
-    if (providerKind === 'twilio') {
-      const accountSid = twilioAccountSid.trim();
-      const fromNumber = twilioFromNumber.trim();
-      const baseUrl = twilioBaseUrl.trim();
-      const authToken = twilioAuthToken.trim();
-      const hasExistingToken =
-        settings?.provider?.kind === 'twilio' && settings.provider.hasAuthToken;
-      if (
-        !accountSid ||
-        !E164_PHONE_PATTERN.test(fromNumber) ||
-        (!authToken && !hasExistingToken)
-      ) {
-        setFeedback({ tone: 'danger', text: t('settings.voiceCall.twilioIncomplete') });
-        return;
+    if (!activeDescriptor) return;
+    const config: Record<string, string> = {};
+    const secrets: Record<string, string> = {};
+
+    for (const field of activeDescriptor.fields) {
+      if (field.kind === 'secret') {
+        const value = (secretDrafts[field.key] ?? '').trim();
+        const hasSaved = Boolean(sameTarget && settings?.provider?.configuredSecrets[field.key]);
+        if (value) {
+          secrets[field.key] = value;
+        } else if (field.required && !hasSaved) {
+          setFeedback({ tone: 'danger', text: t('settings.voiceCall.providerFieldsIncomplete') });
+          return;
+        }
+      } else {
+        const value = (configDrafts[field.key] ?? '').trim();
+        if (!value) {
+          if (field.required) {
+            setFeedback({ tone: 'danger', text: t('settings.voiceCall.providerFieldsIncomplete') });
+            return;
+          }
+        } else {
+          if (field.kind === 'tel' && !E164_PHONE_PATTERN.test(value)) {
+            setFeedback({ tone: 'danger', text: t('settings.voiceCall.invalidPhone') });
+            return;
+          }
+          if (
+            field.kind === 'url' &&
+            !value.startsWith('https://') &&
+            !value.startsWith('http://')
+          ) {
+            setFeedback({ tone: 'danger', text: t('settings.voiceCall.providerFieldsIncomplete') });
+            return;
+          }
+          config[field.key] = value;
+        }
       }
-      provider = {
-        kind: 'twilio',
-        accountSid,
-        fromNumber,
-        ...(baseUrl ? { baseUrl } : {}),
-        ...(authToken ? { authToken } : {}),
-      };
-    } else {
-      const endpointUrl = webhookEndpointUrl.trim();
-      const authToken = webhookAuthToken.trim();
-      const signingSecret = webhookSigningSecret.trim();
-      if (!endpointUrl.startsWith('https://') && !endpointUrl.startsWith('http://')) {
-        setFeedback({ tone: 'danger', text: t('settings.voiceCall.webhookIncomplete') });
-        return;
-      }
-      provider = {
-        kind: 'webhook',
-        endpointUrl,
-        ...(authToken ? { authToken } : {}),
-        ...(signingSecret ? { signingSecret } : {}),
-      };
     }
-    const updated = await saveUpdate({ provider }, t('settings.voiceCall.providerSaved'));
+
+    const updated = await saveUpdate(
+      {
+        provider: {
+          id: activeDescriptor.id,
+          config,
+          ...(Object.keys(secrets).length > 0 ? { secrets } : {}),
+        },
+      },
+      t('settings.voiceCall.providerSaved'),
+    );
     if (updated) {
-      setTwilioAuthToken('');
-      setWebhookAuthToken('');
-      setWebhookSigningSecret('');
+      setSecretDrafts({});
+      setVerificationSentTo(null);
+      setVerificationCode('');
     }
   }
 
@@ -326,13 +398,21 @@ export function VoiceCallSettings() {
     try {
       const record = await client.sendVoiceCallTest();
       await refreshRecords();
-      setFeedback({
-        tone: record.state === 'failed' ? 'danger' : 'default',
-        text:
-          record.state === 'failed'
-            ? (record.errorMessage ?? t('settings.voiceCall.testFailed'))
-            : t('settings.voiceCall.testPlaced'),
-      });
+      if (record.state === 'answered') {
+        setFeedback({ tone: 'default', text: t('settings.voiceCall.testAnswered') });
+      } else if (record.state === 'placed') {
+        setFeedback({ tone: 'default', text: t('settings.voiceCall.testAccepted') });
+      } else if (record.state === 'unknown_outcome') {
+        setFeedback({
+          tone: 'danger',
+          text: record.errorMessage ?? t('settings.voiceCall.testUncertain'),
+        });
+      } else {
+        setFeedback({
+          tone: 'danger',
+          text: record.errorMessage ?? t('settings.voiceCall.testFailed'),
+        });
+      }
     } catch (error) {
       setFeedback({
         tone: 'danger',
@@ -498,120 +578,73 @@ export function VoiceCallSettings() {
           )}
         </SettingsFormRow>
 
-        <SettingsFormRow
-          label={t('settings.voiceCall.provider')}
-          description={t('settings.voiceCall.providerHint')}
-          action={
-            <SettingsChoice
-              label={t('settings.voiceCall.provider')}
-              value={providerKind}
-              options={[
-                { value: 'twilio', label: t('settings.voiceCall.provider.twilio') },
-                { value: 'webhook', label: t('settings.voiceCall.provider.webhook') },
-              ]}
-              onChange={(value) => setProviderKind(value as VoiceCallProviderKind)}
-            />
-          }
-        >
-          <div className="voice-call-fields">
-            {providerKind === 'twilio' ? (
-              <>
-                <label className="voice-call-field">
-                  {t('settings.voiceCall.twilioAccountSid')}
-                  <input
-                    type="text"
-                    className="voice-call-input"
-                    placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-                    value={twilioAccountSid}
-                    disabled={busy}
-                    onChange={(event) => setTwilioAccountSid(event.target.value)}
-                  />
-                </label>
-                <label className="voice-call-field">
-                  {t('settings.voiceCall.twilioFromNumber')}
-                  <input
-                    type="tel"
-                    className="voice-call-input"
-                    placeholder="+14155550100"
-                    value={twilioFromNumber}
-                    disabled={busy}
-                    onChange={(event) => setTwilioFromNumber(event.target.value)}
-                  />
-                </label>
-                <label className="voice-call-field">
-                  {t('settings.voiceCall.twilioAuthToken')}
-                  <input
-                    type="password"
-                    className="voice-call-input"
-                    placeholder={
-                      settings.provider?.kind === 'twilio' && settings.provider.hasAuthToken
-                        ? t('settings.voiceCall.secretSavedPlaceholder')
-                        : ''
-                    }
-                    value={twilioAuthToken}
-                    disabled={busy}
-                    onChange={(event) => setTwilioAuthToken(event.target.value)}
-                  />
-                </label>
-              </>
-            ) : (
-              <>
-                <label className="voice-call-field">
-                  {t('settings.voiceCall.webhookEndpoint')}
-                  <input
-                    type="url"
-                    className="voice-call-input"
-                    placeholder="https://voice.example.com/call"
-                    value={webhookEndpointUrl}
-                    disabled={busy}
-                    onChange={(event) => setWebhookEndpointUrl(event.target.value)}
-                  />
-                </label>
-                <label className="voice-call-field">
-                  {t('settings.voiceCall.webhookBearer')}
-                  <input
-                    type="password"
-                    className="voice-call-input"
-                    placeholder={
-                      settings.provider?.kind === 'webhook' && settings.provider.hasAuthToken
-                        ? t('settings.voiceCall.secretSavedPlaceholder')
-                        : t('settings.voiceCall.optional')
-                    }
-                    value={webhookAuthToken}
-                    disabled={busy}
-                    onChange={(event) => setWebhookAuthToken(event.target.value)}
-                  />
-                </label>
-                <label className="voice-call-field">
-                  {t('settings.voiceCall.webhookSecret')}
-                  <input
-                    type="password"
-                    className="voice-call-input"
-                    placeholder={
-                      settings.provider?.kind === 'webhook' && settings.provider.hasSigningSecret
-                        ? t('settings.voiceCall.secretSavedPlaceholder')
-                        : t('settings.voiceCall.optional')
-                    }
-                    value={webhookSigningSecret}
-                    disabled={busy}
-                    onChange={(event) => setWebhookSigningSecret(event.target.value)}
-                  />
-                </label>
-              </>
-            )}
-            <div className="voice-call-actions">
-              <Button
-                className="pill"
-                size="sm"
-                variant="secondary"
-                isDisabled={busy}
-                onPress={() => void handleSaveProvider()}
-              >
-                {t('settings.voiceCall.saveProvider')}
-              </Button>
+        {activeDescriptor && (
+          <SettingsFormRow
+            label={t('settings.voiceCall.provider')}
+            description={t('settings.voiceCall.providerHint')}
+            action={
+              <SettingsChoice
+                label={t('settings.voiceCall.provider')}
+                value={activeDescriptor.id}
+                options={providers.map((item) => ({
+                  value: item.id,
+                  label: localizedProviderName(item),
+                }))}
+                onChange={handleSelectProvider}
+              />
+            }
+          >
+            <div className="voice-call-fields">
+              {activeDescriptor.fields.map((field) => {
+                const isSecret = field.kind === 'secret';
+                const hasSavedSecret = Boolean(
+                  isSecret && sameTarget && settings.provider?.configuredSecrets[field.key],
+                );
+                const placeholder = isSecret
+                  ? hasSavedSecret
+                    ? t('settings.voiceCall.secretSavedPlaceholder')
+                    : field.required
+                      ? ''
+                      : t('settings.voiceCall.optional')
+                  : (localizedFieldPlaceholder(field) ??
+                    (field.required ? '' : t('settings.voiceCall.optional')));
+                return (
+                  <label className="voice-call-field" key={`${activeDescriptor.id}:${field.key}`}>
+                    {localizedFieldLabel(field)}
+                    <input
+                      type={inputTypeForField(field.kind)}
+                      className="voice-call-input"
+                      placeholder={placeholder}
+                      value={
+                        isSecret ? (secretDrafts[field.key] ?? '') : (configDrafts[field.key] ?? '')
+                      }
+                      disabled={busy}
+                      onChange={(event) => {
+                        const nextValue = event.target.value;
+                        if (isSecret) {
+                          setSecretDrafts((prev) => ({ ...prev, [field.key]: nextValue }));
+                        } else {
+                          setConfigDrafts((prev) => ({ ...prev, [field.key]: nextValue }));
+                        }
+                      }}
+                    />
+                  </label>
+                );
+              })}
+              <div className="voice-call-actions">
+                <Button
+                  className="pill"
+                  size="sm"
+                  variant="secondary"
+                  isDisabled={busy}
+                  onPress={() => void handleSaveProvider()}
+                >
+                  {t('settings.voiceCall.saveProvider')}
+                </Button>
+              </div>
             </div>
-          </div>
-        </SettingsFormRow>
+          </SettingsFormRow>
+        )}
 
         <SettingsFormRow
           label={t('settings.voiceCall.eventApproval')}

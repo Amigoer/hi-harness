@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import test from 'node:test';
 import {
   createTwilioVoiceCallProvider,
+  createVoiceCallProviderRegistry,
   createWebhookVoiceCallProvider,
   isVoiceCallQuiet,
   maskPhoneNumber,
@@ -84,7 +85,41 @@ test('quiet hours evaluation supports inherit, custom overnight windows, and off
   assert.equal(isVoiceCallQuiet(lateNight, { ...customDay, mode: 'off' }, inheritedOutput), false);
 });
 
-test('Twilio voice provider places TwiML calls with Basic auth and maps status polling', async (t) => {
+test('provider registry supports registering and unregistering custom providers dynamically', () => {
+  const registry = createVoiceCallProviderRegistry([
+    createTwilioVoiceCallProvider(),
+    createWebhookVoiceCallProvider(),
+  ]);
+  assert.deepEqual(
+    registry.list().map((p) => p.id),
+    ['twilio', 'webhook'],
+  );
+
+  const unregister = registry.register({
+    descriptor: {
+      id: 'custom-sip',
+      name: 'Custom SIP',
+      description: 'Internal SIP bridge',
+      supportsStatusPolling: false,
+      fields: [{ key: 'host', kind: 'text', required: true, label: 'SIP Host' }],
+    },
+    validateConfig: (cfg) => ({ host: cfg.host ?? '' }),
+    targetFingerprint: (cfg) => `sip:${cfg.host ?? ''}`,
+    resolveCredentials: async (cfg) => cfg,
+    placeCall: async () => ({ state: 'placed', providerCallId: 'sip_1' }),
+  });
+
+  assert.ok(registry.get('custom-sip'));
+  assert.deepEqual(
+    registry.list().map((p) => p.id),
+    ['twilio', 'webhook', 'custom-sip'],
+  );
+
+  unregister();
+  assert.equal(registry.get('custom-sip'), undefined);
+});
+
+test('Twilio voice provider validates config, computes target fingerprints, places TwiML calls, and maps status polling', async (t) => {
   const requests = [];
   let statusResponse = 'no-answer';
   const baseUrl = await startMockServer(t, (req, body, res) => {
@@ -104,16 +139,23 @@ test('Twilio voice provider places TwiML calls with Basic auth and maps status p
   });
 
   const provider = createTwilioVoiceCallProvider();
-  const config = {
-    kind: 'twilio',
+  const validated = provider.validateConfig({
     accountSid: 'AC_TEST_123',
     fromNumber: '+14155550100',
     baseUrl,
-    authToken: 'secret-token-value',
-  };
+  });
+  assert.notEqual(
+    provider.targetFingerprint(validated),
+    provider.targetFingerprint({ ...validated, accountSid: 'AC_OTHER_456' }),
+  );
+
+  const resolved = await provider.resolveCredentials(validated, async (key) =>
+    key === 'authToken' ? 'secret-token-value' : null,
+  );
+  assert.ok(resolved);
 
   const placed = await provider.placeCall(
-    config,
+    resolved,
     {
       callId: 'vc_1',
       idempotencyKey: 'idem_1',
@@ -141,18 +183,24 @@ test('Twilio voice provider places TwiML calls with Basic auth and maps status p
     '<Response><Say language="en-US">This is hi harness &amp; ready.</Say></Response>',
   );
 
-  const unanswered = await provider.fetchStatus(config, 'CA_999', AbortSignal.timeout(5_000));
+  const unanswered = await provider.fetchStatus(resolved, 'CA_999', AbortSignal.timeout(5_000));
   assert.deepEqual(unanswered, { state: 'unanswered' });
 
   statusResponse = 'completed';
-  const answered = await provider.fetchStatus(config, 'CA_999', AbortSignal.timeout(5_000));
+  const answered = await provider.fetchStatus(resolved, 'CA_999', AbortSignal.timeout(5_000));
   assert.deepEqual(answered, { state: 'answered' });
 });
 
-test('Webhook voice provider signs JSON payloads, sends idempotency key, and classifies HTTP errors', async (t) => {
+test('Webhook voice provider signs JSON payloads, classifies HTTP errors, and supports optional status polling', async (t) => {
   const received = [];
   let nextStatus = 200;
+  let webhookCallStatus = 'no_answer';
   const baseUrl = await startMockServer(t, (req, body, res) => {
+    if (req.method === 'GET' && req.url === '/voice/status/wh_call_42') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: webhookCallStatus }));
+      return;
+    }
     received.push({ headers: req.headers, body });
     if (nextStatus === 200) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -164,15 +212,22 @@ test('Webhook voice provider signs JSON payloads, sends idempotency key, and cla
   });
 
   const provider = createWebhookVoiceCallProvider();
-  const config = {
-    kind: 'webhook',
+  const validated = provider.validateConfig({
     endpointUrl: `${baseUrl}/voice`,
-    authToken: 'bearer-xyz',
-    signingSecret: 'hmac-secret-123',
-  };
+    statusUrl: `${baseUrl}/voice/status/{providerCallId}`,
+  });
+  assert.equal(provider.supportsStatusPolling(validated), true);
+  assert.equal(provider.supportsStatusPolling({ endpointUrl: `${baseUrl}/voice` }), false);
+
+  const resolved = await provider.resolveCredentials(validated, async (key) => {
+    if (key === 'authToken') return 'bearer-xyz';
+    if (key === 'signingSecret') return 'hmac-secret-123';
+    return null;
+  });
+  assert.ok(resolved);
 
   const ok = await provider.placeCall(
-    config,
+    resolved,
     {
       callId: 'vc_wh_1',
       idempotencyKey: 'idem_wh_1',
@@ -191,9 +246,24 @@ test('Webhook voice provider signs JSON payloads, sends idempotency key, and cla
     'sha256=' + createHmac('sha256', 'hmac-secret-123').update(received[0].body).digest('hex');
   assert.equal(received[0].headers['x-hi-harness-signature-256'], expectedSig);
 
+  const polledUnanswered = await provider.fetchStatus(
+    resolved,
+    'wh_call_42',
+    AbortSignal.timeout(5_000),
+  );
+  assert.deepEqual(polledUnanswered, { state: 'unanswered' });
+
+  webhookCallStatus = 'answered';
+  const polledAnswered = await provider.fetchStatus(
+    resolved,
+    'wh_call_42',
+    AbortSignal.timeout(5_000),
+  );
+  assert.deepEqual(polledAnswered, { state: 'answered' });
+
   nextStatus = 400;
   const rejected = await provider.placeCall(
-    config,
+    resolved,
     {
       callId: 'vc_wh_2',
       idempotencyKey: 'idem_wh_2',
@@ -210,7 +280,7 @@ test('Webhook voice provider signs JSON payloads, sends idempotency key, and cla
 
   nextStatus = 503;
   const uncertain = await provider.placeCall(
-    config,
+    resolved,
     {
       callId: 'vc_wh_3',
       idempotencyKey: 'idem_wh_3',
@@ -224,4 +294,53 @@ test('Webhook voice provider signs JSON payloads, sends idempotency key, and cla
   );
   assert.equal(uncertain.state, 'unknown_outcome');
   assert.equal(uncertain.errorCode, 'http_503');
+});
+
+test('providers reject embedded URL credentials, placeholder host injection, and HTTP 3xx redirects', async (t) => {
+  const webhook = createWebhookVoiceCallProvider();
+  assert.throws(
+    () => webhook.validateConfig({ endpointUrl: 'https://user:pass@voice.example.com/call' }),
+    /must not embed credentials/,
+  );
+  assert.throws(
+    () =>
+      webhook.validateConfig({
+        endpointUrl: 'https://voice.example.com/call',
+        statusUrl: 'https://{providerCallId}.example.com/status',
+      }),
+    /must not place \{providerCallId\} in the host/,
+  );
+
+  let redirectedTargetHit = false;
+  const baseUrl = await startMockServer(t, (req, _body, res) => {
+    if (req.url === '/redirect-target') {
+      redirectedTargetHit = true;
+      res.writeHead(200);
+      res.end('{}');
+      return;
+    }
+    res.writeHead(302, { Location: `${baseUrl}/redirect-target` });
+    res.end();
+  });
+
+  const validated = webhook.validateConfig({ endpointUrl: `${baseUrl}/start` });
+  const resolved = await webhook.resolveCredentials(validated, async (k) =>
+    k === 'authToken' ? 'do-not-forward' : null,
+  );
+  const result = await webhook.placeCall(
+    resolved,
+    {
+      callId: 'vc_redir',
+      idempotencyKey: 'idem_redir',
+      toPhoneNumber: '+14155550199',
+      kind: 'alert',
+      category: 'urgent_alert',
+      locale: 'en',
+      spokenText: renderAlertSpokenText('urgent_alert', 'en'),
+    },
+    AbortSignal.timeout(5_000),
+  );
+  assert.equal(result.state, 'unknown_outcome');
+  assert.equal(result.errorCode, 'network_error');
+  assert.equal(redirectedTargetHit, false);
 });
