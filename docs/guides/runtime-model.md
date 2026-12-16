@@ -55,6 +55,12 @@ In v1.2.0, the chat permission menu offers **Request approval** and **Full acces
 
 The host still controls file and network access. hi harness tools keep their own authorization checks, and background tasks that explicitly require approval still ask.
 
+## Check subscription limits
+
+Open the desktop pet panel on macOS or Windows. Hover over **Usage** beside the close button for a preview, or click to keep it open. Choose **All runtimes** or filter by runtime. Click the icon again, click outside the popover, or press Esc to return to your messages without losing your place.
+
+Each time you open Usage, the panel requests the remaining percentages and reset times from connected runtimes. Codex reports subscription windows and any separate model limits. **Unavailable** means the runtime has no connection or supplies no balance. A reported **0%** means the window is exhausted.
+
 ## Check background usage
 
 Open **Model usage → Background quota** in Settings to see the current cycle's usage, quota, and next reset. Use the refresh button to check immediately, or expand the usage breakdown for the remaining tokens and source totals. Save changes to the daily quota or reset time with **Save budget**. Changes to **Background savings prompts** take effect immediately. The quota applies to automatic background work across assistants on the same local account.

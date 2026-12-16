@@ -30,6 +30,10 @@ DSH 可通过 ACP 资源链接读取文件。在输入框添加或拖入 PNG 后
 
 连接中断时，工具可能已经产生外部效果。保留会话和执行标识；如果驱动支持状态核对，先查询结果。重复发送已经成功的指令可能导致操作执行两次。
 
+## 读取订阅剩余额度
+
+在已连接的实例上调用 `await harness.readRateLimits()`。每个额度窗口包含剩余百分比 `remainingPercent`，还可能包含模型或额度名称、窗口分钟数 `windowMinutes` 和以 Unix 秒表示的重置时间 `resetsAt`。Codex 从应用服务器读取当前账号的限制。未提供额度查询的驱动返回空列表。缺失的余额应显示为暂不可用，订阅额度和本地 token 用量应分开显示。
+
 ## 选择参考模块
 
 调用方 API 见 `packages/harness-adapter/api.html`，实现驱动见 `packages/harness-adapter/driver-api.html`，两份手册都提供英文视图。同目录的 `examples/` 有可运行示例，README 说明如何从源码打包。各驱动的配置在对应的 `packages/harness-driver-*/src/contract.ts` 中定义，构建选项见 `distributions/public/harness.build.json`。
