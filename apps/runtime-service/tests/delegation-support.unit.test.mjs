@@ -63,3 +63,27 @@ test('runtimes without a wake-up guarantee keep the shared rule and do not disco
     assert.doesNotMatch(text, /Codex persists|OpenCode reports/);
   }
 });
+
+test('the scheduled task reminder separates delegation from ending the parent turn', async () => {
+  const versions = promptManifest
+    .filter((entry) => entry.id === 'conversation.task-due')
+    .map((entry) => entry.version);
+  assert.ok(versions.includes('1.8.0'), versions.join(', '));
+  assert.ok(!versions.includes('1.7.0'), 'superseded English template is removed');
+  const text = (
+    await prompts.render({
+      id: 'conversation.task-due',
+      version: '1.8.0',
+      variables: {
+        tasks: '- [task-1] Investigate the regression (Agent)',
+        handoff: 'When the user needs a reminder, deliver it here.',
+      },
+    })
+  ).text;
+  assert.match(
+    text,
+    /Delegate independent, time-consuming work when a subagent tool is available this turn and permissions allow it\./,
+  );
+  assert.match(text, parentTurnRule);
+  assert.doesNotMatch(text, /only when this turn supports an asynchronous result/);
+});
