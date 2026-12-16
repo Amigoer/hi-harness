@@ -568,9 +568,9 @@ export const promptManifest = [
   },
   {
     id: 'runtime.delegation-support',
-    version: '1.1.0',
+    version: '1.2.0',
     status: 'draft',
-    templatePath: 'templates/runtime/delegation-support.v1.1.md',
+    templatePath: 'templates/runtime/delegation-support.v1.2.md',
     variables: ['support'],
   },
 

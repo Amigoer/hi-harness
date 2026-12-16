@@ -4,6 +4,8 @@ Main/Goal 的常驻系统指令、运行时提醒与输出审核使用英文。D
 
 `goal.followup@1.8.0` 按草稿中保存的来源材料核对跟进方案。提供方可以补充周期和规则，用户对具体版本的明确确认仍是创建 Goal 的前提。
 
+`runtime.delegation-support@1.2.0` 只说明宿主确认的异步回投与唤醒能力（Codex，及声明子会话更新的 OpenCode），其余 Runtime 仅说明不保证父回合结束后送达结果，不再提示不要期待自动回投。收束父回合的共享规则：只有宿主明确保证结果送达并唤醒会话时，才可带着未完成工作结束回合，否则先收集结果；委派本身取决于本轮可用工具与授权，判据见 hh-goal 委派指南。
+
 Only matched Main events add `decision.main-followups@1.1.0` to routing and `conversation.event-followups@1.1.0` to execution. A match with a grounded personal check also includes `decision.main-checks@1.0.0` and `conversation.event-checks@1.0.0`. The model judges whether the current evidence changes a decision. Private updates still go through normal output review.
 
 Main 每日沟通复盘 1.1 使用主聊 ID 按需查询对话。人设变更只涉及表达方式，完整方法在每日复盘指南中。
