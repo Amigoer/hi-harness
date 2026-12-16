@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { createChatClient } from '../../packages/client-sdk/dist/index.js';
 import { desktopAccounts } from '../../apps/desktop/dev/accounts.mjs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist/index.js';
 import { createManagedHarnesses } from '../../apps/runtime-service/dist/launch/managed-harnesses.js';
@@ -17,10 +19,13 @@ const localAccount = (accountId, manageHarnesses) => ({
   token: token(),
   ...(manageHarnesses === undefined ? {} : { manageHarnesses }),
 });
-async function start(t, accounts, extra = {}) {
+async function start(t, accounts, extra = {}, profiles = []) {
   const root = await mkdtemp(join(tmpdir(), 'hh-install-auth-'));
   const runtimeConfigPath = join(root, 'profiles.json');
-  await writeFile(runtimeConfigPath, JSON.stringify({ profiles: [] }));
+  await writeFile(
+    runtimeConfigPath,
+    JSON.stringify({ profiles: profiles.map((profile) => ({ cwd: root, ...profile })) }),
+  );
   const config = readConfig(
     {},
     {
@@ -74,8 +79,116 @@ async function start(t, accounts, extra = {}) {
     });
     return { status: response.status, body: await response.json() };
   };
-  return { request, calls, probes, url: service.url };
+  return { request, calls, probes, url: service.url, root };
 }
+
+test('Gemini and Antigravity recover from corrupt keys and refresh custom CLI connections', async (t) => {
+  const admin = localAccount('operator', true);
+  const member = localAccount('member', false);
+  const server = createServer((req, res) => {
+    const key = req.headers['x-goog-api-key'];
+    if (key !== 'first' && key !== 'second') return res.writeHead(401).end();
+    res.writeHead(200).end(
+      JSON.stringify({
+        models: [
+          { name: 'models/gemini-catalog-' + key, supportedGenerationMethods: ['generateContent'] },
+        ],
+      }),
+    );
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const endpoint = 'http://127.0.0.1:' + server.address().port;
+  const home = await mkdtemp(join(tmpdir(), 'hh-setup-home-'));
+  const envNames = [
+    'HOME',
+    'USERPROFILE',
+    'GEMINI_API_KEY',
+    'GEMINI_API_BASE_URL',
+    'GOOGLE_GEMINI_BASE_URL',
+  ];
+  const original = new Map(envNames.map((name) => [name, process.env[name]]));
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+  delete process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_BASE_URL = endpoint;
+  process.env.GOOGLE_GEMINI_BASE_URL = endpoint;
+  t.after(async () => {
+    server.close();
+    await rm(home, { recursive: true, force: true });
+    for (const [name, value] of original) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  const kinds = ['antigravity', 'gemini'];
+  const args = (kind) => [
+    fileURLToPath(
+      new URL(
+        '../../packages/harness-driver-' + kind + '/tests/fixtures/mock-acp.mjs',
+        import.meta.url,
+      ),
+    ),
+    kind === 'gemini' ? '--acp' : 'acp',
+  ];
+  const profiles = kinds.flatMap((kind) => [
+    { profileId: kind, kind },
+    { profileId: kind + '-custom', kind, command: process.execPath, commandArgs: args(kind) },
+  ]);
+  const { root, request, url } = await start(
+    t,
+    [admin, member],
+    {
+      harnessInstallations: {
+        discover: async (kind) =>
+          kinds.includes(kind)
+            ? { command: process.execPath, args: args(kind), version: '1.0.0' }
+            : undefined,
+      },
+    },
+    profiles,
+  );
+  const catalog = async (id) => {
+    const result = await fetch(url + '/v1/runtime-profiles/' + id + '/models', {
+      headers: { authorization: 'Bearer ' + admin.token },
+    });
+    assert.equal(result.status, 200);
+    const models = await result.json();
+    assert.ok(models.length > 0);
+    return models.map((model) => model.id).filter((id) => id.startsWith('gemini-catalog-'));
+  };
+  await mkdir(join(root, 'auth'), { recursive: true });
+  for (const kind of kinds) {
+    const statusPath = '/' + kind + '/setup';
+    const changePath = '/' + kind + '/configure';
+    const file = join(root, 'auth', kind + '.json');
+    const damaged = kind === 'gemini' ? 'x'.repeat(1_048_577) : '{"api-key":"private-truncated';
+    await writeFile(file, damaged, { mode: 0o600 });
+    const status = await request(admin.token, statusPath);
+    assert.equal(status.status, 200);
+    assert.equal(status.body.savedCredentialUnreadable, true);
+    assert.ok(!JSON.stringify(status.body).includes('private-truncated'));
+    const check = async (expected) => {
+      for (const id of [kind, kind + '-custom']) assert.deepEqual(await catalog(id), expected, id);
+    };
+    await check([]);
+    assert.equal((await request(member.token, changePath, { clear: true })).status, 403);
+    const rejected = await request(admin.token, changePath, { apiKey: 'first' });
+    assert.equal(rejected.body.status, 'failed');
+    assert.equal(rejected.body.setup.savedCredentialUnreadable, true);
+    assert.ok((await readFile(file, 'utf8')) === damaged);
+    for (const key of [undefined, 'first', 'second', undefined]) {
+      const result = await request(
+        admin.token,
+        changePath,
+        key ? { apiKey: key } : { clear: true },
+      );
+      assert.equal(result.body.status, 'completed');
+      assert.ok(!result.body.setup.savedCredentialUnreadable);
+      await check(key ? ['gemini-catalog-' + key] : []);
+    }
+  }
+});
 
 test('zero-profile Runtime separates installation privileges from account-scoped connection', async (t) => {
   const admin = localAccount('operator', true),
@@ -98,6 +211,11 @@ test('zero-profile Runtime separates installation privileges from account-scoped
   assert.equal((await request(member.token, '/codex')).status, 403);
   assert.equal((await request(member.token, '/opencode/setup')).status, 403);
   assert.equal((await request(member.token, '/gemini/setup')).status, 403);
+  assert.equal((await request(member.token, '/antigravity/setup')).status, 403);
+  assert.equal(
+    (await request(member.token, '/antigravity/configure', { clear: true })).status,
+    403,
+  );
   for (const kind of ['dsh']) {
     const before = probes.length;
     assert.deepEqual(await request(member.token, '/' + kind + '/status'), {
@@ -370,6 +488,22 @@ test('signed-in employee keeps account scope; only an owned desktop can use its 
       assert.equal(updates.body[0].status, 'available');
     }
     assert.equal((await call('', 'GET')).body.canManage, ownsManagementTarget);
+    const client = createChatClient({
+      async request(path, method = 'GET', body) {
+        const response = await call(path.slice('/v1/harness-installations'.length), method, body);
+        assert.equal(response.status, ownsManagementTarget ? 200 : 403, method + ' ' + path);
+        return response.body;
+      },
+    });
+    for (const kind of ['antigravity', 'gemini']) {
+      const setup = await client.harnessSetupStatus(kind);
+      const cleared = await client.configureGemini({ clear: true }, kind);
+      if (ownsManagementTarget) {
+        assert.equal(setup.kind, kind);
+        assert.equal(cleared.status, 'completed');
+        assert.equal(cleared.setup.kind, kind);
+      }
+    }
     assert.deepEqual((await call('/dsh/status', 'GET')).body, {
       dsh: false,
       canManage: ownsManagementTarget,
@@ -443,6 +577,32 @@ test('single-harness status endpoint checks antigravity readiness and desktop pr
   });
   assert.equal(proxied.status, 200);
   assert.deepEqual(await proxied.json(), { antigravity: true, canManage: true });
+
+  const client = createChatClient({
+    async request(path, method, body) {
+      const response = await fetch(origin + '/hh-api' + path, {
+        method,
+        headers: {
+          origin,
+          cookie: 'hh_desktop_session=' + Buffer.from(proxyIdentity).toString('base64url'),
+          'x-hh-identity': createHash('sha256').update(proxyIdentity).digest('hex'),
+          'content-type': 'application/json',
+        },
+        ...(body && { body: JSON.stringify(body) }),
+      });
+      assert.equal(response.status, 200);
+      return response.json();
+    },
+  });
+  const setup = await client.harnessSetupStatus('antigravity');
+  assert.equal(setup.kind, 'antigravity');
+  assert.equal(setup.installed, true);
+  const cleared = await client.configureGemini({ clear: true }, 'antigravity');
+  assert.equal(cleared.status, 'completed');
+  assert.equal(cleared.setup.kind, 'antigravity');
+  for (const body of [{ apiKey: ' ' }, { apiKey: 'sample', clear: true }, { apiKey: 'bad\nkey' }]) {
+    assert.equal((await request(admin.token, '/antigravity/configure', body)).status, 400);
+  }
 
   const proxiedClaude = await fetch(
     origin + '/hh-api/v1/harness-installations/claude-code/status',

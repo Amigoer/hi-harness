@@ -18,14 +18,16 @@ Driver selection makes a runtime available for configuration. Its live capabilit
 | Pi          | A compatible Pi CLI on the service host and a reachable model.                 | `packages/harness-driver-pi`          |
 | OpenClaw    | A reachable Gateway and the agent/profile binding required by the integration. | `packages/harness-driver-openclaw`    |
 | OpenCode    | A compatible OpenCode CLI on the Runtime host or a configured endpoint.        | `packages/harness-driver-opencode`    |
-| Antigravity | An installed Antigravity CLI (`agy`) and an authenticated local session.       | `packages/harness-driver-antigravity` |
+| Antigravity | Antigravity CLI (`agy`) with a CLI sign-in or Gemini API key.                  | `packages/harness-driver-antigravity` |
 | Claude Code | An installed Claude Code CLI (`claude`) and an authenticated local session.    | `packages/harness-driver-claude-code` |
-| Gemini CLI  | An installed Gemini CLI (`gemini`) and an authenticated local session.         | `packages/harness-driver-gemini`      |
+| Gemini CLI  | Gemini CLI (`gemini`) with a CLI sign-in or Gemini API key.                    | `packages/harness-driver-gemini`      |
 
 The build selection is in `distributions/public/harness.build.json`. Check the active driver’s capability response for the session and runtime version you actually use.
 
-## Gemini CLI credentials
+## Antigravity and Gemini CLI credentials
 
-When you save a Gemini API key, the Runtime checks it against the Gemini model catalog before replacing the previous key. A failed check keeps the previous key. This check does not send a chat message. To verify a model response, send a message in a Gemini conversation.
+In **Settings → Runtime**, an administrator can save a separate Gemini API key for each CLI. The Runtime checks the new key against the Gemini model catalog before replacing the previous key. If the check fails, the previous key stays in use. To verify a model response, send a message using that runtime.
 
-With a saved key, the Runtime uses a separate Gemini CLI home for settings and session history. Clearing the saved key restores the normal CLI environment. A native Google sign-in can work without a saved key. Settings shows an unverified sign-in when it cannot confirm that login.
+Antigravity verifies keys in a temporary directory. Chats use the host’s permission rules and session history. Verifying or using a key leaves the host’s saved CLI sign-in method unchanged. Gemini CLI uses a separate settings and session directory while its key is active. For a custom catalog endpoint, set `GOOGLE_GEMINI_BASE_URL` for Antigravity or `GEMINI_API_BASE_URL` for Gemini CLI.
+
+Saving, replacing, or clearing a key refreshes new connections for that CLI, including profiles with a custom executable path. Clearing the key restores the original CLI environment and leaves the other CLI unchanged. An existing CLI sign-in can work without a saved key. Settings shows an unverified sign-in when it cannot confirm that login.

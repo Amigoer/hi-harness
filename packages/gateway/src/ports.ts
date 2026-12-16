@@ -66,15 +66,18 @@ export interface GatewayServices {
       context: RequestContext,
     ): Promise<import('@hi-harness/contracts').OpenCodeSetupStatus>;
     setupStatus?(
-      kind: 'dsh' | 'gemini',
+      kind: 'dsh' | 'gemini' | 'antigravity',
       canManage: boolean,
     ): Promise<import('@hi-harness/contracts').NativeCliSetupStatus>;
     startConfigure?(kind: 'dsh'): Promise<import('@hi-harness/contracts').NativeCliActionResult>;
     cancelConfigure?(kind: 'dsh'): Promise<import('@hi-harness/contracts').NativeCliActionResult>;
-    configureGemini?(input: {
-      apiKey?: string;
-      clear?: boolean;
-    }): Promise<import('@hi-harness/contracts').NativeCliActionResult>;
+    configureGemini?(
+      input: {
+        apiKey?: string;
+        clear?: boolean;
+      },
+      kind: 'gemini' | 'antigravity',
+    ): Promise<import('@hi-harness/contracts').NativeCliActionResult>;
   };
   goalDraft?(context: RequestContext, goalId: string): Promise<{ text: string }>;
   goalAttentionDraft?(

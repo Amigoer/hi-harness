@@ -690,11 +690,11 @@ export function desktopAccounts(
                 '/v1/harness-installations/codex?view=selected',
               ].includes(target)) ||
             (request.method === 'GET' &&
-              /^\/v1\/harness-installations\/(?:(?:pi|codex|openclaw|opencode|antigravity|gemini|claude-code|dsh)\/status|(?:dsh|gemini|opencode)\/setup)$/.test(
+              /^\/v1\/harness-installations\/(?:(?:pi|codex|openclaw|opencode|antigravity|gemini|claude-code|dsh)\/status|(?:dsh|gemini|antigravity|opencode)\/setup)$/.test(
                 target,
               )) ||
             (request.method === 'POST' &&
-              /^\/v1\/harness-installations\/(?:(?:pi|codex|openclaw|opencode|antigravity|gemini|dsh)\/install|(?:dsh|gemini)\/configure(?:\/cancel)?|(?:openclaw|opencode)\/connect)$/.test(
+              /^\/v1\/harness-installations\/(?:(?:pi|codex|openclaw|opencode|antigravity|gemini|dsh)\/install|(?:dsh|gemini|antigravity)\/configure|dsh\/configure\/cancel|(?:openclaw|opencode)\/connect)$/.test(
                 target,
               )) ||
             (request.method === 'GET' &&

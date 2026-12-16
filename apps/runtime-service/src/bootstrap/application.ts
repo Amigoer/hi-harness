@@ -2789,16 +2789,18 @@ async function startWithProvider(
         discover: (kind) => installs.discover(kind),
         localRuntime: localGatewayHost,
       });
-    const geminiSetup =
+    const googleSetup = (kind: 'antigravity' | 'gemini') =>
       installs &&
       createGeminiSetupManager({
+        kind,
         directory: config.storage.dataRoot,
-        discover: (kind) => installs.discover(kind),
+        discover: (target) => installs.discover(target),
         localRuntime: localGatewayHost,
         invalidate: async () => {
-          await nativeRuntime?.runtimes.invalidateManagedEntry('gemini');
+          await nativeRuntime?.runtimes.invalidateManagedCredentials(kind);
         },
       });
+    const keySetups = { gemini: googleSetup('gemini'), antigravity: googleSetup('antigravity') };
     const harnessInstallations: import('@hi-harness/gateway').GatewayServices['harnessInstallations'] =
       installs && {
         canManage: canManageInstallations,
@@ -2881,12 +2883,12 @@ async function startWithProvider(
           },
         }),
         setupStatus: (kind, canManage) =>
-          kind === 'gemini'
-            ? geminiSetup!.status(kind, canManage)
-            : dshSetup!.status(kind, canManage),
+          kind === 'dsh'
+            ? dshSetup!.status(kind, canManage)
+            : keySetups[kind]!.status(kind, canManage),
         startConfigure: () => dshSetup!.startDshConfigure(true),
         cancelConfigure: () => dshSetup!.cancelDshConfigure(true),
-        configureGemini: (input) => geminiSetup!.configure(input, true),
+        configureGemini: (input, kind) => keySetups[kind]!.configure(input, true),
       };
     const { sidechatTitleSettings, outputReviewModels } =
       nativeRuntime ?? modelSettingsRoutes(storage, modelSettings);
