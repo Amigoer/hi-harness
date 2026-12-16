@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { analyzeQuery, resolveTimeLiteral } from '../dist/time.js';
+import { analyzeQuery, recallAgeWeight, resolveTimeLiteral } from '../dist/time.js';
 
 const range = (from, to, precision) => ({ from, to, precision });
 
@@ -126,4 +126,14 @@ test('chrono-node fallback resolves English relative weekdays, months and backwa
       literal: 'two weeks ago',
     },
   );
+});
+
+test('recallAgeWeight uses 14-day grace, 30-day half-life, and stays bounded within [0.85, 1]', () => {
+  const now = Date.parse('2026-12-15T00:00:00Z');
+  assert.equal(recallAgeWeight('2026-12-15T00:00:00Z', now), 1);
+  assert.equal(recallAgeWeight('2026-12-01T00:00:00Z', now), 1, '14 days stays in grace period');
+  const at44Days = recallAgeWeight('2026-11-01T00:00:00Z', now);
+  assert.ok(Math.abs(at44Days - 0.925) < 1e-6, `expected ~0.925 at 44d, got ${at44Days}`);
+  const at365Days = recallAgeWeight('2025-12-15T00:00:00Z', now);
+  assert.ok(at365Days >= 0.85 && at365Days < 0.851, `expected floor near 0.85, got ${at365Days}`);
 });

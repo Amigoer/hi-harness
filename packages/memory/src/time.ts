@@ -13,10 +13,11 @@ export function usesRecallAgeWeight(type: string | null | undefined): boolean {
   return type === 'observation' || type === 'experience';
 }
 
-/** A seven-day grace period, then a 30-day half-life. */
+/** A 14-day grace period, then a 30-day half-life, bounded to [0.85, 1] (0.15 recency weight). */
 export function recallAgeWeight(timestamp: string, now: number): number {
   const age = (now - Date.parse(timestamp)) / DAY;
-  return Number.isFinite(age) ? 2 ** (-Math.max(0, age - 7) / 30) : 1;
+  if (!Number.isFinite(age)) return 1;
+  return 0.85 + 0.15 * 2 ** (-Math.max(0, age - 14) / 30);
 }
 
 const NUMERALS: Record<string, number> = {
