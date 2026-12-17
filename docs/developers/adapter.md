@@ -12,6 +12,21 @@ Use the adapter when your application needs an agent runtime directly. Use the c
 | `run`                                   | Session ID, input text and optional run options.                               | A `RunResult`. Handle `completed`, `failed`, `cancelled` and `unknown`.                     |
 | `getSession`, `closeSession`, `dispose` | The session or harness owned by the caller.                                    | Inspect an uncertain outcome before closing the session. Release the harness when finished. |
 
+## Fork a saved Pi conversation
+
+With an absolute `sessionDir` and a Pi CLI that supports native branching, call `forkConversation` between turns. Pi copies the active path through the current tip into a new native session without a model request. Save the returned session to continue the branch. The original stays available. Both sessions share the working directory and files. Select the branch's model and tools explicitly. A session approval granted in the source does not carry over.
+
+Use the native ID of a saved conversation in the configured directory and working directory. A new empty session has no saved history yet. If the connection drops during creation, check native history before trying again.
+
+```js
+const options = { purpose: 'sidechat', model: { provider, id } };
+const { actions } = await pi.describeActions({ nativeSessionId, options });
+if (actions.forkConversation.available) {
+  const branch = await pi.forkConversation(nativeSessionId, options);
+  console.log(branch.nativeId);
+}
+```
+
 ## Runtime instructions in OpenCode 2.x and DeepSeek Harness
 
 These ACP drivers send `systemPrompt` as part of a native user message. A confirmed delivery carries over to later turns and OpenCode forks. After detecting successful context compaction, the driver sends the current instructions with the next prompt.
