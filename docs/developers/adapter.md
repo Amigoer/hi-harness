@@ -24,6 +24,21 @@ Call `setSessionSystemPrompt` between turns to replace the instructions. Passing
 
 After closing the current binding, call `continueConversation(nativeId, { purpose: 'sidechat', model: { provider, id } })` with the same working directory, tools, instructions and extensions. The driver checks those settings against the original session and sends the selected model on the next message.
 
+## Fork a saved Pi conversation
+
+With an absolute `sessionDir` and a Pi CLI that supports native branching, call `forkConversation` between turns. Pi copies the active path through the current tip into a new native session without a model request. Save the returned session to continue the branch. The original stays available. Both sessions share the working directory and files. Select the branch's model and tools explicitly. A session approval granted in the source does not carry over.
+
+Use the native ID of a saved conversation in the configured directory and working directory. A new empty session has no saved history yet. If the connection drops during creation, check native history before trying again.
+
+```js
+const options = { purpose: 'sidechat', model: { provider, id } };
+const { actions } = await pi.describeActions({ nativeSessionId, options });
+if (actions.forkConversation.available) {
+  const branch = await pi.forkConversation(nativeSessionId, options);
+  console.log(branch.nativeId);
+}
+```
+
 ## OpenCode tool arguments
 
 OpenCode publishes tool arguments from the registered JSON Schemas. A string field can declare `format: "uri"` or combine multiple patterns with `allOf`. Local references can point to either draft-07 `definitions` or `$defs`, including recursive definitions. The native tool host validates each call against the original schema.

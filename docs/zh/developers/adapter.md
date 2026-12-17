@@ -24,6 +24,21 @@
 
 关闭当前绑定后，使用相同的工作目录、工具、指令和扩展调用 `continueConversation(nativeId, { purpose: 'sidechat', model: { provider, id } })`。驱动会按原生会话的初始配置校验这些设置，并在下一条消息中使用所选模型。
 
+## 为已保存的 Pi 会话创建分支
+
+将 `sessionDir` 配置为绝对路径，并使用支持原生分支的 Pi CLI。在两轮之间调用 `forkConversation`，Pi 会把当前路径截至末尾的历史复制到新的原生会话，期间不会调用模型。保存返回的会话即可继续分支，原会话也可以继续使用。两边共享工作目录和文件。请为分支选择模型和工具，原会话中临时授予的会话级审批不会沿用。
+
+请使用当前会话目录和工作目录下已保存的原生会话 ID。新建的空会话还没有落盘记录。如果创建分支时连接中断，请先核对原生历史再决定是否重试。
+
+```js
+const options = { purpose: 'sidechat', model: { provider, id } };
+const { actions } = await pi.describeActions({ nativeSessionId, options });
+if (actions.forkConversation.available) {
+  const branch = await pi.forkConversation(nativeSessionId, options);
+  console.log(branch.nativeId);
+}
+```
+
 ## OpenCode 工具参数
 
 OpenCode 根据已注册的 JSON Schema 发布工具参数。字符串字段可以声明 `format: "uri"`，也可以通过 `allOf` 组合多条正则约束。本地引用可以指向 draft-07 的 `definitions` 或 `$defs`，也支持递归定义。工具宿主会按原始 schema 校验每次调用的参数。
