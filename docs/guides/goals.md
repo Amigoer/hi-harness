@@ -20,7 +20,7 @@ In the goal conversation, say what changed and what you want recorded. For examp
 
 For an active message follow-up goal, a new message from a connected source can unblock work you asked the assistant to track. If you were waiting for someone to sign a report before replying, the goal can verify the update, check your earlier request, and save a reply draft with the report link in the goal's updates. It checks that the earlier evidence applies to the current matter and follows your existing reminder preferences. You can review and send the draft yourself.
 
-Before the assistant marks a goal achieved, it checks for open, in-progress and waiting tasks. It must publish an update explaining the outcome after the last goal or task change. Deleting a task also changes the work covered by the report. Retrying the earlier publication returns its original receipt. Publish a fresh update after deletion or when an older report lacks a task revision. A risk report alone cannot close the goal. Review the update against the completion conditions.
+Before the assistant marks a goal achieved, it checks for open, in-progress and waiting tasks. It must publish an update explaining the outcome after the last goal or task change. Deleting a task also changes the work covered by the report. Retrying the earlier publication returns its original receipt. Publish a fresh update after deletion or when an older report lacks a goal or task revision. A risk report alone cannot close the goal. Review the update against the completion conditions.
 
 ## Pause or finish tracking
 

@@ -569,6 +569,52 @@ describe('@hi-harness/sqlite-store-shared', () => {
     }
   });
 
+  it('requires a fresh report when a goal changes within the same clock tick', async () => {
+    const primary = createSqliteV2MemoryBackend('v2-primary');
+    const manager = createManagerWithBackends(primary, [], {
+      now: () => new Date(1750000000000).toISOString(),
+    });
+    try {
+      const goal = await manager.goals.create(scopeA, {
+        ownerPrincipalId: 'user-1',
+        homeConversationId: 'main',
+        title: 'Release',
+        description: 'Verify the desktop build',
+        kind: 'outcome',
+      });
+      const publish = (operationId) =>
+        manager.goalProgress.append(scopeA, {
+          subject: { type: 'goal', id: goal.goalId },
+          operationId,
+          summary: 'Verified',
+          content: 'Release report',
+          actor: { type: 'agent', id: 'user-1' },
+          meta: { version: 1, kind: 'update' },
+        });
+      const { progress } = await publish('desktop');
+      const revised = await manager.goals.update(scopeA, {
+        goalId: goal.goalId,
+        expectedRevision: goal.revision,
+        patch: { description: 'Verify both desktop and mobile' },
+      });
+      assert.equal(revised.goal.updatedAt, progress.recordedAt);
+      const finish = () =>
+        manager.goals.update(scopeA, {
+          goalId: goal.goalId,
+          expectedRevision: revised.goal.revision,
+          patch: { state: 'achieved' },
+          requireCompletionEvidence: true,
+        });
+      assert.deepEqual(await finish(), { status: 'invalid_transition', reason: 'update_required' });
+      assert.equal((await publish('desktop')).status, 'duplicate');
+      assert.deepEqual(await finish(), { status: 'invalid_transition', reason: 'update_required' });
+      await publish('desktop-and-mobile');
+      assert.equal((await finish()).status, 'updated');
+    } finally {
+      await manager.close();
+    }
+  });
+
   it('rejects stale completion evidence and work reopened between validation and commit', async () => {
     const primary = createSqliteV2MemoryBackend('v2-primary');
     const manager = createManagerWithBackends(primary, [], {

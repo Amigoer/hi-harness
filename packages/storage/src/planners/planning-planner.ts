@@ -458,14 +458,14 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
             (tasks.lastChange !== null && latest.recordedAt < tasks.lastChange)
           )
             return { status: 'invalid_transition', reason: 'update_required' };
-          const recorded = await readGateway.reader.records.get<{ taskRevision?: string }>(
-            scope,
-            'progress-meta',
-            latest.progressId,
-          );
+          const recorded = await readGateway.reader.records.get<{
+            goalRevision?: number;
+            taskRevision?: string;
+          }>(scope, 'progress-meta', latest.progressId);
           if (
-            recorded?.value.taskRevision !==
-            ((await taskRevision(scope, current.goalId))?.value ?? 'initial')
+            recorded?.value.goalRevision !== current.revision ||
+            recorded.value.taskRevision !==
+              ((await taskRevision(scope, current.goalId))?.value ?? 'initial')
           )
             return { status: 'invalid_transition', reason: 'update_required' };
           completionProgressId = latest.progressId;
@@ -1154,6 +1154,7 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
             expectedRevision: null,
             value: {
               ...normalizedMeta,
+              goalRevision: goal.revision,
               taskRevision: (await taskRevision(scope, goal.goalId))?.value ?? 'initial',
             } as unknown as JsonValue,
           });

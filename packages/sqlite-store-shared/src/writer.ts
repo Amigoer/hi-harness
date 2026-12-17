@@ -364,6 +364,7 @@ function applyEntityPut(
           db,
           `
           SELECT p.progress_id, p.recorded_at, IFNULL(json_extract(v.value,'$'),'initial') AS task_revision,
+                 json_extract(r.value, '$.goalRevision') AS reported_goal_revision,
                  json_extract(r.value, '$.taskRevision') AS reported_revision
           FROM progress p
           LEFT JOIN ${table} v ON v.tenant=p.tenant_id AND v.account=p.account_id AND v.agent=p.agent_id
@@ -380,6 +381,7 @@ function applyEntityPut(
         if (
           !latest ||
           latest['progress_id'] !== s['completionProgressId'] ||
+          latest['reported_goal_revision'] !== Number(s['revision']) - 1 ||
           latest['task_revision'] !== latest['reported_revision'] ||
           prepareCached(
             db,
