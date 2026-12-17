@@ -30,6 +30,14 @@ Open model settings and choose **Add model**. Enter the provider’s base URL, p
 
 _Check the model ID and protocol on the saved row. A saved row alone does not test connectivity._
 
+## Change the next run
+
+Click the model name beside Send. Choose an installed runtime on the left rail to browse its models, then select a model or a thinking level to apply it. Star a model to find it under Favorites. Codex and Pi keep their standalone approval/permission shield beside `+` on the left of the composer; enabling Full access requires a second click.
+
+The picker stays open after a selection. Hover over a model and click a level to choose both at once. Search includes collapsed models. Press ⌘1–9 on Mac or Ctrl+1–9 on Windows to select a numbered model without leaving the picker. Click the message field to start typing. Escape clears a search first, then closes the picker and returns focus to the model button.
+
+New goals follow the main chat. For example, choosing Pi in the Friday release goal saves that goal’s runtime, model and access settings together. Changing the main chat later leaves that goal’s check-ins and event follow-ups on Pi. Changing just the model, thinking level or access mode also saves an independent choice. A run already in progress keeps its original settings. History sessions keep their original runtime.
+
 ## Verify the selection
 
 Claude Code and Antigravity list the models reported by their CLIs on the Runtime host. Claude Code uses its local permissions unless you select a session permission mode. Antigravity shows the available reasoning levels and keeps each model’s original execution ID.

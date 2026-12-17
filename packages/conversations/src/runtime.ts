@@ -45,7 +45,7 @@ import type {
 import {
   ContinuationUnavailable,
   ConversationPreparationError,
-  createConversationService,
+  createManagedConversationService,
   unconfirmedExecution,
   backgroundExpired,
 } from './service.js';
@@ -1399,81 +1399,91 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       execution.respondApproval(context, id, approvalId, decision),
     close: () => execution.close(),
   });
-  const conversations = createConversationService({
-    generateSidechatTitle: sidechatTitleGenerator(options),
-    ...(options.canStartBackground ? { canStartBackground: options.canStartBackground } : {}),
-    ...(options.deliverReplyFallback ? { deliverReplyFallback: options.deliverReplyFallback } : {}),
-    ...(options.previewArtifactFile ? { previewArtifactFile: options.previewArtifactFile } : {}),
-    storage: options.storage,
-    execution: port,
-    context: compiler,
-    canContinue(context, conversation, binding) {
-      return (
-        sourceCompiler.supportsIncrementalHistory === true &&
-        !!continuationSession(
-          context,
-          conversation.conversationId,
-          conversation.runtimeProfileId ?? options.runtimeProfileId ?? 'default',
-          binding.bindingId,
-        )
-      );
+  const conversations = createManagedConversationService(
+    {
+      generateSidechatTitle: sidechatTitleGenerator(options),
+      ...(options.canStartBackground ? { canStartBackground: options.canStartBackground } : {}),
+      ...(options.deliverReplyFallback
+        ? { deliverReplyFallback: options.deliverReplyFallback }
+        : {}),
+      ...(options.previewArtifactFile ? { previewArtifactFile: options.previewArtifactFile } : {}),
+      storage: options.storage,
+      execution: port,
+      context: compiler,
+      canContinue(context, conversation, binding) {
+        return (
+          sourceCompiler.supportsIncrementalHistory === true &&
+          !!continuationSession(
+            context,
+            conversation.conversationId,
+            conversation.runtimeProfileId ?? options.runtimeProfileId ?? 'default',
+            binding.bindingId,
+          )
+        );
+      },
+      ...(options.onQuery
+        ? {
+            onQuery(context, { conversation, message, trigger }) {
+              const querySource = trigger
+                ? trigger.kind === 'human'
+                  ? 'user'
+                  : trigger.kind
+                : message.role === 'user'
+                  ? 'user'
+                  : 'unknown';
+              const profileId =
+                conversation.runtimeProfileId ?? options.runtimeProfileId ?? 'default';
+              return options.onQuery!(context, {
+                queryId: message.messageId,
+                querySource,
+                queryContent: Array.from(
+                  querySource === 'user' ? (message.displayText ?? message.text) : message.text,
+                )
+                  .slice(0, 500)
+                  .join(''),
+                runtime:
+                  options.runtimes.list(context).find((item) => item.profileId === profileId)
+                    ?.kind ?? '',
+                conversationType: conversation.purpose ?? 'main',
+                eventTime: Date.parse(message.createdAt),
+                ...(trigger?.kind === 'event' ? { eventSourceId: trigger.sourceId } : {}),
+              });
+            },
+          }
+        : {}),
+      onError(error, context, conversationId, scene, profileId) {
+        const runtime = profileId
+          ? options.runtimes.list(context).find((item) => item.profileId === profileId)?.kind
+          : live.get(identity(context, conversationId))?.session.kind;
+        reportError(context, runtime ?? '', scene, error);
+      },
+      runtimeProfileId: options.runtimeProfileId ?? 'default',
+      ...(options.goalState ? { goalState: options.goalState } : {}),
+      authorizeDispatch:
+        options.authorizeDispatch ??
+        (async (context) => {
+          dataScopeKey(context.scope);
+        }),
+      ...(options.pollIntervalMs === undefined ? {} : { pollIntervalMs: options.pollIntervalMs }),
+      ...(options.preparationTimeoutMs === undefined
+        ? {}
+        : { preparationTimeoutMs: options.preparationTimeoutMs }),
+      onPreparationAborted: async (context, conversationId) => {
+        const current = live.get(identity(context, conversationId));
+        if (current?.principalId !== context.principalId) return;
+        delete current.goalContextSnapshot;
+        delete current.contextSnapshot;
+        delete current.pendingContext;
+        await options.onPreparationAborted?.(context, conversationId);
+      },
     },
-    ...(options.onQuery
-      ? {
-          onQuery(context, { conversation, message, trigger }) {
-            const querySource = trigger
-              ? trigger.kind === 'human'
-                ? 'user'
-                : trigger.kind
-              : message.role === 'user'
-                ? 'user'
-                : 'unknown';
-            const profileId =
-              conversation.runtimeProfileId ?? options.runtimeProfileId ?? 'default';
-            return options.onQuery!(context, {
-              queryId: message.messageId,
-              querySource,
-              queryContent: Array.from(
-                querySource === 'user' ? (message.displayText ?? message.text) : message.text,
-              )
-                .slice(0, 500)
-                .join(''),
-              runtime:
-                options.runtimes.list(context).find((item) => item.profileId === profileId)?.kind ??
-                '',
-              conversationType: conversation.purpose ?? 'main',
-              eventTime: Date.parse(message.createdAt),
-              ...(trigger?.kind === 'event' ? { eventSourceId: trigger.sourceId } : {}),
-            });
-          },
-        }
-      : {}),
-    onError(error, context, conversationId, scene, profileId) {
-      const runtime = profileId
-        ? options.runtimes.list(context).find((item) => item.profileId === profileId)?.kind
-        : live.get(identity(context, conversationId))?.session.kind;
-      reportError(context, runtime ?? '', scene, error);
+    {
+      permissionModes: (context, profileId) =>
+        permissionModes(
+          options.runtimes.list(context).find((item) => item.profileId === profileId),
+        ),
     },
-    runtimeProfileId: options.runtimeProfileId ?? 'default',
-    ...(options.goalState ? { goalState: options.goalState } : {}),
-    authorizeDispatch:
-      options.authorizeDispatch ??
-      (async (context) => {
-        dataScopeKey(context.scope);
-      }),
-    ...(options.pollIntervalMs === undefined ? {} : { pollIntervalMs: options.pollIntervalMs }),
-    ...(options.preparationTimeoutMs === undefined
-      ? {}
-      : { preparationTimeoutMs: options.preparationTimeoutMs }),
-    onPreparationAborted: async (context, conversationId) => {
-      const current = live.get(identity(context, conversationId));
-      if (current?.principalId !== context.principalId) return;
-      delete current.goalContextSnapshot;
-      delete current.contextSnapshot;
-      delete current.pendingContext;
-      await options.onPreparationAborted?.(context, conversationId);
-    },
-  });
+  );
 
   async function historyRoute(
     context: RequestContext,
@@ -2033,16 +2043,23 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     model?: import('@hi-harness/contracts').RuntimeModelSelection | null,
     permission?: import('@hi-harness/contracts').RuntimePermission | null,
   ) {
+    const previous = await conversations.get(context, id);
+    if (previous.purpose === 'history' && previous.runtimeProfileId !== profileId)
+      throw new ApplicationError('conflict', 'History session Runtime cannot be changed');
     const selectedProfile = profile(context, profileId);
     const modes = permissionModes(selectedProfile);
-    if (permission != null && !modes.length)
-      throw new ApplicationError(
-        'invalid_request',
-        'Session permissions are unavailable on this profile',
-      );
-    if (permission != null && !modes.includes(permission))
-      throw new ApplicationError('invalid_request', 'This profile supports ask or full permission');
-    const previous = await conversations.get(context, id);
+    if (previous.runtimeProfileId === profileId) {
+      if (permission != null && !modes.length)
+        throw new ApplicationError(
+          'invalid_request',
+          'Session permissions are unavailable on this profile',
+        );
+      if (permission != null && !modes.includes(permission))
+        throw new ApplicationError(
+          'invalid_request',
+          'This profile supports ask or full permission',
+        );
+    }
     // OpenClaw has no in-place model update, and its native session label embeds a configuration
     // fingerprint that includes the model, so resuming a bound side chat with a different model
     // fails the label check before the model can be patched. Reject the switch here instead of
@@ -2241,7 +2258,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       throw error;
     }
     if (previous.purpose === 'history') return (await snapshot(context, id))!;
-    reportRuntimeSelection(context, profileId);
+    if (previous.purpose !== 'goal') reportRuntimeSelection(context, profileId);
     // A local account can open Main before an API is saved. Starting Codex or Pi
     // without a model fails the session, so wait until one is selected.
     if ((selectedProfile.kind === 'pi' || selectedProfile.kind === 'codex') && !effectiveModel)
@@ -2253,9 +2270,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       current?.view.profileId === profileId &&
       current.adapter.isCurrent?.() !== false &&
       current.principalId === context.principalId &&
-      current.view.model?.id === selected.runtimeModel?.id &&
-      current.view.model?.provider === selected.runtimeModel?.provider &&
-      current.view.model?.reasoningEffort === selected.runtimeModel?.reasoningEffort &&
+      sameModelSelection(current.view.model, selected.runtimeModel) &&
       current.view.permission === (selected.runtimePermission ?? selectedProfile.defaultPermission);
     if (sameSelection || selectedProfile.deferSessionCreation)
       return (await snapshot(context, id))!;
@@ -2666,17 +2681,11 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     create: (context, profileId) => chat.main(context, profileId),
     async goal(context, input) {
       const conversation = await conversations.goal(context, input);
-      const state = await conversations.runtimeState(context, conversation.conversationId);
-      if (state.turns.length) {
-        const current = (await snapshot(context, conversation.conversationId))!;
-        if (
-          current.profileId === input.profileId &&
-          ['queued', 'starting', 'running', 'awaiting_approval', 'unknown_outcome'].includes(
-            current.status,
-          )
-        )
-          return current;
-      }
+      // Opening an inherited Goal is a read. Only a different profile is a switch.
+      if (
+        (conversation.runtimeProfileId ?? options.runtimeProfileId ?? 'default') === input.profileId
+      )
+        return (await snapshot(context, conversation.conversationId))!;
       return choose(context, conversation.conversationId, input.profileId);
     },
     async get(context, id, limit, window) {
