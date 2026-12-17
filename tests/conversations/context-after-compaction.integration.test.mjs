@@ -225,11 +225,11 @@ async function fixture(t, options = {}) {
           (turn) => turn.turnId === receipt.turn.turnId && turn.state === 'running',
         ),
       );
-      const finish = async () => {
+      const finish = async (expectedState = 'succeeded') => {
         hold.resolve();
         await eventually(async () =>
           (await bundle.conversations.snapshot(context)).turns.find(
-            (turn) => turn.turnId === receipt.turn.turnId && turn.state === 'succeeded',
+            (turn) => turn.turnId === receipt.turn.turnId && turn.state === expectedState,
           ),
         );
       };
@@ -276,6 +276,13 @@ test('accepted receipt arriving after compaction cannot restore the pre-compacti
     /Current Goal|Goal state changes|LATEST_GOAL_AFTER_COMPACTION|Account identifier|MEMORY_CONTEXT_EVIDENCE/,
   );
   await finish();
+  // Post-compaction steered memory is committed once the run succeeds, surviving restart.
+  await f.restart();
+  const afterRestart = await f.runTurn(
+    f.conversation.conversationId,
+    'FOLLOWUP_AFTER_POST_COMPACT',
+  );
+  assert.doesNotMatch(afterRestart, /MEMORY_CONTEXT_EVIDENCE/);
 });
 
 test('persisted conversation memory window deduplicates across service restarts and ages out after window turns', async (t) => {
@@ -342,4 +349,17 @@ test('context_compacted clears persisted conversation memory window across resta
   await f.restart();
   const afterRestart = await f.runTurn(f.conversation.conversationId, 'AFTER_COMPACT_RESTART');
   assert.match(afterRestart, /MEMORY_CONTEXT_EVIDENCE/);
+});
+
+test('accepted steer during a run that later fails does not commit memory to the persisted window', async (t) => {
+  const f = await fixture(t, { terminalStates: ['failed', 'succeeded'] });
+  const finish = await f.holdTurn('RUN_WITH_STEER_THAT_FAILS');
+  // Accepted steer deduplicates in-run via pendingContext.memory, but must not commit to storage yet.
+  assert.doesNotMatch(await f.steer('MID_RUN_STEER'), /MEMORY_CONTEXT_EVIDENCE/);
+  await finish('failed');
+
+  // Because the run failed, the persisted window stays clean and the next turn receives the memory.
+  await f.restart();
+  const nextTurn = await f.runTurn(f.conversation.conversationId, 'AFTER_FAILED_STEERED_RUN');
+  assert.match(nextTurn, /MEMORY_CONTEXT_EVIDENCE/);
 });

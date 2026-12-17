@@ -77,11 +77,13 @@ interface NativeRecord {
   followupDraftIds?: readonly string[];
   backgroundBudgetStage?: ContextPack['backgroundBudgetStage'];
   memoryContext?: MemoryContextWindow;
+  compactionCount?: number;
 }
 
 /** Last known-sent input within an active Run, not proof that its work has completed. */
 interface PendingContext {
   runId: string;
+  compactionGeneration?: number;
   goal?: GoalContextSnapshot;
   context?: ContextPack['contextSnapshot'];
   memory?: MemoryContextWindow;
@@ -838,6 +840,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         }
         detail.events.push(event);
         if (event.type === 'context_compacted') {
+          ledger.compactionCount = (ledger.compactionCount ?? 0) + 1;
           delete ledger.memoryContext;
           const storedMemory = await tx.get(memoryContextCollection, detail.run.conversationId);
           if (storedMemory) await tx.delete(memoryContextCollection, detail.run.conversationId);
@@ -893,7 +896,12 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         await putRunDetail(tx, detail);
         // Also strips the inline body from an old ledger row, atomically with the detail write.
         await tx.put(records, { id: runId, expectedRevision: found.revision, value: ledger });
-        return { runtime: detail.session.kind, sessionId: detail.session.sessionId, error };
+        return {
+          runtime: detail.session.kind,
+          sessionId: detail.session.sessionId,
+          compactionCount: ledger.compactionCount ?? 0,
+          error,
+        };
       });
       if (!recorded) return;
       if (event.type === 'terminal') cancelledByCaller.delete(runId);
@@ -949,6 +957,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           delete current.memoryContext;
           current.pendingContext = {
             runId,
+            compactionGeneration: recorded.compactionCount,
             steeringNoticeSent: current.pendingContext.steeringNoticeSent ?? false,
           };
         }
@@ -1275,6 +1284,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       if (entry)
         entry.pendingContext = {
           runId: id,
+          compactionGeneration: 0,
           ...(request.context.backgroundBudgetStage
             ? { backgroundBudgetStage: request.context.backgroundBudgetStage }
             : {}),
@@ -1346,6 +1356,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           entry.pendingContext !== baseline)
       )
         return { status: 'not_supported', reason: 'steering_context_changed' };
+      const expectedCompactionGeneration = baseline?.compactionGeneration ?? 0;
       const invalidate = () => {
         if (entry && baseline && entry.pendingContext === baseline) {
           delete entry.goalContextSnapshot;
@@ -1353,6 +1364,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           if (baseline.memory) entry.memoryContext = baseline.memory;
           entry.pendingContext = {
             runId,
+            compactionGeneration: expectedCompactionGeneration,
             steeringNoticeSent: baseline.steeringNoticeSent ?? false,
           };
         }
@@ -1388,6 +1400,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         steerApplied = true;
         entry.pendingContext = {
           runId,
+          compactionGeneration: expectedCompactionGeneration,
           ...(pack.backgroundBudgetStage
             ? { backgroundBudgetStage: pack.backgroundBudgetStage }
             : {}),
@@ -1416,30 +1429,23 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
               value: { stage: pack.backgroundBudgetStage },
             });
           }
-          if (persistMemory) {
-            const previous = await tx.get<MemoryContextWindow>(
-              memoryContextCollection,
-              conversationId,
-            );
-            await tx.put(memoryContextCollection, {
-              id: conversationId,
-              expectedRevision: previous?.revision ?? null,
-              value: persistMemory,
-            });
-          }
           const record = await tx.get<NativeRecord>(records, runId);
-          if (record)
-            await tx.put(records, {
-              id: runId,
-              expectedRevision: record.revision,
-              value: {
-                ...record.value,
-                ...(pack.backgroundBudgetStage
-                  ? { backgroundBudgetStage: pack.backgroundBudgetStage }
-                  : {}),
-                ...(persistMemory ? { memoryContext: persistMemory } : {}),
-              },
-            });
+          if (!record) return;
+          const canUpdateRunMemory =
+            Boolean(persistMemory) &&
+            (record.value.compactionCount ?? 0) === expectedCompactionGeneration;
+          if (!pack.backgroundBudgetStage && !canUpdateRunMemory) return;
+          await tx.put(records, {
+            id: runId,
+            expectedRevision: record.revision,
+            value: {
+              ...record.value,
+              ...(pack.backgroundBudgetStage
+                ? { backgroundBudgetStage: pack.backgroundBudgetStage }
+                : {}),
+              ...(canUpdateRunMemory ? { memoryContext: persistMemory } : {}),
+            },
+          });
         });
       }
       return receipt;
