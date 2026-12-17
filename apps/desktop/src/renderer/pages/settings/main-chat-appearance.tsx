@@ -2,12 +2,10 @@ import { FeedbackToast } from '../../ui/result-toast.js';
 import { Input } from '@heroui/react/input';
 import { useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react';
 import { Icon } from '../../ui/components.js';
-import { useDesktopColorMode } from '../../app/desktop-color-mode.js';
 import { t } from '../../i18n/locale.js';
 import { MessagePreview } from '../chat/messages/message-markdown.js';
 import { SettingsFormLabel } from './settings-form-row.js';
 
-export const mainChatColorKey = 'hh.mainChatCardColor';
 export const defaultMainChatColor = 'default';
 const defaultColorInput = '#ffffff';
 const colorPattern = /^#[\da-f]{6}$/i;
@@ -18,11 +16,6 @@ const presets = [
   { color: '#edf3ed', darkColor: '#29382e', label: 'settings.appearance.sage' },
   { color: '#f1eef8', darkColor: '#352e44', label: 'settings.appearance.lavender' },
 ] as const;
-
-export function readMainChatColor(storage: Pick<Storage, 'getItem'>): string {
-  const value = storage.getItem(mainChatColorKey);
-  return value && colorPattern.test(value) ? value.toLowerCase() : defaultMainChatColor;
-}
 
 export function mainChatColorStyle(color: string): CSSProperties {
   if (color === defaultMainChatColor) {
@@ -44,7 +37,7 @@ export function mainChatColorStyle(color: string): CSSProperties {
   } as CSSProperties;
 }
 
-type MainChatCardContentProps = {
+export type MainChatCardContentProps = {
   avatar: ReactNode;
   agentName: string;
   message: string;
@@ -68,16 +61,17 @@ export function MainChatCardContent({ avatar, agentName, message }: MainChatCard
 
 export function MainChatAppearanceSettings({
   color,
+  themeColor,
   onChange,
   ...card
 }: MainChatCardContentProps & {
   color: string;
+  themeColor: string;
   onChange(color: string): void;
 }) {
-  const mode = useDesktopColorMode();
   const titleId = useId();
   const inputColor = color === defaultMainChatColor ? defaultColorInput : color;
-  const presetColor = mode === 'light' ? inputColor : color;
+  const presetColor = color;
   const [draft, setDraft] = useState(inputColor.toUpperCase());
   const [error, setError] = useState('');
   useEffect(() => setDraft(inputColor.toUpperCase()), [inputColor]);
@@ -104,15 +98,14 @@ export function MainChatAppearanceSettings({
           <SettingsFormLabel as="h3" id={titleId}>
             {t('settings.appearance.chatCard')}
           </SettingsFormLabel>
-          <p>{t('settings.appearance.description')}</p>
         </div>
         <button
           type="button"
           className="appearance-reset"
-          disabled={color === defaultMainChatColor}
-          onClick={() => change(defaultMainChatColor)}
+          disabled={color.toLowerCase() === themeColor.toLowerCase()}
+          onClick={() => change(themeColor)}
         >
-          {t('settings.appearance.reset')}
+          {t('skin.follow')}
         </button>
       </div>
       <div className="main-chat-appearance-body">
@@ -152,10 +145,6 @@ export function MainChatAppearanceSettings({
                   value={preset.color}
                   checked={presetColor === preset.color}
                   onChange={() => change(preset.color)}
-                  onClick={() => {
-                    if (color === defaultMainChatColor && presetColor === preset.color)
-                      change(preset.color);
-                  }}
                 />
                 <span className="main-chat-color-swatch" style={mainChatColorStyle(preset.color)}>
                   {presetColor === preset.color && <Icon name="check" />}

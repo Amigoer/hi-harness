@@ -42,7 +42,7 @@ import {
 } from './memory/memory-recall-decision.js';
 import type { MemoryContextAssessor } from './memory/memory-context.js';
 import { createDecisionModelSettings } from './decisions/decision-settings.js';
-import { createManagedPets } from '@hi-harness/plugin-sdk';
+import { createManagedThemes, createManagedPets } from '@hi-harness/plugin-sdk';
 import { join, resolve } from 'node:path';
 import { createSessionReferenceService } from '@hi-harness/context';
 import {
@@ -70,6 +70,7 @@ import {
   prepareIsolatedCodexLogin,
 } from '@hi-harness/credentials';
 import { prepareMainReplyStyle } from './conversations/reply-style.js';
+import { createThemeTools } from './conversations/theme-tools.js';
 import { configVariableTool } from './conversations/config-variable.js';
 import { createLocalCodexInference } from '../native-inference.js';
 import { upgradeEventStorage } from '@hi-harness/events';
@@ -484,6 +485,10 @@ async function startWithProvider(
   }
   const registry = createPluginRegistry(config.plugins);
   dependencies.installedPlugins!.register(registry);
+  const installedThemes = dependencies.installedPlugins!.themes?.(registry);
+  const themes = installedThemes
+    ? createManagedThemes(installedThemes, resolve(config.storage.dataRoot, 'themes'))
+    : undefined;
   const pets = createManagedPets(
     dependencies.installedPlugins!.pets(registry),
     resolve(config.storage.dataRoot, 'pets'),
@@ -1175,6 +1180,13 @@ async function startWithProvider(
           : {},
       ),
   });
+  const themeTools = themes
+    ? createThemeTools(
+        themes,
+        () => conversations,
+        async (ctx) => (await agents.getDefinition(ctx)).workspace,
+      )
+    : undefined;
   const configTool = configVariableTool(agents, () => conversations);
   const environmentTool = runtimeEnvironmentTool({
     ...(dependencies.diagnostics?.build !== undefined
@@ -1334,6 +1346,7 @@ async function startWithProvider(
             workspaceTools,
             configTool,
             environmentTool,
+            ...(themeTools ? [themeTools] : []),
           ],
           ...(browser && { sidechatBrowserTool: browser.toolName }),
           registry,
@@ -2928,6 +2941,7 @@ async function startWithProvider(
         ),
       }),
       pets,
+      ...(themes ? { themes } : {}),
       ...(dependencies.resolvePetArchive
         ? { resolvePetArchive: dependencies.resolvePetArchive }
         : {}),
@@ -3175,6 +3189,7 @@ async function startWithProvider(
       ) => {
         const {
           hostStorage: _hostStorage,
+          themes: _themes,
           pets: _pets,
           plugins: _plugins,
           canManageInstallations: _canManageInstallations,

@@ -14,6 +14,14 @@ import {
 import { nativeSyncTransport } from './native-sync.js';
 import { desktopIdentity } from './account-client.js';
 
+import type { ThemeCatalogEvent } from '@hi-harness/contracts';
+const themeListeners = new Set<(event: ThemeCatalogEvent) => void>();
+export function subscribeThemeChanges(listener: (event: ThemeCatalogEvent) => void) {
+  themeListeners.add(listener);
+  return () => {
+    themeListeners.delete(listener);
+  };
+}
 function openSync(options: SyncOptions) {
   const native = desktopBridge() ?? installedWindowsSync();
   const transport = native
@@ -24,7 +32,16 @@ function openSync(options: SyncOptions) {
           encodeURIComponent(desktopIdentity() ?? ''),
         {},
       );
-  return createSyncConnection(transport, options);
+  return createSyncConnection(transport, {
+    ...options,
+    onEvent(event) {
+      if (event.type === 'theme.catalog') {
+        for (const listener of themeListeners) listener(event);
+        return;
+      }
+      return options.onEvent(event);
+    },
+  });
 }
 
 // The native bridge has one socket per window. Observe chat's socket when present,
