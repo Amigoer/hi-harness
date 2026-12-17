@@ -22,6 +22,11 @@ import { SettingsChoice } from './settings-choice.js';
 import { SettingsFieldGroup } from './settings-field-group.js';
 import { SettingsFormRow } from './settings-form-row.js';
 import { SettingsTimeSelect } from './settings-time-select.js';
+import {
+  applyVoiceCallUpdateToDrafts,
+  initialVoiceCallDrafts,
+  type VoiceCallDraftState,
+} from './voice-call-drafts.js';
 import './voice-call-settings.css';
 
 const delayPresets = [5, 10, 15, 30, 60];
@@ -121,25 +126,18 @@ export function VoiceCallSettings() {
     null,
   );
 
-  const [phoneInput, setPhoneInput] = useState('');
-  const [selectedProviderId, setSelectedProviderId] = useState('');
-  const [configDrafts, setConfigDrafts] = useState<Record<string, string>>({});
-  const [secretDrafts, setSecretDrafts] = useState<Record<string, string>>({});
+  const [drafts, setDrafts] = useState<VoiceCallDraftState>({
+    phoneInput: '',
+    selectedProviderId: '',
+    configDrafts: {},
+    secretDrafts: {},
+  });
+  const { phoneInput, selectedProviderId, configDrafts, secretDrafts } = drafts;
 
   const [verificationSentTo, setVerificationSentTo] = useState<string | null>(null);
   const [verificationCode, setVerificationCode] = useState('');
   const [invalidCustomQuiet, setInvalidCustomQuiet] = useState(false);
   const quietErrorId = useId();
-
-  function syncDrafts(
-    next: VoiceCallSettings,
-    availableProviders: readonly VoiceCallProviderDescriptor[],
-  ) {
-    setPhoneInput(next.phoneNumber ?? '');
-    const providerId = next.provider?.id ?? availableProviders[0]?.id ?? '';
-    setSelectedProviderId(providerId);
-    setConfigDrafts(next.provider ? { ...next.provider.config } : {});
-  }
 
   async function refreshRecords() {
     try {
@@ -163,7 +161,7 @@ export function VoiceCallSettings() {
         if (!active) return;
         setProviders(loadedProviders);
         setSettings(loadedSettings);
-        syncDrafts(loadedSettings, loadedProviders);
+        setDrafts(initialVoiceCallDrafts(loadedSettings, loadedProviders));
         setRecords(loadedRecords.items);
         setLoading(false);
       },
@@ -184,7 +182,7 @@ export function VoiceCallSettings() {
     try {
       const updated = await client.saveVoiceCallSettings(update);
       setSettings(updated);
-      syncDrafts(updated, providers);
+      setDrafts((current) => applyVoiceCallUpdateToDrafts(current, update, updated, providers));
       if (successMessage) setFeedback({ tone: 'default', text: successMessage });
       await refreshRecords();
       return updated;
@@ -246,30 +244,33 @@ export function VoiceCallSettings() {
     : [...delayPresets, settings.events.approvalDelayMinutes].sort((a, b) => a - b);
 
   function handleSelectProvider(providerId: string) {
-    setSelectedProviderId(providerId);
-    setSecretDrafts({});
-    if (settings?.provider?.id === providerId) {
-      setConfigDrafts({ ...settings.provider.config });
-    } else {
-      setConfigDrafts({});
-    }
+    setDrafts((current) => ({
+      ...current,
+      selectedProviderId: providerId,
+      secretDrafts: {},
+      configDrafts: settings?.provider?.id === providerId ? { ...settings.provider.config } : {},
+    }));
   }
 
   async function handleSavePhone() {
     const trimmed = phoneInput.trim();
     if (!trimmed) {
-      setVerificationSentTo(null);
-      setVerificationCode('');
-      await saveUpdate({ phoneNumber: null }, t('settings.voiceCall.phoneCleared'));
+      const updated = await saveUpdate({ phoneNumber: null }, t('settings.voiceCall.phoneCleared'));
+      if (updated) {
+        setVerificationSentTo(null);
+        setVerificationCode('');
+      }
       return;
     }
     if (!E164_PHONE_PATTERN.test(trimmed)) {
       setFeedback({ tone: 'danger', text: t('settings.voiceCall.invalidPhone') });
       return;
     }
-    setVerificationSentTo(null);
-    setVerificationCode('');
-    await saveUpdate({ phoneNumber: trimmed }, t('settings.voiceCall.phoneSaved'));
+    const updated = await saveUpdate({ phoneNumber: trimmed }, t('settings.voiceCall.phoneSaved'));
+    if (updated) {
+      setVerificationSentTo(null);
+      setVerificationCode('');
+    }
   }
 
   const sameTarget = Boolean(
@@ -335,7 +336,6 @@ export function VoiceCallSettings() {
       t('settings.voiceCall.providerSaved'),
     );
     if (updated) {
-      setSecretDrafts({});
       setVerificationSentTo(null);
       setVerificationCode('');
     }
@@ -512,7 +512,9 @@ export function VoiceCallSettings() {
                 placeholder="+14155550199"
                 value={phoneInput}
                 disabled={busy}
-                onChange={(event) => setPhoneInput(event.target.value)}
+                onChange={(event) =>
+                  setDrafts((current) => ({ ...current, phoneInput: event.target.value }))
+                }
               />
               <Button
                 className="pill"
@@ -622,9 +624,15 @@ export function VoiceCallSettings() {
                       onChange={(event) => {
                         const nextValue = event.target.value;
                         if (isSecret) {
-                          setSecretDrafts((prev) => ({ ...prev, [field.key]: nextValue }));
+                          setDrafts((current) => ({
+                            ...current,
+                            secretDrafts: { ...current.secretDrafts, [field.key]: nextValue },
+                          }));
                         } else {
-                          setConfigDrafts((prev) => ({ ...prev, [field.key]: nextValue }));
+                          setDrafts((current) => ({
+                            ...current,
+                            configDrafts: { ...current.configDrafts, [field.key]: nextValue },
+                          }));
                         }
                       }}
                     />

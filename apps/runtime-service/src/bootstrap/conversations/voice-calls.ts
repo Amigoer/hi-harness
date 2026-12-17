@@ -32,6 +32,7 @@ export function createRuntimeVoiceCalls(options: {
   chat?: Pick<ChatService, 'pendingApprovals'>;
   outputs?: () => OutputService | undefined;
   scheduler: () => SchedulerService | undefined;
+  now?: () => Date;
 }): ManagedVoiceCallService {
   async function readRunDetail(
     context: RequestContext,
@@ -88,6 +89,7 @@ export function createRuntimeVoiceCalls(options: {
 
   return createVoiceCallService({
     storage: options.storage,
+    ...(options.now ? { now: options.now } : {}),
     secrets: {
       read: (context, key) =>
         createScopedSecretStore(options.secrets, context, 'notifications', 'voice-call').read(key),
@@ -132,7 +134,7 @@ export function createRuntimeVoiceCalls(options: {
       }
       const existing = fallbackTimers.get(key);
       if (existing) clearTimeout(existing);
-      const delay = Math.max(0, Date.parse(atIso) - Date.now());
+      const delay = Math.max(0, Date.parse(atIso) - (options.now?.().getTime() ?? Date.now()));
       const timer = setTimeout(() => {
         fallbackTimers.delete(key);
         void callback();

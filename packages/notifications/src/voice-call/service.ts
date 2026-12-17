@@ -977,8 +977,9 @@ export function createVoiceCallService(
           : `${input.category}:${input.conversationId ?? 'global'}:${input.runId ?? randomUUID()}`);
 
     const callId = deterministicCallId(context.principalId, idempotencyKey);
-    const createdAt = now().toISOString();
-    const scheduledFor = new Date(+now() + delayMinutes * 60_000).toISOString();
+    const createdMs = +now();
+    const createdAt = new Date(createdMs).toISOString();
+    const scheduledFor = new Date(createdMs + delayMinutes * 60_000).toISOString();
 
     const { record, shouldArm } = await tx(context, async (t) => {
       const existing = await t.get<StoredCallRecord>(REQUESTS_COLLECTION, callId);

@@ -12,6 +12,7 @@ import {
 } from '../../packages/credentials/dist/index.js';
 import { createVoiceCallService } from '../../packages/notifications/dist/index.js';
 import { createVoiceCallToolService } from '../../packages/tools/dist/index.js';
+import { createRuntimeVoiceCalls } from '../../apps/runtime-service/dist/bootstrap/conversations/voice-calls.js';
 
 const context = {
   scope: { tenantId: 'test', accountId: 'alice', agentId: 'pa' },
@@ -578,4 +579,92 @@ test('deduplicates repeated approval events, omits sensitive text, enforces quie
   const cancelled = await fx.service.getCall(context, pending.callId);
   assert.equal(cancelled.state, 'cancelled');
   assert.equal(cancelled.reason, 'settings_disabled');
+});
+
+test('immediate urgent_alert without itemRef dials even when clock advances between reads while delayed ones remain unverifiable', async (t) => {
+  const mockServer = await startMockVoiceServer(t);
+  const root = await mkdtemp(join(tmpdir(), 'hh-voice-clock-'));
+  const storage = await openSqliteStorage({ dataRoot: root });
+  const secrets = createRuntimeSecretStore(join(root, 'auth', 'voice-calls.json'));
+  t.after(async () => {
+    await storage.close();
+    await rm(root, { recursive: true, force: true });
+  });
+
+  // Clock advances by 5ms on every read, simulating a tick between timestamp captures.
+  let currentMs = new Date(2026, 10, 23, 14, 0, 0, 0).getTime();
+  const timers = new Map();
+  const runtimeVoiceCalls = createRuntimeVoiceCalls({
+    storage,
+    secrets,
+    conversations: {
+      snapshot: async () => ({ turns: [] }),
+      notifyRunUpdated: async () => {},
+    },
+    scheduler: () => ({
+      clock: {
+        schedule(_ctx, key, atMs, callback) {
+          timers.set(key, { atMs, callback });
+        },
+        cancel(_ctx, key) {
+          timers.delete(key);
+        },
+      },
+    }),
+    now: () => {
+      const reading = new Date(currentMs);
+      currentMs += 5;
+      return reading;
+    },
+  });
+  t.after(async () => {
+    await runtimeVoiceCalls.close();
+  });
+
+  await runtimeVoiceCalls.settings(context, {
+    phoneNumber: '+14155550199',
+    provider: {
+      id: 'webhook',
+      config: { endpointUrl: `${mockServer.baseUrl}/voice-webhook` },
+      secrets: { signingSecret: 'clock-secret' },
+    },
+  });
+  await runtimeVoiceCalls.startVerification(context);
+  const code = extractSixDigitCode(mockServer.state.calls.at(-1).payload.message);
+  await runtimeVoiceCalls.confirmVerification(context, { code });
+  await runtimeVoiceCalls.settings(context, {
+    enabled: true,
+    quietHours: { mode: 'off' },
+    events: { urgentAlert: true },
+  });
+
+  const callsBefore = mockServer.state.calls.length;
+  const immediate = await runtimeVoiceCalls.scheduleCall(context, {
+    category: 'urgent_alert',
+    delayMinutes: 0,
+    dedupeKey: 'alert:immediate-advancing-clock',
+  });
+  assert.equal(immediate.scheduledFor, immediate.createdAt);
+  assert.equal(immediate.state, 'placed');
+  assert.equal(mockServer.state.calls.length, callsBefore + 1);
+
+  const delayed = await runtimeVoiceCalls.scheduleCall(context, {
+    category: 'urgent_alert',
+    delayMinutes: 1,
+    dedupeKey: 'alert:delayed-advancing-clock',
+  });
+  assert.equal(delayed.state, 'scheduled');
+  assert.ok(Date.parse(delayed.scheduledFor) > Date.parse(delayed.createdAt));
+
+  currentMs = Date.parse(delayed.scheduledFor) + 1_000;
+  for (const [key, timer] of [...timers.entries()]) {
+    if (timer.atMs <= currentMs) {
+      timers.delete(key);
+      await timer.callback();
+    }
+  }
+  const skipped = await runtimeVoiceCalls.getCall(context, delayed.callId);
+  assert.equal(skipped.state, 'skipped');
+  assert.equal(skipped.reason, 'unverifiable_condition');
+  assert.equal(mockServer.state.calls.length, callsBefore + 1);
 });
