@@ -4,6 +4,7 @@ import type { SqliteStorageHandle, StoredRecord } from '@hi-harness/storage';
 type Pending = { pending: boolean; context: RequestContext };
 const pageSize = 100;
 const parallelReads = 4;
+const maxIdleScopes = 64;
 
 // The bridge owns all writes. Cache identities only, and always re-read the payload.
 // Cold scans rebuild the index from SQLite. A partially read index is never reused.
@@ -12,7 +13,9 @@ export function pendingChildren<T extends Pending>(
   collection: string,
 ) {
   const scopes = new Map<string, { ids: Set<string>; ready: boolean }>();
+  const idle = new Set<string>();
   function scan(context: RequestContext, key: string) {
+    idle.delete(key);
     const index = scopes.get(key) ?? { ids: new Set<string>(), ready: false };
     scopes.set(key, index);
     const snapshot = index.ready ? [...index.ids] : undefined;
@@ -53,7 +56,17 @@ export function pendingChildren<T extends Pending>(
   return {
     scan,
     observe(key: string, id: string) {
+      idle.delete(key);
       scopes.get(key)?.ids.add(id);
+    },
+    idle(key: string) {
+      // Evict only settled owners. The next scan rebuilds from durable rows.
+      idle.add(key);
+      if (idle.size > maxIdleScopes) {
+        const oldest = idle.values().next().value!;
+        idle.delete(oldest);
+        scopes.delete(oldest);
+      }
     },
     async consume(
       rows: StoredRecord<T>[],
@@ -69,6 +82,7 @@ export function pendingChildren<T extends Pending>(
     },
     close() {
       scopes.clear();
+      idle.clear();
     },
   };
 }
