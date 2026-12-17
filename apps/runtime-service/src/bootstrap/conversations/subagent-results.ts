@@ -65,6 +65,7 @@ export function createSubagentResults(options: {
     const existing = draining.get(key);
     if (existing) return existing;
     const work = (async () => {
+      let cursor: string | undefined;
       let outstanding = false;
       const consume = async (rows: IterableIterator<StoredRecord<RecordValue>>) => {
         for (const row of rows) {
@@ -287,7 +288,6 @@ export function createSubagentResults(options: {
         }
       };
       const nextPage = pending.scan(context, key);
-      let cursor: string | undefined;
       do {
         const page = await nextPage(cursor);
         await pending.consume(page.items, consume);

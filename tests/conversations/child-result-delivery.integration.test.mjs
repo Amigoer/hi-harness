@@ -295,6 +295,11 @@ test('a bounded set of readers progresses around a blocked child and close waits
     await t.waitFor(() => assert.equal(seen.size, 4), { timeout: 5000 });
     rest.resolve();
     await t.waitFor(() => assert.equal(seen.size, 12), { timeout: 10000 });
+    // The blocked reader is still holding the first child. Progress means
+    // actual queue admission of all its siblings, not merely starting their reads.
+    await t.waitFor(async () => assert.equal((await f.queue.snapshot(context)).turns.length, 11), {
+      timeout: 10000,
+    });
     assert.equal(peak, 4);
     let closed = false;
     const closing = f.bridge.close().then(() => {
