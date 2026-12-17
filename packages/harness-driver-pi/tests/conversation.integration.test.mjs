@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { Harness } from '@hi-harness/harness-adapter';
+import { PiRpc } from '../dist/adapters/pi-rpc.js';
 import { PiDriver } from '@hi-harness/harness-driver-pi';
 import { piCli as cli } from '../../../tests/fixtures/pi-cli.mjs';
 test('Pi passes exact host context and tools, and blocks an unapproved file write', async (t) => {
@@ -219,6 +220,8 @@ test('Pi preserves run identities across resume, native fork and restart', async
     () => driver.expectSessionVersion(session.nativeId, 'different'),
     /identity changed/,
   );
+  let beforeRun;
+  sdk.mount({ id: 'race', version: '1', hooks: { 'run.before': async () => beforeRun?.() } });
   const resumed = await sdk.continueConversation(session.nativeId, {
     model: selection,
     purpose: 'sidechat',
@@ -272,10 +275,47 @@ test('Pi preserves run identities across resume, native fork and restart', async
   await assert.rejects(sdk.forkConversation('missing-session', { model: selection }), /not found/);
   assert.deepEqual(await files(), [sourceFile]);
 
-  const branch = await sdk.forkConversation(session.nativeId, {
+  // Hold a real fork at the history RPC and interleave both sides of the capability check.
+  const checked = Promise.withResolvers();
+  const opening = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const start = PiRpc.start.bind(PiRpc);
+  const gate = t.mock.method(
+    PiRpc,
+    'start',
+    async (...args) => {
+      opening.resolve();
+      await release.promise;
+      return start(...args);
+    },
+    { times: 1 },
+  );
+  beforeRun = async () => {
+    checked.resolve();
+    await opening.promise;
+  };
+  const racing = sdk.run(resumed.id, 'Passed the capability check before fork');
+  await checked.promise;
+  beforeRun = undefined;
+  const pendingBranch = sdk.forkConversation(session.nativeId, {
     ...options,
     systemPrompt: 'Fork only',
   });
+  let branch;
+  try {
+    const rejected = await racing;
+    assert.equal(rejected.status, 'failed');
+    assert.equal(rejected.failureReason, 'runtime_rejected');
+    assert.equal(sdk.getSession(resumed.id).outcomeUnknown, false);
+    await assert.rejects(sdk.run(resumed.id, 'Started during fork'), {
+      name: 'ActionUnavailableError',
+    });
+    assert.equal(sdk.getSession(resumed.id).outcomeUnknown, false);
+  } finally {
+    release.resolve();
+    gate.mock.restore();
+    branch = await pendingBranch;
+  }
   assert.notEqual(branch.nativeId, session.nativeId);
   assert.equal(requests.length, 2, 'fork must not call the provider');
   assert.deepEqual((await sdk.readConversation(branch.nativeId)).messages, continued.messages);

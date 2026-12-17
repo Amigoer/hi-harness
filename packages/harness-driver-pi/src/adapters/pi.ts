@@ -247,7 +247,10 @@ export class PiDriver implements DriverPort {
         'session.instructions': ready,
         'session.updateInstructions': ready,
         'session.updateModel': ready,
-        'turn.start': ready,
+        'turn.start':
+          context.nativeSessionId && this.forking.has(context.nativeSessionId)
+            ? { status: 'unavailable', reason: 'Pi session busy' }
+            : ready,
         'turn.reconcile': { status: 'unsupported', reason: 'Pi has no durable run reconciliation' },
         'turn.reconcilePersisted': {
           status: 'unsupported',
@@ -522,7 +525,15 @@ export class PiDriver implements DriverPort {
   ): Promise<RunResult> {
     const state = this.sessions.get(nativeId)!;
     const { rpc, model } = state;
-    if (this.busy(nativeId)) throw new Error('Pi session busy');
+    if (state.run) throw new Error('Pi session busy');
+    // A fork can start during run.before. No prompt reached Pi, so the outcome is known.
+    if (this.forking.has(nativeId))
+      return {
+        nativeId: randomUUID(),
+        status: 'failed',
+        text: '',
+        failureReason: 'runtime_rejected',
+      };
     const idleTimeoutMs = this.options.timeoutMs ?? 120000;
     const cancellation = new AbortController();
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
