@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { clipMemoryPreview } from '@hi-harness/memory';
 import {
   DecisionProviderError,
   type MemoryContextWindow,
@@ -8,7 +7,7 @@ import {
   type RecalledMemorySummary,
   type RequestContext,
 } from '@hi-harness/contracts';
-import type { MemoryReranker } from '@hi-harness/memory';
+import { clipMemoryPreview, findHanPreviewAnchor, type MemoryReranker } from '@hi-harness/memory';
 
 export interface MemoryContextAssessor {
   assess?(
@@ -81,8 +80,10 @@ export function centerExcerpt(
       idx += term.length;
     }
   }
-  let center = 0;
-  if (hits.length > 0) {
+  let center: number;
+  if (hits.length === 0) {
+    center = findHanPreviewAnchor(content, query);
+  } else {
     hits.sort((a, b) => a - b);
     let bestCount = 0;
     let bestPos = hits[0]!;

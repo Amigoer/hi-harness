@@ -278,6 +278,50 @@ test('combined local and remote Top3 includes compact relative references and a 
   assert.doesNotMatch(result.text, /memoryId|readPath|sourceUri/);
 });
 
+test('Chinese recall questions find matching phrases beyond the preview prefix', async () => {
+  const query = '我们之前的项目代号是什么？';
+  for (const prefix of [
+    'Review the attached schedule. '.repeat(36),
+    '我们之前确认了日期。我们之前核对过排期。' + '中文背景。'.repeat(100),
+    '📋交接说明。'.repeat(100),
+  ]) {
+    const content = prefix + '项目代号是 NEBULA。' + '附录。'.repeat(150);
+    const result = await compileMemoryInjection(context, {
+      query,
+      recalls: [recall([{ memoryId: 'project', content, confidence: 0.95 }])],
+    });
+    for (const text of [result.initialText, result.text]) {
+      const preview = parse(text).items[0].content;
+      assert.match(preview, /项目代号是 NEBULA/);
+      assert.doesNotMatch(preview, /\uFFFD/);
+      assert.ok(Buffer.byteLength(preview) <= 1024);
+    }
+  }
+});
+
+test('recombined or repeated pairs cannot outrank a contiguous Chinese phrase', async () => {
+  const content = '代号代号代号代号。' + '会议纪要。'.repeat(150) + '项目代号是 NEBULA。';
+  const result = await compileMemoryInjection(context, {
+    query: '代号有什么用？号代表什么？请问项目代号是什么？',
+    recalls: [recall([{ memoryId: 'project', content, confidence: 0.95 }])],
+  });
+  assert.match(parse(result.text).items[0].content, /项目代号是 NEBULA/);
+});
+
+test('Chinese preview fallback preserves exact hits and ignores isolated characters', async () => {
+  const content =
+    '交接记录。' + 'Review the attached schedule. '.repeat(36) + '项目代号是 NEBULA。';
+  const preview = async (query) => {
+    const result = await compileMemoryInjection(context, {
+      query,
+      recalls: [recall([{ memoryId: 'project', content, confidence: 0.95 }])],
+    });
+    return parse(result.text).items[0].content;
+  };
+  assert.ok((await preview('交接记录，之前的项目代号是什么？')).startsWith('交接记录'));
+  assert.ok((await preview('号码在哪里？')).startsWith('交接记录'));
+});
+
 test('long recalled excerpts center around query matches instead of prefix-truncating', async () => {
   const padding = 'Introductory filler text about unrelated weekend chores. '.repeat(25);
   const longNote = `${padding}We used Mod Podge sealant for the newspaper flower vase.`;
