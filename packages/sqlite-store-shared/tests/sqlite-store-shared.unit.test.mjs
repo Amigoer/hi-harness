@@ -569,6 +569,64 @@ describe('@hi-harness/sqlite-store-shared', () => {
     }
   });
 
+  it('rejects stale completion evidence and work reopened between validation and commit', async () => {
+    const primary = createSqliteV2MemoryBackend('v2-primary');
+    let tick = 0;
+    const manager = createManagerWithBackends(primary, [], {
+      now: () => new Date(1750000000000 + tick++).toISOString(),
+    });
+    try {
+      const goal = await manager.goals.create(scopeA, {
+        ownerPrincipalId: 'user-1',
+        homeConversationId: 'main',
+        title: 'Release',
+        description: 'Verify',
+        kind: 'outcome',
+      });
+      const publish = (operationId) =>
+        manager.goalProgress.append(scopeA, {
+          subject: { type: 'goal', id: goal.goalId },
+          operationId,
+          summary: 'Verified',
+          content: 'Release report',
+          actor: { type: 'agent', id: 'user-1' },
+          meta: { version: 1, kind: 'update' },
+        });
+      const finish = () =>
+        manager.goals.update(scopeA, {
+          goalId: goal.goalId,
+          expectedRevision: goal.revision,
+          patch: { state: 'achieved' },
+          requireCompletionEvidence: true,
+        });
+      const { task } = await manager.tasks.create(scopeA, {
+        owner: { goalId: goal.goalId },
+        title: 'Approval',
+        description: 'Publish',
+      });
+      await publish('early');
+      await manager.tasks.update(scopeA, {
+        taskId: task.taskId,
+        expectedRevision: 1,
+        patch: { state: 'closed' },
+      });
+      assert.deepEqual(await finish(), { status: 'invalid_transition', reason: 'update_required' });
+      await publish('current');
+      const apply = primary.writer.apply.bind(primary.writer);
+      primary.writer.apply = async (batch, options) => {
+        primary.paDbs
+          .get(paKey(scopeA))
+          .main.prepare("UPDATE tasks SET state='open', revision=revision+1 WHERE task_id=?")
+          .run(task.taskId);
+        return apply(batch, options);
+      };
+      await assert.rejects(finish(), { code: 'conflict' });
+      assert.equal((await manager.goals.get(scopeA, goal.goalId)).state, 'active');
+    } finally {
+      await manager.close();
+    }
+  });
+
   it('runs accounts, goals, tasks (with cycle check + cascade delete), and goalProgress end-to-end', async () => {
     const primary = createSqliteV2MemoryBackend('v2-primary');
     const peer = createSqliteV1MemoryBackend('v1-peer');

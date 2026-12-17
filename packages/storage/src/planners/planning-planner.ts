@@ -206,6 +206,17 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
     await multiWrite.commit(batch, { lockHeld: true });
   }
 
+  async function goalTaskStatus(scope: DataScope, goalId: string) {
+    const reader = readGateway.reader.planning;
+    if (reader.goalTaskStatus) return reader.goalTaskStatus(scope, goalId);
+    let lastChange: string | null = null;
+    for (const task of await reader.listGoalTasksAll(scope, goalId)) {
+      if (task.state !== 'done' && task.state !== 'closed') return { unfinished: true, lastChange };
+      if (lastChange === null || task.updatedAt > lastChange) lastChange = task.updatedAt;
+    }
+    return { unfinished: false, lastChange };
+  }
+
   async function resolveTaskOwnerPrincipal(
     scope: DataScope,
     goalId: string | null,
@@ -404,6 +415,26 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
           return { status: 'updated', goal: current };
         }
 
+        let completionProgressId: string | undefined;
+        if (input.requireCompletionEvidence && state === 'achieved' && current.state !== state) {
+          if (semanticChange || title !== current.title)
+            return { status: 'invalid_transition', reason: 'definition_changed' };
+          const reader = readGateway.reader.planning;
+          const tasks = await goalTaskStatus(scope, current.goalId);
+          if (tasks.unfinished) return { status: 'invalid_transition', reason: 'unfinished_tasks' };
+          const [latest] = (
+            await reader.listProgress(scope, { type: 'goal', id: current.goalId }, { limit: 1 })
+          ).items;
+          if (
+            !latest ||
+            latest.kind !== 'update' ||
+            latest.recordedAt < current.updatedAt ||
+            (tasks.lastChange !== null && latest.recordedAt < tasks.lastChange)
+          )
+            return { status: 'invalid_transition', reason: 'update_required' };
+          completionProgressId = latest.progressId;
+        }
+
         const now = nowIso();
         const updatedGoal: GoalRecord = {
           ...current,
@@ -426,7 +457,10 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
               entityType: 'goal',
               scope,
               key: updatedGoal.goalId,
-              state: toGoalState(updatedGoal),
+              state: {
+                ...toGoalState(updatedGoal),
+                ...(completionProgressId && { completionProgressId }),
+              },
             },
           ],
           now,
