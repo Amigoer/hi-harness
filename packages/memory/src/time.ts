@@ -121,7 +121,15 @@ function rangeEnd(start: string, from: MemoryDateRange, end: string, anchor?: st
   if (from.precision === 'day' && /\d{1,2}[日号]$/.test(start)) {
     const date = SHORT_DAY.exec(end);
     if (date?.[0] === end) return resolveTimeLiteral(`${from.from.slice(0, 7)}-${date[1]}`);
-    if (/^\d{1,2}月\d{1,2}[日号]$/.test(end)) return resolveTimeLiteral(end, from.from);
+    const monthDay = /^(\d{1,2})月(\d{1,2})[日号]$/.exec(end);
+    if (monthDay) {
+      const startYear = Number(from.from.slice(0, 4));
+      const endMonth = Number(monthDay[1]);
+      // Only an explicitly dated December start gives this January a year of its own.
+      const crossesNewYear =
+        /^\d{4}[-/.年]/.test(start) && from.from.slice(5, 7) === '12' && endMonth === 1;
+      return day(crossesNewYear ? startYear + 1 : startYear, endMonth, Number(monthDay[2]));
+    }
   }
   return resolveTimeLiteral(end, anchor);
 }
