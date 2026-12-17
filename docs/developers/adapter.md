@@ -12,6 +12,18 @@ Use the adapter when your application needs an agent runtime directly. Use the c
 | `run`                                   | Session ID, input text and optional run options.                               | A `RunResult`. Handle `completed`, `failed`, `cancelled` and `unknown`.                     |
 | `getSession`, `closeSession`, `dispose` | The session or harness owned by the caller.                                    | Inspect an uncertain outcome before closing the session. Release the harness when finished. |
 
+## Runtime instructions in OpenCode 2.x and DeepSeek Harness
+
+These ACP drivers send `systemPrompt` as part of a native user message. A confirmed delivery carries over to later turns and OpenCode forks. After detecting successful context compaction, the driver sends the current instructions with the next prompt.
+
+If a turn ends with `unknown`, a partial reply alone cannot confirm that the CLI saved the instructions. When resuming after a restart or an uncertain delivery, the driver checks the native session’s history. OpenCode checks the fork’s own history if the parent’s delivery is uncertain. If the driver cannot verify delivery, it includes the instructions with the next prompt without replaying the interrupted turn.
+
+Call `setSessionSystemPrompt` between turns to replace the instructions. Passing an empty string withdraws the previous instructions on the next turn if no extension supplies instructions. Earlier messages remain in the native history.
+
+## Continue an OpenCode 1.x side chat
+
+After closing the current binding, call `continueConversation(nativeId, { purpose: 'sidechat', model: { provider, id } })` with the same working directory, tools, instructions and extensions. The driver checks those settings against the original session and sends the selected model on the next message.
+
 ## Fork a saved Pi conversation
 
 With an absolute `sessionDir` and a Pi CLI that supports native branching, call `forkConversation` between turns. Pi copies the active path through the current tip into a new native session without a model request. Save the returned session to continue the branch. The original stays available. Both sessions share the working directory and files. Select the branch's model and tools explicitly. A session approval granted in the source does not carry over.
@@ -26,18 +38,6 @@ if (actions.forkConversation.available) {
   console.log(branch.nativeId);
 }
 ```
-
-## Runtime instructions in OpenCode 2.x and DeepSeek Harness
-
-These ACP drivers send `systemPrompt` as part of a native user message. A confirmed delivery carries over to later turns and OpenCode forks. After detecting successful context compaction, the driver sends the current instructions with the next prompt.
-
-If a turn ends with `unknown`, a partial reply alone cannot confirm that the CLI saved the instructions. When resuming after a restart or an uncertain delivery, the driver checks the native session’s history. OpenCode checks the fork’s own history if the parent’s delivery is uncertain. If the driver cannot verify delivery, it includes the instructions with the next prompt without replaying the interrupted turn.
-
-Call `setSessionSystemPrompt` between turns to replace the instructions. Passing an empty string withdraws the previous instructions on the next turn if no extension supplies instructions. Earlier messages remain in the native history.
-
-## Continue an OpenCode 1.x side chat
-
-After closing the current binding, call `continueConversation(nativeId, { purpose: 'sidechat', model: { provider, id } })` with the same working directory, tools, instructions and extensions. The driver checks those settings against the original session and sends the selected model on the next message.
 
 ## OpenCode tool arguments
 
