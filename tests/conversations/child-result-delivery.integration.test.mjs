@@ -266,6 +266,120 @@ test('history sidechat receipts read from native history home and keep the owner
   assert.equal(retired?.value.suppressed, 'result_unavailable');
 });
 
+test('a bounded set of readers progresses around a blocked child and close waits for it', async (t) => {
+  const f = await fixture(t);
+  for (let n = 0; n < 12; n++)
+    await f.bridge.observe(context, { ...f.activity, childThreadId: 'child-' + n });
+  let active = 0,
+    peak = 0;
+  const seen = new Set();
+  const first = Promise.withResolvers();
+  const rest = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  f.options.runtimes.readSubagentResult = async (_, profile, id) => {
+    seen.add(id);
+    active++;
+    peak = Math.max(peak, active);
+    if (seen.size === 1) {
+      started.resolve();
+      await first.promise;
+    } else {
+      await rest.promise;
+    }
+    active--;
+    return { nativeId: id, status: 'completed', text: 'result for ' + id };
+  };
+  const work = f.bridge.resume(context);
+  try {
+    await started.promise;
+    await t.waitFor(() => assert.equal(seen.size, 4), { timeout: 5000 });
+    rest.resolve();
+    await t.waitFor(() => assert.equal(seen.size, 12), { timeout: 10000 });
+    assert.equal(peak, 4);
+    let closed = false;
+    const closing = f.bridge.close().then(() => {
+      closed = true;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(closed, false);
+    first.resolve();
+    await closing;
+  } finally {
+    first.resolve();
+    rest.resolve();
+    await work;
+  }
+  assert.equal(active, 0);
+});
+
+test('warm recovery reads pending IDs only, notices new work and rebuilds after restart', async (t) => {
+  const f = await fixture(t);
+  await f.bridge.close();
+  const key = 'runtime-subagent-results';
+  await f.storage.transaction(context, async (tx) => {
+    for (let n = 0; n < 300; n++)
+      await tx.put(key, {
+        id: 'done-' + n,
+        expectedRevision: null,
+        value: { context, activity: f.activity, pending: false },
+      });
+  });
+  let scans = 0,
+    reads = 0;
+  const storage = {
+    ...f.storage,
+    transaction: (ctx, fn) =>
+      f.storage.transaction(ctx, (tx) =>
+        fn(
+          new Proxy(tx, {
+            get(obj, name) {
+              if (name === 'list' || name === 'get')
+                return async (...args) => {
+                  if (args[0] === key) {
+                    if (name === 'list') scans++;
+                    else reads++;
+                  }
+                  return obj[name](...args);
+                };
+              return Reflect.get(obj, name);
+            },
+          }),
+        ),
+      ),
+  };
+  const calls = [];
+  const start = () =>
+    createSubagentResults({
+      ...f.options,
+      storage,
+      runtimes: {
+        readSubagentResult: async (_, profile, id) => {
+          calls.push(id);
+          return null;
+        },
+      },
+    });
+  let bridge = start();
+  t.after(() => bridge.close());
+  await bridge.observe(context, f.activity);
+  await bridge.resume(context);
+  assert.equal(scans, 4);
+  reads = 0;
+  await bridge.resume(context);
+  assert.equal(scans, 4);
+  assert.equal(reads, 1);
+  await bridge.observe(context, { ...f.activity, childThreadId: 'sibling' });
+  await bridge.resume(context);
+  assert.equal(scans, 4);
+  assert.ok(calls.includes('sibling'));
+  await bridge.close();
+  bridge = start();
+  calls.length = 0;
+  await bridge.resume(context);
+  assert.equal(scans, 8);
+  assert.deepEqual(calls.sort(), ['child', 'sibling']);
+});
+
 test('transient recovery errors back off after one immediate retry and do not multiply across delegationRefs', async (t) => {
   const f = await fixture(t);
   await f.bridge.close();

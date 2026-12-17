@@ -7,6 +7,8 @@ import type { SqliteStorageHandle } from '@hi-harness/storage';
 type RunResult = NonNullable<Awaited<ReturnType<ConfiguredRuntimeHost['readSubagentResult']>>>;
 import { writePrivateTextFile } from '@hi-harness/fs';
 import { createPromptService } from '@hi-harness/prompts';
+import { pendingChildren } from './subagent-pending.js';
+import type { StoredRecord } from '@hi-harness/storage';
 
 type RecordValue = {
   activity: RuntimeSubagentActivity;
@@ -43,22 +45,30 @@ export function createSubagentResults(options: {
 }) {
   const contexts = new Map<string, RequestContext>();
   const draining = new Map<string, Promise<void>>();
-  const retries = new Map<string, { activityId: string; attempts: number; nextRetryAt: number }>();
+  type Retry = { activityId: string; attempts: number; nextRetryAt: number };
+  const retryScopes = new Map<string, Map<string, Retry>>();
+  function retriesFor(key: string) {
+    let retries = retryScopes.get(key);
+    if (!retries) {
+      retries = new Map();
+      retryScopes.set(key, retries);
+    }
+    return retries;
+  }
+  const pending = pendingChildren<RecordValue>(options.storage, collection);
   let closed = false;
   const { storage, runtimes, conversations } = options;
   async function drain(context: RequestContext) {
     const key = queueKey(context);
     const generation = contexts.get(key);
+    const retries = retriesFor(key);
     const existing = draining.get(key);
     if (existing) return existing;
     const work = (async () => {
-      let cursor: string | undefined;
       let outstanding = false;
-      do {
-        const page = await storage.transaction(context, (tx) =>
-          tx.list<RecordValue>(collection, { limit: 100, ...(cursor ? { cursor } : {}) }),
-        );
-        for (const row of page.items) {
+      const consume = async (rows: IterableIterator<StoredRecord<RecordValue>>) => {
+        for (const row of rows) {
+          if (closed) return;
           const record = row.value;
           if (!record.pending || record.context.principalId !== context.principalId) continue;
           const backoff = retries.get(row.id);
@@ -275,6 +285,12 @@ export function createSubagentResults(options: {
             options.onError(error);
           }
         }
+      };
+      const nextPage = pending.scan(context, key);
+      let cursor: string | undefined;
+      do {
+        const page = await nextPage(cursor);
+        await pending.consume(page.items, consume);
         cursor = page.nextCursor;
       } while (cursor && !closed);
       if (!outstanding && contexts.get(key) === generation) contexts.delete(key);
@@ -293,7 +309,7 @@ export function createSubagentResults(options: {
   return {
     async observe(context: RequestContext, activity: RuntimeSubagentActivity) {
       if (closed) return;
-      contexts.set(queueKey(context), structuredClone(context));
+      const retries = retriesFor(queueKey(context));
       const id = digest(
         activity.profileId + ':' + activity.parentThreadId + ':' + activity.childThreadId,
       );
@@ -324,6 +340,8 @@ export function createSubagentResults(options: {
           },
         });
       });
+      contexts.set(queueKey(context), structuredClone(context));
+      pending.observe(queueKey(context), id);
       if (activity.kind === 'completed' || activity.kind === 'interrupted') await drain(context);
     },
     async resume(context: RequestContext) {
@@ -337,6 +355,8 @@ export function createSubagentResults(options: {
     async close() {
       closed = true;
       clearInterval(timer);
+      pending.close();
+      retryScopes.clear();
       await Promise.allSettled(draining.values());
     },
   };
