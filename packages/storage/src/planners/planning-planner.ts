@@ -191,14 +191,40 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
   const { readGateway, locks, multiWrite, monotonicIds, versionTracker } = deps;
   const nowIso = deps.now ?? (() => new Date().toISOString());
 
+  const taskRevision = (scope: DataScope, goalId: string) =>
+    readGateway.reader.records.get<string>(scope, 'goal-task-revisions', goalId);
+
   async function commitMain(
     scope: DataScope,
     mutations: readonly LogicalMutation[],
     committedAt = nowIso(),
+    deletedTaskGoal?: string | null,
   ): Promise<void> {
     if (mutations.length === 0) return;
+    // A task batch affects one goal, even when deletion also unlinks dependents.
+    // Keep a revision after the last task disappears, independent of wall time.
+    const batchId = randomUUID();
+    const task = mutations.find((m) => m.op === 'entity.put' && m.entityType === 'task');
+    const goalId = deletedTaskGoal ?? (task?.op === 'entity.put' ? task.state['goalId'] : null);
+    if (typeof goalId === 'string') {
+      const previous = await taskRevision(scope, goalId);
+      mutations = [
+        ...mutations,
+        {
+          op: 'record.put',
+          scope,
+          streamDomain: 'main',
+          collection: 'goal-task-revisions',
+          id: goalId,
+          // Independent task writers can read the same counter. The committed
+          // batch identity is the revision used for evidence, not the counter.
+          revision: (previous?.revision ?? 0) + 1,
+          value: batchId,
+        },
+      ];
+    }
     const batch: LogicalMutationBatch = {
-      batchId: randomUUID(),
+      batchId,
       streamKey: agentStreamKey(scope, 'planning'),
       committedAt,
       mutations,
@@ -430,6 +456,16 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
             latest.kind !== 'update' ||
             latest.recordedAt < current.updatedAt ||
             (tasks.lastChange !== null && latest.recordedAt < tasks.lastChange)
+          )
+            return { status: 'invalid_transition', reason: 'update_required' };
+          const recorded = await readGateway.reader.records.get<{ taskRevision?: string }>(
+            scope,
+            'progress-meta',
+            latest.progressId,
+          );
+          if (
+            recorded?.value.taskRevision !==
+            ((await taskRevision(scope, current.goalId))?.value ?? 'initial')
           )
             return { status: 'invalid_transition', reason: 'update_required' };
           completionProgressId = latest.progressId;
@@ -881,7 +917,7 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
           ...(ownerPrincipalId !== undefined ? { ownerPrincipalId } : {}),
         });
 
-        await commitMain(scope, mutations, now);
+        await commitMain(scope, mutations, now, current.goalId);
         return {
           status: 'deleted',
           ...(dependents !== undefined ? { dependents } : {}),
@@ -1116,7 +1152,10 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
             id: progressId,
             revision: 1,
             expectedRevision: null,
-            value: normalizedMeta as unknown as JsonValue,
+            value: {
+              ...normalizedMeta,
+              taskRevision: (await taskRevision(scope, goal.goalId))?.value ?? 'initial',
+            } as unknown as JsonValue,
           });
         }
 

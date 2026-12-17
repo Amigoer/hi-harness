@@ -571,9 +571,8 @@ describe('@hi-harness/sqlite-store-shared', () => {
 
   it('rejects stale completion evidence and work reopened between validation and commit', async () => {
     const primary = createSqliteV2MemoryBackend('v2-primary');
-    let tick = 0;
     const manager = createManagerWithBackends(primary, [], {
-      now: () => new Date(1750000000000 + tick++).toISOString(),
+      now: () => new Date(1750000000000).toISOString(),
     });
     try {
       const goal = await manager.goals.create(scopeA, {
@@ -618,6 +617,18 @@ describe('@hi-harness/sqlite-store-shared', () => {
           .get(paKey(scopeA))
           .main.prepare("UPDATE tasks SET state='open', revision=revision+1 WHERE task_id=?")
           .run(task.taskId);
+        return apply(batch, options);
+      };
+      await assert.rejects(finish(), { code: 'conflict' });
+      assert.equal((await manager.goals.get(scopeA, goal.goalId)).state, 'active');
+      // Deleting the only task leaves neither a blocker nor an updated_at value.
+      const db = primary.paDbs.get(paKey(scopeA)).main;
+      db.prepare("UPDATE tasks SET state='closed' WHERE task_id=?").run(task.taskId);
+      primary.writer.apply = async (batch, options) => {
+        db.prepare('DELETE FROM tasks WHERE task_id=?').run(task.taskId);
+        db.prepare(
+          "UPDATE records SET revision=revision+1, value=json_quote('another-batch') WHERE collection='goal-task-revisions' AND id=?",
+        ).run(goal.goalId);
         return apply(batch, options);
       };
       await assert.rejects(finish(), { code: 'conflict' });

@@ -211,3 +211,60 @@ test('confirmation cannot be bypassed by reporting success and cancellation stil
   assert.equal((await change('cancelled')).isError, false);
   assert.equal((await db.goals.get(scope, goal.goalId)).state, 'cancelled');
 });
+
+test('deleting a standalone task invalidates earlier completion progress even after restart', async (t) => {
+  const dataRoot = await fixture(t);
+  let db = await openSqliteStorage({ dataRoot });
+  t.after(() => db.close());
+  const goal = await db.goals.create(scope, input);
+  const { task } = await db.tasks.create(scope, {
+    owner: { goalId: goal.goalId },
+    title: 'Verify',
+    description: 'Check delivery',
+  });
+  const publish = (operationId) =>
+    db.goalProgress.append(scope, {
+      subject: { type: 'goal', id: goal.goalId },
+      operationId,
+      summary: 'Verified',
+      content: 'Release report',
+      actor: { type: 'agent', id: input.ownerPrincipalId },
+      meta: { version: 1, kind: 'update' },
+    });
+  const finish = () =>
+    db.goals.update(scope, {
+      ...edit(goal, { state: 'achieved' }),
+      requireCompletionEvidence: true,
+    });
+  await publish('before');
+  assert.equal(
+    (await db.tasks.delete(scope, { taskId: task.taskId, expectedRevision: task.revision })).status,
+    'deleted',
+  );
+  await db.close();
+  db = await openSqliteStorage({ dataRoot });
+  assert.deepEqual(await finish(), { status: 'invalid_transition', reason: 'update_required' });
+  await publish('after');
+  assert.equal((await finish()).status, 'updated');
+});
+
+test('independent task creates in two connections can share a goal', async (t) => {
+  const dataRoot = await fixture(t);
+  const a = await openSqliteStorage({ dataRoot }),
+    b = await openSqliteStorage({ dataRoot });
+  t.after(async () => {
+    await a.close();
+    await b.close();
+  });
+  const { goalId } = await a.goals.create(scope, input);
+  await Promise.all(
+    Array.from({ length: 12 }, (_, i) =>
+      (i % 2 ? a : b).tasks.create(scope, {
+        owner: { goalId },
+        title: 'Check ' + i,
+        description: 'Verify',
+      }),
+    ),
+  );
+  assert.equal((await a.tasks.list(scope, goalId, { limit: 20 })).items.length, 12);
+});
