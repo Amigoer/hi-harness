@@ -388,6 +388,8 @@ export interface UpdateStoredGoalInput {
   goalId: string;
   expectedRevision: number;
   patch: GoalPatch;
+  /** Latest report observed by the host before file verification. Null means no report. */
+  checkedReport?: string | null;
 }
 
 export type GoalUpdateResult =
