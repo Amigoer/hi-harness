@@ -236,13 +236,18 @@ test('deleting a standalone task invalidates earlier completion progress even af
       ...edit(goal, { state: 'achieved' }),
       requireCompletionEvidence: true,
     });
-  await publish('before');
+  const original = await publish('before');
   assert.equal(
     (await db.tasks.delete(scope, { taskId: task.taskId, expectedRevision: task.revision })).status,
     'deleted',
   );
   await db.close();
   db = await openSqliteStorage({ dataRoot });
+  assert.deepEqual(await finish(), { status: 'invalid_transition', reason: 'update_required' });
+  // A replay of a lost publication receipt still describes the old task set.
+  const replay = await publish('before');
+  assert.equal(replay.status, 'duplicate');
+  assert.equal(replay.progress.progressId, original.progress.progressId);
   assert.deepEqual(await finish(), { status: 'invalid_transition', reason: 'update_required' });
   await publish('after');
   assert.equal((await finish()).status, 'updated');
