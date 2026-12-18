@@ -16,6 +16,7 @@ import { ApplicationError, ChannelError } from '../../packages/contracts/dist/in
 import { compileConversationContext } from '../../packages/context/dist/index.js';
 import { createHarnessRuntime } from '../../packages/execution/dist/index.js';
 import { attachmentMarkdown } from '../../packages/contracts/dist/chat-attachment.js';
+import { createAttentionReader } from '../../packages/notifications/dist/index.js';
 import { acpReferences } from '../../packages/runtime/dist/index.js';
 import { createChatInlineImages } from '../../apps/runtime-service/dist/bootstrap/conversations/chat-inline-images.js';
 import { createSidechatDispatchToolService } from '../../apps/runtime-service/dist/bootstrap/conversations/sidechat-dispatch-tools.js';
@@ -578,6 +579,8 @@ test('Nest HTTP and WS project one durable queue through Runtime tools, approval
   t.after(() => ws.close());
   ws.send(JSON.stringify({ type: 'auth', token: 'test' }));
   await eventually(() => messages.some((event) => event.type === 'snapshot'));
+  const readAttention = createAttentionReader(bundle.conversations, await directory(t));
+  await readAttention(owner);
   const path = '/v1/conversations/' + chat.conversationId;
   const first = await request(path + '/messages', 'POST', {
     clientMessageId: 'first',
@@ -629,6 +632,9 @@ test('Nest HTTP and WS project one durable queue through Runtime tools, approval
       .map((message) => message.text),
     ['answer', 'answer'],
   );
+  // Hidden finals must stay out of both incremental reads and full snapshots.
+  assert.deepEqual((await readAttention(owner)).items, []);
+  assert.deepEqual((await request('/v1/notifications')).items, []);
   const records = snapshot.runtimeRuns.map((detail) => detail.run);
   assert.ok(
     records.every((run) =>
