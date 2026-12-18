@@ -61,7 +61,7 @@ private struct InstalledSetupSave: Decodable {
         configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "hh")
         DesktopLanguage.install(in: configuration)
         configuration.setURLSchemeHandler(self, forURLScheme: "hh")
-        web = WKWebView(frame: .zero, configuration: configuration); web.navigationDelegate = self
+        web = SystemAppearanceWebView(frame: .zero, configuration: configuration); web.navigationDelegate = self
         window.contentView = web
         runtime.onCodexCliProgress = { [weak self] progress in
             guard let self else { return }

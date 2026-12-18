@@ -707,8 +707,8 @@ private final class DesktopTitlebarDragView: NSView {
     }
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
         guard let url = task.request.url else { task.didFailWithError(CollectorError.invalidConfig); return }
-        if url.path.hasPrefix("/hh-pet-archive/") {
-            transferPetArchive(task, url: url, page: webView.url)
+        if url.path.hasPrefix("/hh-pet-archive/") || url.path.hasPrefix("/hh-theme-archive/") {
+            transferAssetArchive(task, url: url, page: webView.url)
             return
         }
         if url.path.hasPrefix("/hh-plugins/") || url.path.hasPrefix("/hh-pets/") {
@@ -775,14 +775,16 @@ private final class DesktopTitlebarDragView: NSView {
         return result
     }
 
-    private func transferPetArchive(_ task: any WKURLSchemeTask, url: URL, page: URL?) {
+    private func transferAssetArchive(_ task: any WKURLSchemeTask, url: URL, page: URL?) {
         let request = task.request
         let path = url.path
         let linked = path == "/hh-pet-archive/link"
+        let theme = path.hasPrefix("/hh-theme-archive/")
+        let exporting = path.range(of: #"^/hh-theme-archive/[a-z][a-z0-9-]{0,63}/(?:export|preferences)$"#, options: .regularExpression) != nil
         let developmentOrigin = location.developmentURL?.absoluteString
         var cors: [String: String] = [:]
         if let developmentOrigin, request.value(forHTTPHeaderField: "Origin") == developmentOrigin {
-            cors = ["Access-Control-Allow-Origin": developmentOrigin, "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Content-Type, X-HH-Identity, X-HH-Pet-Expected-Digest"]
+            cors = ["Access-Control-Allow-Origin": developmentOrigin, "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Content-Type, X-HH-Identity, X-HH-Pet-Expected-Digest, X-HH-Asset-Expected-Digest"]
         }
         func reply(_ status: Int, type: String, data: Data) {
             var headers = cors
@@ -797,7 +799,7 @@ private final class DesktopTitlebarDragView: NSView {
         }
         guard url.host == "app", url.port == nil, url.user == nil, url.password == nil,
               url.query == nil, url.fragment == nil, location.allows(page),
-              linked || path == "/hh-pet-archive/inspect" || path == "/hh-pet-archive/import" else {
+              linked || exporting || path == "/hh-theme-archive/preferences" || path == "/hh-theme-archive/import" || path == "/hh-pet-archive/inspect" || path == "/hh-pet-archive/import" else {
             task.didFailWithError(BridgeError(code: "invalid_request"))
             return
         }
@@ -808,8 +810,8 @@ private final class DesktopTitlebarDragView: NSView {
         let archive = request.httpBody
         guard request.httpMethod == "POST",
               request.value(forHTTPHeaderField: "X-HH-Identity") == identity.revision,
-              linked || (request.value(forHTTPHeaderField: "Content-Type") == "application/zip" &&
-                         archive.map { $0.count <= PetFileLimits.archiveBytes } == true) else {
+              linked || (request.value(forHTTPHeaderField: "Content-Type") == (exporting ? "application/json" : "application/zip") &&
+                         archive.map { $0.count <= (exporting ? 1024 : PetFileLimits.archiveBytes) } == true) else {
             reply(400, type: "application/json", data: Data(#"{"error":"invalid_request"}"#.utf8))
             return
         }
@@ -823,10 +825,18 @@ private final class DesktopTitlebarDragView: NSView {
                     reply(bytes == nil ? 204 : 200, type: "application/zip", data: bytes ?? Data())
                     return
                 }
-                let action = path.hasSuffix("/inspect") ? "inspect" : "import"
+                if exporting {
+                    guard let archive, let input = try JSONSerialization.jsonObject(with: archive) as? [String: String],
+                          let digest = input["contentDigest"] else { throw BridgeError(code: "invalid_request") }
+                    let (bytes, _) = try await accounts.requestData("/v1/themes/archive/" + path.dropFirst("/hh-theme-archive/".count), post: true, body: ["contentDigest": digest])
+                    guard !Task.isCancelled else { return }
+                    reply(200, type: "application/zip", data: bytes)
+                    return
+                }
+                let action = url.lastPathComponent
                 let (bytes, response) = try await accounts.requestData(
-                    "/v1/pets/archive/" + action, post: true, archive: archive,
-                    expectedDigest: request.value(forHTTPHeaderField: "X-HH-Pet-Expected-Digest")
+                    (theme ? "/v1/themes/archive/" : "/v1/pets/archive/") + action, post: true, archive: archive,
+                    expectedDigest: request.value(forHTTPHeaderField: theme ? "X-HH-Asset-Expected-Digest" : "X-HH-Pet-Expected-Digest")
                 )
                 guard !Task.isCancelled else { return }
                 reply(200, type: response.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream", data: bytes)
@@ -1119,6 +1129,20 @@ private final class DesktopTitlebarDragView: NSView {
             guard let scale = input["scale"] as? Double else { throw BridgeError(code: "invalid_request") }
             try companion.setPetScale(scale)
             return ["scale": companion.petScale]
+        case "themeExport":
+            guard let id = input["id"] as? String,
+                  id.range(of: "^[a-z][a-z0-9-]{0,63}$", options: .regularExpression) != nil,
+                  let encoded = input["archive"] as? String, encoded.utf8.count <= 22400000,
+                  let bytes = Data(base64Encoded: encoded), bytes.count <= 16 * 1024 * 1024,
+                  bytes.starts(with: [0x50, 0x4b, 0x03, 0x04]) else { throw BridgeError(code: "invalid_request") }
+            let revision = identity.revision
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [.zip]
+            panel.nameFieldStringValue = id + ".zip"
+            guard await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return ["cancelled": true] }
+            guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
+            try bytes.write(to: url, options: .atomic)
+            return ["cancelled": false]
         case "petExport":
             guard let id = input["id"] as? String, id.range(of: "^[a-z][a-z0-9-]{0,63}$", options: .regularExpression) != nil,
                   let digest = input["contentDigest"] as? String else { throw BridgeError(code: "invalid_request") }
@@ -1495,7 +1519,7 @@ private final class DesktopTitlebarDragView: NSView {
                       (verb == "GET" && (path == "/v1/direct-access/status" || path == "/v1/devices")) ||
                       (verb == "POST" && (path == "/v1/direct-access/settings" || path == "/v1/devices/pairing" || path == "/v1/devices/pairing/clear" || path.range(of: #"^/v1/devices/[a-zA-Z0-9_-]{1,128}/(?:revoke|rename)$"#, options: .regularExpression) != nil)) ||
                       path == "/v1/sidechat-title/settings" || path == "/v1/browser/pairing" || (verb == "POST" && path == "/v1/browser/revoke") ||
-                      path.range(of: #"^/v1/(outputs/(?:settings|review-models)|debug/traces|memory-store/(?:status|maintenance|embedding/settings|graph/(?:retry|settings)|recent/(?:ingest|recall|list|jsonl/(?:import|recall|delete)|windows/(?:claim|finish)))|memories(?:/(?:recall|list|graph)|/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:/delete|/conflicts)?)?|diagnostics/upload|pets(?:\?petApiVersion=1|/[a-z][a-z0-9-]{0,63}/delete)|plugins(?:/catalog|/ui\?platform=desktop&uiApiVersion=1|/[a-z][a-z0-9-]{0,63}/(?:config|enable|disable|ideas/[a-z][a-z0-9-]{0,63}/(?:start|status)|http(?:/[a-zA-Z0-9_-]+)+))?|agents(?:/[a-zA-Z0-9_-]+/name)?|me(?:/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:/catalog|/[a-zA-Z0-9_-]+/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization/[a-zA-Z0-9_-]+|tasks/counts|goals/[a-zA-Z0-9_-]+/tasks/counts|goals-tasks/version|goal-updates(?:\?(?:cursor=[a-zA-Z0-9_-]+(?:&notified=true)?|notified=true))?|decision-settings(?:/(providers|test|ollama-models))?|background-budget|model-usage/(?:operations|prompt-settings|prompts/[a-f0-9-]{36})|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:/(?:discover-gpt|import-gpt|[a-f0-9-]{36}/delete))?|model-providers(?:/[a-z][a-z0-9-]{0,63}/models)?|harness-installations(?:/codex(?:\?view=selected|/(?:select|update))?|/(?:pi|codex|openclaw|opencode|antigravity|gemini)/(?:install|connect|status)|/opencode/setup|/claude-code/(?:install|status)|/dsh/(?:install|status|setup|configure(?:/cancel)?)|/(?:gemini|antigravity)/(?:setup|configure))?|runtime-profiles(?:/codex/default-connection|/[a-zA-Z0-9_-]+/(?:models|sidechat-permission)|\?view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?|\?kind=codex&view=selection|\?kind=(?:pi|codex|openclaw|opencode|claude-code|antigravity|gemini|dsh)(?:&view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?)?|computer-use/apps(?:/[a-f0-9]{64}/revoke)?|conversations/[a-zA-Z0-9_-]+/artifacts(?:/[a-f0-9-]{36}/preview)?|chat/sidechats|chat/history-sources|chat/history-sessions(?:/(?:create|resume)|\?profileId=[a-zA-Z0-9_-]{1,100}(?:&(?:cursor|query|limit)=[^&#\s]{0,512}){0,3})|chat/references(?:/(list|prepare|projects|[a-f0-9]{64}))?|chat/memory/(agent|user)|chat/memory-documents(?:\?[^|)]+)?(?:/[^|)]+)?|events/(?:batches/[a-zA-Z0-9_-]+|[a-f0-9]{64}(?:/request(?:\?batchId=[a-zA-Z0-9_-]{1,200})?)?)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|tasks(?:/[a-zA-Z0-9_-]+(?:/(?:complete|confirm|state))?|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)|goals(?:/[a-zA-Z0-9_-]+(?:/(tasks|progress|conversation|state|rules|edit-draft|attention))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|chat/conversations(?:/[a-zA-Z0-9_-]+(?:/(messages(?:\?response=receipt)?|steer|card-response|interrupt|reconcile|runtime|approvals|user-input|runs/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$"#, options: .regularExpression) != nil
+                      path.range(of: #"^/v1/(outputs/(?:settings|review-models)|debug/traces|memory-store/(?:status|maintenance|embedding/settings|graph/(?:retry|settings)|recent/(?:ingest|recall|list|jsonl/(?:import|recall|delete)|windows/(?:claim|finish)))|memories(?:/(?:recall|list|graph)|/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:/delete|/conflicts)?)?|diagnostics/upload|themes(?:/apply|/[a-z][a-z0-9-]{0,63}/delete)?|pets(?:\?petApiVersion=1|/[a-z][a-z0-9-]{0,63}/delete)|plugins(?:/catalog|/ui\?platform=desktop&uiApiVersion=1|/[a-z][a-z0-9-]{0,63}/(?:config|enable|disable|ideas/[a-z][a-z0-9-]{0,63}/(?:start|status)|http(?:/[a-zA-Z0-9_-]+)+))?|agents(?:/[a-zA-Z0-9_-]+/name)?|me(?:/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:/catalog|/[a-zA-Z0-9_-]+/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization/[a-zA-Z0-9_-]+|tasks/counts|goals/[a-zA-Z0-9_-]+/tasks/counts|goals-tasks/version|goal-updates(?:\?(?:cursor=[a-zA-Z0-9_-]+(?:&notified=true)?|notified=true))?|decision-settings(?:/(providers|test|ollama-models))?|background-budget|model-usage/(?:operations|prompt-settings|prompts/[a-f0-9-]{36})|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:/(?:discover-gpt|import-gpt|[a-f0-9-]{36}/delete))?|model-providers(?:/[a-z][a-z0-9-]{0,63}/models)?|harness-installations(?:/codex(?:\?view=selected|/(?:select|update))?|/(?:pi|codex|openclaw|opencode|antigravity|gemini)/(?:install|connect|status)|/opencode/setup|/claude-code/(?:install|status)|/dsh/(?:install|status|setup|configure(?:/cancel)?)|/(?:gemini|antigravity)/(?:setup|configure))?|runtime-profiles(?:/codex/default-connection|/[a-zA-Z0-9_-]+/(?:models|sidechat-permission)|\?view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?|\?kind=codex&view=selection|\?kind=(?:pi|codex|openclaw|opencode|claude-code|antigravity|gemini|dsh)(?:&view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?)?|computer-use/apps(?:/[a-f0-9]{64}/revoke)?|conversations/[a-zA-Z0-9_-]+/artifacts(?:/[a-f0-9-]{36}/preview)?|chat/sidechats|chat/history-sources|chat/history-sessions(?:/(?:create|resume)|\?profileId=[a-zA-Z0-9_-]{1,100}(?:&(?:cursor|query|limit)=[^&#\s]{0,512}){0,3})|chat/references(?:/(list|prepare|projects|[a-f0-9]{64}))?|chat/memory/(agent|user)|chat/memory-documents(?:\?[^|)]+)?(?:/[^|)]+)?|events/(?:batches/[a-zA-Z0-9_-]+|[a-f0-9]{64}(?:/request(?:\?batchId=[a-zA-Z0-9_-]{1,200})?)?)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|tasks(?:/[a-zA-Z0-9_-]+(?:/(?:complete|confirm|state))?|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)|goals(?:/[a-zA-Z0-9_-]+(?:/(tasks|progress|conversation|state|rules|edit-draft|attention))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|chat/conversations(?:/[a-zA-Z0-9_-]+(?:/(messages(?:\?response=receipt)?|steer|card-response|interrupt|reconcile|runtime|approvals|user-input|runs/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$"#, options: .regularExpression) != nil
                   )) else { throw BridgeError(code: "invalid_request") }
             if verb == "GET", path == "/v1/harness-installations",
                try identity.current()?.local == true, let scan = onboardingInstallationsScan {
