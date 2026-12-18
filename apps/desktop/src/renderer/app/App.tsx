@@ -1055,7 +1055,6 @@ function PersonalAgentApp({
   }
 
   const agentName = desktopAgentName(agent);
-  const [mainGreeting, setMainGreeting] = useState(0);
   const [mainReplyPreview, setMainReplyPreview] = useState('');
   const selectedSkin = useSelectedSkin();
   const mainChatColor = selectedSkin.theme.appearance?.mainChatCardColor ?? 'default';
@@ -2451,13 +2450,10 @@ function PersonalAgentApp({
                 aria-current={chatTarget.kind === 'main' ? 'page' : undefined}
                 aria-label={mainChatLabel}
                 data-ui-tooltip={mainChatLabel}
-                onClick={() => {
-                  setMainGreeting(performance.now());
-                  navigate('chat');
-                }}
+                onClick={() => navigate('chat')}
               >
                 <MainChatCardContent
-                  avatar={<Avatar greeting={mainGreeting} onReadyChange={setRailAvatarReady} />}
+                  avatar={<Avatar still onReadyChange={setRailAvatarReady} />}
                   agentName={agentName}
                   message={mainChatPreview}
                 />

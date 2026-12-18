@@ -469,6 +469,8 @@ internal sealed class DesktopWindow : Window
         else Pets?.RefreshDevAttention();
     }
     internal bool PetReading => pet?.Reading == true;
+    internal bool ShowPetBubble(JsonElement item, string identity, string? preview) =>
+        pet?.ShowBubble(item, identity, preview) == true;
     internal void SetPetVisibility(bool visible)
     {
         if (Pets == null || closed) return;

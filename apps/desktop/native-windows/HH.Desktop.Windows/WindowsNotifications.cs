@@ -228,23 +228,30 @@ internal sealed class WindowsNotifications : IDisposable
         var pets = owner.Pets;
         if (pets == null || pets.Identity != revision) return;
         foreach (var item in candidates) {
-            if (owner.PetVisible || pets.IsMuted || owner.IsMainForeground || owner.PetReading) { processed.UnionWith(live); return; }
+            if (pets.IsMuted || owner.IsMainForeground || owner.PetReading) { processed.UnionWith(live); return; }
             var id = item.GetProperty("outputRequestId").GetString()!;
-            const string channel = "desktop_notification";
-            if (processed.Contains(id) || pets.IsResultRead(item) ||
+            var bubble = owner.PetVisible;
+            var channel = bubble ? "companion_bubble" : "desktop_notification";
+            if (!processed.Add(id) || pets.IsResultRead(item) ||
                 !item.GetProperty("outputChannels").EnumerateArray().Any(v => v.GetString() == channel)) continue;
-            processed.Add(id);
-            if (!ToastEnabled || !item.GetProperty("systemNotification").GetBoolean()) continue;
-            var notifier = ToastNotificationManager.CreateToastNotifier();
-            if (notifier.Setting != NotificationSetting.Enabled) continue;
+            ToastNotifier? notifier = null;
+            if (!bubble) {
+                if (!ToastEnabled || !item.GetProperty("systemNotification").GetBoolean()) continue;
+                notifier = ToastNotificationManager.CreateToastNotifier();
+                if (notifier.Setting != NotificationSetting.Enabled) continue;
+            }
             var route = "/windows-host/outputs/" + id;
             var claim = await runtime.Request(route + "/claim", revision, new { channelId = channel }, token);
             token.ThrowIfCancellationRequested();
             if (claim.ValueKind != JsonValueKind.Object || !claim.TryGetProperty("deliveryId", out var delivery) || delivery.ValueKind != JsonValueKind.String) continue;
             string state = "failed";
             try {
-                if (!owner.PetVisible && !pets.IsMuted && !owner.IsMainForeground && !owner.PetReading &&
-                    ToastEnabled && notifier.Setting == NotificationSetting.Enabled) {
+                if (bubble && revision != null) {
+                    var preview = claim.TryGetProperty("preview", out var text) && text.ValueKind == JsonValueKind.String
+                        ? text.GetString() : null;
+                    if (owner.ShowPetBubble(item, revision, preview)) state = "accepted";
+                } else if (!owner.PetVisible && !pets.IsMuted && !owner.IsMainForeground && !owner.PetReading &&
+                    ToastEnabled && notifier?.Setting == NotificationSetting.Enabled) {
                     var xml = new global::Windows.Data.Xml.Dom.XmlDocument();
                     xml.LoadXml($"<toast activationType='protocol' launch='{WindowsLink.Scheme}://chat'><visual><binding template='ToastGeneric'><text>hi harness</text><text/></binding></visual></toast>");
                     xml.GetElementsByTagName("text")[1].InnerText = runtime.Text("pet.result");

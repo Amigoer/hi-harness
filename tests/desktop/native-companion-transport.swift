@@ -103,9 +103,11 @@ enum CollectorApp {
                 precondition(model.speech == nil)
                 seen = []
                 // A newly selected PA never inherits the old PA's live items or responses.
+                model.chatDraft = "private first draft"
                 let revision = accounts.identity.revision
                 _ = try await accounts.perform(["action": "selectAgent", "identity": revision, "input": ["agentId": "second"]])
                 model.hideForIdentityChange()
+                precondition(model.chatDraft.isEmpty)
                 model.resetIdentity()
                 precondition(model.items.isEmpty && model.unreadCount == 0 && model.activeWork.isEmpty)
                 precondition(unreadChanges.last == CompanionUnread(main: false, goalIds: []))
@@ -140,8 +142,17 @@ enum CollectorApp {
                 seen.insert("second-next-approval"); model.viewingDidChange()
                 precondition(model.pendingCount == 3 && model.unreadCount == 1)
                 // Short completed replies also speak, then disappear when hi harness enters foreground.
+                let start = ContinuousClock.now
                 _ = try await accounts.request("/fixture/advance", post: true)
                 try await until { model.speech?.items.first?.key == "second-quick-result" }
+                precondition(ContinuousClock.now - start < .seconds(4))
+                precondition(model.speech!.detail(previews: false) == (english ? "Open conversation" : "打开会话查看详情"))
+                precondition(model.speech!.detail(previews: true) == "Private preview")
+                model.viewingDidChange()
+                precondition(model.speech!.detail(previews: true) == "Private preview")
+                var withdrawn = model.speech!.lead
+                withdrawn.outputChannels = []
+                precondition(model.speech!.retaining([withdrawn], seen: []) == nil)
                 precondition(model.speech!.items[0].systemNotification == false)
                 foreground = true; model.viewingDidChange()
                 precondition(model.speech == nil && model.resultCount == 1)
@@ -237,6 +248,19 @@ enum CollectorApp {
                 model.dismissPanel()
                 model.togglePanel()
                 precondition(usage.mode == .closed && usage.profiles == nil)
+                model.chatDraft = "   "
+                precondition(!model.canSendChat)
+                model.sendChat()
+                model.chatDraft = "  你好 / hello "
+                model.sendChat()
+                model.sendChat()
+                precondition(model.sendingChat && !model.canSendChat)
+                try await until { model.chatUnconfirmed }
+                precondition(model.chatDraft == "  你好 / hello ")
+                model.sendChat()
+                try await until { !model.sendingChat }
+                precondition(model.chatDraft.isEmpty && !model.chatUnconfirmed)
+                precondition(!app.windows.contains { $0.title == DesktopLanguage.text("hi harness 桌宠消息", "hi harness pet messages") && $0.isVisible })
                 model.close()
                 print("native companion transport passed (\(DesktopLanguage.languageTag))")
                 exit(0)

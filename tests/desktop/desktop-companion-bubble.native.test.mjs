@@ -20,6 +20,7 @@ test(
     const require = createRequire(new URL('../../packages/gateway/package.json', import.meta.url));
     const { WebSocketServer } = require('ws');
     const requests = [];
+    const sent = [];
     let phase = 0;
     let approved = false;
     const locale = process.env.HH_NATIVE_COMPANION_LOCALE === 'en' ? 'en' : 'zh-CN';
@@ -55,7 +56,22 @@ test(
             agent: { agentId: req.headers['x-agent-id'], name: 'hi bot' },
           }),
         );
-      else if (req.url === '/v1/runtime-profiles/quotas') {
+      else if (req.url === '/v1/chat/conversations/main') {
+        assert.equal(req.headers['x-agent-id'], 'second');
+        res.end(JSON.stringify({ conversationId: 'second-main' }));
+      } else if (req.url === '/v1/chat/conversations/second-main/messages?response=receipt') {
+        assert.equal(req.method, 'POST');
+        assert.equal(req.headers['x-agent-id'], 'second');
+        let body = '';
+        req.on('data', (chunk) => (body += chunk));
+        req.on('end', () => {
+          const message = JSON.parse(body);
+          assert.equal(message.text, '你好 / hello');
+          assert.ok(message.clientMessageId);
+          sent.push(message.clientMessageId);
+          res.end(JSON.stringify(sent.length === 1 ? {} : { messageId: 'accepted' }));
+        });
+      } else if (req.url === '/v1/runtime-profiles/quotas') {
         res.end(
           JSON.stringify([
             {
@@ -97,7 +113,7 @@ test(
           res.end(JSON.stringify({ status: 'accepted' }));
         });
       } else if (req.url === '/v1/outputs/quick-output/claim')
-        res.end(JSON.stringify({ deliveryId: 'quick-delivery' }));
+        res.end(JSON.stringify({ deliveryId: 'quick-delivery', preview: 'Private preview' }));
       else if (req.url === '/v1/outputs/quick-output/receipt') {
         let body = '';
         req.on('data', (chunk) => (body += chunk));
@@ -266,6 +282,8 @@ test(
     );
     assert.ok(requests.some((r) => r.path === '/v1/notifications' && r.agent === 'second'));
     assert.ok(approved);
+    assert.equal(sent.length, 2);
+    assert.equal(sent[0], sent[1]);
     assert.deepEqual(
       requests.filter((r) => r.path === '/v1/runtime-profiles/quotas').map((r) => r.agent),
       ['second', 'second'],

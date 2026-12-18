@@ -89,6 +89,8 @@ test(
 );
 
 for (const [feature, description] of [
+  ['Chat', 'submits to Main Chat once and isolates unconfirmed retries'],
+  ['Bubble', 'respects notification channels and never replays or bypasses a claim'],
   ['Approval', 'limits one-time approval to fully displayed native requests'],
   ['Quota', 'distinguishes missing balances from zero and formats reset times'],
 ])

@@ -68,7 +68,17 @@ private final class CompanionSpeechPanel: NSPanel {
     @Published var queuedCount = 0
     @Published var activeWork: [CompanionWork] = []
     @Published var connection = "connecting" {
-        didSet { if connection == "signed-out" { usage.dismiss() } }
+        didSet { if connection == "signed-out" { usage.dismiss(); clearChat() } }
+    }
+    @Published var chatDraft = "" {
+        didSet { if chatUnconfirmed && oldValue != chatDraft { chatUnconfirmed = false } }
+    }
+    @Published private(set) var sendingChat = false
+    @Published private(set) var chatUnconfirmed = false
+    private var chatAttempt: (text: String, id: String)?
+    var canSendChat: Bool {
+        !preview && !isClosed && connection == "connected" && !sendingChat &&
+            !chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     @Published var agentName = DesktopLanguage.defaultAgentName
     @Published var notificationsEnabled = false
@@ -78,7 +88,6 @@ private final class CompanionSpeechPanel: NSPanel {
     @Published var showNotificationPreviews = false
     @Published var mutedUntil: Date?
     @Published private(set) var speech: CompanionSpeech?
-    @Published private(set) var speechBelowPet = false
     let pets: DesktopPets
     var onManagePets: (() -> Void)?
     @objc func managePets() { onManagePets?() }
@@ -207,6 +216,7 @@ private final class CompanionSpeechPanel: NSPanel {
     @objc func openHH() { open() }
     func close() {
         isClosed = true
+        clearChat()
         resetApprovals()
         dismissSpeech(); speechPanel?.close(); speechPanel = nil
         budgetTask?.cancel(); budgetTask = nil
@@ -226,6 +236,7 @@ private final class CompanionSpeechPanel: NSPanel {
         }
     }
     func hideForIdentityChange() {
+        clearChat()
         dismissSpeech()
         dismissPanel()
         petVisible = false
@@ -243,6 +254,7 @@ private final class CompanionSpeechPanel: NSPanel {
         }
     }
     func resetIdentity() {
+        clearChat()
         resetApprovals()
         guard !isClosed else { return }
         dismissSpeech()
@@ -304,9 +316,12 @@ private final class CompanionSpeechPanel: NSPanel {
                 self.items = self.ledger.visible(snapshot.items); self.saveLedger()
                 self.cursor = snapshot.cursor
                 self.clearResolvedNotifications()
-                await self.present(fresh.filter(\.requiresAction), generation: current)
+                // Merge replies in the visible bubble immediately. Only system banners need a batch window.
+                let bubble = self.pet?.isVisible == true && self.panel?.isVisible != true
+                let immediate = fresh.filter { $0.requiresAction || (bubble && $0.canShowBubble) }
+                await self.present(immediate, generation: current)
                 guard self.generation == current, !Task.isCancelled else { return }
-                self.queueResults(fresh.filter { !$0.requiresAction })
+                self.queueResults(fresh.filter { !$0.requiresAction && !(bubble && $0.canShowBubble) })
                 if !self.socketOpen { self.connect() }
                 await self.presentBudgetPause(generation: current)
             } catch {
@@ -518,10 +533,13 @@ private final class CompanionSpeechPanel: NSPanel {
             live.contains($0.key) && !ledger.seen.contains($0.key)
                 && isViewing?($0) != true && ($0.requiresAction || resultNotificationsEnabled)
         }
-        if pet?.isVisible == true, panel?.isVisible != true, CompanionSpeech(candidates) != nil {
-            let claimed = await claimOutputs(candidates.filter { $0.outputChannels == nil || $0.outputChannels!.contains("companion_bubble") }, channel: "companion_bubble", generation: current)
+        if pet?.isVisible == true, panel?.isVisible != true, let bubble = CompanionSpeech(candidates) {
+            let claimed = await claimOutputs(bubble.items, channel: "companion_bubble", generation: current)
             guard generation == current else { return }
-            let live = claimed.filter { !ledger.seen.contains($0.0.key) && isViewing?($0.0) != true }
+            let live = claimed.filter { item, _ in
+                !ledger.seen.contains(item.key) && isViewing?(item) != true &&
+                    (item.requiresAction || resultNotificationsEnabled)
+            }
             let shown = showSpeech(live.map { $0.0 })
             if shown { ledger.markDelivered(live.map { $0.0 }); saveLedger() }
             await reportOutputs(live, state: shown ? "accepted" : "failed", generation: current)
@@ -726,6 +744,47 @@ private final class CompanionSpeechPanel: NSPanel {
         }
     }
 
+    private func clearChat() {
+        chatAttempt = nil
+        chatDraft = ""
+        sendingChat = false
+        chatUnconfirmed = false
+    }
+
+    func sendChat() {
+        guard canSendChat, let accounts else { return }
+        let text = chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A lost receipt must not turn a retry of the same draft into a second message.
+        if chatAttempt?.text != text { chatAttempt = (text, UUID().uuidString) }
+        guard let attempt = chatAttempt else { return }
+        let identity = accounts.identity.revision
+        sendingChat = true
+        chatUnconfirmed = false
+        Task { [weak self] in
+            guard let self, self.chatAttempt?.id == attempt.id, accounts.identity.revision == identity else { return }
+            do {
+                let main = try await accounts.request("/v1/chat/conversations/main", timeout: 10) as? [String: Any]
+                guard self.chatAttempt?.id == attempt.id, accounts.identity.revision == identity else { return }
+                guard let id = main?["conversationId"] as? String,
+                      id.range(of: #"^[a-zA-Z0-9_-]+$"#, options: .regularExpression) != nil else {
+                    throw BridgeError(code: "invalid_request")
+                }
+                let receipt = try await accounts.request("/v1/chat/conversations/\(id)/messages?response=receipt",
+                    post: true, body: ["text": text, "clientMessageId": attempt.id], timeout: 15) as? [String: Any]
+                guard self.chatAttempt?.id == attempt.id, accounts.identity.revision == identity else { return }
+                guard let message = receipt?["messageId"] as? String, !message.isEmpty else {
+                    throw BridgeError(code: "unknown_outcome")
+                }
+                self.clearChat()
+                self.dismissPanel()
+            } catch {
+                guard self.chatAttempt?.id == attempt.id, accounts.identity.revision == identity else { return }
+                self.sendingChat = false
+                self.chatUnconfirmed = true
+            }
+        }
+    }
+
     @objc func togglePanel() {
         guard !isClosed else { return }
         dismissSpeech()
@@ -810,7 +869,7 @@ private final class CompanionSpeechPanel: NSPanel {
               let next = CompanionSpeech((speech?.items ?? []) + candidates) else { return false }
         speech = next
         if speechPanel == nil {
-            let bubble = CompanionSpeechPanel(contentRect: NSRect(x: 0, y: 0, width: 248, height: 148), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            let bubble = CompanionSpeechPanel(contentRect: NSRect(origin: .zero, size: CompanionSpeechView.size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             bubble.title = DesktopLanguage.text("hi harness 桌宠提醒", "hi harness pet reminder")
             bubble.isOpaque = false; bubble.backgroundColor = .clear; bubble.hasShadow = false
             bubble.level = .floating; bubble.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -818,15 +877,15 @@ private final class CompanionSpeechPanel: NSPanel {
             bubble.contentView = NSHostingView(rootView: CompanionSpeechView(model: self).focusEffectDisabled())
             speechPanel = bubble
         }
-        positionSpeech(); speechPanel?.orderFrontRegardless(); speechHover(false)
+        positionSpeech(); speechPanel?.orderFrontRegardless()
+        speechHover(speechPanel?.frame.contains(NSEvent.mouseLocation) == true)
         return true
     }
     private func positionSpeech() {
-        guard let pet, let bubble = speechPanel, let speech else { return }
-        bubble.setContentSize(NSSize(width: 248, height: speech.items.count > 1 ? 116 : 148))
+        guard let pet, let bubble = speechPanel, speech != nil else { return }
         let frame = (pet.screen ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame
-        speechBelowPet = pet.frame.maxY + bubble.frame.height + 8 > frame.maxY - 12
-        let x = min(max(pet.frame.midX - bubble.frame.width + 48, frame.minX + 12), frame.maxX - bubble.frame.width - 12)
+        let speechBelowPet = pet.frame.maxY + bubble.frame.height + 8 > frame.maxY - 12
+        let x = min(max(pet.frame.midX - bubble.frame.width / 2, frame.minX + 12), frame.maxX - bubble.frame.width - 12)
         let y = speechBelowPet ? pet.frame.minY - bubble.frame.height - 8 : pet.frame.maxY + 8
         bubble.setFrameOrigin(NSPoint(x: x, y: min(max(y, frame.minY + 12), frame.maxY - bubble.frame.height - 12)))
     }

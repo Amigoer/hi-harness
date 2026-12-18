@@ -70,6 +70,10 @@ struct CompanionItem: Codable, Identifiable, Equatable {
     var id: String { key }
     var systemKey: String { "system:" + key }
     var canDismiss: Bool { kind == "failed" || kind == "unknown" }
+    var canShowBubble: Bool {
+        (requiresAction ? systemNotification : kind == "result") &&
+            (outputChannels?.contains("companion_bubble") ?? true)
+    }
     var symbol: String {
         switch kind {
         case "approval": return "hand.raised"
@@ -228,33 +232,31 @@ struct CompanionSpeech: Equatable {
     let items: [CompanionItem]
     init?(_ candidates: [CompanionItem]) {
         var keys: Set<String> = []
-        items = candidates.filter { (($0.requiresAction && $0.systemNotification) || ($0.kind == "result" && ($0.outputChannels == nil || $0.outputChannels!.contains("companion_bubble")))) && keys.insert($0.key).inserted }
+        items = candidates.filter { $0.canShowBubble && keys.insert($0.key).inserted }
             .sorted { $0.requiresAction && !$1.requiresAction }
         if items.isEmpty { return nil }
     }
-    var title: String {
-        if items.count > 1 { return DesktopLanguage.text("有 \(items.count) 条新消息，想请你看看", "You have \(items.count) new messages") }
-        switch items[0].kind {
-        case "approval": return DesktopLanguage.text("有件事，想请你确认一下", "Something needs your approval")
-        case "unknown": return DesktopLanguage.text("有个执行结果，需要一起核对", "An outcome needs your review")
-        case "result": return DesktopLanguage.text("有个新结果，准备好啦", "A new result is ready")
-        default: return DesktopLanguage.text("有件事没能完成，想告诉你", "A task could not be completed")
+    var lead: CompanionItem { items[0] }
+    func headline(previews: Bool) -> String {
+        if items.count > 1 { return DesktopLanguage.text("有 \(items.count) 条新消息", "\(items.count) new messages") }
+        if previews && !lead.displayTitle.isEmpty { return String(lead.displayTitle.prefix(80)) }
+        switch lead.kind {
+        case "approval": return DesktopLanguage.text("有一项请求等你确认", "Approval required")
+        case "unknown": return DesktopLanguage.text("有一项结果需要核对", "Review the outcome")
+        case "result": return DesktopLanguage.text("收到了新回复", "New reply")
+        default: return DesktopLanguage.text("有一项任务未完成", "A task could not be completed")
         }
     }
-    func body(previews: Bool) -> String? {
-        if items.count > 1 { return nil }
-        let item = items[0]
-        if previews { return String(item.displaySummary.prefix(120)) }
-        switch item.kind {
-        case "approval": return DesktopLanguage.text("请求正在等你确认。你来决定，我再接着做。", "This request needs your approval. I’ll continue once you decide.")
-        case "unknown": return DesktopLanguage.text("结果还没有确认，核对前我不会重复执行。", "The outcome is unconfirmed. I’ll wait for verification before trying again.")
-        case "result": return DesktopLanguage.text("结果已留在会话里，方便时来看看。", "The result is in the conversation. Open it when you’re ready.")
-        default: return DesktopLanguage.text("这次请求未能完成，详细情况留在会话里。", "The request could not be completed. Details are in the conversation.")
+    func detail(previews: Bool) -> String {
+        if previews {
+            let summary = lead.displaySummary.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !summary.isEmpty { return String(summary.prefix(120)) }
         }
+        return items.count > 1 ? DesktopLanguage.text("查看全部消息", "View all messages") : DesktopLanguage.text("打开会话查看详情", "Open conversation")
     }
     func retaining(_ live: [CompanionItem], seen: Set<String>) -> CompanionSpeech? {
-        let keys = Set(items.map(\.key))
-        return CompanionSpeech(live.filter { keys.contains($0.key) && !seen.contains($0.key) })
+        let liveKeys = Set(live.lazy.filter(\.canShowBubble).map(\.key))
+        return CompanionSpeech(items.filter { liveKeys.contains($0.key) && !seen.contains($0.key) })
     }
 }
 

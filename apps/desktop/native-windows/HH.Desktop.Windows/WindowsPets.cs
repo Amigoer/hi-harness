@@ -17,7 +17,7 @@ namespace HH.Desktop.Windows;
 internal sealed class WindowsPets : IDisposable
 {
     private sealed record Preferences(string? Desired = null, double Scale = 1, bool LabelAutoHide = false,
-        DateTimeOffset? MutedUntil = null, string[]? ReadResults = null);
+        DateTimeOffset? MutedUntil = null, string[]? ReadResults = null, bool PreviewReplies = false);
     private readonly InstalledRuntime? runtime;
     private readonly string data;
     private readonly DesktopWindow owner;
@@ -37,6 +37,12 @@ internal sealed class WindowsPets : IDisposable
     internal bool LabelAutoHide => preferences.LabelAutoHide;
     internal string? Identity => identity;
     internal bool IsMuted => preferences.MutedUntil > DateTimeOffset.UtcNow;
+    internal bool PreviewReplies => preferences.PreviewReplies;
+    internal void SetPreviewReplies(bool enabled) => Save(preferences with { PreviewReplies = enabled });
+    internal PetChat Chat { get; private set; } = new();
+    internal Task<bool> SendChat(string draft, string expected) =>
+        disposed || identity != expected ? Task.FromResult(false) :
+            Chat.Send(draft, scope.Token, (path, token, body) => Request(path, expected, token, body));
     internal void SetMuted(bool muted) =>
         Save(preferences with { MutedUntil = muted ? DateTimeOffset.UtcNow.AddHours(1) : null });
     internal bool IsResultRead(JsonElement item) =>
@@ -181,6 +187,7 @@ internal sealed class WindowsPets : IDisposable
         scope.Dispose();
         scope = new();
         identity = file = null;
+        Chat = new();
         catalog = null;
         preferences = new();
         revision = Guid.NewGuid().ToString("N");
