@@ -34,7 +34,10 @@ import {
   createBackgroundBudgetService,
   observeForConversation,
 } from '@hi-harness/model-usage';
-import { transformConversationPrompt } from './conversations/conversation-prompts.js';
+import {
+  transformConversationPrompt,
+  type ResidentMemorySnapshot,
+} from './conversations/conversation-prompts.js';
 import {
   assessRecallWithDecision,
   codexRecallProvider,
@@ -1019,7 +1022,7 @@ async function startWithProvider(
         input: ConversationCompileInput,
         eventQuery?: string,
       ) => Promise<
-        { recall: PromptMemoryRecall; residentMemoryIds: readonly string[] } | undefined
+        { recall: PromptMemoryRecall; residentMemory?: ResidentMemorySnapshot } | undefined
       >)
     | undefined;
   let scopedPreferenceRules:
@@ -1107,9 +1110,7 @@ async function startWithProvider(
                       ? undefined
                       : {
                           local: memoryRecall?.then((result) => result?.recall),
-                          residentMemoryIds: memoryRecall?.then(
-                            (result) => result?.residentMemoryIds,
-                          ),
+                          residentMemory: memoryRecall?.then((result) => result?.residentMemory),
                           followup,
                           assessor: chatMemoryAssessor ?? memoryAssessor,
                           recalledTags,
@@ -2588,9 +2589,10 @@ async function startWithProvider(
         // A short follow-up ("发布", "把 id 给我") only makes sense next to what came just before it.
         const previous = input.messages.filter((message) => message.seq < input.trigger.seq).at(-1);
         const recent = previous ? Array.from(previous.text.trim()).slice(-300).join('') : '';
-        const residentMemoryIds = projection ? await projection.residentMemoryIds(context) : [];
-        const recallLimit = Math.min(50, 5 + residentMemoryIds.length);
-        const maxContentChars = Math.min(20_000, 4_000 + residentMemoryIds.length * 400);
+        const residentMemory = await projection?.residentMemorySnapshot(context);
+        const residentCount = residentMemory?.ids.length ?? 0;
+        const recallLimit = Math.min(50, 5 + residentCount);
+        const maxContentChars = Math.min(20_000, 4_000 + residentCount * 400);
         const result = await publishedMemoryStore.recall(context, {
           query,
           // Keep verbatim evidence out of automatic recall, including the RRF fallback.
@@ -2614,7 +2616,7 @@ async function startWithProvider(
               )?.reason
             : result.channels[mode].reason;
         return {
-          residentMemoryIds,
+          ...(residentMemory ? { residentMemory } : {}),
           recall: {
             source: 'pa',
             partial: result.partial,
@@ -2636,7 +2638,6 @@ async function startWithProvider(
           code: error instanceof ApplicationError ? error.code : 'unavailable',
         });
         return {
-          residentMemoryIds: [],
           recall: {
             source: 'pa',
             items: [],

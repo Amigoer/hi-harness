@@ -679,36 +679,33 @@ test('transformConversationPrompt deduplicates resident USER.md IDs only when US
     { memoryId: 'generated:fact-1', content: '构建缓存改造基线待核实', confidence: 0.9 },
   ]);
 
-  const withUserMd = await transformConversationPrompt(
-    plugins,
-    context,
-    input,
-    {
-      ...basePack,
-      contextSnapshot: {
-        'USER.md':
-          '<!-- hh-memory:start -->\n## 沟通与工作偏好\n- **汇报风格**：重点前置\n<!-- hh-memory:end -->',
-      },
-    },
-    { local, residentMemoryIds: ['generated:pref-1'] },
-  );
-  assert.deepEqual(
-    withUserMd.recalledMemories.map((m) => m.memoryId),
-    ['fact-1'],
-  );
+  const begin = '<!-- hh-memory:start -->';
+  const end = '<!-- hh-memory:end -->';
+  const managedBlock = [begin, '## 沟通与工作偏好', '- **汇报风格**：重点前置', end].join('\n');
+  const residentMemory = { ids: ['generated:pref-1'], managedBlock };
+  const variants = [
+    ['intact', '手工说明\n' + managedBlock, ['fact-1']],
+    ['missing', '（未填写）', ['pref-1', 'fact-1']],
+    ['edited', [begin, '替换了原条目', end].join('\n'), ['pref-1', 'fact-1']],
+    [
+      'truncated',
+      (begin + '\n' + '甲'.repeat(8000) + '\n' + managedBlock).slice(0, 8000),
+      ['pref-1', 'fact-1'],
+    ],
+  ];
 
-  const withoutUserMd = await transformConversationPrompt(
-    plugins,
-    context,
-    input,
-    {
-      ...basePack,
-      contextSnapshot: { 'USER.md': '（未填写）' },
-    },
-    { local, residentMemoryIds: ['generated:pref-1'] },
-  );
-  assert.deepEqual(
-    withoutUserMd.recalledMemories.map((m) => m.memoryId),
-    ['pref-1', 'fact-1'],
-  );
+  for (const [name, profile, expected] of variants) {
+    const pack = await transformConversationPrompt(
+      plugins,
+      context,
+      input,
+      { ...basePack, contextSnapshot: { 'USER.md': profile } },
+      { local, residentMemory },
+    );
+    assert.deepEqual(
+      pack.recalledMemories.map((m) => m.memoryId),
+      expected,
+      name,
+    );
+  }
 });

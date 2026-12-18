@@ -396,9 +396,11 @@ test('resident USER.md memories are reported and excluded when deduplicating con
   });
   await projection.flush(context);
 
-  const resident = await projection.residentMemoryIds(context);
-  assert.equal(resident.length, 1);
-  assert.ok(resident[0].startsWith('generated:'));
+  const resident = await projection.residentMemorySnapshot(context);
+  assert.equal(resident?.ids.length, 1);
+  assert.ok(resident.ids[0].startsWith('generated:'));
+  assert.ok(resident.managedBlock.startsWith('<!-- hh-memory:start -->'));
+  assert.ok(resident.managedBlock.endsWith('<!-- hh-memory:end -->'));
 
   const recalled = await memoryStore.recall(context, {
     query: '写汇报',
