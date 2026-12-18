@@ -160,13 +160,13 @@ export function prepareInstalledThemes(entries: InstalledTheme[], directory: str
       const enabled = (id: string) => registry.policy(id)?.enabled !== false;
       return {
         reserved: (id: string) => installed.has(id),
-        catalog: () =>
+        catalog: (previews = true) =>
           Promise.all(
             entries
               .filter((entry) => enabled(entry.manifest.id))
               .map(async ({ manifest, contentDigest, files, assets }) => {
                 const item = { manifest, contentDigest, builtin: true };
-                if (!manifest.preview) return item;
+                if (!previews || !manifest.preview) return item;
                 const bytes = await readPackageAsset(
                   resolve(directory, assets),
                   manifest.preview,
@@ -248,23 +248,30 @@ export function createManagedThemes(builtin: InstalledThemes, root: string) {
       }
     },
   );
-  async function installed(ctx: RequestContext, id: string) {
+  async function installed(ctx: RequestContext, id: string, cache = catalogCache) {
     const path = pathFor(ctx, id);
-    const cached = catalogCache.get(path);
+    const cached = cache.get(path);
     if (cached && cached.revision === (await localFileRevision(path))) return cached.item;
     const archive = await readPrivateBytesFile(path, themeZipMaxBytes);
     return archive && archiveItem(path, archive);
   }
-  async function catalog(ctx: RequestContext): Promise<ThemeCatalog> {
-    const items: ThemeCatalogItem[] = await builtin.catalog();
-    for (const id of await listDirectories(directory(ctx))) {
-      if (!validId.test(id) || builtin.reserved(id)) continue;
-      const item = await installed(ctx, id);
+  async function catalog(ctx: RequestContext, currentOnly = false): Promise<ThemeCatalog> {
+    const saved = await readLocalConfigText(selection(ctx), { optional: true, maxBytes: 128 });
+    const items: ThemeCatalogItem[] = await builtin.catalog(!currentOnly);
+    // Preserve hits for this scan even when an earlier miss evicts a later entry.
+    const cache = currentOnly ? catalogCache : new Map(catalogCache);
+    const ids = currentOnly ? [saved] : await listDirectories(directory(ctx));
+    for (const id of ids) {
+      if (!id || !validId.test(id) || builtin.reserved(id)) continue;
+      const item = await installed(ctx, id, cache);
       if (item) items.push(item);
     }
-    const saved = await readLocalConfigText(selection(ctx), { optional: true, maxBytes: 128 });
     return {
-      items,
+      items: currentOnly
+        ? items
+            .filter((i) => i.manifest.id === saved || i.manifest.id === defaultThemeId)
+            .map(({ previewUrl, ...item }) => item)
+        : items,
       currentId:
         items.find((i) => !i.invalid && i.manifest.id === saved)?.manifest.id ?? defaultThemeId,
     };
@@ -273,7 +280,7 @@ export function createManagedThemes(builtin: InstalledThemes, root: string) {
     join(directory(ctx), id, 'preferences.zip');
   async function checked(ctx: RequestContext, id: string, digest: string) {
     const item: ThemeCatalogItem | null | undefined = builtin.reserved(id)
-      ? (await builtin.catalog()).find((i) => i.manifest.id === id)
+      ? (await builtin.catalog(false)).find((i) => i.manifest.id === id)
       : await installed(ctx, id);
     if (!item || item.invalid || item.contentDigest !== digest) conflict();
     return item;
@@ -314,12 +321,24 @@ export function createManagedThemes(builtin: InstalledThemes, root: string) {
     async savePreferences(ctx: RequestContext, bytes: Uint8Array) {
       const { files, settings } = readPreferences(bytes);
       const { id, contentDigest, ...patch } = settings;
-      await updatePrivateBytesFile(preferencesPath(ctx, id), themeZipMaxBytes, async () => {
+      await updatePrivateBytesFile(preferencesPath(ctx, id), themeZipMaxBytes, async (previous) => {
         const item = await checked(ctx, id, contentDigest);
         const original = themeResources(item.manifest);
         const needed = new Set<string>();
         for (const layer of [patch.light, patch.dark])
           if (layer && !original.has(layer.image)) needed.add(layer.image);
+        // A partial upload can reuse only this account's saved images for the same package.
+        if (Array.from(needed).some((path) => !files[path])) {
+          if (!previous?.bytes.length) invalid();
+          const saved = readPreferences(previous.bytes);
+          if (saved.settings.id !== id || saved.settings.contentDigest !== contentDigest)
+            conflict();
+          for (const path of needed) {
+            if (!files[path] && saved.files[path]) files[path] = saved.files[path];
+          }
+          bytes = zipSync(files, { level: 0 });
+          if (bytes.length > themeZipMaxBytes) invalid();
+        }
         if (Object.keys(files).length !== needed.size + 1) invalid();
         for (const path of needed) {
           const file = files[path];

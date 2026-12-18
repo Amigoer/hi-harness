@@ -11,6 +11,11 @@ import {
   type ThemePluginManifest,
 } from './theme.js';
 
+export class ThemeSizeError extends Error {
+  constructor(readonly excess: number) {
+    super('Theme exceeds archive size limit');
+  }
+}
 export type PersonalColors = NonNullable<ThemePluginManifest['appearance']>;
 export const themeColors: PersonalColors = { accent: 'theme', mainChatCardColor: 'default' };
 export type Skin = {
@@ -78,7 +83,7 @@ export function customWallpaper(skin: Skin, mode: 'light' | 'dark', image: Blob)
   });
   return { ...skin, source, theme, files: { ...skin.files, [path]: image } };
 }
-export async function saveOverrides(skin: Skin, identity: string | null) {
+export async function saveOverrides(skin: Skin, identity: string | null, saved?: Skin) {
   const { item, source, theme } = skin;
   if (!item) throw new Error('theme_unavailable');
   const patch: ThemePreferences = { id: theme.id, contentDigest: item.contentDigest };
@@ -104,7 +109,13 @@ export async function saveOverrides(skin: Skin, identity: string | null) {
       patch.colors = colors;
   }
   const { packPreferences } = await import('./archive.js');
-  const bytes = await packPreferences(patch, files);
+  const changed = Object.fromEntries(
+    Object.entries(files).filter(
+      ([path, blob]) =>
+        saved?.item?.contentDigest !== item.contentDigest || saved.files[path] !== blob,
+    ),
+  );
+  const bytes = await packPreferences(patch, changed);
   checkSession(identity);
   await transferArchive('theme', 'preferences', bytes);
   if (!source) return skin;
@@ -142,9 +153,12 @@ async function withOverrides(source: Skin, identity: string | null): Promise<Ski
 function checkSession(identity: string | null) {
   if (!identity || identity !== desktopIdentity()) throw new Error('identity_changed');
 }
-export async function installSkin(skin: Skin, identity: string | null): Promise<Skin> {
+export async function installSkin(file: File, skin: Skin, identity: string | null) {
   const { packSkin } = await import('./archive.js');
-  const bytes = await packSkin(skin);
+  // Only JSON needs wrapping. The runtime must validate the original ZIP.
+  const bytes = /\.json$/i.test(file.name)
+    ? await packSkin(skin)
+    : new Uint8Array(await file.arrayBuffer());
   checkSession(identity);
   const response = await transferArchive('theme', 'import', bytes, 'none');
   const item: ThemeCatalogItem = await response.json();
