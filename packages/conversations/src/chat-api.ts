@@ -78,7 +78,7 @@ export interface ChatService {
     context: RequestContext,
     profileId: string,
   ): Promise<readonly import('@hi-harness/contracts').RuntimeModel[]>;
-  /** Update the PA's runtime/permission selection, Main/Goal's model, or this sidechat's own selection. Prepared Runs stay frozen. */
+  /** Update the PA default, pin a Goal selection, or change a sidechat model or permission. Prepared Runs stay frozen. */
   selectRuntime(
     context: RequestContext,
     conversationId: string,
@@ -171,6 +171,8 @@ export interface ConversationQuery {
 }
 
 export interface RuntimeConversationOptions {
+  /** Host-selected local history. Only visible to contexts authorized for this Codex profile. */
+  externalCodex?: { profileId: string; home: string };
   prepareSessionInstructions?(
     context: RequestContext,
     input: Parameters<import('./ports.js').ConversationContextPort['compile']>[1],
