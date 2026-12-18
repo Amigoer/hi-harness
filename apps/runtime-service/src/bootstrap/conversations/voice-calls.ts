@@ -1,5 +1,6 @@
 import {
   ApplicationError,
+  type EventRecord,
   type OutputService,
   type RequestContext,
   type RuntimeEvent,
@@ -80,9 +81,34 @@ export function createRuntimeVoiceCalls(options: {
         ? { pending: true }
         : { pending: false, reason: 'already_handled' };
     }
-    // Event reference: verify the event record still exists in storage.
-    const event = await options.storage.readRecordValue(context, 'events', itemRef.id);
-    return event ? { pending: true } : { pending: false, reason: 'already_handled' };
+    // Event reference: verify the event record exists and has not passed its decision window or action deadline.
+    const raw = await options.storage.readRecordValue(context, 'events', itemRef.id);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { pending: false, reason: 'already_handled' };
+    }
+    const event = raw as Partial<EventRecord>;
+    if (event.evaluation?.status === 'discarded') {
+      return { pending: false, reason: 'already_handled' };
+    }
+    const currentMs = options.now?.().getTime() ?? Date.now();
+    if (typeof event.expiredAt === 'string' && event.expiredAt.trim().length > 0) {
+      const expiredMs = Date.parse(event.expiredAt);
+      if (!Number.isFinite(expiredMs) || expiredMs <= currentMs) {
+        return { pending: false, reason: 'already_handled' };
+      }
+    }
+    const detail = event.received?.event?.client?.detail;
+    const rawDeadline =
+      detail && typeof detail === 'object' && !Array.isArray(detail)
+        ? (detail as Record<string, unknown>)['action_deadline']
+        : undefined;
+    if (typeof rawDeadline === 'string' && rawDeadline.trim().length > 0) {
+      const deadlineMs = Date.parse(rawDeadline);
+      if (Number.isFinite(deadlineMs) && deadlineMs <= currentMs) {
+        return { pending: false, reason: 'already_handled' };
+      }
+    }
+    return { pending: true };
   }
 
   const fallbackTimers = new Map<string, ReturnType<typeof setTimeout>>();

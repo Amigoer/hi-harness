@@ -14,7 +14,6 @@ import {
   type VoiceCallProviderSelectionView,
   type VoiceCallQuietHours,
   type VoiceCallRecord,
-  type VoiceCallRecordState,
   type VoiceCallScheduleInput,
   type VoiceCallService,
   type VoiceCallSettings,
@@ -147,6 +146,7 @@ interface StoredCallRecord extends VoiceCallRecord {
   principalId: string;
   approvalRef?: string;
   watchScope?: VoiceCallWatchScope;
+  providerTargetFingerprint?: string;
 }
 
 interface CallIdIndex {
@@ -169,10 +169,6 @@ const defaultStoredSettings: StoredVoiceCallSettings = {
   },
   quietHours: { ...defaultVoiceCallQuietHours },
 };
-
-function isActiveState(state: VoiceCallRecordState): boolean {
-  return state === 'scheduled' || state === 'dialing' || state === 'placed';
-}
 
 function hashCode(salt: string, code: string): string {
   return createHash('sha256').update(`${salt}:${code}`).digest('hex');
@@ -222,6 +218,7 @@ function toPublicRecord(record: StoredCallRecord): VoiceCallRecord {
     principalId: _principalId,
     approvalRef: _approvalRef,
     watchScope: _watchScope,
+    providerTargetFingerprint: _providerTargetFingerprint,
     ...view
   } = record;
   return view;
@@ -362,8 +359,67 @@ export function createVoiceCallService(
     deps.cancel(context, key);
   }
 
+  function cancelStatusPollTimers(context: RequestContext, callId: string): void {
+    for (let attempt = 0; attempt < statusPollDelaysMs.length; attempt++) {
+      cancelTimer(context, statusTimerKey(context, callId, attempt));
+    }
+  }
+
   function getRegisteredProvider(id: string): VoiceCallProvider | undefined {
     return registry.get(id);
+  }
+
+  function providerSupportsStatusPolling(
+    provider: VoiceCallProvider,
+    config: Readonly<Record<string, string>>,
+  ): boolean {
+    if (!provider.fetchStatus) return false;
+    return provider.supportsStatusPolling ? provider.supportsStatusPolling(config) : true;
+  }
+
+  function canPollRecordWithSettings(
+    record: StoredCallRecord,
+    settings: StoredVoiceCallSettings,
+    currentTimeMs: number,
+  ): boolean {
+    if (
+      record.state !== 'placed' ||
+      !record.providerId ||
+      !record.providerCallId ||
+      !record.providerTargetFingerprint ||
+      !settings.provider ||
+      settings.provider.id !== record.providerId ||
+      settings.provider.targetFingerprint !== record.providerTargetFingerprint
+    ) {
+      return false;
+    }
+    const provider = getRegisteredProvider(record.providerId);
+    if (!provider || !providerSupportsStatusPolling(provider, settings.provider.config)) {
+      return false;
+    }
+    const placedAt = Date.parse(record.attemptedAt ?? record.updatedAt);
+    return Number.isFinite(placedAt) && currentTimeMs - placedAt <= statusPollMaxAgeMs;
+  }
+
+  function validateProviderSecrets(
+    provider: VoiceCallProvider,
+    secrets: Record<string, string> | undefined,
+  ): Record<string, string> {
+    if (!secrets) return {};
+    const allowed = new Set(providerSecretFields(provider));
+    const validated: Record<string, string> = {};
+    for (const [key, value] of Object.entries(secrets)) {
+      if (!allowed.has(key)) {
+        throw new ApplicationError(
+          'invalid_request',
+          `Unknown secret field "${key}" for provider "${provider.descriptor.id}"`,
+        );
+      }
+      if (value) {
+        validated[key] = value;
+      }
+    }
+    return validated;
   }
 
   async function clearProviderSecrets(
@@ -383,29 +439,45 @@ export function createVoiceCallService(
     );
   }
 
-  async function writeProviderSecrets(
+  async function writeProviderSecretsWithRollback(
     context: RequestContext,
     provider: VoiceCallProvider,
     targetFingerprint: string,
-    secrets: Record<string, string> | undefined,
-  ): Promise<void> {
-    if (!secrets) return;
-    const allowed = new Set(providerSecretFields(provider));
-    for (const [key, value] of Object.entries(secrets)) {
-      if (!allowed.has(key)) {
-        throw new ApplicationError(
-          'invalid_request',
-          `Unknown secret field "${key}" for provider "${provider.descriptor.id}"`,
-        );
+    secrets: Readonly<Record<string, string>>,
+  ): Promise<() => Promise<void>> {
+    const entries = Object.entries(secrets);
+    if (entries.length === 0) return async () => {};
+    const previousValues = new Map<string, string | null>();
+    const writtenKeys: string[] = [];
+    try {
+      for (const [key, value] of entries) {
+        const storageKey = secretStorageKey(provider.descriptor.id, targetFingerprint, key);
+        const prior = await deps.secrets.read(context, storageKey);
+        previousValues.set(storageKey, prior);
+        await deps.secrets.write(context, storageKey, value);
+        writtenKeys.push(storageKey);
       }
-      if (value) {
-        await deps.secrets.write(
-          context,
-          secretStorageKey(provider.descriptor.id, targetFingerprint, key),
-          value,
-        );
+    } catch (error) {
+      for (const storageKey of writtenKeys) {
+        const prior = previousValues.get(storageKey);
+        if (prior === null || prior === undefined) {
+          await deps.secrets.delete(context, storageKey).catch(() => {});
+        } else {
+          await deps.secrets.write(context, storageKey, prior).catch(() => {});
+        }
       }
+      throw error;
     }
+    return async () => {
+      for (const storageKey of writtenKeys) {
+        const prior = previousValues.get(storageKey);
+        if (prior === null || prior === undefined) {
+          await deps.secrets.delete(context, storageKey).catch(() => {});
+        } else {
+          await deps.secrets.write(context, storageKey, prior).catch(() => {});
+        }
+      }
+    };
   }
 
   async function resolveProviderView(
@@ -436,27 +508,39 @@ export function createVoiceCallService(
       id: selection.id,
       config: { ...selection.config },
       configuredSecrets: Object.fromEntries(entries),
-      supportsStatusPolling: provider.supportsStatusPolling
-        ? provider.supportsStatusPolling(selection.config)
-        : Boolean(provider.fetchStatus),
+      supportsStatusPolling: providerSupportsStatusPolling(provider, selection.config),
     };
   }
 
   async function resolveProviderRuntime(
     context: RequestContext,
     selection: StoredProviderSelection | null,
-  ): Promise<{ provider: VoiceCallProvider; resolved: unknown } | null> {
+    secretOverrides?: Readonly<Record<string, string>>,
+  ): Promise<{
+    provider: VoiceCallProvider;
+    resolved: unknown;
+    targetFingerprint: string;
+    config: Record<string, string>;
+  } | null> {
     if (!selection) return null;
     const provider = getRegisteredProvider(selection.id);
     if (!provider) return null;
-    const resolved = await provider.resolveCredentials(selection.config, (fieldKey) =>
-      deps.secrets.read(
+    const resolved = await provider.resolveCredentials(selection.config, (fieldKey) => {
+      if (secretOverrides && Object.prototype.hasOwnProperty.call(secretOverrides, fieldKey)) {
+        return Promise.resolve(secretOverrides[fieldKey]!);
+      }
+      return deps.secrets.read(
         context,
         secretStorageKey(selection.id, selection.targetFingerprint, fieldKey),
-      ),
-    );
+      );
+    });
     if (resolved === null) return null;
-    return { provider, resolved };
+    return {
+      provider,
+      resolved,
+      targetFingerprint: selection.targetFingerprint,
+      config: selection.config,
+    };
   }
 
   async function readStoredSettings(context: RequestContext): Promise<StoredVoiceCallSettings> {
@@ -487,20 +571,19 @@ export function createVoiceCallService(
     t: StorageTransaction,
     principalId: string,
     callId: string,
-    state: VoiceCallRecordState,
+    keepActive: boolean,
     touchHistory: boolean,
   ): Promise<void> {
     const activeRow = await t.get<CallIdIndex>(ACTIVE_INDEX_COLLECTION, principalId);
     const activeIds = activeRow?.value.ids ?? [];
     const hasActive = activeIds.includes(callId);
-    const shouldBeActive = isActiveState(state);
-    if (shouldBeActive && !hasActive) {
+    if (keepActive && !hasActive) {
       await t.put<CallIdIndex>(ACTIVE_INDEX_COLLECTION, {
         id: principalId,
         expectedRevision: activeRow?.revision ?? null,
         value: { ids: [callId, ...activeIds] },
       });
-    } else if (!shouldBeActive && hasActive) {
+    } else if (!keepActive && hasActive) {
       await t.put<CallIdIndex>(ACTIVE_INDEX_COLLECTION, {
         id: principalId,
         expectedRevision: activeRow?.revision ?? null,
@@ -523,11 +606,57 @@ export function createVoiceCallService(
     }
   }
 
+  async function retireFromActiveIndex(
+    context: RequestContext,
+    callIds: readonly string[],
+  ): Promise<void> {
+    if (callIds.length === 0) return;
+    const drop = new Set(callIds);
+    await tx(context, async (t) => {
+      const activeRow = await t.get<CallIdIndex>(ACTIVE_INDEX_COLLECTION, context.principalId);
+      if (!activeRow) return;
+      const nextIds = activeRow.value.ids.filter((id) => !drop.has(id));
+      if (nextIds.length === activeRow.value.ids.length) return;
+      await t.put<CallIdIndex>(ACTIVE_INDEX_COLLECTION, {
+        id: context.principalId,
+        expectedRevision: activeRow.revision,
+        value: { ids: nextIds },
+      });
+    });
+  }
+
+  async function findRunWatchedIds(
+    context: RequestContext,
+    runIds: Iterable<string>,
+  ): Promise<Set<string>> {
+    const unique = [...new Set([...runIds].filter(Boolean))];
+    if (unique.length === 0) return new Set();
+    const rows = await tx(context, (t) =>
+      t.getMany<StoredWatch>(
+        WATCHES_COLLECTION,
+        unique.map((runId) => runWatchStorageId(context.principalId, runId)),
+      ),
+    );
+    const watched = new Set<string>();
+    for (const row of rows) {
+      if (row.value.scope === 'run' && row.value.runId) {
+        watched.add(row.value.runId);
+      }
+    }
+    return watched;
+  }
+
   async function loadActivePrincipalRecords(context: RequestContext): Promise<StoredCallRecord[]> {
     return tx(context, async (t) => {
       const indexRow = await t.get<CallIdIndex>(ACTIVE_INDEX_COLLECTION, context.principalId);
       if (!indexRow) {
         // Fallback for any records persisted before the active index existed.
+        const settingsRow = await t.get<StoredVoiceCallSettings>(
+          SETTINGS_COLLECTION,
+          context.principalId,
+        );
+        const settings = normalizeSettings(settingsRow?.value);
+        const currentTimeMs = +now();
         const recovered: StoredCallRecord[] = [];
         let cursor: string | undefined;
         for (;;) {
@@ -536,7 +665,12 @@ export function createVoiceCallService(
             ...(cursor ? { cursor } : {}),
           });
           for (const item of page.items) {
-            if (item.value.principalId === context.principalId && isActiveState(item.value.state)) {
+            if (item.value.principalId !== context.principalId) continue;
+            if (
+              item.value.state === 'scheduled' ||
+              item.value.state === 'dialing' ||
+              canPollRecordWithSettings(item.value, settings, currentTimeMs)
+            ) {
               recovered.push(item.value);
             }
           }
@@ -576,6 +710,7 @@ export function createVoiceCallService(
     context: RequestContext,
     predicate: (record: StoredCallRecord) => boolean,
     delayMinutes: number,
+    patch?: { triggerSource?: VoiceCallTriggerSource; watchScope?: VoiceCallWatchScope },
   ): Promise<void> {
     const active = await loadActivePrincipalRecords(context);
     const targets = active.filter(
@@ -599,6 +734,8 @@ export function createVoiceCallService(
         }
         const next: StoredCallRecord = {
           ...row.value,
+          ...(patch?.triggerSource ? { triggerSource: patch.triggerSource } : {}),
+          ...(patch?.watchScope ? { watchScope: patch.watchScope } : {}),
           scheduledFor: nextScheduledFor,
           updatedAt: now().toISOString(),
         };
@@ -643,7 +780,7 @@ export function createVoiceCallService(
         completedAt: timestamp,
       };
       await t.put(REQUESTS_COLLECTION, { id: callId, expectedRevision: row.revision, value: next });
-      await updateIndexesInTx(t, context.principalId, callId, state, false);
+      await updateIndexesInTx(t, context.principalId, callId, false, false);
       return next;
     });
     if (!updated) return null;
@@ -669,6 +806,7 @@ export function createVoiceCallService(
     context: RequestContext,
     callId: string,
     providerId: string,
+    providerTargetFingerprint: string,
     providerCallId: string,
     attempt: number,
   ): void {
@@ -683,8 +821,11 @@ export function createVoiceCallService(
       if (
         !runtime ||
         runtime.provider.descriptor.id !== providerId ||
+        runtime.targetFingerprint !== providerTargetFingerprint ||
+        !providerSupportsStatusPolling(runtime.provider, runtime.config) ||
         !runtime.provider.fetchStatus
       ) {
+        await retireFromActiveIndex(context, [callId]);
         return;
       }
 
@@ -701,7 +842,18 @@ export function createVoiceCallService(
         controllers.delete(controller);
       }
       if (!statusResult || statusResult.state === 'placed') {
-        scheduleStatusPoll(context, callId, providerId, providerCallId, attempt + 1);
+        if (attempt + 1 < statusPollDelaysMs.length) {
+          scheduleStatusPoll(
+            context,
+            callId,
+            providerId,
+            providerTargetFingerprint,
+            providerCallId,
+            attempt + 1,
+          );
+        } else {
+          await retireFromActiveIndex(context, [callId]);
+        }
         return;
       }
 
@@ -709,6 +861,12 @@ export function createVoiceCallService(
         const row = await t.get<StoredCallRecord>(REQUESTS_COLLECTION, callId);
         if (!row || row.value.principalId !== context.principalId) return null;
         if (row.value.state !== 'placed') return null;
+        if (
+          row.value.providerTargetFingerprint &&
+          row.value.providerTargetFingerprint !== providerTargetFingerprint
+        ) {
+          return null;
+        }
         const timestamp = now().toISOString();
         const next: StoredCallRecord = {
           ...row.value,
@@ -723,7 +881,7 @@ export function createVoiceCallService(
           expectedRevision: row.revision,
           value: next,
         });
-        await updateIndexesInTx(t, context.principalId, callId, statusResult.state, false);
+        await updateIndexesInTx(t, context.principalId, callId, false, false);
         return next;
       });
       if (updated) {
@@ -803,7 +961,7 @@ export function createVoiceCallService(
           expectedRevision: row.revision,
           value: next,
         });
-        await updateIndexesInTx(t, context.principalId, callId, 'failed', false);
+        await updateIndexesInTx(t, context.principalId, callId, false, false);
         return next;
       });
       if (failed) await notifyOutcomeSafely(context, toPublicRecord(failed));
@@ -825,6 +983,7 @@ export function createVoiceCallService(
         ...row.value,
         state: 'dialing',
         providerId: runtime.provider.descriptor.id,
+        providerTargetFingerprint: runtime.targetFingerprint,
         maskedPhoneNumber: maskPhoneNumber(settings.phoneNumber!),
         attemptedAt: timestamp,
         updatedAt: timestamp,
@@ -834,7 +993,7 @@ export function createVoiceCallService(
         expectedRevision: row.revision,
         value: dialing,
       });
-      await updateIndexesInTx(t, context.principalId, callId, 'dialing', false);
+      await updateIndexesInTx(t, context.principalId, callId, true, false);
       return dialing;
     });
     if (!claimed) return;
@@ -871,6 +1030,11 @@ export function createVoiceCallService(
       controllers.delete(controller);
     }
 
+    const willPollStatus =
+      dispatch.state === 'placed' &&
+      Boolean(dispatch.providerCallId) &&
+      providerSupportsStatusPolling(runtime.provider, runtime.config);
+
     const finalRecord = await tx(context, async (t) => {
       const row = await t.get<StoredCallRecord>(REQUESTS_COLLECTION, callId);
       if (!row || row.value.principalId !== context.principalId) return null;
@@ -887,25 +1051,21 @@ export function createVoiceCallService(
         ...(dispatch.state === 'unknown_outcome' ? { reason: 'dispatch_unknown' } : {}),
       };
       await t.put(REQUESTS_COLLECTION, { id: callId, expectedRevision: row.revision, value: next });
-      await updateIndexesInTx(t, context.principalId, callId, dispatch.state, false);
+      await updateIndexesInTx(t, context.principalId, callId, willPollStatus, false);
       return next;
     });
 
     if (finalRecord) {
       await notifyOutcomeSafely(context, toPublicRecord(finalRecord));
-      if (finalRecord.state === 'placed' && finalRecord.providerCallId) {
-        const supportsPolling = runtime.provider.supportsStatusPolling
-          ? runtime.provider.supportsStatusPolling(settings.provider!.config)
-          : Boolean(runtime.provider.fetchStatus);
-        if (supportsPolling) {
-          scheduleStatusPoll(
-            context,
-            finalRecord.callId,
-            runtime.provider.descriptor.id,
-            finalRecord.providerCallId,
-            0,
-          );
-        }
+      if (willPollStatus && finalRecord.providerCallId) {
+        scheduleStatusPoll(
+          context,
+          finalRecord.callId,
+          runtime.provider.descriptor.id,
+          runtime.targetFingerprint,
+          finalRecord.providerCallId,
+          0,
+        );
       }
     }
   }
@@ -939,6 +1099,8 @@ export function createVoiceCallService(
       triggerSource?: VoiceCallTriggerSource;
       approvalRef?: string;
       watchScope?: VoiceCallWatchScope;
+      reopenCancelled?: boolean;
+      rescheduleExisting?: boolean;
     },
   ): Promise<VoiceCallRecord> {
     const settings = await readStoredSettings(context);
@@ -984,8 +1146,12 @@ export function createVoiceCallService(
     const { record, shouldArm } = await tx(context, async (t) => {
       const existing = await t.get<StoredCallRecord>(REQUESTS_COLLECTION, callId);
       if (existing) {
-        // Re-activate a previously cancelled escalation (which was never dialed) or reschedule an active scheduled one.
-        if (existing.value.state === 'cancelled') {
+        // Never allow a conversation-scoped update to override a run-scoped watch escalation.
+        if (input.watchScope === 'conversation' && existing.value.watchScope === 'run') {
+          return { record: existing.value, shouldArm: false };
+        }
+        // Only explicit user rescheduling (e.g. setWatch) may reopen a cancelled escalation or adjust an active deadline.
+        if (existing.value.state === 'cancelled' && input.reopenCancelled) {
           const reopened: StoredCallRecord = {
             callId,
             principalId: context.principalId,
@@ -1011,23 +1177,33 @@ export function createVoiceCallService(
             expectedRevision: existing.revision,
             value: reopened,
           });
-          await updateIndexesInTx(t, context.principalId, callId, 'scheduled', true);
+          await updateIndexesInTx(t, context.principalId, callId, true, true);
           return { record: reopened, shouldArm: true };
         }
-        if (existing.value.state === 'scheduled' && existing.value.scheduledFor !== scheduledFor) {
-          const rescheduled: StoredCallRecord = {
-            ...existing.value,
-            triggerSource,
-            ...(input.watchScope ? { watchScope: input.watchScope } : {}),
-            scheduledFor,
-            updatedAt: createdAt,
-          };
-          await t.put(REQUESTS_COLLECTION, {
-            id: callId,
-            expectedRevision: existing.revision,
-            value: rescheduled,
-          });
-          return { record: rescheduled, shouldArm: true };
+        if (existing.value.state === 'scheduled' && input.rescheduleExisting) {
+          const baseMs = Date.parse(existing.value.createdAt);
+          const nextScheduledFor = new Date(
+            (Number.isFinite(baseMs) ? baseMs : createdMs) + delayMinutes * 60_000,
+          ).toISOString();
+          if (
+            existing.value.scheduledFor !== nextScheduledFor ||
+            existing.value.triggerSource !== triggerSource ||
+            (input.watchScope && existing.value.watchScope !== input.watchScope)
+          ) {
+            const rescheduled: StoredCallRecord = {
+              ...existing.value,
+              triggerSource,
+              ...(input.watchScope ? { watchScope: input.watchScope } : {}),
+              scheduledFor: nextScheduledFor,
+              updatedAt: createdAt,
+            };
+            await t.put(REQUESTS_COLLECTION, {
+              id: callId,
+              expectedRevision: existing.revision,
+              value: rescheduled,
+            });
+            return { record: rescheduled, shouldArm: true };
+          }
         }
         return { record: existing.value, shouldArm: false };
       }
@@ -1053,7 +1229,7 @@ export function createVoiceCallService(
           : {}),
       };
       await t.put(REQUESTS_COLLECTION, { id: callId, expectedRevision: null, value });
-      await updateIndexesInTx(t, context.principalId, callId, 'scheduled', true);
+      await updateIndexesInTx(t, context.principalId, callId, true, true);
       return { record: value, shouldArm: true };
     });
 
@@ -1093,6 +1269,7 @@ export function createVoiceCallService(
       let nextProviderSelection = previous.provider;
       let providerChanged = false;
       let validatedProvider: VoiceCallProvider | null = null;
+      let pendingSecrets: Record<string, string> = {};
 
       if (update.provider !== undefined) {
         const built = buildStoredProviderSelection(update.provider);
@@ -1101,17 +1278,8 @@ export function createVoiceCallService(
         providerChanged =
           previous.provider?.id !== nextProviderSelection?.id ||
           previous.provider?.targetFingerprint !== nextProviderSelection?.targetFingerprint;
-
-        if (providerChanged) {
-          await clearProviderSecrets(context, previous.provider);
-        }
-        if (built && update.provider?.secrets) {
-          await writeProviderSecrets(
-            context,
-            built.provider,
-            built.selection.targetFingerprint,
-            update.provider.secrets,
-          );
+        if (built) {
+          pendingSecrets = validateProviderSecrets(built.provider, update.provider?.secrets);
         }
       }
 
@@ -1163,40 +1331,80 @@ export function createVoiceCallService(
       }
 
       if (nextEnabled) {
-        const resolved = await resolveProviderRuntime(context, nextProviderSelection);
+        const resolved = await resolveProviderRuntime(
+          context,
+          nextProviderSelection,
+          pendingSecrets,
+        );
         if (!resolved) {
           throw new ApplicationError(
             'invalid_request',
             'Voice call provider credentials are incomplete',
           );
         }
-      } else if (validatedProvider && update.provider?.secrets) {
-        // Provider secrets already saved under the scoped destination fingerprint above.
       }
 
-      const stored = await tx(context, async (t) => {
-        const row = await t.get<StoredVoiceCallSettings>(SETTINGS_COLLECTION, context.principalId);
-        const value: StoredVoiceCallSettings = {
-          enabled: nextEnabled,
-          phoneNumber: nextPhone,
-          phoneNumberVerified: nextVerified,
-          verifiedAt: nextVerifiedAt,
-          verifiedTrustKey: nextVerifiedTrustKey,
-          locale: update.locale ?? previous.locale,
-          provider: nextProviderSelection,
-          events: nextEvents,
-          quietHours: nextQuietHours,
-        };
-        await t.put(SETTINGS_COLLECTION, {
-          id: context.principalId,
-          expectedRevision: row?.revision ?? null,
-          value,
+      // All validation has passed; write new destination secrets with rollback before committing settings,
+      // and purge the previous destination's secrets only after the settings transaction succeeds.
+      const rollbackSecrets =
+        validatedProvider && nextProviderSelection
+          ? await writeProviderSecretsWithRollback(
+              context,
+              validatedProvider,
+              nextProviderSelection.targetFingerprint,
+              pendingSecrets,
+            )
+          : async () => {};
+
+      let stored: StoredVoiceCallSettings;
+      try {
+        stored = await tx(context, async (t) => {
+          const row = await t.get<StoredVoiceCallSettings>(
+            SETTINGS_COLLECTION,
+            context.principalId,
+          );
+          const value: StoredVoiceCallSettings = {
+            enabled: nextEnabled,
+            phoneNumber: nextPhone,
+            phoneNumberVerified: nextVerified,
+            verifiedAt: nextVerifiedAt,
+            verifiedTrustKey: nextVerifiedTrustKey,
+            locale: update.locale ?? previous.locale,
+            provider: nextProviderSelection,
+            events: nextEvents,
+            quietHours: nextQuietHours,
+          };
+          await t.put(SETTINGS_COLLECTION, {
+            id: context.principalId,
+            expectedRevision: row?.revision ?? null,
+            value,
+          });
+          if (trustBoundaryChanged || !nextPhone) {
+            await t.delete(VERIFICATIONS_COLLECTION, context.principalId);
+          }
+          return value;
         });
-        if (trustBoundaryChanged || !nextPhone) {
-          await t.delete(VERIFICATIONS_COLLECTION, context.principalId);
+      } catch (error) {
+        await rollbackSecrets();
+        throw error;
+      }
+
+      if (providerChanged) {
+        await clearProviderSecrets(context, previous.provider);
+        const active = await loadActivePrincipalRecords(context);
+        const stalePlacedIds: string[] = [];
+        for (const record of active) {
+          if (
+            record.state === 'placed' &&
+            (record.providerId !== stored.provider?.id ||
+              record.providerTargetFingerprint !== stored.provider?.targetFingerprint)
+          ) {
+            cancelStatusPollTimers(context, record.callId);
+            stalePlacedIds.push(record.callId);
+          }
         }
-        return value;
-      });
+        await retireFromActiveIndex(context, stalePlacedIds);
+      }
 
       if (!stored.enabled) {
         await cancelMatchingScheduled(context, () => true, 'settings_disabled');
@@ -1541,37 +1749,64 @@ export function createVoiceCallService(
         return value;
       });
 
-      // Reschedule any already-scheduled approval escalations covered by this watch.
+      const pending = deps.listPendingApprovalsForConversation
+        ? await deps.listPendingApprovalsForConversation(
+            context,
+            input.conversationId,
+            scope === 'run' ? input.runId : undefined,
+          )
+        : [];
+
+      let runWatchedIds = new Set<string>();
+      if (scope === 'conversation') {
+        const active = await loadActivePrincipalRecords(context);
+        const candidateRunIds = new Set<string>();
+        for (const record of active) {
+          if (
+            record.state === 'scheduled' &&
+            record.category === 'approval_pending' &&
+            record.conversationId === input.conversationId &&
+            record.runId
+          ) {
+            candidateRunIds.add(record.runId);
+          }
+        }
+        for (const approval of pending) {
+          candidateRunIds.add(approval.runId);
+        }
+        runWatchedIds = await findRunWatchedIds(context, candidateRunIds);
+      }
+
+      // Reschedule any already-scheduled approval escalations covered by this watch using their original start time.
       await rescheduleMatchingApprovalCalls(
         context,
         (record) =>
           scope === 'run'
             ? record.runId === input.runId
-            : record.conversationId === input.conversationId && record.watchScope !== 'run',
+            : record.conversationId === input.conversationId &&
+              record.watchScope !== 'run' &&
+              (!record.runId || !runWatchedIds.has(record.runId)),
         input.delayMinutes,
+        { triggerSource: 'agent_request', watchScope: scope },
       );
 
       // If an approval is already waiting in this conversation/run, schedule (or reopen if cancelled) its escalation.
-      if (deps.listPendingApprovalsForConversation) {
-        const pending = await deps.listPendingApprovalsForConversation(
-          context,
-          input.conversationId,
-          scope === 'run' ? input.runId : undefined,
-        );
-        for (const approval of pending) {
-          if (scope === 'run' && approval.runId !== input.runId) continue;
-          await scheduleCallInternal(context, {
-            category: 'approval_pending',
-            delayMinutes: input.delayMinutes,
-            conversationId: input.conversationId,
-            runId: approval.runId,
-            approvalId: approval.approvalId,
-            approvalRef: approval.approvalRef,
-            watchScope: scope,
-            dedupeKey: `approval:${input.conversationId}:${approval.runId}:${approval.approvalRef}`,
-            triggerSource: 'agent_request',
-          });
-        }
+      for (const approval of pending) {
+        if (scope === 'run' && approval.runId !== input.runId) continue;
+        if (scope === 'conversation' && runWatchedIds.has(approval.runId)) continue;
+        await scheduleCallInternal(context, {
+          category: 'approval_pending',
+          delayMinutes: input.delayMinutes,
+          conversationId: input.conversationId,
+          runId: approval.runId,
+          approvalId: approval.approvalId,
+          approvalRef: approval.approvalRef,
+          watchScope: scope,
+          dedupeKey: `approval:${input.conversationId}:${approval.runId}:${approval.approvalRef}`,
+          triggerSource: 'agent_request',
+          reopenCancelled: true,
+          rescheduleExisting: true,
+        });
       }
 
       const { principalId: _principalId, ...view } = stored;
@@ -1591,13 +1826,42 @@ export function createVoiceCallService(
           await t.delete(WATCHES_COLLECTION, runWatchStorageId(context.principalId, options.runId));
         }
       });
+
+      if (scope === 'run') {
+        if (!options?.runId) return;
+        await cancelMatchingScheduled(
+          context,
+          (record) => record.category === 'approval_pending' && record.runId === options.runId,
+          'user_cancelled',
+        );
+        return;
+      }
+
+      const active = await loadActivePrincipalRecords(context);
+      const candidateRunIds = active
+        .filter(
+          (record) =>
+            record.state === 'scheduled' &&
+            record.category === 'approval_pending' &&
+            record.conversationId === conversationId &&
+            record.runId,
+        )
+        .map((record) => record.runId!);
+      const remainingRunWatchedIds = await findRunWatchedIds(context, candidateRunIds);
+
       await cancelMatchingScheduled(
         context,
-        (record) =>
-          record.category === 'approval_pending' &&
-          (scope === 'run' && options?.runId
-            ? record.runId === options.runId
-            : record.conversationId === conversationId),
+        (record) => {
+          if (record.category !== 'approval_pending' || record.conversationId !== conversationId) {
+            return false;
+          }
+          if (!scope && options?.runId && record.runId === options.runId) {
+            return true;
+          }
+          if (record.watchScope === 'run') return false;
+          if (record.runId && remainingRunWatchedIds.has(record.runId)) return false;
+          return true;
+        },
         'user_cancelled',
       );
     },
@@ -1748,8 +2012,12 @@ export function createVoiceCallService(
 
     async resume(context) {
       if (closed) return;
-      const active = await loadActivePrincipalRecords(context);
+      const [active, settings] = await Promise.all([
+        loadActivePrincipalRecords(context),
+        readStoredSettings(context),
+      ]);
       const currentTime = +now();
+      const retiredIds: string[] = [];
       for (const record of active) {
         if (record.state === 'dialing') {
           // A call in dialing state across a restart has an unknown external outcome; never redial.
@@ -1769,13 +2037,7 @@ export function createVoiceCallService(
               expectedRevision: row.revision,
               value: next,
             });
-            await updateIndexesInTx(
-              t,
-              context.principalId,
-              record.callId,
-              'unknown_outcome',
-              false,
-            );
+            await updateIndexesInTx(t, context.principalId, record.callId, false, false);
             return next;
           });
           if (updated) await notifyOutcomeSafely(context, toPublicRecord(updated));
@@ -1793,13 +2055,26 @@ export function createVoiceCallService(
           }
           continue;
         }
-        if (record.state === 'placed' && record.providerId && record.providerCallId) {
-          const placedAt = Date.parse(record.attemptedAt ?? record.updatedAt);
-          if (Number.isFinite(placedAt) && currentTime - placedAt <= statusPollMaxAgeMs) {
-            scheduleStatusPoll(context, record.callId, record.providerId, record.providerCallId, 0);
-          }
+        if (
+          record.state === 'placed' &&
+          canPollRecordWithSettings(record, settings, currentTime) &&
+          record.providerId &&
+          record.providerTargetFingerprint &&
+          record.providerCallId
+        ) {
+          scheduleStatusPoll(
+            context,
+            record.callId,
+            record.providerId,
+            record.providerTargetFingerprint,
+            record.providerCallId,
+            0,
+          );
+          continue;
         }
+        retiredIds.push(record.callId);
       }
+      await retireFromActiveIndex(context, retiredIds);
     },
 
     isIdle: () => inFlight.size === 0,
