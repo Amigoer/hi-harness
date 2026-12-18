@@ -176,6 +176,7 @@ private final class DesktopTitlebarDragView: NSView {
     private var pendingPetSettings = false
     private var pendingPetImport: URL?
     private var petLinkBusy = false
+    private var unreadPublisher = CompanionUnreadPublisher()
     private var assetTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
     private var breadcrumbs: [[String: Any]] = []
     private var breadcrumbsDropped = 0
@@ -656,6 +657,7 @@ private final class DesktopTitlebarDragView: NSView {
     }
     private func resetPage() {
         companionNavigation.pageEnded()
+        unreadPublisher.reset()
         cancelSpeechCapture()
         clearChatPetFrames()
         visibleTaskId = nil
@@ -1255,7 +1257,7 @@ private final class DesktopTitlebarDragView: NSView {
             }
             companionNavigation.ready = true
             if pendingPetSettings { openPetSettings() }
-            publishUnread()
+            publishUnread(force: true)
             openCompanionTarget()
             return NSNull()
         case "openObservedConversation":
@@ -1622,11 +1624,17 @@ private final class DesktopTitlebarDragView: NSView {
         default: throw BridgeError(code: "unsupported")
         }
     }
-    private func publishUnread() {
+    private func publishUnread(force: Bool = false) {
         guard companionNavigation.ready, let web = webView, location.allows(web.url) else { return }
         let unread = companion.unread
-        let state: [String: Any] = ["identity": identity.revision, "main": unread.main, "goalIds": unread.goalIds]
-        web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('hh-unread-changed', {detail: state}));", arguments: ["state": state], in: nil, in: .page, completionHandler: nil)
+        let revision = identity.revision
+        guard let delivery = unreadPublisher.beginPublish(identity: revision, unread: unread, force: force) else { return }
+        let state: [String: Any] = ["identity": revision, "main": unread.main, "goalIds": unread.goalIds]
+        web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('hh-unread-changed', {detail: state}));", arguments: ["state": state], in: nil, in: .page) { [weak self] result in
+            let succeeded: Bool
+            if case .success = result { succeeded = true } else { succeeded = false }
+            self?.unreadPublisher.finishPublish(generation: delivery.generation, id: delivery.id, succeeded: succeeded)
+        }
     }
     func publishCodexCliApplied() {
         webView?.evaluateJavaScript("window.dispatchEvent(new Event('hh-codex-cli-applied'))")
@@ -1683,6 +1691,7 @@ private final class DesktopTitlebarDragView: NSView {
             visibleTaskId = nil
             queuePresence()
             companionNavigation = CompanionNavigation()
+            unreadPublisher.reset()
             companionStarted = false
             companion.hideForIdentityChange()
             companion.resetIdentity()

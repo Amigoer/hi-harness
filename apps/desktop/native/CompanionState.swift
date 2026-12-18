@@ -193,6 +193,37 @@ struct CompanionUnread: Codable, Equatable {
     let goalIds: [String]
 }
 
+struct CompanionUnreadPublisher {
+    private var generation = UUID()
+    private var delivered: (identity: String, unread: CompanionUnread)?
+    private var inFlight: (id: UUID, identity: String, unread: CompanionUnread)?
+
+    mutating func reset() {
+        generation = UUID()
+        delivered = nil
+        inFlight = nil
+    }
+
+    mutating func beginPublish(identity: String, unread: CompanionUnread, force: Bool = false) -> (generation: UUID, id: UUID)? {
+        if !force {
+            if let inFlight, inFlight.identity == identity, inFlight.unread == unread { return nil }
+            if inFlight == nil, let delivered, delivered.identity == identity, delivered.unread == unread { return nil }
+        }
+        let id = UUID()
+        delivered = nil
+        inFlight = (id, identity, unread)
+        return (generation, id)
+    }
+
+    mutating func finishPublish(generation: UUID, id: UUID, succeeded: Bool) {
+        guard self.generation == generation, let current = inFlight, current.id == id else { return }
+        inFlight = nil
+        if succeeded {
+            delivered = (current.identity, current.unread)
+        }
+    }
+}
+
 struct CompanionSpeech: Equatable {
     let items: [CompanionItem]
     init?(_ candidates: [CompanionItem]) {

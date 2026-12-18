@@ -22,6 +22,7 @@ import { AssistantStyleSettings } from '../pages/settings/assistant-style.js';
 import { OnboardingGate, OnboardingCard } from '../pages/onboarding/onboarding.js';
 import { onboardingKey, readOnboarding } from '../pages/onboarding/onboarding-state.js';
 import { DeveloperTools } from '../pages/diagnostics/developer-tools.js';
+import { updateUnread, type Unread } from './unread.js';
 import { useLaunchContent } from './launch-content.js';
 import { Sidechats } from '../pages/chat/sidechats.js';
 import { NewSidechatPage } from '../pages/chat/new-sidechat-page.js';
@@ -1305,7 +1306,7 @@ function PersonalAgentApp({
     }
   }
 
-  const [unread, setUnread] = useState<{ main: boolean; goalIds: string[] }>({
+  const [unread, setUnread] = useState<Unread>({
     main: false,
     goalIds: [],
   });
@@ -1799,7 +1800,7 @@ function PersonalAgentApp({
         !value.goalIds.every((id: unknown) => typeof id === 'string')
       )
         return;
-      setUnread({ main: value.main, goalIds: value.goalIds });
+      setUnread((previous) => updateUnread(previous, value));
     };
     const open = (event: Event) => {
       const target = (
