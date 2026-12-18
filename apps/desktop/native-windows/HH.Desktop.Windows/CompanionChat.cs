@@ -95,7 +95,7 @@ internal sealed partial class CompanionWindow
         RefreshSend();
         if (accepted) {
             draft.Clear();
-            panel.IsOpen = false;
+            if (panel.IsOpen && !panel.StaysOpen) draft.Focus();
         } else sendStatus.Visibility = Visibility.Visible;
     }
 
@@ -172,15 +172,19 @@ internal sealed partial class CompanionWindow
         var (item, preview) = reminders.Values.OrderByDescending(r => r.Item.GetProperty("requiresAction").GetBoolean()).First();
         var action = item.GetProperty("requiresAction").GetBoolean();
         var copy = PetBubble.ReplyDetails(item, pets.PreviewReplies, preview,
-            InstalledRuntime.AttentionCopy(item, main.PetLanguage).Title, main.PetText("pet.openMainTitle"));
+            InstalledRuntime.AttentionCopy(item, main.PetLanguage).Title);
         var title = reminders.Count > 1 ? string.Format(main.PetText("pet.newMessages"), reminders.Count) :
-            copy.Title.Length > 0 ? copy.Title : main.PetText(action ? "pet.action" : "pet.newReply");
+            copy.Title.Length > 0 || copy.Summary.Length > 0 ? copy.Title : main.PetText(action ? "pet.action" : "pet.newReply");
         var summary = copy.Summary.Length > 0 ? copy.Summary : main.PetText(reminders.Count > 1 ? "pet.viewMessages" : "pet.openConversation");
         bubbleBadge.Background = action ? Brushes.DarkOrange : Brushes.MediumSeaGreen;
         bubbleIcon.Text = action ? "!" : "✓";
         bubbleText.Inlines.Clear();
-        bubbleText.Inlines.Add(new Run(title) { FontWeight = FontWeights.SemiBold });
-        bubbleText.Inlines.Add(new Run(" · " + summary) { Foreground = PanelMuted });
+        if (title.Length == 0) {
+            bubbleText.Inlines.Add(new Run(summary));
+        } else {
+            bubbleText.Inlines.Add(new Run(title) { FontWeight = FontWeights.SemiBold });
+            bubbleText.Inlines.Add(new Run(" · " + summary) { Foreground = PanelMuted });
+        }
         AutomationProperties.SetName(closeBubble, main.PetText("pet.closeBubble"));
     }
 

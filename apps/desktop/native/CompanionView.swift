@@ -92,10 +92,17 @@ struct CompanionSpeechView: View {
                         Image(systemName: speech.lead.symbol).font(.system(size: 9, weight: .bold))
                             .foregroundStyle(.white).frame(width: 15, height: 15)
                             .background(speech.lead.requiresAction ? Color.orange : Color.green, in: Circle())
-                        (Text(verbatim: speech.headline(previews: model.showBubblePreviews)).fontWeight(.semibold)
-                            + Text(verbatim: " · " + speech.detail(previews: model.showBubblePreviews)).foregroundColor(.secondary))
-                            .font(.system(size: 13)).lineLimit(2).multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
+                        let detail = speech.detail(previews: model.showBubblePreviews)
+                        Group {
+                            if let title = speech.headline(previews: model.showBubblePreviews) {
+                                Text(verbatim: title).fontWeight(.semibold)
+                                    + Text(verbatim: " · " + detail).foregroundColor(.secondary)
+                            } else {
+                                Text(verbatim: detail)
+                            }
+                        }
+                        .font(.system(size: 13)).lineLimit(2).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }.frame(maxHeight: .infinity).contentShape(Rectangle())
                 }.buttonStyle(.plain)
@@ -132,8 +139,10 @@ private struct CompanionRow: View {
                         .frame(width: 30, height: 30)
                         .background(item.requiresAction ? Color(red: 0.97, green: 0.93, blue: 0.87) : companionBlue.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(item.displaySource)
-                            .font(.system(size: 10, weight: .medium)).foregroundStyle(companionMuted).lineLimit(1)
+                        if item.displaySource != item.displayTitle {
+                            Text(item.displaySource)
+                                .font(.system(size: 10, weight: .medium)).foregroundStyle(companionMuted).lineLimit(1)
+                        }
                         Text(item.displayTitle).font(.system(size: 13, weight: .medium)).foregroundStyle(companionInk).lineLimit(2)
                         if let context = model.confirmationContexts[item.key] {
                             Text(verbatim: context).font(.system(size: 12)).foregroundStyle(companionInk)
@@ -182,6 +191,7 @@ private struct CompanionRow: View {
 }
 struct CompanionPanelView: View {
     @ObservedObject var model: DesktopCompanion
+    @FocusState private var chatFocused: Bool
     @State private var closeHovered = false
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -316,7 +326,11 @@ struct CompanionPanelView: View {
                     .accessibilityLabel(DesktopLanguage.text("打开主聊", "Open Main Chat"))
                     TextField(DesktopLanguage.text("和 \(model.agentName) 聊聊", "Chat with \(model.agentName)"), text: $model.chatDraft)
                         .textFieldStyle(.plain)
+                        .focused($chatFocused)
                         .disabled(model.sendingChat || model.preview || model.connection == "signed-out")
+                        .onChange(of: model.sendingChat) { _, sending in
+                            if !sending && model.panelIsKey { chatFocused = true }
+                        }
                         .onSubmit { model.sendChat() }
                     Button { model.sendChat() } label: {
                         if model.sendingChat {

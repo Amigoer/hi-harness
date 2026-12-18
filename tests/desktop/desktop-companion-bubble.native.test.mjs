@@ -66,7 +66,8 @@ test(
         req.on('data', (chunk) => (body += chunk));
         req.on('end', () => {
           const message = JSON.parse(body);
-          assert.equal(message.text, '你好 / hello');
+          const expected = ['你好 / hello', '你好 / hello', 'follow up', 'switch away'];
+          assert.equal(message.text, expected[sent.length]);
           assert.ok(message.clientMessageId);
           sent.push(message.clientMessageId);
           res.end(JSON.stringify(sent.length === 1 ? {} : { messageId: 'accepted' }));
@@ -287,8 +288,9 @@ test(
     );
     assert.ok(requests.some((r) => r.path === '/v1/notifications' && r.agent === 'second'));
     assert.ok(approved);
-    assert.equal(sent.length, 2);
+    assert.equal(sent.length, 4);
     assert.equal(sent[0], sent[1]);
+    assert.equal(new Set(sent).size, 3);
     assert.deepEqual(
       requests.filter((r) => r.path === '/v1/runtime-profiles/quotas').map((r) => r.agent),
       ['second', 'second'],

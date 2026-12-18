@@ -117,6 +117,7 @@ private final class CompanionSpeechPanel: NSPanel {
     private var cursor: String?
     private var retry = 0
     private var panel: NSPanel?
+    var panelIsKey: Bool { panel?.isKeyWindow == true }
     private var panelClickMonitors: [Any] = []
     private var pet: NSPanel?
     private var speechPanel: NSPanel?
@@ -787,7 +788,6 @@ private final class CompanionSpeechPanel: NSPanel {
                     throw BridgeError(code: "unknown_outcome")
                 }
                 self.clearChat()
-                self.dismissPanel()
             } catch {
                 guard self.chatAttempt?.id == attempt.id, accounts.identity.revision == identity else { return }
                 self.sendingChat = false
@@ -810,6 +810,12 @@ private final class CompanionSpeechPanel: NSPanel {
             panel.acceptsMouseMovedEvents = true
             panel.contentView = NSHostingView(rootView: CompanionPanelView(model: self).focusEffectDisabled())
             self.panel = panel
+            observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.panel?.isVisible == true, !self.panelIsKey else { return }
+                    self.dismissPanel()
+                }
+            })
         }
         guard let pet, let panel else { return }
         let target = NSPoint(x: pet.frame.maxX - panel.frame.width - 10, y: pet.frame.maxY + 8)

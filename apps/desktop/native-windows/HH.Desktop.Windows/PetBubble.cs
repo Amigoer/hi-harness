@@ -16,15 +16,18 @@ internal static class PetBubble
     }
 
     internal static (string Title, string Summary) ReplyDetails(JsonElement item, bool enabled, string? preview,
-        string fallbackTitle, string mainChat)
+        string fallbackTitle)
     {
         if (!enabled || item.GetProperty("kind").GetString() != "result") return ("", "");
         var title = fallbackTitle;
         if (item.TryGetProperty("presentation", out var presentation) && presentation.ValueKind == JsonValueKind.Object) {
-            if (presentation.TryGetProperty("conversationTitle", out var name) && !string.IsNullOrWhiteSpace(name.GetString()))
+            if (presentation.TryGetProperty("source", out var source) && source.GetString() == "main")
+                title = "";
+            else if (presentation.TryGetProperty("conversationTitle", out var name) && !string.IsNullOrWhiteSpace(name.GetString()))
                 title = name.GetString()!;
-            else if (presentation.TryGetProperty("source", out var source) && source.GetString() == "main")
-                title = mainChat;
+        } else if (!item.TryGetProperty("goalId", out _)) {
+            var purpose = item.TryGetProperty("conversationPurpose", out var value) ? value.GetString() : null;
+            if (purpose == "main" || (purpose != "history" && fallbackTitle is "主聊" or "Main Chat")) title = "";
         }
         return (SingleLine(title, 20), SingleLine(preview ?? item.GetProperty("summary").GetString(), 120));
     }

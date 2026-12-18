@@ -24,10 +24,16 @@ var reply = JsonSerializer.SerializeToElement(new {
     kind = "result", summary = "Line 1\nLine 2",
     presentation = new { source = "side", conversationTitle = "  检查链接\n可访问性  " }
 });
-Check(PetBubble.ReplyDetails(reply, true, "  New\n text   ", "Result ready", "Main Chat") == ("检查链接 可访问性", "New text"));
-Check(PetBubble.ReplyDetails(reply, true, null, "Result ready", "Main Chat").Summary == "Line 1 Line 2");
-Check(PetBubble.ReplyDetails(reply, false, "private", "Result ready", "Main Chat") == ("", ""));
-Check(PetBubble.ReplyDetails(local.Last(), true, "private", "Approval", "Main Chat") == ("", ""));
+Check(PetBubble.ReplyDetails(reply, true, "  New\n text   ", "Result ready") == ("检查链接 可访问性", "New text"));
+Check(PetBubble.ReplyDetails(reply, true, null, "Result ready").Summary == "Line 1 Line 2");
+Check(PetBubble.ReplyDetails(reply, false, "private", "Result ready") == ("", ""));
+Check(PetBubble.ReplyDetails(local.Last(), true, "private", "Approval") == ("", ""));
 var main = JsonSerializer.SerializeToElement(new { kind = "result", summary = "   ", presentation = new { source = "main" } });
-Check(PetBubble.ReplyDetails(main, true, null, "Reply ready", "Main Chat") == ("Main Chat", ""));
-Check(PetBubble.ReplyDetails(reply, true, new string('x', 200), "Result ready", "Main Chat").Summary.Length == 120);
+Check(PetBubble.ReplyDetails(main, true, null, "Reply ready") == ("", ""));
+Check(PetBubble.ReplyDetails(main, true, "New text", "Reply ready") == ("", "New text"));
+Check(PetBubble.ReplyDetails(main, false, "private", "Reply ready") == ("", ""));
+var legacy = JsonSerializer.SerializeToElement(new { kind = "result", summary = "主聊原文" });
+Check(PetBubble.ReplyDetails(legacy, true, null, "主聊") == ("", "主聊原文"));
+var side = JsonSerializer.SerializeToElement(new { kind = "result", summary = "text", conversationPurpose = "history" });
+Check(PetBubble.ReplyDetails(side, true, null, "Main Chat") == ("Main Chat", "text"));
+Check(PetBubble.ReplyDetails(reply, true, new string('x', 200), "Result ready").Summary.Length == 120);

@@ -164,9 +164,21 @@ enum CollectorApp {
                 model.setBubblePreviews(true)
                 var mainReply = bubble.lead
                 mainReply.presentation = CompanionPresentation(source: "main", conversationTitle: nil, variant: "reply")
+                let mainBubble = CompanionSpeech([mainReply])!
+                precondition(mainBubble.headline(previews: true) == nil)
+                precondition(mainBubble.detail(previews: true) == "Private preview")
+                precondition(mainBubble.headline(previews: false) == (english ? "New reply" : "收到了新回复"))
+                var legacy = CompanionItem(key: "legacy", kind: "result", conversationId: "main", goalId: nil,
+                    runId: nil, approvalId: nil, title: "主聊", summary: "主聊原文", createdAt: "",
+                    requiresAction: false, systemNotification: false)
+                precondition(CompanionSpeech([legacy])!.headline(previews: true) == nil)
+                precondition(CompanionSpeech([legacy])!.detail(previews: true) == "主聊原文")
+                precondition(CompanionSpeech([mainReply, legacy])!.headline(previews: true) == (english ? "2 new messages" : "有 2 条新消息"))
+                legacy.conversationPurpose = "history"
+                precondition(CompanionSpeech([legacy])!.headline(previews: true) == "主聊")
                 mainReply.summary = "  \n"
                 let empty = CompanionSpeech([mainReply])!
-                precondition(empty.headline(previews: true) == (english ? "Main Chat" : "主聊"))
+                precondition(empty.headline(previews: true) == (english ? "New reply" : "收到了新回复"))
                 precondition(empty.detail(previews: true) == (english ? "Open conversation" : "打开会话查看详情"))
                 mainReply.presentation = CompanionPresentation(source: "goal", conversationTitle: String(repeating: "研", count: 30), variant: "goal-update")
                 precondition(CompanionSpeech([mainReply])!.headline(previews: true) == String(repeating: "研", count: 19) + "…")
@@ -282,7 +294,27 @@ enum CollectorApp {
                 model.sendChat()
                 try await until { !model.sendingChat }
                 precondition(model.chatDraft.isEmpty && !model.chatUnconfirmed)
-                precondition(!app.windows.contains { $0.title == DesktopLanguage.text("hi harness 桌宠消息", "hi harness pet messages") && $0.isVisible })
+                let panel = app.windows.first { $0.title == DesktopLanguage.text("hi harness 桌宠消息", "hi harness pet messages") }!
+                try await until { panel.isVisible && panel.isKeyWindow && panel.firstResponder is NSTextView }
+                (panel.firstResponder as! NSTextView).insertText("follow up", replacementRange: NSRange(location: 0, length: 0))
+                try await until { model.chatDraft == "follow up" }
+                model.sendChat()
+                try await until { !model.sendingChat && model.chatDraft.isEmpty }
+                precondition(panel.isVisible && panel.isKeyWindow)
+                let other = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 60),
+                    styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+                other.makeKeyAndOrderFront(nil)
+                try await until { !panel.isVisible }
+                // Switching away before a receipt arrives must not bring the panel back.
+                model.togglePanel()
+                try await until { panel.isKeyWindow }
+                model.chatDraft = "switch away"
+                model.sendChat()
+                precondition(model.sendingChat)
+                other.makeKeyAndOrderFront(nil)
+                try await until { !model.sendingChat && model.chatDraft.isEmpty }
+                precondition(!panel.isVisible && other.isKeyWindow)
+                other.orderOut(nil)
                 model.close()
                 print("native companion transport passed (\(DesktopLanguage.languageTag))")
                 exit(0)

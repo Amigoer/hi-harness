@@ -39,6 +39,12 @@ struct CompanionItem: Codable, Identifiable, Equatable {
     var outputRequestId: String? = nil
     var outputChannels: [String]? = nil
     var presentation: CompanionPresentation? = nil
+    var isMainChat: Bool {
+        if let presentation { return presentation.source == "main" }
+        // Older results can carry just the conversation title.
+        return goalId == nil && conversationPurpose != "history" &&
+            (conversationPurpose == "main" || title == "主聊" || title == "Main Chat")
+    }
     var displaySource: String {
         guard let presentation else { return sourceLabel ?? (goalId == nil ? DesktopLanguage.text("主聊", "Main Chat") : "Goal") }
         let name = presentation.conversationTitle ?? ""
@@ -240,12 +246,14 @@ struct CompanionSpeech: Equatable {
     private func singleLine(_ text: String) -> String {
         text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
-    func headline(previews: Bool) -> String {
+    func headline(previews: Bool) -> String? {
         if items.count > 1 { return DesktopLanguage.text("有 \(items.count) 条新消息", "\(items.count) new messages") }
         if previews && lead.kind == "result" {
+            if lead.isMainChat {
+                return singleLine(lead.displaySummary).isEmpty ? DesktopLanguage.text("收到了新回复", "New reply") : nil
+            }
             let name = singleLine(lead.presentation?.conversationTitle ?? "")
-            let fallback = lead.presentation?.source == "main" ? lead.displaySource : lead.displayTitle
-            let title = name.isEmpty ? singleLine(fallback) : name
+            let title = name.isEmpty ? singleLine(lead.displayTitle) : name
             if !title.isEmpty { return title.count > 20 ? String(title.prefix(19)) + "…" : title }
         }
         switch lead.kind {
