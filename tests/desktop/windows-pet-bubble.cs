@@ -19,3 +19,15 @@ var eligible = items.EnumerateArray().Where(PetBubble.Eligible).ToArray();
 Check(eligible.Length == 4);
 var local = PetBubble.NewLocalItems(previous, eligible);
 Check(local.Select(i => i.GetProperty("key").GetString()).SequenceEqual(new[] { "short", "pending" }));
+
+var reply = JsonSerializer.SerializeToElement(new {
+    kind = "result", summary = "Line 1\nLine 2",
+    presentation = new { source = "side", conversationTitle = "  检查链接\n可访问性  " }
+});
+Check(PetBubble.ReplyDetails(reply, true, "  New\n text   ", "Result ready", "Main Chat") == ("检查链接 可访问性", "New text"));
+Check(PetBubble.ReplyDetails(reply, true, null, "Result ready", "Main Chat").Summary == "Line 1 Line 2");
+Check(PetBubble.ReplyDetails(reply, false, "private", "Result ready", "Main Chat") == ("", ""));
+Check(PetBubble.ReplyDetails(local.Last(), true, "private", "Approval", "Main Chat") == ("", ""));
+var main = JsonSerializer.SerializeToElement(new { kind = "result", summary = "   ", presentation = new { source = "main" } });
+Check(PetBubble.ReplyDetails(main, true, null, "Reply ready", "Main Chat") == ("Main Chat", ""));
+Check(PetBubble.ReplyDetails(reply, true, new string('x', 200), "Result ready", "Main Chat").Summary.Length == 120);

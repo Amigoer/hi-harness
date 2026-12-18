@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -103,17 +104,23 @@ internal sealed partial class CompanionWindow
     };
     private readonly DispatcherTimer timeout = new() { Interval = TimeSpan.FromSeconds(12) };
     private readonly Dictionary<string, (JsonElement Item, string? Preview)> reminders = new();
-    private readonly TextBlock headline = PanelText("", 13, FontWeights.SemiBold);
-    private readonly TextBlock detail = PanelText("", 12, FontWeights.Normal, PanelMuted);
+    private readonly TextBlock bubbleText = PanelText("", 13, FontWeights.Normal);
+    private readonly TextBlock bubbleIcon = PanelText("", 11, FontWeights.Bold, Brushes.White);
+    private readonly Border bubbleBadge = new() { Width = 16, Height = 16, CornerRadius = new CornerRadius(8) };
     private readonly Button closeBubble = PanelButton("×", 28, 32);
 
     private void SetupBubble(Grid anchor)
     {
         bubble.PlacementTarget = anchor;
-        headline.TextWrapping = detail.TextWrapping = TextWrapping.NoWrap;
-        headline.TextTrimming = detail.TextTrimming = TextTrimming.CharacterEllipsis;
-        detail.Margin = new Thickness(0, 3, 0, 0);
-        var message = PanelButton(new StackPanel { Width = 245, Children = { headline, detail } }, 258, 54);
+        bubbleIcon.HorizontalAlignment = HorizontalAlignment.Center;
+        bubbleBadge.Child = bubbleIcon;
+        bubbleBadge.Margin = new Thickness(0, 1, 6, 0);
+        bubbleBadge.VerticalAlignment = VerticalAlignment.Top;
+        bubbleText.LineHeight = 18;
+        bubbleText.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+        bubbleText.MaxHeight = 36;
+        bubbleText.TextTrimming = TextTrimming.CharacterEllipsis;
+        var message = PanelButton(new DockPanel { Width = 274, Children = { bubbleBadge, bubbleText } }, 280, 44);
         message.Click += (_, _) => {
             if (reminders.Count == 1 && pets.Identity is { } identity) {
                 var item = reminders.First().Value.Item;
@@ -145,7 +152,7 @@ internal sealed partial class CompanionWindow
         timeout.Stop();
         bubble.IsOpen = false;
         reminders.Clear();
-        headline.Text = detail.Text = "";
+        bubbleText.Inlines.Clear();
     }
 
     internal bool ShowBubble(JsonElement item, string identity, string? preview)
@@ -164,12 +171,16 @@ internal sealed partial class CompanionWindow
     {
         var (item, preview) = reminders.Values.OrderByDescending(r => r.Item.GetProperty("requiresAction").GetBoolean()).First();
         var action = item.GetProperty("requiresAction").GetBoolean();
-        var copy = InstalledRuntime.AttentionCopy(item, main.PetLanguage);
-        headline.Text = reminders.Count > 1 ? string.Format(main.PetText("pet.newMessages"), reminders.Count) :
-            pets.PreviewReplies ? copy.Title : main.PetText(action ? "pet.action" : "pet.newReply");
-        var summary = action ? copy.Summary : preview ?? copy.Summary;
-        detail.Text = pets.PreviewReplies && !string.IsNullOrWhiteSpace(summary) ? summary :
-            main.PetText(reminders.Count > 1 ? "pet.viewMessages" : "pet.openConversation");
+        var copy = PetBubble.ReplyDetails(item, pets.PreviewReplies, preview,
+            InstalledRuntime.AttentionCopy(item, main.PetLanguage).Title, main.PetText("pet.openMainTitle"));
+        var title = reminders.Count > 1 ? string.Format(main.PetText("pet.newMessages"), reminders.Count) :
+            copy.Title.Length > 0 ? copy.Title : main.PetText(action ? "pet.action" : "pet.newReply");
+        var summary = copy.Summary.Length > 0 ? copy.Summary : main.PetText(reminders.Count > 1 ? "pet.viewMessages" : "pet.openConversation");
+        bubbleBadge.Background = action ? Brushes.DarkOrange : Brushes.MediumSeaGreen;
+        bubbleIcon.Text = action ? "!" : "✓";
+        bubbleText.Inlines.Clear();
+        bubbleText.Inlines.Add(new Run(title) { FontWeight = FontWeights.SemiBold });
+        bubbleText.Inlines.Add(new Run(" · " + summary) { Foreground = PanelMuted });
         AutomationProperties.SetName(closeBubble, main.PetText("pet.closeBubble"));
     }
 

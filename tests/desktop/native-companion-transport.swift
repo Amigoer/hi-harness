@@ -58,6 +58,10 @@ enum CollectorApp {
                 try await until { model.pendingCount == 1 && model.resultCount == 2 }
                 let approval = model.items.first(where: { $0.key == "approval" })!
                 let english = DesktopLanguage.languageTag == "en"
+                precondition(model.showBubblePreviews && !model.showNotificationPreviews)
+                let approvalSpeech = CompanionSpeech([approval])!
+                precondition(approvalSpeech.headline(previews: true) == approvalSpeech.headline(previews: false))
+                precondition(approvalSpeech.detail(previews: true) == approvalSpeech.detail(previews: false))
                 precondition(approval.displayTitle == (english ? "Approval required" : "需要你确认"))
                 precondition(approval.displaySource == (english ? "Side chat: 团队 <Ops>" : "旁聊：团队 <Ops>"))
                 precondition(model.items.first(where: { $0.kind == "result" })?.displaySummary == "外部原文 / R&D")
@@ -81,6 +85,7 @@ enum CollectorApp {
                 _ = try await accounts.request("/fixture/advance", post: true)
                 try await until { model.speech?.items.count == 2 }
                 precondition(model.speech!.items.allSatisfy { $0.kind == "result" })
+                precondition(model.speech!.headline(previews: true) == (english ? "2 new messages" : "有 2 条新消息"))
                 model.openSpeech()
                 precondition(model.speech == nil && model.resultCount == 2 && model.unreadCount == 2)
                 precondition(opened == "approval")
@@ -98,8 +103,11 @@ enum CollectorApp {
                 try await until { model.pendingCount == 2 && model.resultCount == 1 }
                 try await Task.sleep(nanoseconds: 5_500_000_000)
                 precondition(model.speech == nil)
+                model.setBubblePreviews(false)
+                model.setNotificationPreviews(true)
                 model.resetIdentity()
                 try await until { model.pendingCount == 2 && model.resultCount == 1 }
+                precondition(!model.showBubblePreviews && model.showNotificationPreviews)
                 precondition(model.speech == nil)
                 seen = []
                 // A newly selected PA never inherits the old PA's live items or responses.
@@ -146,8 +154,22 @@ enum CollectorApp {
                 _ = try await accounts.request("/fixture/advance", post: true)
                 try await until { model.speech?.items.first?.key == "second-quick-result" }
                 precondition(ContinuousClock.now - start < .seconds(4))
-                precondition(model.speech!.detail(previews: false) == (english ? "Open conversation" : "打开会话查看详情"))
-                precondition(model.speech!.detail(previews: true) == "Private preview")
+                precondition(model.showBubblePreviews && !model.showNotificationPreviews)
+                let bubble = model.speech!
+                precondition(bubble.headline(previews: model.showBubblePreviews) == "检查链接 可访问性")
+                precondition(bubble.detail(previews: model.showBubblePreviews) == "Private preview")
+                model.setBubblePreviews(false)
+                precondition(bubble.headline(previews: model.showBubblePreviews) == (english ? "New reply" : "收到了新回复"))
+                precondition(bubble.detail(previews: model.showBubblePreviews) == (english ? "Open conversation" : "打开会话查看详情"))
+                model.setBubblePreviews(true)
+                var mainReply = bubble.lead
+                mainReply.presentation = CompanionPresentation(source: "main", conversationTitle: nil, variant: "reply")
+                mainReply.summary = "  \n"
+                let empty = CompanionSpeech([mainReply])!
+                precondition(empty.headline(previews: true) == (english ? "Main Chat" : "主聊"))
+                precondition(empty.detail(previews: true) == (english ? "Open conversation" : "打开会话查看详情"))
+                mainReply.presentation = CompanionPresentation(source: "goal", conversationTitle: String(repeating: "研", count: 30), variant: "goal-update")
+                precondition(CompanionSpeech([mainReply])!.headline(previews: true) == String(repeating: "研", count: 19) + "…")
                 model.viewingDidChange()
                 precondition(model.speech!.detail(previews: true) == "Private preview")
                 var withdrawn = model.speech!.lead

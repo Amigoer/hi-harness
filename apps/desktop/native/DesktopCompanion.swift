@@ -86,6 +86,7 @@ private final class CompanionSpeechPanel: NSPanel {
     @Published var noticeExpired = false
     @Published var resultNotificationsEnabled = true
     @Published var showNotificationPreviews = false
+    @Published private(set) var showBubblePreviews = true
     @Published var mutedUntil: Date?
     @Published private(set) var speech: CompanionSpeech?
     let pets: DesktopPets
@@ -263,7 +264,7 @@ private final class CompanionSpeechPanel: NSPanel {
         refreshTask = nil; reconnectTask = nil; resultTask = nil; socketOpen = false; cursor = nil; retry = 0
         allItems = []; items = []; runningCount = 0; queuedCount = 0; activeWork = []; noticeExpired = false
         ledger = CompanionLedger(); scopeKey = ""; agentName = DesktopLanguage.defaultAgentName; mutedUntil = nil
-        notificationsEnabled = false; resultNotificationsEnabled = true; showNotificationPreviews = false; notificationError = ""; dismissPanel()
+        notificationsEnabled = false; resultNotificationsEnabled = true; showNotificationPreviews = false; showBubblePreviews = true; notificationError = ""; dismissPanel()
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         refresh()
@@ -296,6 +297,12 @@ private final class CompanionSpeechPanel: NSPanel {
                     self.notificationsEnabled = self.defaults.bool(forKey: self.scopeKey + ".enabled")
                     self.resultNotificationsEnabled = self.defaults.object(forKey: self.scopeKey + ".results") as? Bool ?? true
                     self.showNotificationPreviews = self.defaults.bool(forKey: self.scopeKey + ".previews")
+                    // Honor a prior explicit opt-out once, then keep the two surfaces independent.
+                    if let saved = self.defaults.object(forKey: self.scopeKey + ".bubblePreviews") as? Bool {
+                        self.showBubblePreviews = saved
+                    } else {
+                        self.setBubblePreviews(self.defaults.object(forKey: self.scopeKey + ".previews") as? Bool ?? true)
+                    }
                     self.mutedUntil = self.defaults.object(forKey: self.scopeKey + ".muted") as? Date
                 }
                 let raw = try await accounts.request("/v1/notifications")
@@ -450,6 +457,10 @@ private final class CompanionSpeechPanel: NSPanel {
     func setNotificationPreviews(_ enabled: Bool) {
         showNotificationPreviews = enabled
         if !scopeKey.isEmpty { defaults.set(enabled, forKey: scopeKey + ".previews") }
+    }
+    func setBubblePreviews(_ enabled: Bool) {
+        showBubblePreviews = enabled
+        if !scopeKey.isEmpty { defaults.set(enabled, forKey: scopeKey + ".bubblePreviews") }
     }
     private func queueResults(_ candidates: [CompanionItem]) {
         guard !candidates.isEmpty, !isMuted, isForeground?() != true else { return }

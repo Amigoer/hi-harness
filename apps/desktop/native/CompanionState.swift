@@ -237,9 +237,17 @@ struct CompanionSpeech: Equatable {
         if items.isEmpty { return nil }
     }
     var lead: CompanionItem { items[0] }
+    private func singleLine(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
     func headline(previews: Bool) -> String {
         if items.count > 1 { return DesktopLanguage.text("有 \(items.count) 条新消息", "\(items.count) new messages") }
-        if previews && !lead.displayTitle.isEmpty { return String(lead.displayTitle.prefix(80)) }
+        if previews && lead.kind == "result" {
+            let name = singleLine(lead.presentation?.conversationTitle ?? "")
+            let fallback = lead.presentation?.source == "main" ? lead.displaySource : lead.displayTitle
+            let title = name.isEmpty ? singleLine(fallback) : name
+            if !title.isEmpty { return title.count > 20 ? String(title.prefix(19)) + "…" : title }
+        }
         switch lead.kind {
         case "approval": return DesktopLanguage.text("有一项请求等你确认", "Approval required")
         case "unknown": return DesktopLanguage.text("有一项结果需要核对", "Review the outcome")
@@ -248,8 +256,8 @@ struct CompanionSpeech: Equatable {
         }
     }
     func detail(previews: Bool) -> String {
-        if previews {
-            let summary = lead.displaySummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        if previews && lead.kind == "result" {
+            let summary = singleLine(lead.displaySummary)
             if !summary.isEmpty { return String(summary.prefix(120)) }
         }
         return items.count > 1 ? DesktopLanguage.text("查看全部消息", "View all messages") : DesktopLanguage.text("打开会话查看详情", "Open conversation")

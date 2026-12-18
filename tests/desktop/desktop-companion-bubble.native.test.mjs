@@ -113,7 +113,7 @@ test(
           res.end(JSON.stringify({ status: 'accepted' }));
         });
       } else if (req.url === '/v1/outputs/quick-output/claim')
-        res.end(JSON.stringify({ deliveryId: 'quick-delivery', preview: 'Private preview' }));
+        res.end(JSON.stringify({ deliveryId: 'quick-delivery', preview: '  Private\n preview  ' }));
       else if (req.url === '/v1/outputs/quick-output/receipt') {
         let body = '';
         req.on('data', (chunk) => (body += chunk));
@@ -153,6 +153,11 @@ test(
                       ? [
                           {
                             ...item('second-quick-result', false, 'second-chat'),
+                            presentation: {
+                              source: 'side',
+                              conversationTitle: '  检查链接\n可访问性  ',
+                              variant: 'result',
+                            },
                             systemNotification: false,
                             outputRequestId: 'quick-output',
                             outputChannels: ['companion_bubble'],

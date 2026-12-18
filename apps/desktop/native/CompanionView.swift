@@ -82,23 +82,20 @@ struct CompanionPetView: View {
 }
 
 struct CompanionSpeechView: View {
-    static let size = NSSize(width: 336, height: 88)
+    static let size = NSSize(width: 348, height: 74)
     @ObservedObject var model: DesktopCompanion
     var body: some View {
         if let speech = model.speech {
             HStack(spacing: 4) {
                 Button { model.openSpeech() } label: {
-                    HStack(alignment: .top, spacing: 9) {
-                        Image(systemName: speech.lead.symbol).font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.white).frame(width: 21, height: 21)
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: speech.lead.symbol).font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.white).frame(width: 15, height: 15)
                             .background(speech.lead.requiresAction ? Color.orange : Color.green, in: Circle())
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(verbatim: speech.headline(previews: model.showNotificationPreviews))
-                                .font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                            Text(verbatim: speech.detail(previews: model.showNotificationPreviews))
-                                .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                        }
+                        (Text(verbatim: speech.headline(previews: model.showBubblePreviews)).fontWeight(.semibold)
+                            + Text(verbatim: " · " + speech.detail(previews: model.showBubblePreviews)).foregroundColor(.secondary))
+                            .font(.system(size: 13)).lineLimit(2).multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }.frame(maxHeight: .infinity).contentShape(Rectangle())
                 }.buttonStyle(.plain)
@@ -207,7 +204,8 @@ struct CompanionPanelView: View {
                     Button(model.isMuted ? DesktopLanguage.text("恢复提醒", "Resume notifications") : DesktopLanguage.text("安静一小时", "Mute for one hour")) { model.mute() }
                     Toggle(DesktopLanguage.text("系统通知", "System notifications"), isOn: Binding(get: { model.notificationsEnabled }, set: { model.setNotifications($0) }))
                     Toggle(DesktopLanguage.text("新结果提醒", "Notify about new results"), isOn: Binding(get: { model.resultNotificationsEnabled }, set: { model.setResultNotifications($0) }))
-                    Toggle(DesktopLanguage.text("通知中显示内容预览", "Show previews in notifications"), isOn: Binding(get: { model.showNotificationPreviews }, set: { model.setNotificationPreviews($0) }))
+                    Toggle(DesktopLanguage.text("桌宠气泡显示回复详情", "Show reply details in pet bubbles"), isOn: Binding(get: { model.showBubblePreviews }, set: { model.setBubblePreviews($0) }))
+                    Toggle(DesktopLanguage.text("系统通知中显示内容预览", "Show previews in system notifications"), isOn: Binding(get: { model.showNotificationPreviews }, set: { model.setNotificationPreviews($0) }))
                     Button(DesktopLanguage.text("管理宠物…", "Manage pets…")) { model.managePets() }
                     Button(model.petVisibilityMenuTitle) { model.togglePetVisibility() }
                 } label: { Image(systemName: "ellipsis").frame(width: 24, height: 24) }

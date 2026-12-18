@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 
@@ -6,6 +8,27 @@ namespace HH.Desktop.Windows;
 
 internal static class PetBubble
 {
+    private static string SingleLine(string? text, int limit)
+    {
+        var line = string.Join(" ", (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var characters = new StringInfo(line);
+        return characters.LengthInTextElements <= limit ? line : characters.SubstringByTextElements(0, limit - 1) + "…";
+    }
+
+    internal static (string Title, string Summary) ReplyDetails(JsonElement item, bool enabled, string? preview,
+        string fallbackTitle, string mainChat)
+    {
+        if (!enabled || item.GetProperty("kind").GetString() != "result") return ("", "");
+        var title = fallbackTitle;
+        if (item.TryGetProperty("presentation", out var presentation) && presentation.ValueKind == JsonValueKind.Object) {
+            if (presentation.TryGetProperty("conversationTitle", out var name) && !string.IsNullOrWhiteSpace(name.GetString()))
+                title = name.GetString()!;
+            else if (presentation.TryGetProperty("source", out var source) && source.GetString() == "main")
+                title = mainChat;
+        }
+        return (SingleLine(title, 20), SingleLine(preview ?? item.GetProperty("summary").GetString(), 120));
+    }
+
     internal static bool Eligible(JsonElement item)
     {
         if (item.TryGetProperty("seen", out var seen) && seen.ValueKind == JsonValueKind.True) return false;

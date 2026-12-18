@@ -17,7 +17,7 @@ namespace HH.Desktop.Windows;
 internal sealed class WindowsPets : IDisposable
 {
     private sealed record Preferences(string? Desired = null, double Scale = 1, bool LabelAutoHide = false,
-        DateTimeOffset? MutedUntil = null, string[]? ReadResults = null, bool PreviewReplies = false);
+        DateTimeOffset? MutedUntil = null, string[]? ReadResults = null, bool PreviewReplies = true);
     private readonly InstalledRuntime? runtime;
     private readonly string data;
     private readonly DesktopWindow owner;
