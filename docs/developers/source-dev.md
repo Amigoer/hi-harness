@@ -96,6 +96,8 @@ On a fresh public install, **Settings → Pets** should list only hi. Import ano
 
 On macOS or Windows, click the desktop pet and send a message from the bottom of the panel. Press Enter or click the send button. Check that Main Chat receives one message and the field clears. Send a second message without reopening the panel. Switch to another window and check that the panel closes. An unconfirmed send keeps the draft. The chat icon opens Main Chat directly. With the main window in the background, check that a single Main Chat reply shows just the excerpt in the bubble. Side chats and goals show their title before the excerpt. Both layouts use up to two lines. Turn off reply details in the pet menu and check that both the title and excerpt disappear. On macOS, verify that the system notification preview setting is unchanged. Dismiss a bubble without reading the message, then open the conversation from a new bubble.
 
+On macOS, the reply details switch stays disabled until the account preferences load. On Windows, hide and reopen the pet during a send. Check that the new panel reflects the receipt and keeps an unconfirmed draft. In both Windows development and installed builds, interrupt the connection and reconnect. A reply received during the outage should appear in the list without a bubble. The next new reply should trigger one bubble.
+
 ## Desktop analytics
 
 Public production builds initialize Mixpanel on launch and send events to the EU endpoint. The desktop uses a random device ID stored locally. A second account on the same device shares that ID. The app never associates it with a signed-in account. It disables automatic page views, autocapture, session replay and IP-based geolocation.

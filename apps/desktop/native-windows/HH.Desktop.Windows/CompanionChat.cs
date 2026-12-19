@@ -23,7 +23,7 @@ internal sealed partial class CompanionWindow
     private readonly Button sendChat = PanelButton("↑", 30, 32);
     private readonly TextBlock hint = PanelText("", 13, FontWeights.Normal, PanelMuted);
     private readonly TextBlock sendStatus = PanelText("", 11, FontWeights.Normal, Brushes.Firebrick);
-    private string? composerIdentity;
+    private PetChat? composer;
 
     private StackPanel BuildComposer()
     {
@@ -44,10 +44,7 @@ internal sealed partial class CompanionWindow
             // The pet normally declines WM_MOUSEACTIVATE. Only text entry needs keyboard focus.
             if (!IsActive) Activate();
         };
-        draft.TextChanged += (_, _) => {
-            sendStatus.Visibility = Visibility.Collapsed;
-            RefreshSend();
-        };
+        draft.TextChanged += (_, _) => composer?.Edit(draft.Text);
         draft.KeyDown += (_, e) => {
             if (e.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.None) return;
             e.Handled = true;
@@ -60,6 +57,17 @@ internal sealed partial class CompanionWindow
             Children = { sendStatus, new Border { Child = row, Background = PanelWhite, BorderBrush = PanelLine,
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), Padding = new Thickness(6, 5, 6, 5) } }
         };
+    }
+
+    private void BindComposer(PetChat? chat)
+    {
+        if (composer != null) composer.Changed -= RefreshSend;
+        composer = chat;
+        if (composer != null) composer.Changed += RefreshSend;
+        // Undo history must not survive an account switch.
+        draft.IsUndoEnabled = false;
+        RefreshSend();
+        draft.IsUndoEnabled = true;
     }
 
     private void RefreshComposer(string name)
@@ -76,27 +84,22 @@ internal sealed partial class CompanionWindow
 
     private void RefreshSend()
     {
-        hint.Visibility = draft.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        draft.IsEnabled = pets.Identity != null && !pets.Chat.Sending;
+        var text = composer?.Draft ?? "";
+        if (draft.Text != text) draft.Text = text;
+        sendStatus.Visibility = composer?.Unconfirmed == true ? Visibility.Visible : Visibility.Collapsed;
+        hint.Visibility = text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        draft.IsEnabled = composer is { Sending: false } && pets.Identity != null;
         sendChat.IsEnabled = draft.IsEnabled && !string.IsNullOrWhiteSpace(draft.Text);
-        sendChat.Content = pets.Chat.Sending ? "…" : "↑";
+        sendChat.Content = composer?.Sending == true ? "…" : "↑";
         sendChat.Foreground = sendChat.IsEnabled ? Brushes.RoyalBlue : PanelMuted;
     }
 
     private async void SubmitChat()
     {
-        if (composerIdentity is not { } expected || !sendChat.IsEnabled || pets.Chat.Sending) return;
-        var chat = pets.Chat;
-        sendStatus.Visibility = Visibility.Collapsed;
-        var pending = pets.SendChat(draft.Text, expected);
-        RefreshSend();
-        var accepted = await pending;
-        if (chat != pets.Chat || pets.Identity != expected) return;
-        RefreshSend();
-        if (accepted) {
-            draft.Clear();
-            if (panel.IsOpen && !panel.StaysOpen) draft.Focus();
-        } else sendStatus.Visibility = Visibility.Visible;
+        if (pets.Identity is not { } expected || !sendChat.IsEnabled || composer != pets.Chat) return;
+        var chat = composer;
+        if (await pets.SendChat(expected) && chat == composer && panel.IsOpen && !panel.StaysOpen)
+            draft.Focus();
     }
 
     private readonly Popup bubble = new() {

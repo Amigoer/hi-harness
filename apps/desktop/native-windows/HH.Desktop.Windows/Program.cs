@@ -362,7 +362,6 @@ internal sealed class DesktopWindow : Window
                 if (runtime.PairedDevice != null) notifications = new WindowsNotifications(runtime, this);
             }
             Pets = new WindowsPets(runtime, this, petData, petAssets);
-            if (notifications != null) notifications.Attention += Pets.UpdateAttention;
             Pets.SelectionChanged += identity => PetCore?.PostWebMessageAsJson(JsonSerializer.Serialize(new { petChanged = identity }));
             ready = true;
             InitializeWebView();
@@ -488,6 +487,7 @@ internal sealed class DesktopWindow : Window
                 pet.Close();
                 pet = null;
             }
+            if (runtime == null) Pets.UpdateAttention(Pets.Identity, null);
             File.WriteAllText(file, "");
         }
         SetMenuLanguage(english);
@@ -770,7 +770,6 @@ internal sealed class DesktopWindow : Window
         releaseTimer.Stop();
         if (runtime != null) runtime.ScopeChanged -= ClearHiddenDraft;
         hiddenDraft = null;
-        if (notifications != null && Pets != null) notifications.Attention -= Pets.UpdateAttention;
         notifications?.Dispose();
         pet?.Close();
         Pets?.Dispose();

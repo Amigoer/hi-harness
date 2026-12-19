@@ -13,12 +13,23 @@ internal sealed class PetChat
 {
     private string? attemptedText;
     private string? messageId;
+    internal string Draft { get; private set; } = "";
     internal bool Sending { get; private set; }
+    internal bool Unconfirmed { get; private set; }
+    internal event Action? Changed;
 
-    internal async Task<bool> Send(string draft, CancellationToken scope,
+    internal void Edit(string text)
+    {
+        if (Sending || Draft == text) return;
+        Draft = text;
+        Unconfirmed = false;
+        Changed?.Invoke();
+    }
+
+    internal async Task<bool> Send(CancellationToken scope,
         Func<string, CancellationToken, object?, Task<JsonElement>> request)
     {
-        var text = draft.Trim();
+        var text = Draft.Trim();
         if (Sending || text.Length == 0 || scope.IsCancellationRequested) return false;
         if (text != attemptedText) {
             attemptedText = text;
@@ -27,6 +38,8 @@ internal sealed class PetChat
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(scope);
         timeout.CancelAfter(TimeSpan.FromSeconds(25));
         Sending = true;
+        Unconfirmed = false;
+        Changed?.Invoke();
         try {
             const string path = "/hh-api/v1/chat/conversations/";
             var main = await request(path + "main", timeout.Token, null);
@@ -37,11 +50,16 @@ internal sealed class PetChat
                 new { text, clientMessageId = messageId });
             timeout.Token.ThrowIfCancellationRequested();
             if (string.IsNullOrEmpty(receipt.GetProperty("messageId").GetString())) return false;
+            Draft = "";
             attemptedText = messageId = null;
             return true;
         } catch (Exception error) when (error is HttpRequestException or OperationCanceledException or IOException
             or JsonException or InvalidOperationException or System.Collections.Generic.KeyNotFoundException or InvalidDataException) {
             return false;
-        } finally { Sending = false; }
+        } finally {
+            Sending = false;
+            Unconfirmed = messageId != null && !scope.IsCancellationRequested;
+            Changed?.Invoke();
+        }
     }
 }

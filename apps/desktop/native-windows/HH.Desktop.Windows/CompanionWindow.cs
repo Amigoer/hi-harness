@@ -322,12 +322,9 @@ internal sealed partial class CompanionWindow : Window
     internal void RefreshAppearance()
     {
         if (usage.IsVisible && usageIdentity != pets.Identity) HideUsage();
-        if (composerIdentity != pets.Identity) {
-            composerIdentity = pets.Identity;
-            draft.IsUndoEnabled = false;
-            draft.Clear();
-            draft.IsUndoEnabled = true;
-            sendStatus.Visibility = Visibility.Collapsed;
+        var chat = pets.Identity == null ? null : pets.Chat;
+        if (composer != chat) {
+            BindComposer(chat);
             panel.IsOpen = false;
             DismissBubble();
         }
@@ -750,6 +747,7 @@ internal sealed partial class CompanionWindow : Window
         panel.IsOpen = false;
         DismissBubble();
         ClearPanel();
+        BindComposer(null);
         pets.Changed -= RefreshAppearance;
         pets.AttentionChanged -= Update;
         pets.ApprovalChanged -= RefreshApprovals;

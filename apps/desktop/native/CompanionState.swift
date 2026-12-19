@@ -41,9 +41,8 @@ struct CompanionItem: Codable, Identifiable, Equatable {
     var presentation: CompanionPresentation? = nil
     var isMainChat: Bool {
         if let presentation { return presentation.source == "main" }
-        // Older results can carry just the conversation title.
-        return goalId == nil && conversationPurpose != "history" &&
-            (conversationPurpose == "main" || title == "主聊" || title == "Main Chat")
+        // Legacy attention uses the same goal and history markers as the unread ledger.
+        return goalId == nil && conversationPurpose != "history"
     }
     var displaySource: String {
         guard let presentation else { return sourceLabel ?? (goalId == nil ? DesktopLanguage.text("主聊", "Main Chat") : "Goal") }

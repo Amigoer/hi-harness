@@ -215,6 +215,7 @@ struct CompanionPanelView: View {
                     Toggle(DesktopLanguage.text("系统通知", "System notifications"), isOn: Binding(get: { model.notificationsEnabled }, set: { model.setNotifications($0) }))
                     Toggle(DesktopLanguage.text("新结果提醒", "Notify about new results"), isOn: Binding(get: { model.resultNotificationsEnabled }, set: { model.setResultNotifications($0) }))
                     Toggle(DesktopLanguage.text("桌宠气泡显示回复详情", "Show reply details in pet bubbles"), isOn: Binding(get: { model.showBubblePreviews }, set: { model.setBubblePreviews($0) }))
+                        .disabled(!model.canEditBubblePreviews)
                     Toggle(DesktopLanguage.text("系统通知中显示内容预览", "Show previews in system notifications"), isOn: Binding(get: { model.showNotificationPreviews }, set: { model.setNotificationPreviews($0) }))
                     Button(DesktopLanguage.text("管理宠物…", "Manage pets…")) { model.managePets() }
                     Button(model.petVisibilityMenuTitle) { model.togglePetVisibility() }

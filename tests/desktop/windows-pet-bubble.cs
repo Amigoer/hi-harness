@@ -34,6 +34,9 @@ Check(PetBubble.ReplyDetails(main, true, "New text", "Reply ready") == ("", "New
 Check(PetBubble.ReplyDetails(main, false, "private", "Reply ready") == ("", ""));
 var legacy = JsonSerializer.SerializeToElement(new { kind = "result", summary = "主聊原文" });
 Check(PetBubble.ReplyDetails(legacy, true, null, "主聊") == ("", "主聊原文"));
+Check(PetBubble.ReplyDetails(legacy, true, null, "Custom title") == ("", "主聊原文"));
+var goal = JsonSerializer.SerializeToElement(new { kind = "result", summary = "text", goalId = "goal" });
+Check(PetBubble.ReplyDetails(goal, true, null, "Main Chat") == ("Main Chat", "text"));
 var side = JsonSerializer.SerializeToElement(new { kind = "result", summary = "text", conversationPurpose = "history" });
 Check(PetBubble.ReplyDetails(side, true, null, "Main Chat") == ("Main Chat", "text"));
 Check(PetBubble.ReplyDetails(reply, true, new string('x', 200), "Result ready").Summary.Length == 120);

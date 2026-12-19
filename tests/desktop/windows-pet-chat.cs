@@ -24,21 +24,39 @@ async Task<JsonElement> Request(string path, CancellationToken token, object? bo
 }
 
 const string text = "  你好 / hello ";
-Check(!await chat.Send("  ", default, Request));
-var pending = chat.Send(text, default, Request);
-Check(!await chat.Send(text, default, Request));
+chat.Edit("  ");
+Check(!await chat.Send(default, Request));
+chat.Edit(text);
+var previousUpdates = 0;
+void PreviousWindow() => previousUpdates++;
+chat.Changed += PreviousWindow;
+var pending = chat.Send(default, Request);
+Check(chat.Sending && previousUpdates == 1);
+Check(!await chat.Send(default, Request));
+chat.Changed -= PreviousWindow;
+var reopened = new System.Collections.Generic.List<(string, bool, bool)>();
+void NewWindow() => reopened.Add((chat.Draft, chat.Sending, chat.Unconfirmed));
+chat.Changed += NewWindow;
+NewWindow();
+chat.Edit("not editable while sending");
 ready.SetResult();
 Check(!await pending && !chat.Sending);
-Check(await chat.Send(text, default, Request));
-Check(await chat.Send(text, default, Request));
+Check(previousUpdates == 1 && reopened.Count == 2);
+Check(reopened[0] == (text, true, false) && reopened[1] == (text, false, true));
+Check(await chat.Send(default, Request));
+Check(reopened[^1] == ("", false, false));
+chat.Edit(text);
+Check(await chat.Send(default, Request));
 Check(attempts.Count == 3 && attempts[0] == attempts[1] && attempts[1] != attempts[2]);
 using var scope = new CancellationTokenSource();
-Check(!await chat.Send(text, scope.Token, (path, token, body) => {
+chat.Edit(text);
+Check(!await chat.Send(scope.Token, (path, token, body) => {
     Check(body == null);
     scope.Cancel();
     return Task.FromResult(JsonSerializer.SerializeToElement(new { conversationId = "old" }));
 }));
-Check(!await chat.Send(text, default, (path, token, body) => {
+Check(!chat.Unconfirmed && chat.Draft == text);
+Check(!await chat.Send(default, (path, token, body) => {
     Check(body == null);
     return Task.FromResult(JsonSerializer.SerializeToElement(new { conversationId = "../other" }));
 }));

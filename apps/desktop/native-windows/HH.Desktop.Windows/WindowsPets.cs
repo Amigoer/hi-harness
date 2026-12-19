@@ -40,9 +40,9 @@ internal sealed class WindowsPets : IDisposable
     internal bool PreviewReplies => preferences.PreviewReplies;
     internal void SetPreviewReplies(bool enabled) => Save(preferences with { PreviewReplies = enabled });
     internal PetChat Chat { get; private set; } = new();
-    internal Task<bool> SendChat(string draft, string expected) =>
+    internal Task<bool> SendChat(string expected) =>
         disposed || identity != expected ? Task.FromResult(false) :
-            Chat.Send(draft, scope.Token, (path, token, body) => Request(path, expected, token, body));
+            Chat.Send(scope.Token, (path, token, body) => Request(path, expected, token, body));
     internal void SetMuted(bool muted) =>
         Save(preferences with { MutedUntil = muted ? DateTimeOffset.UtcNow.AddHours(1) : null });
     internal bool IsResultRead(JsonElement item) =>
@@ -156,6 +156,24 @@ internal sealed class WindowsPets : IDisposable
             foreach (var key in decisions.Keys.Where(key => !pending.Contains(key)).ToArray()) decisions.Remove(key);
         }
         AttentionChanged?.Invoke(Attention);
+    }
+
+    internal Task ReceiveAttention(string expected, JsonElement snapshot, CancellationToken token,
+        Func<JsonElement, PetOutputs.Target?>? prepareToast = null)
+    {
+        var previous = Attention;
+        UpdateAttention(expected, snapshot);
+        if (disposed || identity != expected) return Task.CompletedTask;
+
+        PetOutputs.Target? Select(JsonElement item)
+        {
+            if (IsMuted || owner.IsMainForeground || owner.PetReading || IsResultRead(item)) return null;
+            if (!owner.PetVisible) return prepareToast?.Invoke(item);
+            if (!PetBubble.Eligible(item)) return null;
+            return new("companion_bubble", preview => owner.ShowPetBubble(item, expected, preview));
+        }
+        return PetOutputs.Deliver(previous, snapshot, Select,
+            (path, body) => Request(path, expected, token, body), token);
     }
 
     // Decisions belong to the signed-in pet, including while its window is hidden or recreated.
@@ -306,7 +324,7 @@ internal sealed class WindowsPets : IDisposable
         try {
             var snapshot = await Request("/windows-host/attention", expected, request.Token);
             request.Token.ThrowIfCancellationRequested();
-            UpdateAttention(expected, snapshot);
+            if (owner.PetVisible) await ReceiveAttention(expected, snapshot, request.Token);
         }
         catch (Exception) when (token.IsCancellationRequested) { }
         catch (HttpRequestException error) when (error.StatusCode is System.Net.HttpStatusCode.Unauthorized

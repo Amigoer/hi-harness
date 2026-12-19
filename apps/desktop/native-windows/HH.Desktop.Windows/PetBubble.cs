@@ -25,9 +25,9 @@ internal static class PetBubble
                 title = "";
             else if (presentation.TryGetProperty("conversationTitle", out var name) && !string.IsNullOrWhiteSpace(name.GetString()))
                 title = name.GetString()!;
-        } else if (!item.TryGetProperty("goalId", out _)) {
-            var purpose = item.TryGetProperty("conversationPurpose", out var value) ? value.GetString() : null;
-            if (purpose == "main" || (purpose != "history" && fallbackTitle is "主聊" or "Main Chat")) title = "";
+        } else if (!item.TryGetProperty("goalId", out _) &&
+            (!item.TryGetProperty("conversationPurpose", out var purpose) || purpose.GetString() != "history")) {
+            title = "";
         }
         return (SingleLine(title, 20), SingleLine(preview ?? item.GetProperty("summary").GetString(), 120));
     }
@@ -42,7 +42,7 @@ internal static class PetBubble
             : item.GetProperty("kind").GetString() == "result";
     }
 
-    // WindowsNotifications owns claims and receipts. Never bypass it for a managed output.
+    // Managed results require a claim and receipt through PetOutputs on both hosts.
     internal static IEnumerable<JsonElement> NewLocalItems(JsonElement previous, IEnumerable<JsonElement> eligible)
     {
         var keys = previous.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("key").GetString()).ToHashSet();

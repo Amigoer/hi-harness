@@ -87,6 +87,7 @@ private final class CompanionSpeechPanel: NSPanel {
     @Published var resultNotificationsEnabled = true
     @Published var showNotificationPreviews = false
     @Published private(set) var showBubblePreviews = true
+    var canEditBubblePreviews: Bool { !scopeKey.isEmpty && !isClosed && connection != "signed-out" }
     @Published var mutedUntil: Date?
     @Published private(set) var speech: CompanionSpeech?
     let pets: DesktopPets
@@ -302,7 +303,8 @@ private final class CompanionSpeechPanel: NSPanel {
                     if let saved = self.defaults.object(forKey: self.scopeKey + ".bubblePreviews") as? Bool {
                         self.showBubblePreviews = saved
                     } else {
-                        self.setBubblePreviews(self.defaults.object(forKey: self.scopeKey + ".previews") as? Bool ?? true)
+                        self.showBubblePreviews = self.defaults.object(forKey: self.scopeKey + ".previews") as? Bool ?? true
+                        self.defaults.set(self.showBubblePreviews, forKey: self.scopeKey + ".bubblePreviews")
                     }
                     self.mutedUntil = self.defaults.object(forKey: self.scopeKey + ".muted") as? Date
                 }
@@ -460,8 +462,9 @@ private final class CompanionSpeechPanel: NSPanel {
         if !scopeKey.isEmpty { defaults.set(enabled, forKey: scopeKey + ".previews") }
     }
     func setBubblePreviews(_ enabled: Bool) {
+        guard canEditBubblePreviews else { return }
+        defaults.set(enabled, forKey: scopeKey + ".bubblePreviews")
         showBubblePreviews = enabled
-        if !scopeKey.isEmpty { defaults.set(enabled, forKey: scopeKey + ".bubblePreviews") }
     }
     private func queueResults(_ candidates: [CompanionItem]) {
         guard !candidates.isEmpty, !isMuted, isForeground?() != true else { return }

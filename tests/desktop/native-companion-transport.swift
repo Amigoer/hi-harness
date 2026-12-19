@@ -37,6 +37,9 @@ enum CollectorApp {
             var visibilityChanges: [Bool] = []
             model.onPetVisibilityChanged = { visibilityChanges.append($0) }
             model.show()
+            precondition(!model.canEditBubblePreviews)
+            model.setBubblePreviews(false)
+            precondition(model.showBubblePreviews)
             precondition(model.petVisible && app.windows.contains { $0.title == DesktopLanguage.text("hi harness 桌宠", "hi harness pet") && $0.isVisible })
             precondition(model.petVisibilityMenuTitle == DesktopLanguage.text("隐藏宠物", "Hide pet"))
             let pet = app.windows.first { $0.title == DesktopLanguage.text("hi harness 桌宠", "hi harness pet") }!
@@ -59,6 +62,7 @@ enum CollectorApp {
                 let approval = model.items.first(where: { $0.key == "approval" })!
                 let english = DesktopLanguage.languageTag == "en"
                 precondition(model.showBubblePreviews && !model.showNotificationPreviews)
+                precondition(model.canEditBubblePreviews)
                 let approvalSpeech = CompanionSpeech([approval])!
                 precondition(approvalSpeech.headline(previews: true) == approvalSpeech.headline(previews: false))
                 precondition(approvalSpeech.detail(previews: true) == approvalSpeech.detail(previews: false))
@@ -106,7 +110,9 @@ enum CollectorApp {
                 model.setBubblePreviews(false)
                 model.setNotificationPreviews(true)
                 model.resetIdentity()
+                precondition(!model.canEditBubblePreviews)
                 try await until { model.pendingCount == 2 && model.resultCount == 1 }
+                precondition(model.canEditBubblePreviews)
                 precondition(!model.showBubblePreviews && model.showNotificationPreviews)
                 precondition(model.speech == nil)
                 seen = []
@@ -174,6 +180,10 @@ enum CollectorApp {
                 precondition(CompanionSpeech([legacy])!.headline(previews: true) == nil)
                 precondition(CompanionSpeech([legacy])!.detail(previews: true) == "主聊原文")
                 precondition(CompanionSpeech([mainReply, legacy])!.headline(previews: true) == (english ? "2 new messages" : "有 2 条新消息"))
+                let renamed = CompanionItem(key: "other", kind: "result", conversationId: "main", goalId: nil,
+                    runId: nil, approvalId: nil, title: "Custom title", summary: "Hello", createdAt: "",
+                    requiresAction: false, systemNotification: false)
+                precondition(CompanionSpeech([renamed])!.headline(previews: true) == nil)
                 legacy.conversationPurpose = "history"
                 precondition(CompanionSpeech([legacy])!.headline(previews: true) == "主聊")
                 mainReply.summary = "  \n"
@@ -295,7 +305,11 @@ enum CollectorApp {
                 try await until { !model.sendingChat }
                 precondition(model.chatDraft.isEmpty && !model.chatUnconfirmed)
                 let panel = app.windows.first { $0.title == DesktopLanguage.text("hi harness 桌宠消息", "hi harness pet messages") }!
-                try await until { panel.isVisible && panel.isKeyWindow && panel.firstResponder is NSTextView }
+                // SwiftUI commits the cleared draft to the field editor after the receipt.
+                try await until {
+                    guard panel.isVisible && panel.isKeyWindow, let editor = panel.firstResponder as? NSTextView else { return false }
+                    return editor.isFieldEditor && editor.isEditable && editor.string.isEmpty
+                }
                 (panel.firstResponder as! NSTextView).insertText("follow up", replacementRange: NSRange(location: 0, length: 0))
                 try await until { model.chatDraft == "follow up" }
                 model.sendChat()

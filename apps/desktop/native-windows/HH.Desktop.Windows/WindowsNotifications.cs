@@ -32,7 +32,6 @@ internal sealed class WindowsNotifications : IDisposable
     private bool subscribed, disposed, configuring, connected;
     private string? revision, file, toastGroup;
     private readonly DesktopWindow owner;
-    private HashSet<string>? processed;
     private DateTimeOffset nextPresence;
     private string? contextRevision, conversation, task;
     internal void ClearContext() { contextRevision = conversation = task = null; nextPresence = default; }
@@ -59,7 +58,6 @@ internal sealed class WindowsNotifications : IDisposable
     internal string Phase { get; private set; } = "offline";
     internal int SourceCount => ledger.Apps.Count;
     internal string? Revision => revision;
-    internal event Action<string?, JsonElement?>? Attention;
     private static Ledger Empty() => new(new(), new(), new());
     private static string Hash(object value) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
 
@@ -99,12 +97,11 @@ internal sealed class WindowsNotifications : IDisposable
         }
         revision = file = toastGroup = null;
         connected = false;
-        processed = null;
         ClearContext();
         ledger = Empty();
         since = DateTimeOffset.UtcNow;
         Phase = "offline";
-        Attention?.Invoke(null, null);
+        owner.Pets?.UpdateAttention(null, null);
         Unsubscribe();
         if (refresh && !disposed) dispatcher.BeginInvoke(Tick);
     }
@@ -196,15 +193,21 @@ internal sealed class WindowsNotifications : IDisposable
             var expected = revision;
             var snapshot = await runtime.Request("/windows-host/attention", expected, null, token);
             token.ThrowIfCancellationRequested();
-            Attention?.Invoke(expected, snapshot);
-            await Deliver(snapshot, token);
+            if (expected != null && owner.Pets is { } pets)
+                await pets.ReceiveAttention(expected, snapshot, token, PrepareToast);
         }
         catch (HttpRequestException error) when (error.StatusCode is not (
             System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Conflict or System.Net.HttpStatusCode.Forbidden))
         {
             token.ThrowIfCancellationRequested();
-            Attention?.Invoke(revision, null);
+            owner.Pets?.UpdateAttention(revision, null);
             Console.Error.WriteLine("pet_attention_unavailable");
+        }
+        catch (Exception error) when (!token.IsCancellationRequested &&
+            error is OperationCanceledException or IOException or JsonException)
+        {
+            owner.Pets?.UpdateAttention(revision, null);
+            Console.Error.WriteLine("pet_attention_unavailable: " + error.GetType().Name);
         }
     }
 
@@ -217,54 +220,21 @@ internal sealed class WindowsNotifications : IDisposable
         return GetLastInputInfo(ref info) && unchecked((uint)Environment.TickCount - info.Tick) < 60_000;
     }
 
-    private async Task Deliver(JsonElement snapshot, CancellationToken token)
+    private PetOutputs.Target? PrepareToast(JsonElement item)
     {
-        var candidates = snapshot.GetProperty("items").EnumerateArray().Where(item =>
-            item.TryGetProperty("outputRequestId", out _) && item.TryGetProperty("outputChannels", out var channels)
-            && channels.GetArrayLength() > 0).ToArray();
-        var live = candidates.Select(item => item.GetProperty("outputRequestId").GetString()!).ToHashSet();
-        if (processed == null) { processed = live; return; } // Do not replay old output on startup or sign-in.
-        processed.IntersectWith(live);
-        var pets = owner.Pets;
-        if (pets == null || pets.Identity != revision) return;
-        foreach (var item in candidates) {
-            if (pets.IsMuted || owner.IsMainForeground || owner.PetReading) { processed.UnionWith(live); return; }
+        if (!ToastEnabled || !item.GetProperty("systemNotification").GetBoolean()) return null;
+        var notifier = ToastNotificationManager.CreateToastNotifier();
+        if (notifier.Setting != NotificationSetting.Enabled) return null;
+        return new("desktop_notification", _ => {
+            if (owner.PetVisible || owner.IsMainForeground || owner.PetReading || owner.Pets?.IsMuted != false ||
+                !ToastEnabled || notifier.Setting != NotificationSetting.Enabled) return false;
             var id = item.GetProperty("outputRequestId").GetString()!;
-            var bubble = owner.PetVisible;
-            var channel = bubble ? "companion_bubble" : "desktop_notification";
-            if (!processed.Add(id) || pets.IsResultRead(item) ||
-                !item.GetProperty("outputChannels").EnumerateArray().Any(v => v.GetString() == channel)) continue;
-            ToastNotifier? notifier = null;
-            if (!bubble) {
-                if (!ToastEnabled || !item.GetProperty("systemNotification").GetBoolean()) continue;
-                notifier = ToastNotificationManager.CreateToastNotifier();
-                if (notifier.Setting != NotificationSetting.Enabled) continue;
-            }
-            var route = "/windows-host/outputs/" + id;
-            var claim = await runtime.Request(route + "/claim", revision, new { channelId = channel }, token);
-            token.ThrowIfCancellationRequested();
-            if (claim.ValueKind != JsonValueKind.Object || !claim.TryGetProperty("deliveryId", out var delivery) || delivery.ValueKind != JsonValueKind.String) continue;
-            string state = "failed";
-            try {
-                if (bubble && revision != null) {
-                    var preview = claim.TryGetProperty("preview", out var text) && text.ValueKind == JsonValueKind.String
-                        ? text.GetString() : null;
-                    if (owner.ShowPetBubble(item, revision, preview)) state = "accepted";
-                } else if (!owner.PetVisible && !pets.IsMuted && !owner.IsMainForeground && !owner.PetReading &&
-                    ToastEnabled && notifier?.Setting == NotificationSetting.Enabled) {
-                    var xml = new global::Windows.Data.Xml.Dom.XmlDocument();
-                    xml.LoadXml($"<toast activationType='protocol' launch='{WindowsLink.Scheme}://chat'><visual><binding template='ToastGeneric'><text>hi harness</text><text/></binding></visual></toast>");
-                    xml.GetElementsByTagName("text")[1].InnerText = runtime.Text("pet.result");
-                    notifier.Show(new ToastNotification(xml) { Tag = id[..16], Group = toastGroup, ExpirationTime = DateTimeOffset.Now.AddMinutes(2) });
-                    state = "accepted";
-                }
-            } catch (Exception ex) {
-                Console.Error.WriteLine("output_present: " + ex.GetType().Name);
-                state = "unknown_outcome";
-            }
-            token.ThrowIfCancellationRequested();
-            await runtime.Request(route + "/receipt", revision, new { deliveryId = delivery.GetString(), state }, token);
-        }
+            var xml = new global::Windows.Data.Xml.Dom.XmlDocument();
+            xml.LoadXml($"<toast activationType='protocol' launch='{WindowsLink.Scheme}://chat'><visual><binding template='ToastGeneric'><text>hi harness</text><text/></binding></visual></toast>");
+            xml.GetElementsByTagName("text")[1].InnerText = runtime.Text("pet.result");
+            notifier.Show(new ToastNotification(xml) { Tag = id[..16], Group = toastGroup, ExpirationTime = DateTimeOffset.Now.AddMinutes(2) });
+            return true;
+        });
     }
 
     private async Task SyncCapture(CancellationToken token)
