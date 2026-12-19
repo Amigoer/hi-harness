@@ -17,6 +17,8 @@ import {
   loadInstalledPlugins,
 } from '../../packages/plugin-sdk/dist/index.js';
 const { zipSync } = createRequire(resolve('packages/plugin-sdk/package.json'))('fflate');
+// A 1x1 lossless WebP, independent of the bundled themes.
+const previewWebp = Buffer.from('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', 'base64');
 const manifest = {
   kind: 'theme',
   contractVersion: 1,
@@ -81,7 +83,7 @@ test('compact runtime keeps theme resources loadable only under their own direct
   t.after(() => rm(root, { force: true, recursive: true }));
   const dist = join(root, 'dist');
   const path = 'assets/image.webp';
-  const bytes = await readFile('plugins/themes/alpine/assets/preview.webp');
+  const bytes = previewWebp;
   await mkdir(join(root, 'node_modules/test-theme/assets'), { recursive: true });
   await writeFile(join(root, 'node_modules/test-theme', path), bytes);
   const theme = { ...manifest, preview: path };
@@ -488,13 +490,11 @@ test('rejects WebP-SVG polyglots, malformed JPEGs, bad PNG IHDR, zip bombs, and 
     { code: 'invalid_request' },
   );
 
-  // Valid alpine WebP images must still import cleanly
-  const alpinePreview = await readFile('plugins/themes/alpine/assets/preview.webp');
   const imported = await themes.importArchive(
     ctx,
     zipSync({
       'theme.json': Buffer.from(JSON.stringify({ ...manifest, preview: 'assets/preview.webp' })),
-      'assets/preview.webp': alpinePreview,
+      'assets/preview.webp': previewWebp,
     }),
     null,
   );
@@ -550,26 +550,12 @@ test('theme tools expose localization and resolve relative and symlinked workspa
   await mkdir(realWorkspace);
   await mkdir(artifactRoot);
   await symlink(realWorkspace, linkedWorkspace);
-  const builtinAlpine = {
-    manifest: {
-      ...manifest,
-      id: 'alpine',
-      name: '松间雾',
-      localization: { defaultLocale: 'zh-CN', translations: { en: { name: 'Pine Mist' } } },
-    },
-    builtin: true,
-    contentDigest: 'b'.repeat(64),
-  };
+  const official = JSON.parse(await readFile('plugins/themes/default/theme.json', 'utf8'));
   const themes = createManagedThemes(
     {
-      reserved: (id) => id === 'alpine' || id === 'official-default',
+      reserved: (id) => id === official.id,
       catalog: async () => [
-        {
-          manifest: { ...manifest, id: 'official-default' },
-          builtin: true,
-          contentDigest: 'a'.repeat(64),
-        },
-        builtinAlpine,
+        { manifest: official, builtin: true, contentDigest: assetContentDigest(official, []) },
       ],
     },
     root,
@@ -596,8 +582,8 @@ test('theme tools expose localization and resolve relative and symlinked workspa
 
   const listed = await call('theme_list', {});
   assert.equal(
-    listed.items.find((i) => i.id === 'alpine').localization.translations.en.name,
-    'Pine Mist',
+    listed.items.find((i) => i.id === official.id).localization.translations.en.name,
+    'Official Default',
   );
 
   // Relative path in workspace must not be shadowed by artifactRoot
