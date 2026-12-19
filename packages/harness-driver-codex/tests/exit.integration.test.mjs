@@ -3,6 +3,7 @@ import { ChildProcess } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import { Harness } from '@hi-harness/harness-adapter';
 import { CodexDriver } from '@hi-harness/harness-driver-codex';
 
 const frame = (message) => JSON.stringify(message) + '\n';
@@ -20,7 +21,9 @@ const reply =
     params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } },
   });
 
-async function startTurn(t, { acknowledge = true } = {}) {
+const snapshot = { tools: [], systemPrompt: '', fingerprint: 'test' };
+
+function startDriver(t, { acknowledge = true, onConnectionLost } = {}) {
   // Deliver process exit and pipe events independently of OS scheduling.
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const processes = [];
@@ -28,6 +31,7 @@ async function startTurn(t, { acknowledge = true } = {}) {
   t.mock.method(ChildProcess.prototype, 'spawn', function () {
     processes.push(this);
     this.pid = processes.length;
+    const threadId = processes.length === 1 ? 'thread' : 'other';
     this.stdin = new PassThrough();
     this.stdout = new PassThrough();
     this.stderr = new PassThrough();
@@ -36,7 +40,8 @@ async function startTurn(t, { acknowledge = true } = {}) {
       requests.push({ id, method });
       const respond = (result) => this.stdout.write(frame({ id, result }));
       if (method === 'initialize') respond({ userAgent: 'codex/0.166.0' });
-      if (method === 'thread/start') respond({ thread: { id: 'thread' } });
+      if (method === 'thread/start') respond({ thread: { id: threadId } });
+      if (method === 'thread/resume') respond({ thread: { id: 'thread' } });
       if (method === 'turn/start' && acknowledge) respond({ turn: { id: 'turn' } });
       if (method === 'thread/read')
         respond({ thread: { id: 'thread', turns: [{ id: 'turn', status: 'inProgress' }] } });
@@ -46,6 +51,7 @@ async function startTurn(t, { acknowledge = true } = {}) {
     cwd: process.cwd(),
     command: process.execPath,
     reconnectOnDisconnect: true,
+    onConnectionLost,
     timeoutMs: 1000,
   });
   t.after(async () => {
@@ -57,17 +63,132 @@ async function startTurn(t, { acknowledge = true } = {}) {
     // Let stream close callbacks run before the next test installs its clock.
     await setImmediate();
   });
-  const id = await driver.create({ tools: [], systemPrompt: '', fingerprint: 'test' });
+  return { child: processes[0], driver, requests, processes };
+}
+
+async function startTurn(t, options) {
+  const fixture = startDriver(t, options);
+  const { driver } = fixture;
+  const id = await driver.create(snapshot);
   const callTool = t.mock.fn(async () => null);
-  const result = driver.run(id, 'hello', callTool);
+  const controller = new AbortController();
+  const result = driver.run(id, 'hello', callTool, controller.signal);
   await setImmediate();
-  return { child: processes[0], driver, result, requests, callTool };
+  return { ...fixture, result, callTool, controller };
 }
 
 function exit(child) {
   child.exitCode = 0;
   child.emit('exit', 0, null);
 }
+
+test('Codex reports idle disconnect and reconnects before stdout closes', async (t) => {
+  const onConnectionLost = t.mock.fn();
+  const { child, driver } = startDriver(t, { onConnectionLost });
+  await driver.create(snapshot);
+  exit(child);
+  assert.equal(onConnectionLost.mock.callCount(), 1);
+  assert.equal(await driver.create(snapshot), 'other');
+  child.stdout.end();
+  await setImmediate();
+  assert.equal(onConnectionLost.mock.callCount(), 1);
+});
+
+test('Codex resumes a bound thread for a new turn before the old pipe closes', async (t) => {
+  const { child, driver, processes, requests } = startDriver(t);
+  const id = await driver.create(snapshot);
+  exit(child);
+  const result = driver.run(id, 'hello', async () => null);
+  await setImmediate();
+  assert.deepEqual(
+    requests.slice(-2).map(({ method }) => method),
+    ['thread/resume', 'turn/start'],
+  );
+  processes[1].stdout.write(reply);
+  assert.equal((await result).status, 'completed');
+});
+
+test('Codex reconnects another session without racing wake recovery against old output', async (t) => {
+  const { child, driver, result, requests } = await startTurn(t);
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 60_000);
+  exit(child);
+  assert.equal(await driver.create(snapshot), 'other');
+  t.mock.timers.tick(5000);
+  await setImmediate();
+  assert.ok(!requests.some(({ method }) => method === 'thread/read'));
+  child.stdout.write(reply);
+  const outcome = await result;
+  assert.equal(outcome.status, 'completed');
+  assert.equal(outcome.text, '中文答复');
+});
+
+for (const order of ['before', 'after']) {
+  test(`Codex cancels ${order} process exit without waiting for stdout`, async (t) => {
+    const { child, result, controller, requests } = await startTurn(t);
+    if (order === 'after') exit(child);
+    controller.abort();
+    if (order === 'before') {
+      assert.equal(requests.at(-1).method, 'turn/interrupt');
+      exit(child);
+    }
+    const outcome = await Promise.race([result, setImmediate()]);
+    assert.equal(outcome?.status, 'unknown');
+    assert.equal(outcome.failureReason, 'runtime_connection_lost');
+  });
+}
+
+test('Codex expires prompts and stops pending tools on exit while keeping the reply', async (t) => {
+  const { child, driver } = startDriver(t);
+  const harness = new Harness(driver);
+  const execute = t.mock.fn(async () => 1);
+  harness.mount({
+    id: 'test',
+    version: '1.0.0',
+    tools: [{ name: 'probe', description: 'probe', inputSchema: { type: 'object' }, execute }],
+  });
+  const session = await harness.createConversation();
+  let allow;
+  const policy = new Promise((resolve) => {
+    allow = resolve;
+  });
+  const run = harness.startRun(session.id, 'hello', {
+    authorizeTool: ({ callId }) => (callId === 'pending' ? policy : 'ask'),
+  });
+  await run.accepted;
+  const send = (id, method, params) =>
+    child.stdout.write(
+      frame({ id, method, params: { threadId: 'thread', turnId: 'turn', ...params } }),
+    );
+  send(1, 'item/commandExecution/requestApproval', { itemId: 'command' });
+  send(2, 'item/tool/requestUserInput', {
+    itemId: 'input',
+    questions: [{ id: 'q', header: 'Q', question: 'Proceed?' }],
+  });
+  for (const callId of ['approval', 'pending'])
+    send(callId, 'item/tool/call', { callId, tool: 'probe', arguments: {} });
+  const prompts = [];
+  for await (const event of run.events()) {
+    if (event.type === 'approval.requested' || event.type === 'user-input.requested')
+      prompts.push(event.request.id);
+    if (prompts.length === 3) break;
+  }
+  exit(child);
+  allow('allow');
+  await setImmediate();
+  assert.equal(execute.mock.callCount(), 0);
+  assert.throws(
+    () => harness.respondUserInput(run.id, 'codex:2', { q: { answers: ['yes'] } }),
+    /expired/,
+  );
+  for (const id of prompts.filter((id) => id !== 'codex:2'))
+    assert.throws(() => harness.respondApproval(run.id, id, 'allow'), /expired/);
+  child.stdout.write(reply);
+  const outcome = await run.result;
+  assert.equal(outcome.status, 'completed');
+  assert.equal(outcome.text, '中文答复');
+  await harness.dispose();
+});
 
 test('Codex stops writing on exit but accepts the outstanding steer receipt', async (t) => {
   const { child, driver, result, requests, callTool } = await startTurn(t);

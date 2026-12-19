@@ -44,6 +44,7 @@ export class Rpc {
   >();
   private readonly listeners = new Set<(message: Message) => void>();
   private readonly exits = new Set<() => void>();
+  private readonly drains = new Set<() => void>();
   private readonly computerUseThreads = new Map<string, number>();
   private sequence = 0;
   private stopped = false;
@@ -143,18 +144,20 @@ export class Rpc {
     this.child.on('exit', (code, signal) => {
       this.startup('process_exited', { exitCode: code, signal });
       if (this.stopped) return lines.close();
+      const reason = `原生进程退出；exitCode=${code ?? '无'}; signal=${signal ?? '无'}`;
+      // An interrupt cannot wait for the very turn the caller is stopping.
+      this.rejectPending(reason, 'turn/interrupt');
+      this.notifyExit();
       let drainTimer: ReturnType<typeof setTimeout>;
       const finish = () => {
         clearTimeout(drainTimer);
         lines.close();
-        this.fail(
-          `原生进程退出；exitCode=${code ?? '无'}; signal=${signal ?? '无'}`,
-          'process_exit',
-        );
+        this.fail(reason, 'process_exit');
       };
       // Exit stops writes, but readline can still deliver replies and turn/completed.
       const { stdout } = this.child;
-      if (stdout.readableEnded || stdout.closed) return finish();
+      if (stdout.readableEnded || stdout.closed || (!this.pending.size && !this.drains.size))
+        return finish();
       stdout.once('end', finish);
       stdout.once('close', finish);
       lines.once('error', finish);
@@ -185,7 +188,19 @@ export class Rpc {
     this.stopped = true;
     if (this.processExited && !this.child.stdout.readableEnded) this.child.stdout.destroy();
     this.startup('transport_closed', { outcome });
-    for (const request of this.pending.values()) {
+    this.rejectPending(reason);
+    this.notifyExit();
+    for (const listener of this.drains) listener();
+    this.drains.clear();
+  }
+  private notifyExit(): void {
+    for (const listener of this.exits) listener();
+    this.exits.clear();
+  }
+  private rejectPending(reason: string, method?: string): void {
+    for (const [id, request] of this.pending) {
+      if (method && request.method !== method) continue;
+      this.pending.delete(id);
       clearTimeout(request.timer);
       // 只附带协议定位和生命周期信息，不暴露命令参数、RPC 正文或原生 stderr。
       request.reject(
@@ -195,11 +210,9 @@ export class Rpc {
         ),
       );
     }
-    this.pending.clear();
-    for (const listener of this.exits) listener();
   }
   private send(message: Message): void {
-    if (this.stopped || this.processExited) throw new Error('Native RPC disconnected');
+    if (this.closed) throw new Error('Native RPC disconnected');
     const frame = JSON.stringify({ ...message, jsonrpc: '2.0' }) + '\n';
     if (this.onStartup && message.method === 'initialize') {
       this.child.stdin.write(frame, (error) => {
@@ -215,7 +228,7 @@ export class Rpc {
     params: Record<string, unknown>,
     timeoutMs = RPC_TIMEOUT_MS,
   ): Promise<T> {
-    if (this.stopped) return Promise.reject(new Error('Native RPC disconnected'));
+    if (this.closed) return Promise.reject(new Error('Native RPC disconnected'));
     return new Promise<T>((resolve, reject) => {
       const id = ++this.sequence;
       const timer = setTimeout(() => {
@@ -250,14 +263,23 @@ export class Rpc {
       this.exits.delete(listener);
     };
   }
+  onDrained(listener: () => void): () => void {
+    this.drains.add(listener);
+    return () => {
+      this.drains.delete(listener);
+    };
+  }
   get pid(): number | undefined {
-    return this.stopped || this.processExited ? undefined : this.child.pid;
+    return this.closed ? undefined : this.child.pid;
   }
   get processExited(): boolean {
     return this.child.exitCode !== null || this.child.signalCode !== null;
   }
   get closed(): boolean {
-    return this.stopped;
+    return this.stopped || this.processExited;
+  }
+  get draining(): boolean {
+    return this.processExited && !this.stopped;
   }
   finishComputerUseTurn(threadId: string): void {
     if (process.platform !== 'darwin') return;
