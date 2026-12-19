@@ -167,7 +167,7 @@ internal sealed partial class CompanionWindow
     internal bool ShowBubble(JsonElement item, string identity, string? preview)
     {
         if (!IsVisible || panel.IsOpen || main.IsMainForeground || pets.IsMuted || pets.Identity != identity ||
-            pets.IsResultRead(item) || !PetBubble.Eligible(item)) return false;
+            pets.IsResultRead(item) || !PetBubble.CanDisplay(item)) return false;
         reminders[item.GetProperty("key").GetString()!] = (item, preview);
         RenderBubble();
         bubble.IsOpen = true;
@@ -211,10 +211,12 @@ internal sealed partial class CompanionWindow
             DismissBubble();
             return;
         }
-        var live = next.Value.GetProperty("items").EnumerateArray()
-            .Where(i => PetBubble.Eligible(i) && !pets.IsResultRead(i)).ToArray();
-        foreach (var key in reminders.Keys.ToArray())
-            if (!live.Any(i => i.GetProperty("key").GetString() == key)) reminders.Remove(key);
+        var live = next.Value.GetProperty("items").EnumerateArray();
+        foreach (var (key, reminder) in reminders.ToArray()) {
+            var current = live.FirstOrDefault(item => PetBubble.Retains(reminder.Item, item));
+            if (current.ValueKind == JsonValueKind.Undefined || pets.IsResultRead(current)) reminders.Remove(key);
+            else reminders[key] = (current, reminder.Preview);
+        }
         if (reminders.Count == 0) DismissBubble();
         else RenderBubble();
         foreach (var item in fresh) ShowBubble(item, identity, null);

@@ -55,3 +55,18 @@ Check(history.Receive(Snapshot(next with { createdAt = time.AddMinutes(2) })).Co
 var tied = next with { key = "tied", createdAt = time.AddMinutes(2) };
 Check(history.Receive(Snapshot(tied)).Count == 1);
 Check(history.Receive(Snapshot(next with { createdAt = time.AddMinutes(2) })).Count == 0);
+
+var consumed = JsonSerializer.SerializeToElement(new {
+    key = "output:claimed", kind = "result", requiresAction = false, outputRequestId = "claimed",
+    outputChannels = Array.Empty<string>(), systemNotification = false
+});
+Check(!PetBubble.Eligible(consumed) && PetBubble.CanDisplay(consumed));
+var read = JsonSerializer.SerializeToElement(new { key = "read", kind = "result", requiresAction = false, seen = true });
+Check(PetSnapshot.IsResultRead(read) && !PetBubble.CanDisplay(read));
+var action = JsonSerializer.SerializeToElement(new { key = "request", kind = "approval", requiresAction = true, seen = true });
+Check(!PetSnapshot.IsResultRead(action, ["request"]) && !PetBubble.CanDisplay(action));
+Check(PetBubble.Retains(consumed, consumed));
+var replacement = JsonSerializer.SerializeToElement(new {
+    key = "output:claimed", kind = "result", requiresAction = false, outputRequestId = "different"
+});
+Check(!PetBubble.Retains(consumed, replacement));

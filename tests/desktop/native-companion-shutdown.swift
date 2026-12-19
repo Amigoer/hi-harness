@@ -62,6 +62,23 @@ enum CollectorApp {
         precondition(publisher.beginPublish(identity: "second", unread: empty) != nil)
         precondition(publisher.beginPublish(identity: "second", unread: goals) != nil)
 
+        // The first snapshot is scoped to the ledger, even if the prior PA was online.
+        var ledger = CompanionLedger()
+        var result = CompanionItem(key: "reply", kind: "result", conversationId: "chat", goalId: nil,
+            runId: nil, approvalId: nil, title: "Reply", summary: "Text", createdAt: "",
+            requiresAction: false, systemNotification: false, outputRequestId: "request",
+            outputChannels: ["companion_bubble"])
+        precondition(ledger.receive([result]).isEmpty && ledger.visible([result]) == [result])
+        ledger = CompanionLedger()
+        precondition(ledger.receive([]).isEmpty && ledger.receive([result]) == [result])
+        let bubble = CompanionSpeech([result])!
+        result.outputChannels = []
+        precondition(bubble.retaining([result], seen: []) == bubble)
+        result.seen = true
+        precondition(bubble.retaining([result], seen: []) == nil)
+        ledger.disconnected()
+        precondition(ledger.receive([result]).isEmpty && ledger.visible([result]).isEmpty)
+
         var dock = CompanionPetDock()
         let pet = CGRect(x: 10, y: 10, width: 100, height: 100)
         let message = CGRect(x: 100, y: 100, width: 160, height: 60)

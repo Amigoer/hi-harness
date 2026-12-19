@@ -7,12 +7,24 @@ using System.Threading.Tasks;
 using HH.Desktop.Windows;
 
 static void Check(bool condition) { if (!condition) throw new Exception("Unexpected pet delivery"); }
-static JsonElement Snapshot(params string[] ids) => JsonSerializer.SerializeToElement(new {
-    items = ids.Select(id => new {
-        outputRequestId = id,
-        outputChannels = new[] { id == "toast" ? "desktop_notification" : "companion_bubble" }
-    })
+var names = new Dictionary<string, string>();
+string Id(string name)
+{
+    var id = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(name)));
+    names[id] = name;
+    return id;
+}
+object Item(string key, string[]? channels = null, bool seen = false, string summary = "", string? date = null) =>
+    new {
+        key, kind = "result", title = "Title", summary, conversationId = "chat", seen, requiresAction = false,
+        createdAt = date ?? "2026-12-01T00:00:00Z", outputRequestId = Id(key),
+        outputChannels = channels ?? new[] { key == "toast" ? "desktop_notification" : "companion_bubble" },
+        systemNotification = channels == null
+    };
+static JsonElement Frame(params object[] items) => JsonSerializer.SerializeToElement(new {
+    cursor = "same", activeWork = Array.Empty<object>(), runningCount = 0, queuedCount = 0, items
 });
+JsonElement Snapshot(params string[] ids) => Frame(ids.Select(id => Item(id)).ToArray());
 
 var outputs = new PetOutputs();
 var claims = new List<string>();
@@ -22,7 +34,7 @@ var cancelled = new CancellationTokenSource();
 Task<JsonElement> Post(string path, object? payload, CancellationToken token)
 {
     var body = JsonSerializer.SerializeToElement(payload);
-    var id = path.Split('/')[3];
+    var id = names[path.Split('/')[3]];
     if (path.EndsWith("/claim")) {
         Check(body.GetProperty("channelId").GetString() == "companion_bubble");
         claims.Add(id);
@@ -38,8 +50,11 @@ Task<JsonElement> Post(string path, object? payload, CancellationToken token)
     return Task.FromResult(JsonSerializer.SerializeToElement(new { }));
 }
 PetOutputs.Target? Select(JsonElement item) =>
-    item.GetProperty("outputRequestId").GetString() == "muted" ? null :
-    new("companion_bubble", preview => { shown.Add(preview); return preview != "preview closed"; });
+    item.GetProperty("key").GetString() == "muted" ? null :
+    new("companion_bubble", (current, preview) => {
+        shown.Add(preview);
+        return preview != "preview closed";
+    });
 
 var initial = Snapshot("history");
 await outputs.Deliver(null, initial, Select, Post, default);
@@ -85,7 +100,7 @@ var slow = new TaskCompletionSource<JsonElement>();
 var frame = Snapshot();
 Task<JsonElement> Slow(string path, object? body, CancellationToken token) =>
     path == "/windows-host/attention" ? Task.FromResult(frame) :
-        path == "/windows-host/outputs/slow/claim" ? slow.Task : Post(path, body, token);
+        path == "/windows-host/outputs/" + Id("slow") + "/claim" ? slow.Task : Post(path, body, token);
 var live = new PetAttention(Slow, Select, () => updates++, default);
 await live.Refresh();
 frame = Snapshot("slow");
@@ -97,3 +112,64 @@ Check(live.Snapshot!.Value.GetRawText() == frame.GetRawText());
 slow.SetResult(JsonSerializer.SerializeToElement(new { deliveryId = "slow", preview = "obsolete" }));
 await pending;
 Check(!shown.Contains("obsolete") && receipts.TakeLast(2).SequenceEqual(new[] { "slow:failed", "next:accepted" }));
+
+// A claim publishes an empty offer before its response. The same key stays live, and
+// queued items must respect any intervening reads or channel changes.
+var held = new TaskCompletionSource<JsonElement>();
+var presented = new List<string>();
+var heldClaims = 0;
+Task<JsonElement> Hold(string path, object? body, CancellationToken token)
+{
+    if (path == "/windows-host/attention") return Task.FromResult(frame);
+    if (path == "/windows-host/outputs/" + Id("hold") + "/claim") {
+        heldClaims++;
+        return held.Task;
+    }
+    return Post(path, body, token);
+}
+frame = Snapshot();
+var worker = new PetAttention(Hold, _ => new("companion_bubble", (current, _) => {
+    presented.Add(current.GetProperty("summary").GetString()!);
+    return true;
+}), () => updates++, default);
+await worker.Refresh();
+frame = Snapshot("hold", "read", "withdrawn", "updated");
+var first = worker.Refresh();
+Check(!first.IsCompleted);
+frame = Frame(Item("hold", [], summary: "claimed"), Item("read", seen: true),
+    Item("withdrawn", []), Item("updated", summary: "latest"));
+await worker.Refresh();
+held.SetResult(JsonSerializer.SerializeToElement(new { deliveryId = "hold" }));
+await first;
+Check(presented.SequenceEqual(new[] { "claimed", "latest" }));
+Check(!claims.Contains("read") && !claims.Contains("withdrawn"));
+Check(receipts.TakeLast(2).SequenceEqual(new[] { "hold:accepted", "updated:accepted" }));
+frame = Frame(Item("hold", ["companion_bubble"]));
+await worker.Refresh();
+Check(heldClaims == 1 && presented.Count == 2);
+
+held = new();
+frame = Snapshot();
+await worker.Refresh();
+frame = Snapshot("hold");
+var second = worker.Refresh();
+Check(!second.IsCompleted);
+var unread = frame;
+frame = Frame(Item("hold", seen: true));
+Check(PetSnapshot.Changed(unread, frame) && !PetSnapshot.Changed(frame, frame));
+await worker.Refresh();
+held.SetResult(JsonSerializer.SerializeToElement(new { deliveryId = "hold" }));
+await second;
+Check(presented.Count == 2 && receipts.Last() == "hold:failed");
+
+// Invalid data never reaches UI observers and recovery establishes a new baseline.
+frame = Frame(Item("bad", date: "not a timestamp"));
+var beforeFailure = updates;
+await worker.Refresh();
+Check(worker.Snapshot == null && updates == beforeFailure + 1);
+frame = JsonSerializer.SerializeToElement(new { items = new[] { new { key = "incomplete" } } });
+await worker.Refresh();
+Check(worker.Snapshot == null && updates == beforeFailure + 1);
+frame = Snapshot("recovered");
+await worker.Refresh();
+Check(worker.Snapshot != null && !claims.Contains("recovered"));

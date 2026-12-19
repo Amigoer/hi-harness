@@ -122,6 +122,8 @@ test(
         process.arch === 'arm64' ? 'arm64-apple-macos14.0' : 'x86_64-apple-macos14.0',
         ...[
           'CompanionState',
+          'CompanionChat',
+          'CompanionDelivery',
           'CompanionUsage',
           'CompanionView',
           'DesktopLanguage',

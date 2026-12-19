@@ -203,10 +203,11 @@ internal sealed class WindowsNotifications : IDisposable
             Console.Error.WriteLine("toast_unavailable");
             return null;
         }
-        return new("desktop_notification", _ => {
-            if (revision != expected || owner.PetVisible || owner.IsMainForeground || owner.PetReading || owner.Pets?.IsMuted != false ||
-                !ToastEnabled || notifier.Setting != NotificationSetting.Enabled) return false;
-            var id = item.GetProperty("outputRequestId").GetString()!;
+        return new("desktop_notification", (current, _) => {
+            if (revision != expected || owner.PetVisible || owner.IsMainForeground || owner.PetReading ||
+                owner.Pets?.IsMuted != false || owner.Pets.IsResultRead(current) || !ToastEnabled ||
+                notifier.Setting != NotificationSetting.Enabled) return false;
+            var id = current.GetProperty("outputRequestId").GetString()!;
             var xml = new global::Windows.Data.Xml.Dom.XmlDocument();
             xml.LoadXml($"<toast activationType='protocol' launch='{WindowsLink.Scheme}://chat'><visual><binding template='ToastGeneric'><text>hi harness</text><text/></binding></visual></toast>");
             xml.GetElementsByTagName("text")[1].InnerText = runtime.Text("pet.result");

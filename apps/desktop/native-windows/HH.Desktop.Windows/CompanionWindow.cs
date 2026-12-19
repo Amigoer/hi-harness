@@ -641,7 +641,7 @@ internal sealed partial class CompanionWindow : Window
     }
     private void Update(JsonElement? next)
     {
-        var changed = snapshot?.GetProperty("cursor").GetString() != next?.GetProperty("cursor").GetString();
+        var changed = PetSnapshot.Changed(snapshot, next);
         snapshot = next;
         if (covered && IsVisible && !Covered()) Restart();
         var items = next?.GetProperty("items");

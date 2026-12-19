@@ -43,6 +43,18 @@ ready.SetResult();
 Check(!await pending && !chat.Sending);
 Check(previousUpdates == 1 && reopened.Count == 2);
 Check(reopened[0] == (text, true, false) && reopened[1] == (text, false, true));
+// A failed lookup (or a rejected retry) cannot settle the earlier POST.
+Check(!await chat.Send(default, (_, _, body) => {
+    Check(body == null);
+    throw new System.Net.Http.HttpRequestException();
+}));
+Check(chat.Error == PetSendError.Unconfirmed && chat.Draft == text);
+Check(!await chat.Send(default, (_, _, body) => {
+    if (body == null) return Task.FromResult(JsonSerializer.SerializeToElement(new { conversationId = "main_1" }));
+    Check(JsonSerializer.SerializeToElement(body).GetProperty("clientMessageId").GetString() == attempts[0]);
+    throw new System.Net.Http.HttpRequestException("rejected", null, System.Net.HttpStatusCode.Forbidden);
+}));
+Check(chat.Error == PetSendError.Unconfirmed);
 Check(await chat.Send(default, Request));
 Check(reopened[^1] == ("", false, false));
 chat.Edit(text);
@@ -67,5 +79,7 @@ Check(!await chat.Send(default, (_, _, body) => body == null
     ? Task.FromResult(JsonSerializer.SerializeToElement(new { conversationId = "main_1" }))
     : throw new System.Net.Http.HttpRequestException("rejected", null, System.Net.HttpStatusCode.BadRequest)));
 Check(chat.Error == PetSendError.Rejected && chat.Draft == text);
+Check(!await chat.Send(default, (_, _, _) => throw new System.Net.Http.HttpRequestException()));
+Check(chat.Error == PetSendError.NotSent);
 chat.Edit("corrected");
 Check(chat.Error == null);

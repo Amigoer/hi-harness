@@ -189,9 +189,52 @@ private struct CompanionRow: View {
         .overlay(RoundedRectangle(cornerRadius: 15).stroke(companionInk.opacity(0.045), lineWidth: 1))
     }
 }
+private struct CompanionComposer: View {
+    @ObservedObject var chat: CompanionChat
+    let name: String
+    let panelIsKey: () -> Bool
+    let open: () -> Void
+    @FocusState private var chatFocused: Bool
+
+    var body: some View {
+        if let error = chat.error {
+            Text(error.message)
+                .font(.system(size: 11)).foregroundStyle(.brown)
+        }
+        HStack(spacing: 8) {
+            Button { open() } label: {
+                Image(systemName: "bubble.left").frame(width: 25, height: 32)
+            }
+            .help(DesktopLanguage.text("打开主聊", "Open Main Chat"))
+            .accessibilityLabel(DesktopLanguage.text("打开主聊", "Open Main Chat"))
+            TextField(DesktopLanguage.text("和 \(name) 聊聊", "Chat with \(name)"), text: $chat.draft)
+                .textFieldStyle(.plain)
+                .focused($chatFocused)
+                .disabled(!chat.canEdit)
+                .onChange(of: chat.sending) { _, sending in
+                    if !sending && panelIsKey() { chatFocused = true }
+                }
+                .onSubmit { chat.send() }
+            Button { chat.send() } label: {
+                if chat.sending {
+                    ProgressView().controlSize(.small).frame(width: 28, height: 28)
+                } else {
+                    Image(systemName: "arrow.up").font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white).frame(width: 28, height: 28)
+                        .background(chat.canSend ? companionBlue : companionMuted.opacity(0.35), in: Circle())
+                }
+            }.disabled(!chat.canSend)
+                .accessibilityLabel(DesktopLanguage.text("发送到主聊", "Send to Main Chat"))
+        }
+        .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(companionInk)
+        .padding(.leading, 10).padding(.trailing, 7).frame(height: 44)
+        .background(.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(companionInk.opacity(0.10), lineWidth: 1))
+    }
+}
+
 struct CompanionPanelView: View {
     @ObservedObject var model: DesktopCompanion
-    @FocusState private var chatFocused: Bool
     @State private var closeHovered = false
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -315,39 +358,7 @@ struct CompanionPanelView: View {
             }.scrollIndicators(.hidden)
 
             VStack(spacing: 7) {
-                if let error = model.chatError {
-                    Text(error.message)
-                        .font(.system(size: 11)).foregroundStyle(.brown)
-                }
-                HStack(spacing: 8) {
-                    Button { model.open() } label: {
-                        Image(systemName: "bubble.left").frame(width: 25, height: 32)
-                    }
-                    .help(DesktopLanguage.text("打开主聊", "Open Main Chat"))
-                    .accessibilityLabel(DesktopLanguage.text("打开主聊", "Open Main Chat"))
-                    TextField(DesktopLanguage.text("和 \(model.agentName) 聊聊", "Chat with \(model.agentName)"), text: $model.chatDraft)
-                        .textFieldStyle(.plain)
-                        .focused($chatFocused)
-                        .disabled(model.sendingChat || model.preview || model.connection == "signed-out")
-                        .onChange(of: model.sendingChat) { _, sending in
-                            if !sending && model.panelIsKey { chatFocused = true }
-                        }
-                        .onSubmit { model.sendChat() }
-                    Button { model.sendChat() } label: {
-                        if model.sendingChat {
-                            ProgressView().controlSize(.small).frame(width: 28, height: 28)
-                        } else {
-                            Image(systemName: "arrow.up").font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(.white).frame(width: 28, height: 28)
-                                .background(model.canSendChat ? companionBlue : companionMuted.opacity(0.35), in: Circle())
-                        }
-                    }.disabled(!model.canSendChat)
-                        .accessibilityLabel(DesktopLanguage.text("发送到主聊", "Send to Main Chat"))
-                }
-                .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(companionInk)
-                .padding(.leading, 10).padding(.trailing, 7).frame(height: 44)
-                .background(.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(companionInk.opacity(0.10), lineWidth: 1))
+                CompanionComposer(chat: model.chat, name: model.agentName, panelIsKey: { model.panelIsKey }, open: { model.open() })
                 if model.preview || model.isMuted {
                     Text(model.preview ? DesktopLanguage.text("仅预览外观 · 示例事项", "Preview · Sample tasks") : DesktopLanguage.text("安静一小时，事项会保留", "Muted for one hour. Tasks will remain."))
                         .font(.system(size: 9)).foregroundStyle(companionMuted)

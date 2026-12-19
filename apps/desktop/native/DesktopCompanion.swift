@@ -67,19 +67,9 @@ private final class CompanionSpeechPanel: NSPanel {
     @Published var runningCount = 0
     @Published var queuedCount = 0
     @Published var activeWork: [CompanionWork] = []
-    @Published var connection = "connecting" {
-        didSet { if connection == "signed-out" { usage.dismiss(); clearChat() } }
-    }
-    @Published var chatDraft = "" {
-        didSet { if oldValue != chatDraft { chatError = nil } }
-    }
-    @Published private(set) var sendingChat = false
-    @Published private(set) var chatError: CompanionSendError?
-    private var chatAttempt: (text: String, id: String)?
-    var canSendChat: Bool {
-        !preview && !isClosed && connection == "connected" && !sendingChat &&
-            !chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
+    @Published private(set) var connection = "connecting"
+    let chat: CompanionChat
+    private var delivery: CompanionDelivery?
     @Published var agentName = DesktopLanguage.defaultAgentName
     @Published var notificationsEnabled = false
     @Published var notificationError = ""
@@ -111,10 +101,6 @@ private final class CompanionSpeechPanel: NSPanel {
     private var scopeKey = ""
     private var refreshTask: Task<Void, Never>?
     private var budgetTask: Task<Void, Never>?
-    private var resultTask: Task<Void, Never>?
-    private var pendingResults: Set<String> = []
-    private var bubbleTask: Task<Void, Never>?
-    private var pendingBubbles: Set<String> = []
     private var reconnectTask: Task<Void, Never>?
     private var socketOpen = false
     private var cursor: String?
@@ -152,6 +138,7 @@ private final class CompanionSpeechPanel: NSPanel {
     var isMuted: Bool { mutedUntil.map { $0 > Date() } ?? false }
     init(accounts: DesktopAccounts? = nil, config: CollectorConfig? = nil, preview: Bool = false, pets: DesktopPets? = nil) {
         self.accounts = accounts; self.config = config; self.preview = preview
+        self.chat = CompanionChat(accounts: preview ? nil : accounts)
         self.pets = pets ?? DesktopPets()
         super.init()
     }
@@ -221,11 +208,11 @@ private final class CompanionSpeechPanel: NSPanel {
     @objc func openHH() { open() }
     func close() {
         isClosed = true
-        clearChat()
+        chat.reset()
         resetApprovals()
         dismissSpeech(); speechPanel?.close(); speechPanel = nil
         budgetTask?.cancel(); budgetTask = nil
-        cancelDeliveries()
+        delivery?.close(); delivery = nil
         generation = UUID(); refreshTask?.cancel(); reconnectTask?.cancel(); sync.close()
         refreshTask = nil; reconnectTask = nil
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
@@ -242,7 +229,7 @@ private final class CompanionSpeechPanel: NSPanel {
         }
     }
     func hideForIdentityChange() {
-        clearChat()
+        chat.reset()
         dismissSpeech()
         dismissPanel()
         petVisible = false
@@ -260,15 +247,16 @@ private final class CompanionSpeechPanel: NSPanel {
         }
     }
     func resetIdentity() {
-        clearChat()
+        chat.reset()
         resetApprovals()
         guard !isClosed else { return }
         dismissSpeech()
         budgetTask?.cancel(); budgetTask = nil
-        cancelDeliveries()
+        delivery?.close(); delivery = nil
         generation = UUID(); refreshTask?.cancel(); reconnectTask?.cancel(); sync.close()
         refreshTask = nil; reconnectTask = nil; socketOpen = false; cursor = nil; retry = 0
         allItems = []; items = []; runningCount = 0; queuedCount = 0; activeWork = []; noticeExpired = false
+        connection = "connecting"
         ledger = CompanionLedger(); scopeKey = ""; agentName = DesktopLanguage.defaultAgentName; mutedUntil = nil
         notificationsEnabled = false; resultNotificationsEnabled = true; showNotificationPreviews = false; showBubblePreviews = true; notificationError = ""; dismissPanel()
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
@@ -283,23 +271,43 @@ private final class CompanionSpeechPanel: NSPanel {
             }
         }
     }
+    private func signedOut() {
+        connection = "signed-out"
+        dismissSpeech()
+        allItems = []
+        items = []
+        sync.close()
+        socketOpen = false
+        refreshTask?.cancel()
+        budgetTask?.cancel()
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        usage.dismiss()
+        chat.reset()
+        delivery?.close()
+        delivery = nil
+    }
+
     private func refresh() {
         guard refreshTask == nil, let accounts, let config else { return }
         let current = generation
         refreshTask = Task { [weak self] in
-            guard let self else { return }
+            guard let self, self.generation == current, !Task.isCancelled else { return }
             defer { if self.generation == current { self.refreshTask = nil } }
             do {
-                guard let credential = try accounts.identity.current() else { self.connection = "signed-out"; return }
+                guard let credential = try accounts.identity.current() else { self.signedOut(); return }
                 if self.scopeKey.isEmpty {
-                    guard let session = try await accounts.request("/v1/auth/session") as? [String: Any],
+                    let response = try await accounts.request("/v1/auth/session")
+                    guard self.generation == current, !Task.isCancelled else { return }
+                    guard let session = response as? [String: Any],
                           let account = session["account"] as? [String: Any], let accountId = account["accountId"] as? String, let tenantId = account["tenantId"] as? String,
-                          let agent = session["agent"] as? [String: Any], let name = agent["name"] as? String else { self.connection = "signed-out"; return }
-                    guard self.generation == current else { return }
+                          let agent = session["agent"] as? [String: Any], let name = agent["name"] as? String else { self.signedOut(); return }
                     self.agentName = agent["usesDefaultName"] as? Bool == true ? DesktopLanguage.defaultAgentName : name
                     let scope = config.url + "\n" + tenantId + "\n" + accountId + "\n" + credential.agentId
                     self.scopeKey = "companion." + SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined()
                     self.ledger = CompanionLedger(seen: self.defaults.stringArray(forKey: self.scopeKey + ".seen") ?? [], attempted: self.defaults.stringArray(forKey: self.scopeKey + ".attempted") ?? [], delivered: self.defaults.stringArray(forKey: self.scopeKey + ".delivered") ?? [], dismissed: self.defaults.stringArray(forKey: self.scopeKey + ".dismissed") ?? [])
+                    self.chat.bind()
+                    self.delivery = CompanionDelivery(host: self, accounts: accounts, scope: self.scopeKey)
                     self.notificationsEnabled = self.defaults.bool(forKey: self.scopeKey + ".enabled")
                     self.resultNotificationsEnabled = self.defaults.object(forKey: self.scopeKey + ".results") as? Bool ?? true
                     self.showNotificationPreviews = self.defaults.bool(forKey: self.scopeKey + ".previews")
@@ -315,8 +323,7 @@ private final class CompanionSpeechPanel: NSPanel {
                 let raw = try await accounts.request("/v1/notifications")
                 let snapshot = try JSONDecoder().decode(CompanionSnapshot.self, from: JSONSerialization.data(withJSONObject: raw))
                 guard self.generation == current, !Task.isCancelled else { return }
-                let baseline = self.connection != "connected"
-                if baseline { self.clearApprovalContexts() }
+                if self.connection != "connected" { self.clearApprovalContexts() }
                 self.connection = "connected"; self.retry = 0
                 self.runningCount = snapshot.runningCount; self.queuedCount = snapshot.queuedCount
                 self.activeWork = snapshot.activeWork ?? []
@@ -324,29 +331,21 @@ private final class CompanionSpeechPanel: NSPanel {
                 self.confirmationFailures.formIntersection(keys)
                 self.submittedApprovals.formIntersection(keys)
                 self.allItems = snapshot.items
-                let fresh = self.ledger.receive(snapshot.items, baseline: baseline)
+                let fresh = self.ledger.receive(snapshot.items)
                 for item in snapshot.items where self.isViewing?(item) == true {
                     self.ledger.markSeen(item.key)
                 }
                 self.items = self.ledger.visible(snapshot.items); self.saveLedger()
                 self.cursor = snapshot.cursor
                 self.clearResolvedNotifications()
-                // Merge replies in the visible bubble immediately. Only system banners need a batch window.
-                let bubble = self.pet?.isVisible == true && self.panel?.isVisible != true
-                let immediate = fresh.filter { $0.requiresAction || (bubble && $0.canShowBubble) }
-                // Approvals and local results never wait for a delivery claim or receipt.
-                await self.present(immediate.filter { $0.outputRequestId == nil }, generation: current)
+                await self.delivery?.receive(fresh)
                 guard self.generation == current, !Task.isCancelled else { return }
-                self.queueBubbles(immediate.filter { $0.outputRequestId != nil })
-                self.queueResults(fresh.filter { !$0.requiresAction && !(bubble && $0.canShowBubble) })
                 if !self.socketOpen { self.connect() }
                 await self.presentBudgetPause(generation: current)
             } catch {
                 guard self.generation == current, !Task.isCancelled else { return }
-                self.connection = "offline"
                 if let error = error as? BridgeError, ["unauthenticated", "identity_changed"].contains(error.code) {
-                    self.dismissSpeech()
-                    self.items = []; self.allItems = []; self.connection = "signed-out"; self.sync.close()
+                    self.signedOut()
                     return
                 }
                 self.scheduleReconnect()
@@ -361,12 +360,12 @@ private final class CompanionSpeechPanel: NSPanel {
         url.scheme = url.scheme == "https" ? "wss" : "ws"
         sync.open(id: current.uuidString, url: url.url!, token: credential.token, agentId: credential.agentId, cursor: cursor) { [weak self] event in
             guard let self, self.generation == current else { return }
-            if event["type"] as? String == "close" { self.connection = "offline"; self.scheduleReconnect(); return }
+            if event["type"] as? String == "close" { self.scheduleReconnect(); return }
             guard let message = event["event"] as? [String: Any] else { return }
             if ["invalidate", "snapshot"].contains(message["type"] as? String ?? "") {
                 self.scheduleRefresh()
             } else if message["type"] as? String == "error" {
-                if message["code"] as? String == "unauthenticated" { self.dismissSpeech(); self.items = []; self.connection = "signed-out"; self.sync.close() }
+                if message["code"] as? String == "unauthenticated" { self.signedOut() }
                 else { self.cursor = nil; self.scheduleReconnect() }
             }
         }
@@ -380,13 +379,14 @@ private final class CompanionSpeechPanel: NSPanel {
             guard let self, self.generation == current else { return }
             self.reconnectTask = nil
             if let pending = self.refreshTask { await pending.value }
-            guard self.generation == current else { return }
+            guard self.generation == current, !Task.isCancelled, self.connection != "signed-out" else { return }
             self.refresh()
         }
     }
     private func scheduleReconnect() {
         connection = "offline"
-        cancelDeliveries()
+        ledger.disconnected()
+        delivery?.interrupt()
         sync.close(); socketOpen = false
         guard reconnectTask == nil else { return }
         let current = generation
@@ -396,7 +396,7 @@ private final class CompanionSpeechPanel: NSPanel {
             guard let self, self.generation == current else { return }
             self.reconnectTask = nil
             if let pending = self.refreshTask { await pending.value }
-            guard self.generation == current, !self.socketOpen else { return }
+            guard self.generation == current, !Task.isCancelled, self.connection != "signed-out", !self.socketOpen else { return }
             self.refresh()
         }
     }
@@ -450,7 +450,7 @@ private final class CompanionSpeechPanel: NSPanel {
     func viewingDidChange() {
         if isForeground?() == true {
             dismissSpeech()
-            cancelDeliveries()
+            delivery?.interrupt()
         }
         for item in allItems where isViewing?(item) == true { ledger.markSeen(item.key) }
         items = ledger.visible(allItems); saveLedger()
@@ -477,75 +477,6 @@ private final class CompanionSpeechPanel: NSPanel {
         guard canEditBubblePreviews else { return }
         defaults.set(enabled, forKey: scopeKey + ".bubblePreviews")
         showBubblePreviews = enabled
-    }
-    private func cancelDeliveries() {
-        resultTask?.cancel(); resultTask = nil; pendingResults = []
-        bubbleTask?.cancel(); bubbleTask = nil; pendingBubbles = []
-    }
-    // One identity-scoped worker drains only items still present in the latest snapshot.
-    private func queueBubbles(_ candidates: [CompanionItem]) {
-        guard !candidates.isEmpty, !isMuted, isForeground?() != true, resultNotificationsEnabled else { return }
-        pendingBubbles.formUnion(candidates.map(\.key))
-        guard bubbleTask == nil else { return }
-        let current = generation
-        bubbleTask = Task { [weak self] in
-            guard let self else { return }
-            while !Task.isCancelled && self.generation == current {
-                let keys = self.pendingBubbles
-                self.pendingBubbles = []
-                if keys.isEmpty { self.bubbleTask = nil; return }
-                let live = self.allItems.filter { keys.contains($0.key) && $0.canShowBubble && $0.outputRequestId != nil }
-                await self.present(live, generation: current, bubbleOnly: true)
-            }
-        }
-    }
-    private func queueResults(_ candidates: [CompanionItem]) {
-        guard !candidates.isEmpty, !isMuted, isForeground?() != true else { return }
-        pendingResults.formUnion(candidates.map(\.key))
-        guard resultTask == nil else { return }
-        let current = generation
-        resultTask = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
-            guard let self, self.generation == current else { return }
-            let keys = self.pendingResults
-            self.pendingResults = []; self.resultTask = nil
-            await self.present(self.allItems.filter { keys.contains($0.key) }, generation: current)
-        }
-    }
-    private func noticeText(_ candidates: [CompanionItem]) -> (String, String) {
-        let item = candidates[0]
-        if candidates.count > 1 {
-            return (item.requiresAction ? DesktopLanguage.text("有 \(candidates.count) 件事需要你处理", "\(candidates.count) items need your attention") : DesktopLanguage.text("有 \(candidates.count) 项回复已准备好", "\(candidates.count) replies are ready"), DesktopLanguage.text("打开 hi harness 查看全部事项。", "Open hi harness to view all tasks."))
-        }
-        if showNotificationPreviews { return (item.displayTitle, String(item.displaySummary.prefix(160))) }
-        let titles = ["approval": DesktopLanguage.text("有一项请求等待你确认", "A request needs your confirmation"), "unknown": DesktopLanguage.text("有一项执行结果需要核对", "A run result needs review"), "failed": DesktopLanguage.text("有一项请求未能完成", "A request did not complete"), "result": DesktopLanguage.text("你等待的回复已准备好", "The reply you’re waiting for is ready")]
-        return (titles[item.kind]!, DesktopLanguage.text("打开 hi harness 查看详情。", "Open hi harness for details."))
-    }
-    // Claim is durable before presenting. A lost acknowledgement remains unknown, never retried as a new send.
-    private func claimOutputs(_ items: [CompanionItem], channel: String, generation current: UUID) async -> [(CompanionItem, String?)] {
-        var claimed: [(CompanionItem, String?)] = []
-        for item in items {
-            guard generation == current, !Task.isCancelled else { break }
-            guard let id = item.outputRequestId else { claimed.append((item, nil)); continue }
-            guard item.outputChannels?.contains(channel) == true, let accounts else { continue }
-            do {
-                let reply = try await accounts.request("/v1/outputs/\(id)/claim", post: true, body: ["channelId": channel]) as? [String: Any]
-                if let deliveryId = reply?["deliveryId"] as? String {
-                    var currentItem = item
-                    if let preview = reply?["preview"] as? String { currentItem.summary = preview }
-                    claimed.append((currentItem, deliveryId))
-                }
-            } catch { /* No claim receipt: do not present or try another channel. */ }
-        }
-        return claimed
-    }
-    private func reportOutputs(_ claimed: [(CompanionItem, String?)], state: String, generation current: UUID) async {
-        for (item, deliveryId) in claimed {
-            guard generation == current, let accounts else { return }
-            guard let id = item.outputRequestId, let deliveryId else { continue }
-            do { _ = try await accounts.request("/v1/outputs/\(id)/receipt", post: true, body: ["deliveryId": deliveryId, "state": state]) }
-            catch { /* Host retains unknown; an HTTP failure must not resend the notification. */ }
-        }
     }
     // The server claims one attempt per account cycle across Agents and app restarts.
     // Permission/quiet mode are checked before claiming; an uncertain send is never retried.
@@ -574,75 +505,11 @@ private final class CompanionSpeechPanel: NSPanel {
             }
         }
     }
-    private func present(_ candidates: [CompanionItem], generation current: UUID, bubbleOnly: Bool = false) async {
-        guard generation == current, !Task.isCancelled, !isMuted, isForeground?() != true else { return }
-        let live = Set(allItems.map(\.key))
-        var candidates = candidates.filter {
-            live.contains($0.key) && !ledger.seen.contains($0.key)
-                && isViewing?($0) != true && ($0.requiresAction || resultNotificationsEnabled)
-        }
-        if pet?.isVisible == true, panel?.isVisible != true, let bubble = CompanionSpeech(candidates) {
-            let claimed = await claimOutputs(bubble.items, channel: "companion_bubble", generation: current)
-            guard generation == current, !Task.isCancelled else { return }
-            let live = claimed.filter { item, _ in
-                allItems.contains { $0.key == item.key && $0.outputRequestId == item.outputRequestId && $0.canShowBubble } &&
-                    !ledger.seen.contains(item.key) && isViewing?(item) != true &&
-                    (item.requiresAction || resultNotificationsEnabled)
-            }
-            let shown = showSpeech(live.map { $0.0 })
-            if shown { ledger.markDelivered(live.map { $0.0 }); saveLedger() }
-            await reportOutputs(live, state: shown ? "accepted" : "failed", generation: current)
-            await reportOutputs(claimed.filter { entry in !live.contains(where: { $0.0.key == entry.0.key }) }, state: "failed", generation: current)
-            return
-        }
-        guard !bubbleOnly else { return }
-        candidates.removeAll { !$0.systemNotification }
-        guard !candidates.isEmpty else { return }
-        guard notificationsEnabled else { return }
-        let center = UNUserNotificationCenter.current()
-        let settings = await center.notificationSettings()
-        guard generation == current, !isMuted, notificationsEnabled, isForeground?() != true else { return }
-        guard settings.authorizationStatus == .authorized else {
-            notificationError = DesktopLanguage.text("系统通知未允许，请到系统设置 → 通知中检查当前 hi harness 应用。", "System notifications aren’t allowed. Check hi harness in System Settings → Notifications.")
-            return
-        }
-        // Permission queries yield. Recheck reading/focus so a late answer cannot cause
-        // a banner after the user has already opened or resolved the item.
-        let keys = Set(candidates.map(\.key))
-        var remaining = allItems.filter { keys.contains($0.key) && $0.systemNotification && !ledger.seen.contains($0.key) && isViewing?($0) != true && ($0.requiresAction || resultNotificationsEnabled) }
-        guard !remaining.isEmpty else { return }
-        guard isForeground?() != true else { return }
-        let claimed = await claimOutputs(remaining, channel: "desktop_notification", generation: current)
-        guard generation == current else { return }
-        guard !isMuted, notificationsEnabled, isForeground?() != true else {
-            await reportOutputs(claimed, state: "failed", generation: current); return
-        }
-        remaining = claimed.map { $0.0 }.filter { !ledger.seen.contains($0.key) && isViewing?($0) != true }
-        await reportOutputs(claimed.filter { entry in !remaining.contains(where: { $0.key == entry.0.key }) }, state: "failed", generation: current)
-        guard !remaining.isEmpty else { return }
-        let sent = claimed.filter { entry in remaining.contains(where: { $0.key == entry.0.key }) }
-        let (liveTitle, liveBody) = noticeText(remaining)
-        let content = UNMutableNotificationContent()
-        content.title = liveTitle; content.body = liveBody
-        content.threadIdentifier = scopeKey
-        content.userInfo = ["scope": scopeKey, "keys": remaining.map(\.key)]
-        let keyHash = SHA256.hash(data: Data(remaining.map(\.key).sorted().joined(separator: "\n").utf8)).map { String(format: "%02x", $0) }.joined()
-        let identifier = scopeKey + ":" + keyHash
-        do {
-            try await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
-            guard generation == current else { center.removeDeliveredNotifications(withIdentifiers: [identifier]); return }
-            ledger.markDelivered(remaining); saveLedger()
-            clearResolvedNotifications()
-            await reportOutputs(sent, state: "accepted", generation: current)
-        } catch {
-            await reportOutputs(sent, state: "unknown_outcome", generation: current)
-            if generation == current { notificationError = DesktopLanguage.text("无法确认系统通知已送达，事项仍保留在伙伴面板。", "Delivery is unconfirmed. The task remains in Pet messages.") } }
-    }
     func mute() {
         mutedUntil = isMuted ? nil : Date().addingTimeInterval(3600)
         if isMuted {
             dismissSpeech()
-            cancelDeliveries()
+            delivery?.interrupt()
         }
         if !scopeKey.isEmpty { defaults.set(mutedUntil, forKey: scopeKey + ".muted") }
     }
@@ -794,48 +661,6 @@ private final class CompanionSpeechPanel: NSPanel {
         }
     }
 
-    private func clearChat() {
-        chatAttempt = nil
-        chatDraft = ""
-        sendingChat = false
-        chatError = nil
-    }
-
-    func sendChat() {
-        guard canSendChat, let accounts else { return }
-        let text = chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        // A lost receipt must not turn a retry of the same draft into a second message.
-        if chatAttempt?.text != text { chatAttempt = (text, UUID().uuidString) }
-        guard let attempt = chatAttempt else { return }
-        let identity = accounts.identity.revision
-        sendingChat = true
-        chatError = nil
-        Task { [weak self] in
-            guard let self, self.chatAttempt?.id == attempt.id, accounts.identity.revision == identity else { return }
-            var submitted = false
-            do {
-                let main = try await accounts.request("/v1/chat/conversations/main", timeout: 10) as? [String: Any]
-                guard self.chatAttempt?.id == attempt.id, accounts.identity.revision == identity else { return }
-                guard let id = main?["conversationId"] as? String,
-                      id.range(of: #"^[a-zA-Z0-9_-]+$"#, options: .regularExpression) != nil else {
-                    throw BridgeError(code: "invalid_request")
-                }
-                submitted = true
-                let receipt = try await accounts.request("/v1/chat/conversations/\(id)/messages?response=receipt",
-                    post: true, body: ["text": text, "clientMessageId": attempt.id], timeout: 15) as? [String: Any]
-                guard self.chatAttempt?.id == attempt.id, accounts.identity.revision == identity else { return }
-                guard let message = receipt?["messageId"] as? String, !message.isEmpty else {
-                    throw BridgeError(code: "unknown_outcome")
-                }
-                self.clearChat()
-            } catch {
-                guard self.chatAttempt?.id == attempt.id, accounts.identity.revision == identity else { return }
-                self.sendingChat = false
-                self.chatError = CompanionSendError(submitted: submitted, code: (error as? BridgeError)?.code)
-            }
-        }
-    }
-
     @objc func togglePanel() {
         guard !isClosed else { return }
         dismissSpeech()
@@ -921,7 +746,7 @@ private final class CompanionSpeechPanel: NSPanel {
         if speech != nil { positionSpeech() }
         onPetFrameChanged?()
     }
-    @discardableResult private func showSpeech(_ candidates: [CompanionItem]) -> Bool {
+    @discardableResult func showSpeech(_ candidates: [CompanionItem]) -> Bool {
         guard !candidates.isEmpty, !isMuted, isForeground?() != true, pet?.isVisible == true, panel?.isVisible != true,
               let next = CompanionSpeech((speech?.items ?? []) + candidates) else { return false }
         speech = next
@@ -980,5 +805,26 @@ private final class CompanionSpeechPanel: NSPanel {
         }
         allItems = items
         if scene == "attention" { dismissPanel(); showSpeech(items) }
+    }
+}
+
+extension DesktopCompanion: CompanionDeliveryHost {
+    var deliveryChannel: CompanionChannel? {
+        guard !isClosed, !isMuted, isForeground?() != true else { return nil }
+        if pet?.isVisible == true && panel?.isVisible != true { return .bubble }
+        return notificationsEnabled ? .banner : nil
+    }
+
+    func currentDeliveryItem(_ candidate: CompanionItem) -> CompanionItem? {
+        guard let item = allItems.first(where: { $0.key == candidate.key && $0.outputRequestId == candidate.outputRequestId }),
+              !ledger.seen.contains(item.key), isViewing?(item) != true,
+              item.requiresAction || resultNotificationsEnabled else { return nil }
+        return item
+    }
+
+    func recordDelivery(_ items: [CompanionItem], via channel: CompanionChannel) {
+        ledger.markDelivered(items)
+        saveLedger()
+        if channel == .banner { clearResolvedNotifications() }
     }
 }

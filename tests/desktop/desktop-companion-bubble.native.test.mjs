@@ -27,8 +27,21 @@ test(
     let failLookup = true;
     let reconnectItems;
     const connected = Promise.withResolvers();
-    const claiming = Promise.withResolvers();
-    const reported = Promise.withResolvers();
+    const revealed = Promise.withResolvers();
+    let notificationsOffline = false;
+    const delivery = (state) => ({
+      state,
+      claim: Promise.withResolvers(),
+      receipt: Promise.withResolvers(),
+    });
+    const outputs = {
+      fast: delivery('accepted'),
+      slow: delivery('failed'),
+      shown: delivery('accepted'),
+      interrupted: delivery('failed'),
+    };
+    const invalidate = async (cursor) =>
+      (await connected.promise).send(JSON.stringify({ type: 'invalidate', cursor }));
     const { item: bundled } = await petFixture();
     const locale = process.env.HH_NATIVE_COMPANION_LOCALE === 'en' ? 'en' : 'zh-CN';
     const item = (key, action = false, conversationId = 'first-chat') => ({
@@ -52,7 +65,12 @@ test(
             kind,
           }))
         : [];
-    const server = createServer((req, res) => {
+    const managed = (id) => ({
+      ...item('output:' + id, false, 'second-chat'),
+      outputRequestId: id,
+      outputChannels: ['companion_bubble', 'desktop_notification'],
+    });
+    const server = createServer(async (req, res) => {
       requests.push({ path: req.url, agent: req.headers['x-agent-id'] });
       assert.equal(req.headers.authorization, 'Bearer companion-fixture-token');
       res.setHeader('Content-Type', 'application/json');
@@ -72,38 +90,74 @@ test(
         ];
         return res.end('{}');
       }
-      if (req.url === '/fixture/slow' || req.url === '/fixture/resolve') {
-        const slow = req.url === '/fixture/slow';
-        reconnectItems = slow
-          ? [
-              item('urgent', true),
-              { ...item('slow'), outputRequestId: 'slow', outputChannels: ['companion_bubble'] },
-            ]
-          : [item('live')];
-        connected.promise.then((socket) => {
-          socket.send(JSON.stringify({ type: 'invalidate', cursor: slow ? 'slow' : 'resolve' }));
-          res.end('{}');
-        });
-        return;
+      if (req.url === '/fixture/revealed') {
+        revealed.resolve();
+        return res.end('{}');
       }
-      if (req.url === '/v1/outputs/slow/claim') {
-        claiming.resolve(res);
-        return;
+      if (req.url === '/fixture/slow') {
+        const fast = managed('fast');
+        reconnectItems = [item('urgent', true), fast, managed('slow')];
+        await invalidate('slow');
+        await outputs.fast.claim.promise;
+        // The output service publishes unknown_outcome before returning the claim.
+        fast.outputChannels = [];
+        fast.systemNotification = false;
+        await invalidate('claimed');
+        return res.end('{}');
       }
-      if (req.url === '/fixture/release') {
-        claiming.promise.then((claim) => claim.end(JSON.stringify({ deliveryId: 'stale' })));
-        reported.promise.then(() => res.end('{}'));
-        return;
+      if (req.url === '/fixture/resolve') {
+        reconnectItems = [item('live')];
+        await invalidate('resolve');
+        return res.end('{}');
       }
-      if (req.url === '/v1/outputs/slow/receipt') {
+      if (req.url === '/fixture/interrupt') {
+        reconnectItems = [managed('shown'), managed('interrupted')];
+        await invalidate('interrupt');
+        await outputs.interrupted.claim.promise;
+        return res.end('{}');
+      }
+      const release = /^\/fixture\/release\/(fast|slow|interrupted)$/.exec(req.url);
+      if (release) {
+        const id = release[1];
+        const output = outputs[id];
+        (await output.claim.promise).end(JSON.stringify({ deliveryId: id }));
+        await output.receipt.promise;
+        if (id === 'fast') {
+          await outputs.slow.claim.promise;
+          reconnectItems.find((i) => i.outputRequestId === id).outputChannels = [
+            'companion_bubble',
+          ];
+          await invalidate('accepted');
+        }
+        return res.end('{}');
+      }
+      const route = /^\/v1\/outputs\/([^/]+)\/(claim|receipt)$/.exec(req.url);
+      if (route && Object.hasOwn(outputs, route[1])) {
+        const [, id, operation] = route;
+        const output = outputs[id];
         let body = '';
-        req.on('data', (chunk) => (body += chunk));
-        req.on('end', () => {
-          assert.deepEqual(JSON.parse(body), { deliveryId: 'stale', state: 'failed' });
-          reported.resolve();
-          res.end('{}');
-        });
-        return;
+        for await (const chunk of req) body += chunk;
+        if (operation === 'claim') {
+          assert.deepEqual(JSON.parse(body), { channelId: 'companion_bubble' });
+          output.claim.resolve(res);
+          if (id === 'shown') res.end(JSON.stringify({ deliveryId: id }));
+          return;
+        }
+        assert.deepEqual(JSON.parse(body), { deliveryId: id, state: output.state });
+        output.receipt.resolve();
+        return res.end('{}');
+      }
+      if (req.url === '/fixture/offline') {
+        notificationsOffline = true;
+        await invalidate('offline');
+        return res.end('{}');
+      }
+      if (req.url === '/v1/notifications' && req.headers['x-agent-id'] === 'second') {
+        await revealed.promise;
+        if (notificationsOffline) {
+          res.writeHead(503);
+          return res.end('{"error":"unavailable"}');
+        }
       }
       if (req.url === '/v1/notifications' && reconnectItems)
         return res.end(
@@ -140,10 +194,17 @@ test(
             res.writeHead(400);
             return res.end('{"error":"invalid_request"}');
           }
-          const expected = ['你好 / hello', '你好 / hello', 'follow up', 'switch away'];
+          const expected = [
+            '你好 / hello',
+            '你好 / hello',
+            'follow up',
+            'switch away',
+            'notifications offline',
+          ];
           assert.equal(message.text, expected[sent.length]);
           assert.ok(message.clientMessageId);
           sent.push(message.clientMessageId);
+          if (sent.length === 1) failLookup = true;
           res.end(JSON.stringify(sent.length === 1 ? {} : { messageId: 'accepted' }));
         });
       } else if (req.url === '/v1/runtime-profiles/quotas') {
@@ -221,6 +282,7 @@ test(
               req.headers['x-agent-id'] === 'second'
                 ? [
                     ...(approved ? [] : [item('second-approval', true, 'second-chat')]),
+                    ...(phase === 3 ? [item('second-history', false, 'second-chat')] : []),
                     ...errors('second-chat'),
                     ...(phase >= 4 ? [item('second-fresh-approval', true, 'second-chat')] : []),
                     ...(phase >= 5 ? [item('second-next-approval', true, 'second-chat')] : []),
@@ -326,6 +388,8 @@ test(
           'DesktopEdition',
           'RuntimeLog',
           'CompanionState',
+          'CompanionChat',
+          'CompanionDelivery',
           'CompanionUsage',
           'CompanionView',
           'CompanionSprite',
@@ -364,9 +428,19 @@ test(
     );
     assert.ok(requests.some((r) => r.path === '/v1/notifications' && r.agent === 'second'));
     assert.ok(approved);
-    assert.equal(sent.length, 4);
+    for (const id of Object.keys(outputs)) {
+      for (const op of ['claim', 'receipt']) {
+        const path = '/v1/outputs/' + id + '/' + op;
+        assert.equal(
+          requests.filter((r) => r.path === path && r.agent === 'second').length,
+          1,
+          path,
+        );
+      }
+    }
+    assert.equal(sent.length, 5);
     assert.equal(sent[0], sent[1]);
-    assert.equal(new Set(sent).size, 3);
+    assert.equal(new Set(sent).size, 4);
     assert.deepEqual(
       requests.filter((r) => r.path === '/v1/runtime-profiles/quotas').map((r) => r.agent),
       ['second', 'second'],

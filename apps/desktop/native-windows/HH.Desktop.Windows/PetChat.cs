@@ -33,6 +33,7 @@ internal sealed class PetChat
     {
         var text = Draft.Trim();
         if (Sending || text.Length == 0 || scope.IsCancellationRequested) return false;
+        var retry = text == attemptedText;
         var submitted = false;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(scope);
         timeout.CancelAfter(TimeSpan.FromSeconds(25));
@@ -45,7 +46,7 @@ internal sealed class PetChat
             timeout.Token.ThrowIfCancellationRequested();
             var id = main.GetProperty("conversationId").GetString();
             if (string.IsNullOrEmpty(id) || !id.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-')) return false;
-            if (text != attemptedText) {
+            if (!retry) {
                 attemptedText = text;
                 messageId = Guid.NewGuid().ToString("N");
             }
@@ -60,7 +61,11 @@ internal sealed class PetChat
         } catch (HttpRequestException error) when (submitted && error.StatusCode is
             System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Forbidden
             or System.Net.HttpStatusCode.RequestEntityTooLarge) {
-            Error = PetSendError.Rejected;
+            // Rejection of a retry cannot prove the earlier POST was rejected.
+            if (!retry) {
+                attemptedText = messageId = null;
+                Error = PetSendError.Rejected;
+            }
             return false;
         } catch (Exception error) when (error is HttpRequestException or OperationCanceledException or IOException
             or JsonException or InvalidOperationException or System.Collections.Generic.KeyNotFoundException or InvalidDataException) {
@@ -68,7 +73,7 @@ internal sealed class PetChat
         } finally {
             Sending = false;
             if (Draft.Length != 0 && !scope.IsCancellationRequested)
-                Error ??= submitted ? PetSendError.Unconfirmed : PetSendError.NotSent;
+                Error ??= submitted || retry ? PetSendError.Unconfirmed : PetSendError.NotSent;
             Changed?.Invoke();
         }
     }

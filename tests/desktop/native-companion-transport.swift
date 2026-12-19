@@ -125,11 +125,11 @@ enum CollectorApp {
                 precondition(model.speech == nil)
                 seen = []
                 // A newly selected PA never inherits the old PA's live items or responses.
-                model.chatDraft = "private first draft"
+                model.chat.draft = "private first draft"
                 let revision = accounts.identity.revision
                 _ = try await accounts.perform(["action": "selectAgent", "identity": revision, "input": ["agentId": "second"]])
                 model.hideForIdentityChange()
-                precondition(model.chatDraft.isEmpty)
+                precondition(model.chat.draft.isEmpty)
                 model.resetIdentity()
                 precondition(model.items.isEmpty && model.unreadCount == 0 && model.activeWork.isEmpty)
                 precondition(unreadChanges.last == CompanionUnread(main: false, goalIds: []))
@@ -141,7 +141,11 @@ enum CollectorApp {
                 precondition(model.petVisible && !pet.isVisible)
                 model.setPetCompacted(false)
                 precondition(pet.isVisible && pet.alphaValue == 1 && pet.frame == expandedFrame)
+                // Delay the first snapshot until the new PA's pet is visible and eligible for bubbles.
+                _ = try await accounts.request("/fixture/revealed", post: true)
                 try await until { model.pendingCount == 1 && model.items.first?.key == "second-approval" }
+                precondition(model.resultCount == 1 && model.unreadCount == 2 && model.speech == nil)
+                model.markResultsRead()
                 precondition(model.items.allSatisfy { $0.conversationId == "second-chat" })
                 precondition(model.activeWork.isEmpty && model.runningCount == 0)
                 precondition(unreadChanges.last == CompanionUnread(main: true, goalIds: []))
@@ -202,9 +206,10 @@ enum CollectorApp {
                 precondition(CompanionSpeech([mainReply])!.headline(previews: true) == String(repeating: "研", count: 19) + "…")
                 model.viewingDidChange()
                 precondition(model.speech!.detail(previews: true) == "Private preview")
-                var withdrawn = model.speech!.lead
-                withdrawn.outputChannels = []
-                precondition(model.speech!.retaining([withdrawn], seen: []) == nil)
+                precondition(model.speech!.retaining([], seen: []) == nil)
+                var replaced = model.speech!.lead
+                replaced.outputRequestId = "different-output"
+                precondition(model.speech!.retaining([replaced], seen: []) == nil)
                 precondition(model.speech!.items[0].systemNotification == false)
                 foreground = true; model.viewingDidChange()
                 precondition(model.speech == nil && model.resultCount == 1)
@@ -300,28 +305,32 @@ enum CollectorApp {
                 model.dismissPanel()
                 model.togglePanel()
                 precondition(usage.mode == .closed && usage.profiles == nil)
-                model.chatDraft = "   "
-                precondition(!model.canSendChat)
-                model.sendChat()
-                model.chatDraft = "lookup"
-                model.sendChat()
-                try await until { model.chatError == .notSent }
-                precondition(model.chatDraft == "lookup" && !model.sendingChat)
-                precondition(model.chatError?.message == (english ? "Couldn’t open Main Chat. Try again." : "未能连接主聊，请重试。"))
-                model.chatDraft = "rejected"
-                model.sendChat()
-                try await until { model.chatError == .rejected }
-                precondition(model.chatDraft == "rejected" && !model.sendingChat)
-                precondition(model.chatError?.message == (english ? "Message rejected. Check content or permissions." : "消息被拒绝，请检查内容或权限。"))
-                model.chatDraft = "  你好 / hello "
-                model.sendChat()
-                model.sendChat()
-                precondition(model.sendingChat && !model.canSendChat)
-                try await until { model.chatError == .unconfirmed }
-                precondition(model.chatDraft == "  你好 / hello ")
-                model.sendChat()
-                try await until { !model.sendingChat }
-                precondition(model.chatDraft.isEmpty && model.chatError == nil)
+                model.chat.draft = "   "
+                precondition(!model.chat.canSend)
+                model.chat.send()
+                model.chat.draft = "lookup"
+                model.chat.send()
+                try await until { model.chat.error == .notSent }
+                precondition(model.chat.draft == "lookup" && !model.chat.sending)
+                precondition(model.chat.error?.message == (english ? "Couldn’t open Main Chat. Try again." : "未能连接主聊，请重试。"))
+                model.chat.draft = "rejected"
+                model.chat.send()
+                try await until { model.chat.error == .rejected }
+                precondition(model.chat.draft == "rejected" && !model.chat.sending)
+                precondition(model.chat.error?.message == (english ? "Message rejected. Check content or permissions." : "消息被拒绝，请检查内容或权限。"))
+                model.chat.draft = "  你好 / hello "
+                model.chat.send()
+                model.chat.send()
+                precondition(model.chat.sending && !model.chat.canSend)
+                try await until { model.chat.error == .unconfirmed }
+                precondition(model.chat.draft == "  你好 / hello ")
+                // A failed conversation lookup on retry cannot disprove the first submission.
+                model.chat.send()
+                try await until { !model.chat.sending }
+                precondition(model.chat.error == .unconfirmed && model.chat.draft == "  你好 / hello ")
+                model.chat.send()
+                try await until { !model.chat.sending }
+                precondition(model.chat.draft.isEmpty && model.chat.error == nil)
                 let panel = app.windows.first { $0.title == DesktopLanguage.text("hi harness 桌宠消息", "hi harness pet messages") }!
                 // SwiftUI commits the cleared draft to the field editor after the receipt.
                 try await until {
@@ -329,9 +338,9 @@ enum CollectorApp {
                     return editor.isFieldEditor && editor.isEditable && editor.string.isEmpty
                 }
                 (panel.firstResponder as! NSTextView).insertText("follow up", replacementRange: NSRange(location: 0, length: 0))
-                try await until { model.chatDraft == "follow up" }
-                model.sendChat()
-                try await until { !model.sendingChat && model.chatDraft.isEmpty }
+                try await until { model.chat.draft == "follow up" }
+                model.chat.send()
+                try await until { !model.chat.sending && model.chat.draft.isEmpty }
                 precondition(panel.isVisible && panel.isKeyWindow)
                 let other = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 60),
                     styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -340,11 +349,11 @@ enum CollectorApp {
                 // Switching away before a receipt arrives must not bring the panel back.
                 model.togglePanel()
                 try await until { panel.isKeyWindow }
-                model.chatDraft = "switch away"
-                model.sendChat()
-                precondition(model.sendingChat)
+                model.chat.draft = "switch away"
+                model.chat.send()
+                precondition(model.chat.sending)
                 other.makeKeyAndOrderFront(nil)
-                try await until { !model.sendingChat && model.chatDraft.isEmpty }
+                try await until { !model.chat.sending && model.chat.draft.isEmpty }
                 precondition(!panel.isVisible && other.isKeyWindow)
                 other.orderOut(nil)
                 // A previous scenario explicitly opted out of result notifications for this PA.
@@ -357,11 +366,34 @@ enum CollectorApp {
                 precondition(model.speech == nil && model.resultCount == 1)
                 // Hold the claim while an approval arrives and is subsequently resolved.
                 _ = try await accounts.request("/fixture/slow", post: true, timeout: 5)
-                try await until { model.speech?.lead.key == "urgent" }
+                try await until {
+                    model.speech?.lead.key == "urgent" &&
+                        model.items.contains { $0.outputRequestId == "fast" && $0.outputChannels == [] }
+                }
+                _ = try await accounts.request("/fixture/release/fast", post: true, timeout: 5)
+                try await until {
+                    model.items.contains { $0.outputRequestId == "fast" && $0.outputChannels == ["companion_bubble"] }
+                }
+                precondition(model.speech?.items.contains { $0.outputRequestId == "fast" } == true)
                 _ = try await accounts.request("/fixture/resolve", post: true)
                 try await until { model.speech?.lead.key == "live" && model.pendingCount == 0 }
-                _ = try await accounts.request("/fixture/release", post: true, timeout: 5)
+                _ = try await accounts.request("/fixture/release/slow", post: true, timeout: 5)
                 precondition(model.speech?.items.map(\.key) == ["live"])
+                // Foreground suppresses the outstanding claim, without losing either receipt.
+                _ = try await accounts.request("/fixture/interrupt", post: true, timeout: 5)
+                try await until { model.speech?.lead.outputRequestId == "shown" }
+                foreground = true
+                model.viewingDidChange()
+                _ = try await accounts.request("/fixture/release/interrupted", post: true, timeout: 5)
+                precondition(model.speech == nil)
+                // An authenticated chat remains usable when only notifications return 503.
+                _ = try await accounts.request("/fixture/offline", post: true)
+                try await until { model.connection == "offline" }
+                model.chat.draft = "notifications offline"
+                precondition(model.chat.canSend)
+                model.chat.send()
+                try await until { !model.chat.sending && model.chat.draft.isEmpty }
+                precondition(model.chat.error == nil)
                 model.close()
                 print("native companion transport passed (\(DesktopLanguage.languageTag))")
                 exit(0)

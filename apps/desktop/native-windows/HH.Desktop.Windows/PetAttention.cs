@@ -40,6 +40,7 @@ internal sealed class PetAttention(
             read.CancelAfter(TimeSpan.FromSeconds(8));
             snapshot = await request("/windows-host/attention", null, read.Token);
             read.Token.ThrowIfCancellationRequested();
+            PetSnapshot.Validate(snapshot);
         }
         catch (Exception) when (scope.IsCancellationRequested || current != interval) { return; }
         catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized

@@ -100,6 +100,8 @@ On macOS, the reply details switch stays disabled until the account preferences 
 
 Delay a reply claim while an approval arrives. The approval should appear immediately and disappear when resolved. If one receipt fails, the list and other replies should remain available. Check that a failed Main Chat lookup and a rejected message keep the draft. Only a missing send confirmation should prompt you to check Main Chat.
 
+Switch agents while the app is in the background. The first snapshot should update the list without replaying old alerts. Read a queued reply on another device and verify that its bubble stays hidden. If only notification sync fails, send a Main Chat message from the pet panel. If the original send was unconfirmed and looking up Main Chat fails on retry, the prompt to check Main Chat should remain visible.
+
 ## Desktop analytics
 
 Public production builds initialize Mixpanel on launch and send events to the EU endpoint. The desktop uses a random device ID stored locally. A second account on the same device shares that ID. The app never associates it with a signed-in account. It disables automatic page views, autocapture, session replay and IP-based geolocation.

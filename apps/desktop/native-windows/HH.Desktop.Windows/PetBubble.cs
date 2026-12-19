@@ -34,12 +34,24 @@ internal static class PetBubble
 
     internal static bool Eligible(JsonElement item)
     {
-        if (item.TryGetProperty("seen", out var seen) && seen.ValueKind == JsonValueKind.True) return false;
         if (item.TryGetProperty("outputChannels", out var channels) &&
             !channels.EnumerateArray().Any(channel => channel.GetString() == "companion_bubble")) return false;
-        return item.GetProperty("requiresAction").GetBoolean()
+        return CanDisplay(item);
+    }
+
+    // The delivery worker has already obtained permission for managed bubbles.
+    internal static bool CanDisplay(JsonElement item) =>
+        !PetSnapshot.Seen(item) && (item.GetProperty("requiresAction").GetBoolean()
             ? item.GetProperty("systemNotification").GetBoolean()
-            : item.GetProperty("kind").GetString() == "result";
+            : item.GetProperty("kind").GetString() == "result");
+
+    internal static bool Retains(JsonElement held, JsonElement current)
+    {
+        if (held.GetProperty("key").GetString() != current.GetProperty("key").GetString()) return false;
+        if (!held.TryGetProperty("outputRequestId", out var id))
+            return !current.TryGetProperty("outputRequestId", out _) && Eligible(current);
+        return current.TryGetProperty("outputRequestId", out var latest) &&
+            latest.GetString() == id.GetString() && CanDisplay(current);
     }
 
     // The server exposes a moving window. An older result entering the window is not a new message.

@@ -12,15 +12,21 @@ namespace HH.Desktop.Windows;
 // Installed and development hosts use the same snapshot boundary and delivery protocol.
 internal sealed class PetOutputs
 {
-    internal sealed record Target(string Channel, Func<string?, bool> Present);
+    internal sealed record Target(string Channel, Func<JsonElement, string?, bool> Present);
 
-    private static IEnumerable<JsonElement> Candidates(JsonElement snapshot) =>
-        snapshot.GetProperty("items").EnumerateArray().Where(item =>
-            item.TryGetProperty("outputRequestId", out _) && item.TryGetProperty("outputChannels", out var channels)
-            && channels.GetArrayLength() > 0);
+    private readonly record struct Output(string Id, string Key);
+    private static IEnumerable<JsonElement> Managed(JsonElement snapshot) =>
+        snapshot.GetProperty("items").EnumerateArray().Where(item => item.TryGetProperty("outputRequestId", out _));
 
-    private readonly OrderedDictionary<string, (JsonElement Item, Target Target)> pending = new();
-    private HashSet<string> live = new();
+    private static Output Identity(JsonElement item) =>
+        new(item.GetProperty("outputRequestId").GetString()!, item.GetProperty("key").GetString()!);
+
+    private static bool Offered(JsonElement item, string channel) =>
+        item.TryGetProperty("outputChannels", out var channels) &&
+        channels.EnumerateArray().Any(c => c.GetString() == channel);
+
+    private readonly OrderedDictionary<Output, string> pending = new();
+    private readonly Dictionary<Output, JsonElement> live = new();
     private bool delivering;
     private int interval;
 
@@ -31,32 +37,34 @@ internal sealed class PetOutputs
         interval++;
     }
 
-    private static string Id(JsonElement item) => item.GetProperty("outputRequestId").GetString()!;
-
     internal async Task Deliver(JsonElement? previous, JsonElement snapshot, Func<JsonElement, Target?> select,
         Func<string, object, CancellationToken, Task<JsonElement>> post, CancellationToken token)
     {
         // The first snapshot after startup, sign-in or a lost connection is a baseline.
         if (previous is not { } before) return;
-        var seen = Candidates(before).Select(Id).ToHashSet();
-        live = Candidates(snapshot).Select(Id).ToHashSet();
-        foreach (var id in pending.Keys.Where(id => !live.Contains(id)).ToArray()) pending.Remove(id);
-        foreach (var item in Candidates(snapshot)) {
-            var id = Id(item);
-            if (!seen.Add(id) || select(item) is not { } target) continue;
-            if (item.GetProperty("outputChannels").EnumerateArray().Any(channel => channel.GetString() == target.Channel))
-                pending[id] = (item, target);
+        // A successful claim consumes the offer before its HTTP response arrives. Track
+        // presence independently so an empty channel list cannot cancel or replay a claim.
+        var seen = Managed(before).Select(Identity).ToHashSet();
+        live.Clear();
+        foreach (var item in Managed(snapshot)) {
+            var output = Identity(item);
+            if (PetSnapshot.IsResultRead(item)) continue;
+            live[output] = item;
+            if (seen.Add(output) && select(item) is { } target && Offered(item, target.Channel))
+                pending[output] = target.Channel;
         }
+        foreach (var output in pending.Keys.ToArray())
+            if (!live.TryGetValue(output, out var item) || !Offered(item, pending[output])) pending.Remove(output);
         if (delivering) return;
         delivering = true;
         try {
             while (pending.Count > 0) {
                 token.ThrowIfCancellationRequested();
-                var (id, entry) = pending.First();
-                pending.Remove(id);
-                if (select(entry.Item)?.Channel != entry.Target.Channel) continue;
+                var (output, channel) = pending.First();
+                pending.Remove(output);
+                if (select(live[output]) is not { } target || target.Channel != channel) continue;
                 try {
-                    await DeliverOne(id, entry.Target, post, token);
+                    await DeliverOne(output, target, post, token);
                 } catch (Exception error) when (!token.IsCancellationRequested && error is
                     HttpRequestException or IOException or OperationCanceledException or JsonException or InvalidDataException) {
                     // An unanswered claim or receipt may already have committed. Never replay it locally.
@@ -67,11 +75,11 @@ internal sealed class PetOutputs
         finally { delivering = false; }
     }
 
-    private async Task DeliverOne(string id, Target target,
+    private async Task DeliverOne(Output output, Target target,
         Func<string, object, CancellationToken, Task<JsonElement>> post, CancellationToken token)
     {
         var current = interval;
-        var route = "/windows-host/outputs/" + id;
+        var route = "/windows-host/outputs/" + output.Id;
         using var claimTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         claimTimeout.CancelAfter(TimeSpan.FromSeconds(30));
         var claim = await post(route + "/claim", new { channelId = target.Channel }, claimTimeout.Token);
@@ -82,7 +90,8 @@ internal sealed class PetOutputs
             ? text.GetString() : null;
         string state;
         try {
-            state = current == interval && live.Contains(id) && target.Present(preview) ? "accepted" : "failed";
+            state = current == interval && live.TryGetValue(output, out var item) && target.Present(item, preview)
+                ? "accepted" : "failed";
         } catch (Exception ex) {
             Console.Error.WriteLine("output_present: " + ex.GetType().Name);
             state = "unknown_outcome";

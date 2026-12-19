@@ -46,9 +46,7 @@ internal sealed class WindowsPets : IDisposable
             Chat.Send(scope.Token, (path, token, body) => Request(path, expected, token, body));
     internal void SetMuted(bool muted) =>
         Save(preferences with { MutedUntil = muted ? DateTimeOffset.UtcNow.AddHours(1) : null });
-    internal bool IsResultRead(JsonElement item) =>
-        !item.GetProperty("requiresAction").GetBoolean() &&
-        preferences.ReadResults?.Contains(Field(item, "key"), StringComparer.Ordinal) == true;
+    internal bool IsResultRead(JsonElement item) => PetSnapshot.IsResultRead(item, preferences.ReadResults);
     internal bool MarkResultsRead(IEnumerable<JsonElement> items)
     {
         if (identity == null) return false;
@@ -159,7 +157,7 @@ internal sealed class WindowsPets : IDisposable
         if (identity != expected || IsMuted || owner.IsMainForeground || owner.PetReading || IsResultRead(item)) return null;
         if (!owner.PetVisible) return prepareToast?.Invoke(expected, item);
         if (!PetBubble.Eligible(item)) return null;
-        return new("companion_bubble", preview => owner.ShowPetBubble(item, expected, preview));
+        return new("companion_bubble", (current, preview) => owner.ShowPetBubble(current, expected, preview));
     }
 
     internal void Hidden()
