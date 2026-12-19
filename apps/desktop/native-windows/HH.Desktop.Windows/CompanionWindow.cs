@@ -642,7 +642,6 @@ internal sealed partial class CompanionWindow : Window
     private void Update(JsonElement? next)
     {
         var changed = snapshot?.GetProperty("cursor").GetString() != next?.GetProperty("cursor").GetString();
-        var previous = snapshot;
         snapshot = next;
         if (covered && IsVisible && !Covered()) Restart();
         var items = next?.GetProperty("items");
@@ -650,7 +649,7 @@ internal sealed partial class CompanionWindow : Window
             changed |= pets.MarkResultsRead(values.EnumerateArray().Where(item =>
                 item.GetProperty("conversationId").GetString() == conversation));
         }
-        UpdateBubble(previous, next);
+        UpdateBubble(next);
         if (panel.IsOpen && changed) RenderPanel();
         int count = items?.EnumerateArray().Count(i => i.GetProperty("requiresAction").GetBoolean()) ?? 0;
         bool hasResult = items?.EnumerateArray().Any(item => !pets.IsResultRead(item)) == true;

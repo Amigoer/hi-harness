@@ -361,7 +361,8 @@ internal sealed class DesktopWindow : Window
                 runtime.ScopeChanged += ClearHiddenDraft;
                 if (runtime.PairedDevice != null) notifications = new WindowsNotifications(runtime, this);
             }
-            Pets = new WindowsPets(runtime, this, petData, petAssets);
+            Pets = new WindowsPets(runtime, this, petData, petAssets,
+                notifications == null ? null : notifications.PrepareToast);
             Pets.SelectionChanged += identity => PetCore?.PostWebMessageAsJson(JsonSerializer.Serialize(new { petChanged = identity }));
             ready = true;
             InitializeWebView();
@@ -462,11 +463,7 @@ internal sealed class DesktopWindow : Window
             ? companionConversation : null;
 
     internal bool PetVisible => pet?.IsVisible == true;
-    internal void RefreshPetAttention()
-    {
-        if (notifications != null) notifications.RefreshAttention();
-        else Pets?.RefreshDevAttention();
-    }
+    internal void NotificationConnectionChanged(bool disconnected) => notifications?.Reset(disconnected);
     internal bool PetReading => pet?.Reading == true;
     internal bool ShowPetBubble(JsonElement item, string identity, string? preview) =>
         pet?.ShowBubble(item, identity, preview) == true;
@@ -478,6 +475,7 @@ internal sealed class DesktopWindow : Window
         {
             pet ??= new CompanionWindow(petData, this, Pets);
             pet.Show();
+            if (Pets.Attention == null) Pets.RefreshAttention();
             File.Delete(file);
         }
         else
@@ -487,7 +485,7 @@ internal sealed class DesktopWindow : Window
                 pet.Close();
                 pet = null;
             }
-            if (runtime == null) Pets.UpdateAttention(Pets.Identity, null);
+            Pets.Hidden();
             File.WriteAllText(file, "");
         }
         SetMenuLanguage(english);

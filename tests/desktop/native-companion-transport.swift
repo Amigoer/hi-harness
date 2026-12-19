@@ -58,6 +58,14 @@ enum CollectorApp {
             precondition(visibilityChanges == [true, false, true])
             model.dismissPanel()
             do {
+                let startup = StartupPetAnimation.cacheURL(collector: URL(fileURLWithPath: CommandLine.arguments[2]))
+                precondition(FileManager.default.fileExists(atPath: startup.path))
+                let installed = DesktopPets(accounts: accounts, config: config)
+                await installed.refresh()
+                precondition(!installed.notice.isEmpty && !FileManager.default.fileExists(atPath: startup.path))
+                let reopened = DesktopPets(accounts: accounts, config: config)
+                await reopened.refresh()
+                precondition(reopened.notice == installed.notice && !FileManager.default.fileExists(atPath: startup.path))
                 try await until { model.pendingCount == 1 && model.resultCount == 2 }
                 let approval = model.items.first(where: { $0.key == "approval" })!
                 let english = DesktopLanguage.languageTag == "en"
@@ -295,15 +303,25 @@ enum CollectorApp {
                 model.chatDraft = "   "
                 precondition(!model.canSendChat)
                 model.sendChat()
+                model.chatDraft = "lookup"
+                model.sendChat()
+                try await until { model.chatError == .notSent }
+                precondition(model.chatDraft == "lookup" && !model.sendingChat)
+                precondition(model.chatError?.message == (english ? "Couldn’t open Main Chat. Try again." : "未能连接主聊，请重试。"))
+                model.chatDraft = "rejected"
+                model.sendChat()
+                try await until { model.chatError == .rejected }
+                precondition(model.chatDraft == "rejected" && !model.sendingChat)
+                precondition(model.chatError?.message == (english ? "Message rejected. Check content or permissions." : "消息被拒绝，请检查内容或权限。"))
                 model.chatDraft = "  你好 / hello "
                 model.sendChat()
                 model.sendChat()
                 precondition(model.sendingChat && !model.canSendChat)
-                try await until { model.chatUnconfirmed }
+                try await until { model.chatError == .unconfirmed }
                 precondition(model.chatDraft == "  你好 / hello ")
                 model.sendChat()
                 try await until { !model.sendingChat }
-                precondition(model.chatDraft.isEmpty && !model.chatUnconfirmed)
+                precondition(model.chatDraft.isEmpty && model.chatError == nil)
                 let panel = app.windows.first { $0.title == DesktopLanguage.text("hi harness 桌宠消息", "hi harness pet messages") }!
                 // SwiftUI commits the cleared draft to the field editor after the receipt.
                 try await until {
@@ -329,6 +347,21 @@ enum CollectorApp {
                 try await until { !model.sendingChat && model.chatDraft.isEmpty }
                 precondition(!panel.isVisible && other.isKeyWindow)
                 other.orderOut(nil)
+                // A previous scenario explicitly opted out of result notifications for this PA.
+                model.setResultNotifications(true)
+                foreground = false
+                model.dismissSpeech()
+                _ = try await accounts.request("/fixture/disconnect", post: true)
+                try await until { model.connection == "offline" }
+                try await until { model.connection == "connected" && model.items.contains { $0.key == "missed" } }
+                precondition(model.speech == nil && model.resultCount == 1)
+                // Hold the claim while an approval arrives and is subsequently resolved.
+                _ = try await accounts.request("/fixture/slow", post: true, timeout: 5)
+                try await until { model.speech?.lead.key == "urgent" }
+                _ = try await accounts.request("/fixture/resolve", post: true)
+                try await until { model.speech?.lead.key == "live" && model.pendingCount == 0 }
+                _ = try await accounts.request("/fixture/release", post: true, timeout: 5)
+                precondition(model.speech?.items.map(\.key) == ["live"])
                 model.close()
                 print("native companion transport passed (\(DesktopLanguage.languageTag))")
                 exit(0)

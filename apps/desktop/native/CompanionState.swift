@@ -233,6 +233,25 @@ struct CompanionUnreadPublisher {
     }
 }
 
+enum CompanionSendError {
+    case notSent, rejected, unconfirmed
+
+    init(submitted: Bool, code: String?) {
+        if !submitted { self = .notSent }
+        else if let code, ["invalid_request", "forbidden", "too_large", "gateway_http_400",
+                            "gateway_http_403", "gateway_http_413"].contains(code) { self = .rejected }
+        else { self = .unconfirmed }
+    }
+
+    var message: String {
+        switch self {
+        case .notSent: return DesktopLanguage.text("未能连接主聊，请重试。", "Couldn’t open Main Chat. Try again.")
+        case .rejected: return DesktopLanguage.text("消息被拒绝，请检查内容或权限。", "Message rejected. Check content or permissions.")
+        case .unconfirmed: return DesktopLanguage.text("未确认是否已发送，请到主聊核对。", "Send unconfirmed. Check Main Chat.")
+        }
+    }
+}
+
 struct CompanionSpeech: Equatable {
     let items: [CompanionItem]
     init?(_ candidates: [CompanionItem]) {
@@ -282,17 +301,16 @@ struct CompanionLedger {
     private(set) var attempted: Set<String>
     private(set) var delivered: Set<String>
     private(set) var dismissed: Set<String>
-    private var baseline = true
     init(seen: [String] = [], attempted: [String] = [], delivered: [String] = [], dismissed: [String] = []) {
         self.seen = Set(seen); self.attempted = Set(attempted); self.delivered = Set(delivered)
         self.dismissed = Set(dismissed)
     }
-    mutating func receive(_ items: [CompanionItem]) -> [CompanionItem] {
+    mutating func receive(_ items: [CompanionItem], baseline: Bool) -> [CompanionItem] {
         for item in items where item.kind == "result" && !item.requiresAction && item.seen == true { markSeen(item.key) }
         let candidates = items.filter { $0.systemNotification || ($0.kind == "result" && ($0.outputChannels == nil || !$0.outputChannels!.isEmpty)) }
         let fresh = baseline ? [] : candidates.filter { !attempted.contains($0.systemKey) && !seen.contains($0.key) }
-        // Restart suppresses historical banners without marking unread content as read.
-        attempted.formUnion(candidates.map(\.systemKey)); baseline = false
+        // Initial and reconnect snapshots suppress banners without marking unread content as read.
+        attempted.formUnion(candidates.map(\.systemKey))
         return fresh
     }
     mutating func markSeen(_ key: String) { seen.insert(key) }

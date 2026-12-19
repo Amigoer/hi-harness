@@ -24,8 +24,9 @@ internal sealed class WindowsPets : IDisposable
     private readonly PetAppearance bundled;
     private readonly SemaphoreSlim serial = new(1);
     private readonly DispatcherTimer refresh = new() { Interval = TimeSpan.FromSeconds(30) };
-    private readonly DispatcherTimer devAttention = new() { Interval = TimeSpan.FromSeconds(2) };
-    private bool readingAttention;
+    private readonly DispatcherTimer attentionTimer;
+    private readonly Func<string, JsonElement, PetOutputs.Target?>? prepareToast;
+    private PetAttention? attention;
     private CancellationTokenSource scope = new();
     private Preferences preferences = new();
     private string? identity, file;
@@ -66,25 +67,24 @@ internal sealed class WindowsPets : IDisposable
     internal event Action<string>? SelectionChanged;
     internal event Action<JsonElement?>? AttentionChanged;
     internal event Action? ApprovalChanged;
-    private string? attentionIdentity;
-    private JsonElement? attention;
-    internal JsonElement? Attention => identity != null && attentionIdentity == identity ? attention : null;
+    internal JsonElement? Attention => attention?.Snapshot;
     private readonly Dictionary<PetApproval, string> decisions = new();
     internal PetApproval? Confirming { get; private set; }
     internal string? ApprovalStatus(PetApproval approval) =>
         approval == Confirming ? "pet.approving" : decisions.GetValueOrDefault(approval);
 
-    internal WindowsPets(InstalledRuntime? runtime, DesktopWindow owner, string data, string assets)
+    internal WindowsPets(InstalledRuntime? runtime, DesktopWindow owner, string data, string assets,
+        Func<string, JsonElement, PetOutputs.Target?>? prepareToast)
     {
         this.runtime = runtime;
         this.owner = owner;
         this.data = data;
         Appearance = bundled = PetAppearance.Bundled(assets);
+        this.prepareToast = prepareToast;
         if (runtime != null) runtime.ScopeChanged += Reset;
-        else {
-            devAttention.Tick += (_, _) => RefreshDevAttention();
-            devAttention.Start();
-        }
+        attentionTimer = new() { Interval = TimeSpan.FromSeconds(runtime == null ? 2 : 5) };
+        attentionTimer.Tick += (_, _) => RefreshAttention();
+        attentionTimer.Start();
         refresh.Tick += (_, _) => Refresh();
         refresh.Start();
         if (runtime != null) Refresh();
@@ -145,12 +145,8 @@ internal sealed class WindowsPets : IDisposable
         return result;
     }
 
-    // Notifications can bind before pet preferences. Keep that snapshot private until both revisions match.
-    internal void UpdateAttention(string? expected, JsonElement? next)
+    private void AttentionUpdated()
     {
-        if (disposed || (expected != null && identity != null && expected != identity)) return;
-        attentionIdentity = expected;
-        attention = next;
         if (Attention is { } live && decisions.Count > 0) {
             var pending = live.GetProperty("items").EnumerateArray().Select(PetApproval.FromItem).ToHashSet();
             foreach (var key in decisions.Keys.Where(key => !pending.Contains(key)).ToArray()) decisions.Remove(key);
@@ -158,22 +154,29 @@ internal sealed class WindowsPets : IDisposable
         AttentionChanged?.Invoke(Attention);
     }
 
-    internal Task ReceiveAttention(string expected, JsonElement snapshot, CancellationToken token,
-        Func<JsonElement, PetOutputs.Target?>? prepareToast = null)
+    private PetOutputs.Target? SelectOutput(string expected, JsonElement item)
     {
-        var previous = Attention;
-        UpdateAttention(expected, snapshot);
-        if (disposed || identity != expected) return Task.CompletedTask;
+        if (identity != expected || IsMuted || owner.IsMainForeground || owner.PetReading || IsResultRead(item)) return null;
+        if (!owner.PetVisible) return prepareToast?.Invoke(expected, item);
+        if (!PetBubble.Eligible(item)) return null;
+        return new("companion_bubble", preview => owner.ShowPetBubble(item, expected, preview));
+    }
 
-        PetOutputs.Target? Select(JsonElement item)
-        {
-            if (IsMuted || owner.IsMainForeground || owner.PetReading || IsResultRead(item)) return null;
-            if (!owner.PetVisible) return prepareToast?.Invoke(item);
-            if (!PetBubble.Eligible(item)) return null;
-            return new("companion_bubble", preview => owner.ShowPetBubble(item, expected, preview));
+    internal void Hidden()
+    {
+        if (prepareToast == null) attention?.Disconnect();
+    }
+
+    internal async void RefreshAttention()
+    {
+        if (disposed || attention == null || (!owner.PetVisible && prepareToast == null) ||
+            (runtime == null && owner.PetCore == null)) return;
+        var current = attention;
+        try { await current.Refresh(); }
+        catch (HttpRequestException error) when (error.StatusCode is System.Net.HttpStatusCode.Unauthorized
+            or System.Net.HttpStatusCode.Conflict or System.Net.HttpStatusCode.Forbidden) {
+            if (current == attention && !disposed) Reset(false);
         }
-        return PetOutputs.Deliver(previous, snapshot, Select,
-            (path, body) => Request(path, expected, token, body), token);
     }
 
     // Decisions belong to the signed-in pet, including while its window is hidden or recreated.
@@ -195,7 +198,7 @@ internal sealed class WindowsPets : IDisposable
         if (Attention is not { } live || live.GetProperty("items").EnumerateArray().Any(item => PetApproval.FromItem(item) == approval))
             decisions[approval] = accepted ? "pet.submitted" : "pet.unconfirmed";
         ApprovalChanged?.Invoke();
-        owner.RefreshPetAttention();
+        RefreshAttention();
     }
 
     private void Reset(bool disconnected)
@@ -212,7 +215,8 @@ internal sealed class WindowsPets : IDisposable
         Appearance = bundled;
         decisions.Clear();
         Confirming = null;
-        UpdateAttention(null, null);
+        attention = null;
+        AttentionUpdated();
         Changed?.Invoke();
         if (!disposed) owner.Dispatcher.BeginInvoke(Refresh);
     }
@@ -244,10 +248,13 @@ internal sealed class WindowsPets : IDisposable
                 }
             }
             file = path;
-            identity = result.GetProperty("revision").GetString();
-            if (attentionIdentity != identity) attention = null;
+            var expected = result.GetProperty("revision").GetString() ?? throw new InvalidDataException("missing_revision");
+            identity = expected;
+            attention = new PetAttention((route, body, ct) => Request(route, expected, ct, body),
+                item => SelectOutput(expected, item), AttentionUpdated, scope.Token);
             Changed?.Invoke();
             AttentionChanged?.Invoke(Attention);
+            RefreshAttention();
         }
         if (requested != null && identity != requested) throw new InvalidOperationException("identity_changed");
         return true;
@@ -311,31 +318,6 @@ internal sealed class WindowsPets : IDisposable
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) { Console.Error.WriteLine("pet_refresh: " + error.GetType().Name); }
         finally { serial.Release(); }
-    }
-
-    internal async void RefreshDevAttention()
-    {
-        if (disposed || readingAttention || identity == null || !owner.PetVisible || owner.PetCore == null) return;
-        readingAttention = true;
-        var expected = identity;
-        var token = scope.Token;
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(token);
-        request.CancelAfter(TimeSpan.FromSeconds(8));
-        try {
-            var snapshot = await Request("/windows-host/attention", expected, request.Token);
-            request.Token.ThrowIfCancellationRequested();
-            if (owner.PetVisible) await ReceiveAttention(expected, snapshot, request.Token);
-        }
-        catch (Exception) when (token.IsCancellationRequested) { }
-        catch (HttpRequestException error) when (error.StatusCode is System.Net.HttpStatusCode.Unauthorized
-            or System.Net.HttpStatusCode.Conflict) { Reset(false); }
-        catch (HttpRequestException) { UpdateAttention(expected, null); }
-        catch (OperationCanceledException) when (request.IsCancellationRequested) { UpdateAttention(expected, null); }
-        catch (Exception error) when (error is JsonException or InvalidDataException) {
-            UpdateAttention(expected, null);
-            Console.Error.WriteLine("pet_attention: " + error.GetType().Name);
-        }
-        finally { readingAttention = false; }
     }
 
     internal async Task<string?> Handle(string input)
@@ -429,7 +411,7 @@ internal sealed class WindowsPets : IDisposable
     {
         disposed = true;
         refresh.Stop();
-        devAttention.Stop();
+        attentionTimer.Stop();
         if (runtime != null) runtime.ScopeChanged -= Reset;
         scope.Cancel();
         scope.Dispose();

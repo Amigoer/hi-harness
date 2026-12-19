@@ -42,11 +42,38 @@ internal static class PetBubble
             : item.GetProperty("kind").GetString() == "result";
     }
 
-    // Managed results require a claim and receipt through PetOutputs on both hosts.
-    internal static IEnumerable<JsonElement> NewLocalItems(JsonElement previous, IEnumerable<JsonElement> eligible)
+    // The server exposes a moving window. An older result entering the window is not a new message.
+    internal sealed class History
     {
-        var keys = previous.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("key").GetString()).ToHashSet();
-        return eligible.Where(item => !item.TryGetProperty("outputRequestId", out _) &&
-            !item.TryGetProperty("outputChannels", out _) && !keys.Contains(item.GetProperty("key").GetString()));
+        private DateTimeOffset latest;
+        private HashSet<string>? previous;
+        private readonly HashSet<string> atLatest = new();
+
+        internal List<JsonElement> Receive(JsonElement snapshot)
+        {
+            var fresh = new List<JsonElement>();
+            var keys = new HashSet<string>();
+            var cutoff = latest;
+            foreach (var item in snapshot.GetProperty("items").EnumerateArray()) {
+                // Managed results have their own delivery protocol and independent timestamps.
+                if (item.TryGetProperty("outputRequestId", out _) || item.TryGetProperty("outputChannels", out _)) continue;
+                var key = item.GetProperty("key").GetString()!;
+                if (!keys.Add(key)) continue;
+                if (!item.GetProperty("requiresAction").GetBoolean()) {
+                    var time = item.GetProperty("createdAt").GetDateTimeOffset();
+                    if (time < cutoff || (time == cutoff && atLatest.Contains(key))) continue;
+                    if (time > latest) latest = time;
+                }
+                if (previous != null && !previous.Contains(key) && Eligible(item)) fresh.Add(item);
+            }
+            if (latest > cutoff) atLatest.Clear();
+            foreach (var item in snapshot.GetProperty("items").EnumerateArray()) {
+                var key = item.GetProperty("key").GetString()!;
+                if (keys.Contains(key) && !item.GetProperty("requiresAction").GetBoolean() &&
+                    item.GetProperty("createdAt").GetDateTimeOffset() == latest) atLatest.Add(key);
+            }
+            previous = keys;
+            return fresh;
+        }
     }
 }

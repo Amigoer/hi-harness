@@ -5,7 +5,8 @@ import { promisify } from 'node:util';
 import { mkdtemp, rm, cp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { bundlePetFixture } from '../support/pet-fixture.mjs';
+import { createHash } from 'node:crypto';
+import { bundlePetFixture, petFixture } from '../support/pet-fixture.mjs';
 
 test(
   'native companion only speaks in background, opens and reads items, and isolates a PA switch',
@@ -23,6 +24,12 @@ test(
     const sent = [];
     let phase = 0;
     let approved = false;
+    let failLookup = true;
+    let reconnectItems;
+    const connected = Promise.withResolvers();
+    const claiming = Promise.withResolvers();
+    const reported = Promise.withResolvers();
+    const { item: bundled } = await petFixture();
     const locale = process.env.HH_NATIVE_COMPANION_LOCALE === 'en' ? 'en' : 'zh-CN';
     const item = (key, action = false, conversationId = 'first-chat') => ({
       key,
@@ -49,6 +56,64 @@ test(
       requests.push({ path: req.url, agent: req.headers['x-agent-id'] });
       assert.equal(req.headers.authorization, 'Bearer companion-fixture-token');
       res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/v1/pets?petApiVersion=1')
+        return res.end(
+          JSON.stringify({
+            petApiVersion: 1,
+            revision: '1',
+            defaultPetId: bundled.id,
+            items: [bundled],
+          }),
+        );
+      if (req.url === '/fixture/disconnect') {
+        for (const socket of sockets.clients) socket.terminate();
+        reconnectItems = [
+          { ...item('missed'), outputRequestId: 'missed', outputChannels: ['companion_bubble'] },
+        ];
+        return res.end('{}');
+      }
+      if (req.url === '/fixture/slow' || req.url === '/fixture/resolve') {
+        const slow = req.url === '/fixture/slow';
+        reconnectItems = slow
+          ? [
+              item('urgent', true),
+              { ...item('slow'), outputRequestId: 'slow', outputChannels: ['companion_bubble'] },
+            ]
+          : [item('live')];
+        connected.promise.then((socket) => {
+          socket.send(JSON.stringify({ type: 'invalidate', cursor: slow ? 'slow' : 'resolve' }));
+          res.end('{}');
+        });
+        return;
+      }
+      if (req.url === '/v1/outputs/slow/claim') {
+        claiming.resolve(res);
+        return;
+      }
+      if (req.url === '/fixture/release') {
+        claiming.promise.then((claim) => claim.end(JSON.stringify({ deliveryId: 'stale' })));
+        reported.promise.then(() => res.end('{}'));
+        return;
+      }
+      if (req.url === '/v1/outputs/slow/receipt') {
+        let body = '';
+        req.on('data', (chunk) => (body += chunk));
+        req.on('end', () => {
+          assert.deepEqual(JSON.parse(body), { deliveryId: 'stale', state: 'failed' });
+          reported.resolve();
+          res.end('{}');
+        });
+        return;
+      }
+      if (req.url === '/v1/notifications' && reconnectItems)
+        return res.end(
+          JSON.stringify({
+            cursor: 'reconnect',
+            runningCount: 0,
+            queuedCount: 0,
+            items: reconnectItems,
+          }),
+        );
       if (req.url === '/v1/auth/session')
         res.end(
           JSON.stringify({
@@ -58,6 +123,11 @@ test(
         );
       else if (req.url === '/v1/chat/conversations/main') {
         assert.equal(req.headers['x-agent-id'], 'second');
+        if (failLookup) {
+          failLookup = false;
+          res.writeHead(503);
+          return res.end('{"error":"unavailable"}');
+        }
         res.end(JSON.stringify({ conversationId: 'second-main' }));
       } else if (req.url === '/v1/chat/conversations/second-main/messages?response=receipt') {
         assert.equal(req.method, 'POST');
@@ -66,6 +136,10 @@ test(
         req.on('data', (chunk) => (body += chunk));
         req.on('end', () => {
           const message = JSON.parse(body);
+          if (message.text === 'rejected') {
+            res.writeHead(400);
+            return res.end('{"error":"invalid_request"}');
+          }
           const expected = ['你好 / hello', '你好 / hello', 'follow up', 'switch away'];
           assert.equal(message.text, expected[sent.length]);
           assert.ok(message.clientMessageId);
@@ -210,6 +284,7 @@ test(
             agentId: input.agentId,
           }),
         );
+        if (reconnectItems) connected.resolve(socket);
         if (input.agentId === 'first') {
           if (phase === 0) phase = 1;
           socket.send(
@@ -268,13 +343,14 @@ test(
       { signal: t.signal },
     );
     await exec('codesign', ['--force', '--sign', '-', app]);
-    const result = await exec(
-      binary,
-      ['http://127.0.0.1:' + server.address().port, directory, locale],
-      {
-        signal: t.signal,
-      },
-    );
+    const origin = 'http://127.0.0.1:' + server.address().port;
+    const preferences = join(directory, 'pets', createHash('sha256').update(origin).digest('hex'));
+    await mkdir(preferences, { recursive: true });
+    await writeFile(join(preferences, 'selection.json'), '{"desiredPetId":"removed"}');
+    await writeFile(join(directory, 'startup-pet.json'), '{"frames":[],"durationsMs":[]}');
+    const result = await exec(binary, [origin, directory, locale], {
+      signal: t.signal,
+    });
     assert.match(result.stdout, /native companion transport passed/);
     assert.equal(
       requests.filter((r) => r.path === '/v1/outputs/quick-output/claim' && r.agent === 'second')
@@ -296,8 +372,13 @@ test(
       ['second', 'second'],
     );
     // Includes conversation reads and restoring dismissed errors across identity switches.
+    assert.ok(!requests.some((r) => r.path === '/v1/outputs/missed/claim'));
+    const beforeDisconnect = requests.slice(
+      0,
+      requests.findIndex((r) => r.path === '/fixture/disconnect'),
+    );
     assert.ok(
-      requests.filter((r) => r.path === '/v1/notifications').length <= 20,
+      beforeDisconnect.filter((r) => r.path === '/v1/notifications').length <= 20,
       'native refresh must coalesce changes instead of polling',
     );
   },

@@ -140,6 +140,8 @@ internal sealed partial class InstalledRuntime : IDisposable
             "pet.openMainTitle" => english ? "Main Chat" : "主聊",
             "pet.chatWith" => english ? "Chat with {0}" : "和 {0} 聊聊",
             "pet.send" => english ? "Send to Main Chat" : "发送到主聊",
+            "pet.sendNotSent" => english ? "Couldn’t open Main Chat. Try again." : "未能连接主聊，请重试。",
+            "pet.sendRejected" => english ? "Message rejected. Check content or permissions." : "消息被拒绝，请检查内容或权限。",
             "pet.sendUnconfirmed" => english ? "Send unconfirmed. Check Main Chat." : "未确认是否已发送，请到主聊核对。",
             "pet.previewReplies" => english ? "Show previews in pet bubbles" : "桌宠气泡显示消息预览",
             "pet.hidePreviews" => english ? "Hide previews in pet bubbles" : "桌宠气泡隐藏消息预览",

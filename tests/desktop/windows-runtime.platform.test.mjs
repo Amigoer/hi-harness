@@ -109,6 +109,11 @@ for (const [feature, description] of [
       'apps/desktop/native-windows/HH.Desktop.Windows/Pet' + feature + '.cs',
       join(dir, 'Pet' + feature + '.cs'),
     );
+    if (feature === 'Outputs')
+      await copyFile(
+        'apps/desktop/native-windows/HH.Desktop.Windows/PetAttention.cs',
+        join(dir, 'PetAttention.cs'),
+      );
     const project = join(dir, 'Check.csproj');
     await writeFile(
       project,

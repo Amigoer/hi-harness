@@ -315,8 +315,8 @@ struct CompanionPanelView: View {
             }.scrollIndicators(.hidden)
 
             VStack(spacing: 7) {
-                if model.chatUnconfirmed {
-                    Text(DesktopLanguage.text("未确认是否已发送，请到主聊核对。", "Send unconfirmed. Check Main Chat."))
+                if let error = model.chatError {
+                    Text(error.message)
                         .font(.system(size: 11)).foregroundStyle(.brown)
                 }
                 HStack(spacing: 8) {

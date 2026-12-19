@@ -50,6 +50,7 @@ internal sealed partial class CompanionWindow
             e.Handled = true;
             SubmitChat();
         };
+        sendStatus.TextWrapping = TextWrapping.Wrap;
         sendStatus.Visibility = Visibility.Collapsed;
         sendStatus.Margin = new Thickness(5, 0, 5, 6);
         return new StackPanel {
@@ -78,7 +79,6 @@ internal sealed partial class CompanionWindow
         openChat.ToolTip = main.PetText("pet.open");
         AutomationProperties.SetName(sendChat, main.PetText("pet.send"));
         sendChat.ToolTip = main.PetText("pet.send");
-        sendStatus.Text = main.PetText("pet.sendUnconfirmed");
         RefreshSend();
     }
 
@@ -86,7 +86,13 @@ internal sealed partial class CompanionWindow
     {
         var text = composer?.Draft ?? "";
         if (draft.Text != text) draft.Text = text;
-        sendStatus.Visibility = composer?.Unconfirmed == true ? Visibility.Visible : Visibility.Collapsed;
+        sendStatus.Text = composer?.Error switch {
+            PetSendError.NotSent => main.PetText("pet.sendNotSent"),
+            PetSendError.Rejected => main.PetText("pet.sendRejected"),
+            PetSendError.Unconfirmed => main.PetText("pet.sendUnconfirmed"),
+            _ => ""
+        };
+        sendStatus.Visibility = sendStatus.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         hint.Visibility = text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         draft.IsEnabled = composer is { Sending: false } && pets.Identity != null;
         sendChat.IsEnabled = draft.IsEnabled && !string.IsNullOrWhiteSpace(draft.Text);
@@ -191,19 +197,26 @@ internal sealed partial class CompanionWindow
         AutomationProperties.SetName(closeBubble, main.PetText("pet.closeBubble"));
     }
 
-    private void UpdateBubble(JsonElement? previous, JsonElement? next)
+    private PetBubble.History bubbleHistory = new();
+
+    private void UpdateBubble(JsonElement? next)
     {
-        if (next == null || main.IsMainForeground || panel.IsOpen || pets.IsMuted || pets.Identity is not { } identity) {
+        if (next == null) {
+            bubbleHistory = new();
             DismissBubble();
             return;
         }
-        if (previous == null) return;
+        var fresh = bubbleHistory.Receive(next.Value);
+        if (main.IsMainForeground || panel.IsOpen || pets.IsMuted || pets.Identity is not { } identity) {
+            DismissBubble();
+            return;
+        }
         var live = next.Value.GetProperty("items").EnumerateArray()
             .Where(i => PetBubble.Eligible(i) && !pets.IsResultRead(i)).ToArray();
         foreach (var key in reminders.Keys.ToArray())
             if (!live.Any(i => i.GetProperty("key").GetString() == key)) reminders.Remove(key);
         if (reminders.Count == 0) DismissBubble();
         else RenderBubble();
-        foreach (var item in PetBubble.NewLocalItems(previous.Value, live)) ShowBubble(item, identity, null);
+        foreach (var item in fresh) ShowBubble(item, identity, null);
     }
 }

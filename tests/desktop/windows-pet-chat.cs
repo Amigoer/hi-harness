@@ -35,7 +35,7 @@ Check(chat.Sending && previousUpdates == 1);
 Check(!await chat.Send(default, Request));
 chat.Changed -= PreviousWindow;
 var reopened = new System.Collections.Generic.List<(string, bool, bool)>();
-void NewWindow() => reopened.Add((chat.Draft, chat.Sending, chat.Unconfirmed));
+void NewWindow() => reopened.Add((chat.Draft, chat.Sending, chat.Error == PetSendError.Unconfirmed));
 chat.Changed += NewWindow;
 NewWindow();
 chat.Edit("not editable while sending");
@@ -55,8 +55,17 @@ Check(!await chat.Send(scope.Token, (path, token, body) => {
     scope.Cancel();
     return Task.FromResult(JsonSerializer.SerializeToElement(new { conversationId = "old" }));
 }));
-Check(!chat.Unconfirmed && chat.Draft == text);
+Check(chat.Error == null && chat.Draft == text);
 Check(!await chat.Send(default, (path, token, body) => {
     Check(body == null);
     return Task.FromResult(JsonSerializer.SerializeToElement(new { conversationId = "../other" }));
 }));
+Check(chat.Error == PetSendError.NotSent && chat.Draft == text);
+Check(!await chat.Send(default, (_, _, _) => throw new System.Net.Http.HttpRequestException()));
+Check(chat.Error == PetSendError.NotSent && chat.Draft == text);
+Check(!await chat.Send(default, (_, _, body) => body == null
+    ? Task.FromResult(JsonSerializer.SerializeToElement(new { conversationId = "main_1" }))
+    : throw new System.Net.Http.HttpRequestException("rejected", null, System.Net.HttpStatusCode.BadRequest)));
+Check(chat.Error == PetSendError.Rejected && chat.Draft == text);
+chat.Edit("corrected");
+Check(chat.Error == null);
