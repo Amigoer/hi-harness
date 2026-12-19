@@ -44,8 +44,12 @@ internal sealed class WindowsPets : IDisposable
     internal Task<bool> SendChat(string expected) =>
         disposed || identity != expected ? Task.FromResult(false) :
             Chat.Send(scope.Token, (path, token, body) => Request(path, expected, token, body));
-    internal void SetMuted(bool muted) =>
+    internal void InterruptDelivery() => attention?.InterruptDelivery();
+    internal void SetMuted(bool muted)
+    {
         Save(preferences with { MutedUntil = muted ? DateTimeOffset.UtcNow.AddHours(1) : null });
+        if (muted) InterruptDelivery();
+    }
     internal bool IsResultRead(JsonElement item) => PetSnapshot.IsResultRead(item, preferences.ReadResults);
     internal bool MarkResultsRead(IEnumerable<JsonElement> items)
     {

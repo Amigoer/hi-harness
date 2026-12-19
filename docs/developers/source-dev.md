@@ -102,6 +102,8 @@ Delay a reply claim while an approval arrives. The approval should appear immedi
 
 Switch agents while the app is in the background. The first snapshot should update the list without replaying old alerts. Read a queued reply on another device and verify that its bubble stays hidden. If only notification sync fails, send a Main Chat message from the pet panel. If the original send was unconfirmed and looking up Main Chat fails on retry, the prompt to check Main Chat should remain visible.
 
+On macOS, drop the sync connection while a notification request is in flight. Return the old response after the disconnect. The list should refresh without waiting for another event, and only replies after the new baseline should trigger bubbles. On Windows, switch to the foreground and back or mute and unmute while a claim is pending. Neither the pending reply nor earlier queued replies should pop up. After an unconfirmed send, edit the draft, have the server reject the edit, then retry the original text. Check that the original message ID is reused. On both platforms, include an emoji at the end of a long excerpt and verify that later replies still arrive.
+
 ## Desktop analytics
 
 Public production builds initialize Mixpanel on launch and send events to the EU endpoint. The desktop uses a random device ID stored locally. A second account on the same device shares that ID. The app never associates it with a signed-in account. It disables automatic page views, autocapture, session replay and IP-based geolocation.

@@ -17,15 +17,33 @@ enum CollectorApp {
     }
 }
 
+// Keep window drawing and run-loop events. The driver sends input directly to
+// the real field editor and panel, and transfers key status between two windows.
+// Physical input and asynchronous desktop focus changes are outside the script.
+private final class CompanionTestApplication: NSApplication {
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .appKitDefined, .applicationDefined, .systemDefined, .periodic:
+            super.sendEvent(event)
+        default:
+            break
+        }
+    }
+}
+
 @main struct CompanionTransportTest {
     @MainActor static func main() {
         UserDefaults.standard.set(CommandLine.arguments.contains("en") ? "en" : "zh-CN", forKey: "hh.desktop.language")
-        let app = NSApplication.shared
+        let app = CompanionTestApplication.shared
         app.setActivationPolicy(.accessory)
         Task { @MainActor in
             let config = CollectorConfig(url: CommandLine.arguments[1], queuePath: CommandLine.arguments[2] + "/queue.sqlite")
             let accounts = DesktopAccounts(config: config, requiresLogin: false)
             let model = DesktopCompanion(accounts: accounts, config: config)
+            // Keep the real pointer away from the synthetic hover and click targets.
+            let frame = NSScreen.main!.visibleFrame
+            let x = NSEvent.mouseLocation.x < frame.midX ? frame.maxX - 160 : frame.minX + 24
+            UserDefaults.standard.set(NSStringFromPoint(NSPoint(x: x, y: frame.minY + 36)), forKey: "companion.position")
             var foreground = true
             var seen: Set<String> = []
             var opened: String?
@@ -51,13 +69,17 @@ enum CollectorApp {
             model.setPetVisible(false)
             precondition(!model.petVisible && !app.windows.contains { $0.title == DesktopLanguage.text("hi harness 桌宠", "hi harness pet") && $0.isVisible })
             model.togglePanel()
-            precondition(!model.petVisible && app.keyWindow?.title == DesktopLanguage.text("hi harness 桌宠消息", "hi harness pet messages"))
-            precondition(model.petVisibilityMenuTitle == DesktopLanguage.text("展示宠物", "Show pet"))
-            model.togglePetVisibility()
-            precondition(model.petVisible && app.windows.contains { $0.title == DesktopLanguage.text("hi harness 桌宠", "hi harness pet") && $0.isVisible })
-            precondition(visibilityChanges == [true, false, true])
-            model.dismissPanel()
+            let panel = app.windows.first { $0.title == DesktopLanguage.text("hi harness 桌宠消息", "hi harness pet messages") }!
+            // Hover is driven explicitly below. Physical pointer movement must not open the usage card.
+            panel.ignoresMouseEvents = true
             do {
+                try await until("hidden pet opens the messages panel") { panel.isVisible && panel.isKeyWindow }
+                precondition(!model.petVisible && app.keyWindow === panel)
+                precondition(model.petVisibilityMenuTitle == DesktopLanguage.text("展示宠物", "Show pet"))
+                model.togglePetVisibility()
+                precondition(model.petVisible && app.windows.contains { $0.title == DesktopLanguage.text("hi harness 桌宠", "hi harness pet") && $0.isVisible })
+                precondition(visibilityChanges == [true, false, true])
+                model.dismissPanel()
                 let startup = StartupPetAnimation.cacheURL(collector: URL(fileURLWithPath: CommandLine.arguments[2]))
                 precondition(FileManager.default.fileExists(atPath: startup.path))
                 let installed = DesktopPets(accounts: accounts, config: config)
@@ -101,7 +123,7 @@ enum CollectorApp {
                 model.openSpeech()
                 precondition(model.speech == nil && model.resultCount == 2 && model.unreadCount == 2)
                 precondition(opened == "approval")
-                precondition(app.keyWindow?.title == DesktopLanguage.text("hi harness 桌宠消息", "hi harness pet messages"))
+                try await until("grouped speech opens the messages panel") { panel.isVisible && app.keyWindow === panel }
                 model.openNotice("result-a")
                 precondition(opened == "result-a" && model.resultCount == 2)
                 seen.insert("result-a"); model.viewingDidChange()
@@ -276,7 +298,9 @@ enum CollectorApp {
                 precondition(request.confirmationContext(reviewOnly) == nil)
                 precondition(model.confirmationContexts.isEmpty)
                 model.togglePanel()
-                try await until { model.confirmationContexts[request.key] != nil }
+                try await until("approval details in the open panel") {
+                    panel.isVisible && panel.isKeyWindow && model.confirmationContexts[request.key] != nil
+                }
                 precondition(model.confirmationContexts[request.key] == (english ? "Run command: pwd\nDirectory: /tmp" : "执行命令：pwd\n目录：/tmp"))
                 let previous = opened
                 model.confirmOnce(request)
@@ -286,7 +310,7 @@ enum CollectorApp {
                 let usage = model.usage
                 precondition(usage.mode == .closed && usage.profiles == nil)
                 usage.hover(true)
-                try await until { usage.updatedAt != nil }
+                try await until("usage preview") { usage.updatedAt != nil }
                 precondition(usage.mode == .preview && usage.profiles?.last?.limits.isEmpty == true)
                 let weekly = usage.profiles!.first!.limits[1]
                 precondition(weekly.remainingPercent == 12 && weekly.title == (english ? "Weekly" : "每周"))
@@ -296,15 +320,19 @@ enum CollectorApp {
                 usage.toggle()
                 usage.hover(false)
                 try await Task.sleep(for: .milliseconds(240))
-                precondition(usage.mode == .pinned)
+                precondition(usage.mode == .pinned, "Pinned usage was dismissed; panel visible=\(panel.isVisible), key=\(panel.isKeyWindow)")
                 model.dismissUsageOrPanel()
-                precondition(usage.mode == .closed && usage.profiles == nil)
-                precondition(app.windows.contains { $0.title == DesktopLanguage.text("hi harness 桌宠消息", "hi harness pet messages") && $0.isVisible })
+                precondition(usage.mode == .closed && usage.profiles == nil && panel.isVisible)
                 usage.toggle()
-                try await until { usage.updatedAt != nil }
-                model.dismissPanel()
-                model.togglePanel()
+                try await until("pinned usage") { usage.updatedAt != nil }
+                // Transfer focus to a known window before reopening. Ordering out the only
+                // key panel can asynchronously deactivate the app during the next send.
+                let other = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 60),
+                    styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+                other.makeKeyAndOrderFront(nil)
+                try await until("close usage and panel") { !panel.isVisible && other.isKeyWindow }
                 precondition(usage.mode == .closed && usage.profiles == nil)
+                // Direct transport failures need no key window. Open it separately for real keyboard input.
                 model.chat.draft = "   "
                 precondition(!model.chat.canSend)
                 model.chat.send()
@@ -328,32 +356,32 @@ enum CollectorApp {
                 model.chat.send()
                 try await until { !model.chat.sending }
                 precondition(model.chat.error == .unconfirmed && model.chat.draft == "  你好 / hello ")
-                model.chat.send()
-                try await until { !model.chat.sending }
-                precondition(model.chat.draft.isEmpty && model.chat.error == nil)
-                let panel = app.windows.first { $0.title == DesktopLanguage.text("hi harness 桌宠消息", "hi harness pet messages") }!
-                // SwiftUI commits the cleared draft to the field editor after the receipt.
-                try await until {
-                    guard panel.isVisible && panel.isKeyWindow, let editor = panel.firstResponder as? NSTextView else { return false }
-                    return editor.isFieldEditor && editor.isEditable && editor.string.isEmpty
-                }
-                (panel.firstResponder as! NSTextView).insertText("follow up", replacementRange: NSRange(location: 0, length: 0))
-                try await until { model.chat.draft == "follow up" }
-                model.chat.send()
-                try await until { !model.chat.sending && model.chat.draft.isEmpty }
-                precondition(panel.isVisible && panel.isKeyWindow)
-                let other = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 60),
-                    styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
-                other.makeKeyAndOrderFront(nil)
-                try await until { !panel.isVisible }
-                // Switching away before a receipt arrives must not bring the panel back.
                 model.togglePanel()
-                try await until { panel.isKeyWindow }
-                model.chat.draft = "switch away"
-                model.chat.send()
-                precondition(model.chat.sending)
+                precondition(usage.mode == .closed && usage.profiles == nil)
+                try await focusComposer(panel, draft: model.chat.draft)
+                pressReturn(panel)
+                try await until("retry confirmed and editor ready for a follow-up") {
+                    !model.chat.sending && model.chat.draft.isEmpty && emptyEditor(panel) != nil
+                }
+                precondition(model.chat.error == nil)
+                // Do not refocus after the receipt. A user must be able to continue typing immediately.
+                try await typeAndSend("follow up", in: panel, chat: model.chat)
+                try await until("follow-up confirmed without losing focus") {
+                    !model.chat.sending && model.chat.draft.isEmpty && emptyEditor(panel) != nil
+                }
+                precondition(panel.isVisible && panel.isKeyWindow)
                 other.makeKeyAndOrderFront(nil)
-                try await until { !model.chat.sending && model.chat.draft.isEmpty }
+                try await until("dismiss on blur") { !panel.isVisible && other.isKeyWindow }
+                // Hold the server response until the panel really lost focus.
+                model.togglePanel()
+                try await focusComposer(panel, draft: "")
+                try await typeAndSend("switch away", in: panel, chat: model.chat)
+                try await until("send pending") { model.chat.sending }
+                other.makeKeyAndOrderFront(nil)
+                try await until("dismiss during send") { !panel.isVisible && other.isKeyWindow }
+                precondition(model.chat.sending)
+                _ = try await accounts.request("/fixture/blurred", post: true, timeout: 5)
+                try await until("receipt while hidden") { !model.chat.sending && model.chat.draft.isEmpty }
                 precondition(!panel.isVisible && other.isKeyWindow)
                 other.orderOut(nil)
                 // A previous scenario explicitly opted out of result notifications for this PA.
@@ -363,6 +391,7 @@ enum CollectorApp {
                 _ = try await accounts.request("/fixture/disconnect", post: true)
                 try await until { model.connection == "offline" }
                 try await until { model.connection == "connected" && model.items.contains { $0.key == "missed" } }
+                precondition(!panel.isVisible && !panel.isKeyWindow, "Late receipt reopened the panel")
                 precondition(model.speech == nil && model.resultCount == 1)
                 // Hold the claim while an approval arrives and is subsequently resolved.
                 _ = try await accounts.request("/fixture/slow", post: true, timeout: 5)
@@ -398,18 +427,58 @@ enum CollectorApp {
                 print("native companion transport passed (\(DesktopLanguage.languageTag))")
                 exit(0)
             } catch {
+                let state = "visible=\(panel.isVisible) key=\(panel.isKeyWindow) editor=\(panel.firstResponder is NSTextView) sending=\(model.chat.sending) usage=\(model.usage.mode) connection=\(model.connection)"
+                FileHandle.standardError.write(Data("native companion transport failed (\(DesktopLanguage.languageTag)) \(error) \(state)\n".utf8))
                 model.close()
-                FileHandle.standardError.write(Data("native companion transport failed: \(error)\n".utf8))
                 exit(1)
             }
         }
         app.run()
     }
-    @MainActor static func until(line: Int = #line, _ predicate: () -> Bool) async throws {
+
+    @MainActor static func focusComposer(_ panel: NSWindow, draft: String) async throws {
+        @MainActor func input(in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable && field.isEnabled { return field }
+            for child in view.subviews {
+                if let field = input(in: child) { return field }
+            }
+            return nil
+        }
+        try await until("editable composer with restored draft") {
+            panel.isVisible && panel.isKeyWindow && input(in: panel.contentView!)?.stringValue == draft
+        }
+        precondition(panel.makeFirstResponder(input(in: panel.contentView!)))
+        try await until("focused companion field editor") {
+            guard let editor = panel.firstResponder as? NSTextView else { return false }
+            return editor.isFieldEditor && editor.isEditable && editor.string == draft
+        }
+    }
+
+    @MainActor static func emptyEditor(_ panel: NSWindow) -> NSTextView? {
+        guard panel.isVisible && panel.isKeyWindow, let editor = panel.firstResponder as? NSTextView,
+              editor.isFieldEditor, editor.isEditable, editor.string.isEmpty else { return nil }
+        return editor
+    }
+
+    @MainActor static func typeAndSend(_ text: String, in panel: NSWindow, chat: CompanionChat) async throws {
+        guard let editor = emptyEditor(panel) else { preconditionFailure("Missing focused composer") }
+        editor.insertText(text, replacementRange: NSRange(location: 0, length: 0))
+        try await until("text field updates draft") { chat.draft == text && chat.canSend }
+        pressReturn(panel)
+    }
+
+    @MainActor static func pressReturn(_ panel: NSWindow) {
+        precondition(panel.isVisible && panel.isKeyWindow)
+        panel.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+            context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+    }
+
+    @MainActor static func until(_ condition: String = "condition", line: Int = #line, _ predicate: () -> Bool) async throws {
         for _ in 0..<150 {
             if predicate() { return }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
-        throw NSError(domain: "companion-test", code: line)
+        throw NSError(domain: "companion-test waiting for " + condition, code: line)
     }
 }

@@ -13,8 +13,7 @@ internal enum PetSendError { NotSent, Rejected, Unconfirmed }
 // A retry after a missing receipt must use the same client message ID.
 internal sealed class PetChat
 {
-    private string? attemptedText;
-    private string? messageId;
+    private (string Text, string Id)? unconfirmed;
     internal string Draft { get; private set; } = "";
     internal bool Sending { get; private set; }
     internal PetSendError? Error { get; private set; }
@@ -33,8 +32,8 @@ internal sealed class PetChat
     {
         var text = Draft.Trim();
         if (Sending || text.Length == 0 || scope.IsCancellationRequested) return false;
-        var retry = text == attemptedText;
-        var submitted = false;
+        var retryId = unconfirmed is { } previous && previous.Text == text ? previous.Id : null;
+        string? submittedId = null;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(scope);
         timeout.CancelAfter(TimeSpan.FromSeconds(25));
         Sending = true;
@@ -46,34 +45,29 @@ internal sealed class PetChat
             timeout.Token.ThrowIfCancellationRequested();
             var id = main.GetProperty("conversationId").GetString();
             if (string.IsNullOrEmpty(id) || !id.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-')) return false;
-            if (!retry) {
-                attemptedText = text;
-                messageId = Guid.NewGuid().ToString("N");
-            }
-            submitted = true;
+            submittedId = retryId ?? Guid.NewGuid().ToString("N");
             var receipt = await request(path + id + "/messages?response=receipt", timeout.Token,
-                new { text, clientMessageId = messageId });
+                new { text, clientMessageId = submittedId });
             timeout.Token.ThrowIfCancellationRequested();
             if (string.IsNullOrEmpty(receipt.GetProperty("messageId").GetString())) return false;
             Draft = "";
-            attemptedText = messageId = null;
+            unconfirmed = null;
             return true;
-        } catch (HttpRequestException error) when (submitted && error.StatusCode is
+        } catch (HttpRequestException error) when (submittedId != null && error.StatusCode is
             System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Forbidden
             or System.Net.HttpStatusCode.RequestEntityTooLarge) {
-            // Rejection of a retry cannot prove the earlier POST was rejected.
-            if (!retry) {
-                attemptedText = messageId = null;
-                Error = PetSendError.Rejected;
-            }
+            // Neither a rejected retry nor a rejected edit settles an earlier POST.
+            if (retryId == null) Error = PetSendError.Rejected;
             return false;
         } catch (Exception error) when (error is HttpRequestException or OperationCanceledException or IOException
             or JsonException or InvalidOperationException or System.Collections.Generic.KeyNotFoundException or InvalidDataException) {
             return false;
         } finally {
             Sending = false;
-            if (Draft.Length != 0 && !scope.IsCancellationRequested)
-                Error ??= submitted || retry ? PetSendError.Unconfirmed : PetSendError.NotSent;
+            if (Draft.Length != 0 && !scope.IsCancellationRequested && Error == null) {
+                if (submittedId != null) unconfirmed = (text, submittedId);
+                Error = submittedId != null || retryId != null ? PetSendError.Unconfirmed : PetSendError.NotSent;
+            }
             Changed?.Invoke();
         }
     }

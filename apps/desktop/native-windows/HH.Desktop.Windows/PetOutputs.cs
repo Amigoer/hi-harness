@@ -30,7 +30,8 @@ internal sealed class PetOutputs
     private bool delivering;
     private int interval;
 
-    internal void Clear()
+    // Stop queued work and settle outstanding claims even if the window becomes eligible again.
+    internal void Interrupt()
     {
         pending.Clear();
         live.Clear();
@@ -85,12 +86,14 @@ internal sealed class PetOutputs
         var claim = await post(route + "/claim", new { channelId = target.Channel }, claimTimeout.Token);
         token.ThrowIfCancellationRequested();
         if (claim.ValueKind != JsonValueKind.Object || !claim.TryGetProperty("deliveryId", out var delivery) ||
-            delivery.ValueKind != JsonValueKind.String) return;
-        var preview = claim.TryGetProperty("preview", out var text) && text.ValueKind == JsonValueKind.String
-            ? text.GetString() : null;
+            PetJson.ReadString(delivery) is not { Length: > 0 } deliveryId) return;
+        // Missing previews use the snapshot. A malformed preview must not expose stale text.
+        var hasPreview = claim.TryGetProperty("preview", out var text);
+        var preview = hasPreview ? PetJson.ReadString(text) : null;
         string state;
         try {
-            state = current == interval && live.TryGetValue(output, out var item) && target.Present(item, preview)
+            state = current == interval && (!hasPreview || preview != null) &&
+                live.TryGetValue(output, out var item) && target.Present(item, preview)
                 ? "accepted" : "failed";
         } catch (Exception ex) {
             Console.Error.WriteLine("output_present: " + ex.GetType().Name);
@@ -99,6 +102,6 @@ internal sealed class PetOutputs
         token.ThrowIfCancellationRequested();
         using var receiptTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         receiptTimeout.CancelAfter(TimeSpan.FromSeconds(8));
-        await post(route + "/receipt", new { deliveryId = delivery.GetString(), state }, receiptTimeout.Token);
+        await post(route + "/receipt", new { deliveryId, state }, receiptTimeout.Token);
     }
 }

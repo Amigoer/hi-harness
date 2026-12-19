@@ -2,6 +2,8 @@
 
 `createOutputService` 管理统一输出请求：可信直接回复免审核，后台候选经独立审核与宿主硬规则后交付。审核只决定是否交付、渠道和时机；文本沿用发起 Agent 的原文，桌面预览截取原文。原会话通过隐藏回执接收审核理由与渠道状态。请求、合并关系、渠道尝试和回投版本保存到 Storage；未知结果不自动重发。桌面使用原子领取和独立回执，不能把会话落盘当成系统送达。主动输出复用近期相关消息与桌面快照，交付前比对消息版本。会话正文、桌面预览和原始候选可按请求查询。内置渠道与插件适配器声明同一契约。设计与接口见 [统一输出](../../docs/architecture/runtime/output.md)。相关回归见[output-claim-delivery.integration.test.mjs](../../tests/execution/output-claim-delivery.integration.test.mjs)。
 
+桌面提醒的会话摘要最多保留 240 个 UTF-16 码元，统一输出的桌面预览最多保留 160 个。截取时保留完整的 Unicode 码点，读取旧检查点和旧输出时也会移除截断遗留的孤立代理码元。会话正文不变。
+
 浏览器委托的待办由主聊跟进。任务完成或需要确认时，沿用主聊的通知流程。浏览器侧聊不再单独推送任务回执。
 
 已实现 `notifyGoal`，供 `goals_notify({summary})` 调用：从宿主绑定的当前 Goal 会话读取目标，校验 scope 和 owner，向目标的 homeConversationId 追加一条来源为该 Goal 的消息。目的会话必须是主聊；模型不能选择通知归属或收件会话。已完成目标也可以发送最终结果。

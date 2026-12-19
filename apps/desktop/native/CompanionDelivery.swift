@@ -26,6 +26,8 @@ enum CompanionChannel: String {
     private var interval = 0
     private var bubbles: [CompanionItem] = []
     private var results: [CompanionItem] = []
+    private var urgent: [CompanionItem] = []
+    private var urgentWorker: Task<Void, Never>?
     private var worker: Task<Void, Never>?
     private var batchDeadline: ContinuousClock.Instant?
     private var scheduledBatch: UUID?
@@ -43,6 +45,7 @@ enum CompanionChannel: String {
     func interrupt() {
         interval += 1
         bubbles.removeAll()
+        urgent.removeAll()
         results.removeAll()
         batchDeadline = nil
         if let scheduledBatch {
@@ -55,13 +58,14 @@ enum CompanionChannel: String {
         interrupt()
         host = nil
         worker?.cancel()
+        urgentWorker?.cancel()
         for task in bannerTasks.values { task.cancel() }
         bannerTasks.removeAll()
     }
 
     private var active: Bool { host != nil && accounts.identity.revision == identity }
 
-    func receive(_ fresh: [CompanionItem]) async {
+    func receive(_ fresh: [CompanionItem]) {
         guard active, !fresh.isEmpty, let channel = host?.deliveryChannel else { return }
         let candidates = fresh.compactMap { host?.currentDeliveryItem($0) }
         switch channel {
@@ -72,8 +76,17 @@ enum CompanionChannel: String {
             results.append(contentsOf: eligible.filter { !$0.requiresAction })
             scheduleBatch()
             // Local approvals are independent of any in-flight reply delivery.
-            let urgent = eligible.filter(\.requiresAction)
-            if !urgent.isEmpty { await presentBanner(urgent, interval: interval) }
+            urgent.append(contentsOf: eligible.filter(\.requiresAction))
+            guard !urgent.isEmpty, urgentWorker == nil else { return }
+            urgentWorker = Task { [weak self] in
+                guard let self else { return }
+                defer { self.urgentWorker = nil }
+                while self.active, !self.urgent.isEmpty {
+                    let batch = self.urgent
+                    self.urgent.removeAll()
+                    await self.presentBanner(batch, interval: self.interval)
+                }
+            }
         }
     }
 

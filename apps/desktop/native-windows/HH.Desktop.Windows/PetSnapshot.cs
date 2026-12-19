@@ -5,6 +5,18 @@ using System.Text.Json;
 
 namespace HH.Desktop.Windows;
 
+// JsonElement checks the token type eagerly but only decodes escaped UTF-16 on GetString.
+// Both attention snapshots and output claims come from this JSON boundary.
+internal static class PetJson
+{
+    internal static string? ReadString(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.String) return null;
+        try { return value.GetString(); }
+        catch (InvalidOperationException) { return null; }
+    }
+}
+
 // Validate the projection consumed by the native panel before crossing into WPF.
 // A malformed response is a failed read, never a partial or empty list.
 internal static class PetSnapshot
@@ -16,7 +28,7 @@ internal static class PetSnapshot
 
     private static void Text(JsonElement row, string field, bool optional = false)
     {
-        if (row.TryGetProperty(field, out var value)) Require(value.ValueKind == JsonValueKind.String);
+        if (row.TryGetProperty(field, out var value)) Require(PetJson.ReadString(value) != null);
         else Require(optional);
     }
 
@@ -30,6 +42,7 @@ internal static class PetSnapshot
         Require(snapshot.TryGetProperty("activeWork", out var work) && work.ValueKind == JsonValueKind.Array);
         foreach (var row in work.EnumerateArray()) {
             Require(row.ValueKind == JsonValueKind.Object);
+            Text(row, "id", optional: true);
             Text(row, "title");
             Text(row, "goalId", optional: true);
         }
@@ -41,7 +54,7 @@ internal static class PetSnapshot
             Text(item, "conversationId");
             Text(item, "title");
             Text(item, "summary");
-            Require(item.TryGetProperty("createdAt", out var created) && created.ValueKind == JsonValueKind.String
+            Require(item.TryGetProperty("createdAt", out var created) && PetJson.ReadString(created) != null
                 && created.TryGetDateTimeOffset(out _));
             Require(item.TryGetProperty("requiresAction", out var action) && action.ValueKind is JsonValueKind.True or JsonValueKind.False);
             Require(item.TryGetProperty("systemNotification", out var system) && system.ValueKind is JsonValueKind.True or JsonValueKind.False);
@@ -54,15 +67,15 @@ internal static class PetSnapshot
                 Text(copy, "conversationTitle", optional: true);
             }
             if (item.TryGetProperty("outputRequestId", out var id))
-                Require(id.ValueKind == JsonValueKind.String && id.GetString() is { Length: 64 } value
+                Require(PetJson.ReadString(id) is { Length: 64 } value
                     && value.All(char.IsAsciiHexDigitLower));
             if (item.TryGetProperty("outputChannels", out var channels))
                 Require(channels.ValueKind == JsonValueKind.Array &&
-                    channels.EnumerateArray().All(channel => channel.ValueKind == JsonValueKind.String));
+                    channels.EnumerateArray().All(channel => PetJson.ReadString(channel) != null));
         }
     }
 
-    private static readonly string[] OptionalFields = ["conversationPurpose", "goalId", "runId", "approvalId", "messageId"];
+    private static readonly string[] OptionalFields = ["conversationPurpose", "goalId", "runId", "approvalId", "messageId", "sourceLabel"];
 
     internal static bool Seen(JsonElement item) =>
         item.TryGetProperty("seen", out var seen) && seen.ValueKind == JsonValueKind.True;

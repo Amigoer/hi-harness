@@ -20,10 +20,13 @@ internal sealed class PetAttention(
     private readonly PetOutputs outputs = new();
     internal JsonElement? Snapshot { get; private set; }
 
+    // Keep the feed and its baseline when muting or entering the foreground.
+    internal void InterruptDelivery() => outputs.Interrupt();
+
     internal void Disconnect()
     {
         interval++;
-        outputs.Clear();
+        InterruptDelivery();
         if (Snapshot == null) return;
         Snapshot = null;
         changed();

@@ -23,6 +23,7 @@ import {
   type JsonValue,
 } from '@hi-harness/contracts';
 import type { StorageService, StorageTransaction, OutputIndexQuery } from '@hi-harness/storage';
+import { notificationText } from './notification-text.js';
 
 interface Record extends OutputResult {
   callId: string;
@@ -148,6 +149,7 @@ function reasonCode(reason: string, fallback: string) {
   return hostReasons.has(reason) ? reason : fallback;
 }
 const collection = 'output-requests';
+const desktopPreview = (text: string) => notificationText(text, 160);
 const defaults: OutputSettings = {
   reviewModel: null,
   dailyLimit: 12,
@@ -178,6 +180,8 @@ function result(record: Record): OutputResult {
     mergedVersion: _mergedVersion,
     ...view
   } = record;
+  if (view.expression)
+    view.expression = { ...view.expression, preview: desktopPreview(view.expression.preview) };
   return view;
 }
 function storedSettings(value?: Partial<OutputSettings>): OutputSettings {
@@ -1215,17 +1219,15 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         v.expression = {
           version: v.version + 1,
           conversation: parts?.text ?? v.input.content.text,
-          preview: (parts?.text ?? v.input.content.text).slice(0, 160),
+          preview: desktopPreview(parts?.text ?? v.input.content.text),
         };
       if (parts?.outcomes) v.actionOutcomes = parts.outcomes;
-      if (
-        wasWritten &&
-        v.expression &&
-        parts?.text &&
-        v.expression.preview !== parts.text.slice(0, 160)
-      ) {
-        v.expression.preview = parts.text.slice(0, 160);
-        v.expression.previewVersion = v.version + 1;
+      if (wasWritten && v.expression && parts?.text) {
+        const preview = desktopPreview(parts.text);
+        if (v.expression.preview !== preview) {
+          v.expression.preview = preview;
+          v.expression.previewVersion = v.version + 1;
+        }
       }
       if (here) {
         delete v.reservedAt;
@@ -1651,6 +1653,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         const description =
           descriptions.get(r.origin.conversationId) ?? (await deps.describe(context, r.origin));
         descriptions.set(r.origin.conversationId, description);
+        const title = notificationText(description.title);
         const pending = r.deliveries.some(
           (d) => d.channelId === 'desktop' && d.state === 'pending',
         );
@@ -1663,8 +1666,8 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           conversationId: r.origin.conversationId,
           runId: r.origin.runId,
           messageId,
-          title: description.title,
-          sourceLabel: description.title,
+          title,
+          sourceLabel: title,
           ...(description.goalId ||
           description.purpose === 'history' ||
           description.purpose === 'main'
@@ -1676,7 +1679,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
                       ? ('side' as const)
                       : ('main' as const),
                   ...(description.goalId || description.purpose === 'history'
-                    ? { conversationTitle: description.title }
+                    ? { conversationTitle: title }
                     : {}),
                   variant: 'result' as const,
                 },
@@ -1684,9 +1687,9 @@ export function createOutputService(deps: OutputDependencies): OutputService {
             : {}),
           ...(description.goalId ? { goalId: description.goalId } : {}),
           ...(description.purpose === 'history' ? { conversationPurpose: 'history' as const } : {}),
-          summary:
-            r.expression?.preview ??
-            (r.input.content.type === 'text' ? r.input.content.text.slice(0, 160) : ''),
+          summary: desktopPreview(
+            r.expression?.preview ?? (r.input.content.type === 'text' ? r.input.content.text : ''),
+          ),
           createdAt: r.createdAt,
           requiresAction: false,
           systemNotification: pending,
@@ -1740,7 +1743,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         let reason: string | undefined;
         let latest: Awaited<ReturnType<typeof snapshot>> | undefined;
         let claimReason: string | undefined;
-        let preview = current.expression?.preview;
+        let preview = current.expression && desktopPreview(current.expression.preview);
         let reviewEvidence = current.reviewEvidence;
         const expired = () => {
           const deadline = current.input.latestUsefulAt;
@@ -1776,7 +1779,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         const reply = parts?.reply;
         if (reply) reason = 'source_reply_confirmed';
         else if (parts?.empty) reason = 'expired';
-        if (parts?.text) preview = parts.text.slice(0, 160);
+        if (parts?.text) preview = desktopPreview(parts.text);
         const committed = await tx(context, async (t) => {
           const row = (await t.get<Record>(collection, id))!;
           const r = row.value;
@@ -1789,7 +1792,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           if (!reason && parts?.outcomes && r.input.actions) {
             parts = projectActions(r.input.actions, parts.outcomes, +now());
             if (parts.empty) reason = 'expired';
-            else preview = parts.text.slice(0, 160);
+            else preview = desktopPreview(parts.text);
           }
           if (expired()) reason = 'expired';
           if (!current.direct && !reason) {

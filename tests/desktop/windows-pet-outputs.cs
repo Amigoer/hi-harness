@@ -42,6 +42,11 @@ Task<JsonElement> Post(string path, object? payload, CancellationToken token)
         if (id == "unavailable") throw new System.Net.Http.HttpRequestException();
         if (id == "switched") cancelled.Cancel();
         if (id == "denied") return Task.FromResult(JsonSerializer.SerializeToElement(new { }));
+        if (id == "bad-preview" || id == "bad-delivery-id") {
+            var response = JsonSerializer.Serialize(new { deliveryId = id == "bad-preview" ? id : "broken",
+                preview = id == "bad-preview" ? new string('x', 159) + "broken" : "valid" });
+            return Task.FromResult(JsonSerializer.Deserialize<JsonElement>(response.Replace("broken", @"\uD83D")));
+        }
         return Task.FromResult(JsonSerializer.SerializeToElement(new { deliveryId = id, preview = "preview " + id }));
     }
     Check(path.EndsWith("/receipt") && body.GetProperty("deliveryId").GetString() == id);
@@ -173,3 +178,46 @@ Check(worker.Snapshot == null && updates == beforeFailure + 1);
 frame = Snapshot("recovered");
 await worker.Refresh();
 Check(worker.Snapshot != null && !claims.Contains("recovered"));
+
+// A JSON string can parse into a JsonElement but contain half of an emoji.
+// Exercise a scoped failure, a fresh baseline and a valid pair at the same boundary.
+var boundary = new string('x', 239);
+frame = JsonSerializer.Deserialize<JsonElement>(Frame(Item("bad-text", summary: boundary + "broken"))
+    .GetRawText().Replace("broken", @"\uD83D"));
+await worker.Refresh();
+Check(worker.Snapshot == null && !claims.Contains("bad-text"));
+frame = JsonSerializer.Deserialize<JsonElement>(Frame(Item("bad-channel", ["broken"]))
+    .GetRawText().Replace("broken", @"\uDC00"));
+await worker.Refresh();
+Check(worker.Snapshot == null && !claims.Contains("bad-channel"));
+frame = Frame(Item("valid-text", summary: boundary + "😀"));
+await worker.Refresh();
+Check(worker.Snapshot!.Value.GetProperty("items")[0].GetProperty("summary").GetString() == boundary + "😀");
+Check(!claims.Contains("valid-text"));
+
+// A usable delivery ID still requires a receipt when the preview is unreadable.
+// An invalid ID cannot be echoed. Neither failure blocks the next valid item.
+var priorShows = presented.Count;
+var priorReceipts = receipts.Count;
+frame = Frame(Item("bad-preview"), Item("bad-delivery-id"), Item("after-bad", summary: "valid"));
+await worker.Refresh();
+Check(claims.TakeLast(3).SequenceEqual(new[] { "bad-preview", "bad-delivery-id", "after-bad" }));
+Check(presented.Skip(priorShows).SequenceEqual(new[] { "valid" }));
+Check(receipts.Skip(priorReceipts).SequenceEqual(new[] { "bad-preview:failed", "after-bad:accepted" }));
+
+// Both foreground and mute interrupts must outlive a short round-trip back to
+// the eligible state. Keep polling and displaying the latest snapshot throughout.
+held = new();
+frame = Snapshot("hold", "queued-before");
+var acrossInterrupt = worker.Refresh();
+Check(!acrossInterrupt.IsCompleted);
+var beforeInterrupt = updates;
+worker.InterruptDelivery();
+Check(worker.Snapshot!.Value.GetRawText() == frame.GetRawText() && updates == beforeInterrupt);
+frame = Frame(Item("hold", []), Item("queued-before"), Item("queued-after", summary: "after"));
+await worker.Refresh();
+held.SetResult(JsonSerializer.SerializeToElement(new { deliveryId = "hold" }));
+await acrossInterrupt;
+Check(!claims.Contains("queued-before") && claims.Last() == "queued-after");
+Check(presented.Skip(priorShows).SequenceEqual(new[] { "valid", "after" }));
+Check(receipts.TakeLast(2).SequenceEqual(new[] { "hold:failed", "queued-after:accepted" }));

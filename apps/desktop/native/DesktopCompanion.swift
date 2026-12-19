@@ -92,21 +92,17 @@ private final class CompanionSpeechPanel: NSPanel {
     private let accounts: DesktopAccounts?
     lazy var usage = CompanionUsage(accounts: accounts)
     private let config: CollectorConfig?
-    private let transport = LocalTransport()
-    private lazy var sync = DesktopSync(session: transport.session)
+    private var attention: CompanionAttention?
     private var ledger = CompanionLedger()
     private var allItems: [CompanionItem] = []
     private var isClosed = false
     private var generation = UUID()
     private var scopeKey = ""
-    private var refreshTask: Task<Void, Never>?
+    private var sessionTask: Task<Void, Never>?
     private var budgetTask: Task<Void, Never>?
-    private var reconnectTask: Task<Void, Never>?
-    private var socketOpen = false
-    private var cursor: String?
-    private var retry = 0
+    private var budgetCheck: Task<Void, Never>?
     private var panel: NSPanel?
-    var panelIsKey: Bool { panel?.isKeyWindow == true }
+    var panelIsKey: Bool { panel?.isVisible == true && panel?.isKeyWindow == true }
     private var panelClickMonitors: [Any] = []
     private var pet: NSPanel?
     private var speechPanel: NSPanel?
@@ -208,13 +204,8 @@ private final class CompanionSpeechPanel: NSPanel {
     @objc func openHH() { open() }
     func close() {
         isClosed = true
-        chat.reset()
-        resetApprovals()
+        endSession()
         dismissSpeech(); speechPanel?.close(); speechPanel = nil
-        budgetTask?.cancel(); budgetTask = nil
-        delivery?.close(); delivery = nil
-        generation = UUID(); refreshTask?.cancel(); reconnectTask?.cancel(); sync.close()
-        refreshTask = nil; reconnectTask = nil
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers = []
         dismissPanel(); pet?.close(); panel?.close(); pet = nil; panel = nil; petVisible = false
@@ -246,160 +237,117 @@ private final class CompanionSpeechPanel: NSPanel {
             })
         }
     }
-    func resetIdentity() {
+    private func endSession() {
+        generation = UUID()
+        sessionTask?.cancel(); sessionTask = nil
+        attention?.close(); attention = nil
+        delivery?.close(); delivery = nil
+        budgetTask?.cancel(); budgetTask = nil
+        budgetCheck?.cancel(); budgetCheck = nil
         chat.reset()
         resetApprovals()
+    }
+
+    func resetIdentity() {
         guard !isClosed else { return }
+        endSession()
         dismissSpeech()
-        budgetTask?.cancel(); budgetTask = nil
-        delivery?.close(); delivery = nil
-        generation = UUID(); refreshTask?.cancel(); reconnectTask?.cancel(); sync.close()
-        refreshTask = nil; reconnectTask = nil; socketOpen = false; cursor = nil; retry = 0
         allItems = []; items = []; runningCount = 0; queuedCount = 0; activeWork = []; noticeExpired = false
         connection = "connecting"
         ledger = CompanionLedger(); scopeKey = ""; agentName = DesktopLanguage.defaultAgentName; mutedUntil = nil
         notificationsEnabled = false; resultNotificationsEnabled = true; showNotificationPreviews = false; showBubblePreviews = true; notificationError = ""; dismissPanel()
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
-        refresh()
+        guard let accounts, let config else { return }
         let current = generation
-        budgetTask = Task { [weak self] in
-            while !Task.isCancelled {
-                do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
-                guard let self, self.generation == current else { return }
-                await self.presentBudgetPause(generation: current)
-            }
-        }
-    }
-    private func signedOut() {
-        connection = "signed-out"
-        dismissSpeech()
-        allItems = []
-        items = []
-        sync.close()
-        socketOpen = false
-        refreshTask?.cancel()
-        budgetTask?.cancel()
-        reconnectTask?.cancel()
-        reconnectTask = nil
-        usage.dismiss()
-        chat.reset()
-        delivery?.close()
-        delivery = nil
-    }
-
-    private func refresh() {
-        guard refreshTask == nil, let accounts, let config else { return }
-        let current = generation
-        refreshTask = Task { [weak self] in
-            guard let self, self.generation == current, !Task.isCancelled else { return }
-            defer { if self.generation == current { self.refreshTask = nil } }
-            do {
-                guard let credential = try accounts.identity.current() else { self.signedOut(); return }
-                if self.scopeKey.isEmpty {
+        sessionTask = Task { [weak self] in
+            var delay = 1
+            while let self, self.generation == current {
+                do {
+                    guard let credential = try accounts.identity.current() else { self.signedOut(); return }
                     let response = try await accounts.request("/v1/auth/session")
-                    guard self.generation == current, !Task.isCancelled else { return }
+                    guard self.generation == current else { return }
                     guard let session = response as? [String: Any],
                           let account = session["account"] as? [String: Any], let accountId = account["accountId"] as? String, let tenantId = account["tenantId"] as? String,
                           let agent = session["agent"] as? [String: Any], let name = agent["name"] as? String else { self.signedOut(); return }
                     self.agentName = agent["usesDefaultName"] as? Bool == true ? DesktopLanguage.defaultAgentName : name
-                    let scope = config.url + "\n" + tenantId + "\n" + accountId + "\n" + credential.agentId
-                    self.scopeKey = "companion." + SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined()
-                    self.ledger = CompanionLedger(seen: self.defaults.stringArray(forKey: self.scopeKey + ".seen") ?? [], attempted: self.defaults.stringArray(forKey: self.scopeKey + ".attempted") ?? [], delivered: self.defaults.stringArray(forKey: self.scopeKey + ".delivered") ?? [], dismissed: self.defaults.stringArray(forKey: self.scopeKey + ".dismissed") ?? [])
+                    self.loadPreferences(scope: config.url + "\n" + tenantId + "\n" + accountId + "\n" + credential.agentId)
                     self.chat.bind()
                     self.delivery = CompanionDelivery(host: self, accounts: accounts, scope: self.scopeKey)
-                    self.notificationsEnabled = self.defaults.bool(forKey: self.scopeKey + ".enabled")
-                    self.resultNotificationsEnabled = self.defaults.object(forKey: self.scopeKey + ".results") as? Bool ?? true
-                    self.showNotificationPreviews = self.defaults.bool(forKey: self.scopeKey + ".previews")
-                    // Honor a prior explicit opt-out once, then keep the two surfaces independent.
-                    if let saved = self.defaults.object(forKey: self.scopeKey + ".bubblePreviews") as? Bool {
-                        self.showBubblePreviews = saved
-                    } else {
-                        self.showBubblePreviews = self.defaults.object(forKey: self.scopeKey + ".previews") as? Bool ?? true
-                        self.defaults.set(self.showBubblePreviews, forKey: self.scopeKey + ".bubblePreviews")
+                    self.attention = CompanionAttention(accounts: accounts, config: config) { [weak self] event in
+                        self?.receiveAttention(event)
                     }
-                    self.mutedUntil = self.defaults.object(forKey: self.scopeKey + ".muted") as? Date
-                }
-                let raw = try await accounts.request("/v1/notifications")
-                let snapshot = try JSONDecoder().decode(CompanionSnapshot.self, from: JSONSerialization.data(withJSONObject: raw))
-                guard self.generation == current, !Task.isCancelled else { return }
-                if self.connection != "connected" { self.clearApprovalContexts() }
-                self.connection = "connected"; self.retry = 0
-                self.runningCount = snapshot.runningCount; self.queuedCount = snapshot.queuedCount
-                self.activeWork = snapshot.activeWork ?? []
-                let keys = Set(snapshot.items.map(\.key))
-                self.confirmationFailures.formIntersection(keys)
-                self.submittedApprovals.formIntersection(keys)
-                self.allItems = snapshot.items
-                let fresh = self.ledger.receive(snapshot.items)
-                for item in snapshot.items where self.isViewing?(item) == true {
-                    self.ledger.markSeen(item.key)
-                }
-                self.items = self.ledger.visible(snapshot.items); self.saveLedger()
-                self.cursor = snapshot.cursor
-                self.clearResolvedNotifications()
-                await self.delivery?.receive(fresh)
-                guard self.generation == current, !Task.isCancelled else { return }
-                if !self.socketOpen { self.connect() }
-                await self.presentBudgetPause(generation: current)
-            } catch {
-                guard self.generation == current, !Task.isCancelled else { return }
-                if let error = error as? BridgeError, ["unauthenticated", "identity_changed"].contains(error.code) {
-                    self.signedOut()
+                    self.attention?.refresh()
+                    self.monitorBudget()
                     return
+                } catch {
+                    guard self.generation == current else { return }
+                    if let error = error as? BridgeError, ["unauthenticated", "identity_changed"].contains(error.code) {
+                        self.signedOut()
+                        return
+                    }
+                    self.connection = "offline"
+                    do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                    delay = min(30, delay * 2)
                 }
-                self.scheduleReconnect()
             }
         }
     }
-    private func connect() {
-        guard let accounts, let config, let credential = try? accounts.identity.current() else { return }
-        let current = generation
-        socketOpen = true
-        var url = URLComponents(url: CollectorApp.request(config, "/v1/sync").url!, resolvingAgainstBaseURL: false)!
-        url.scheme = url.scheme == "https" ? "wss" : "ws"
-        sync.open(id: current.uuidString, url: url.url!, token: credential.token, agentId: credential.agentId, cursor: cursor) { [weak self] event in
-            guard let self, self.generation == current else { return }
-            if event["type"] as? String == "close" { self.scheduleReconnect(); return }
-            guard let message = event["event"] as? [String: Any] else { return }
-            if ["invalidate", "snapshot"].contains(message["type"] as? String ?? "") {
-                self.scheduleRefresh()
-            } else if message["type"] as? String == "error" {
-                if message["code"] as? String == "unauthenticated" { self.signedOut() }
-                else { self.cursor = nil; self.scheduleReconnect() }
-            }
+
+    private func loadPreferences(scope: String) {
+        scopeKey = "companion." + SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined()
+        ledger = CompanionLedger(seen: defaults.stringArray(forKey: scopeKey + ".seen") ?? [], attempted: defaults.stringArray(forKey: scopeKey + ".attempted") ?? [], delivered: defaults.stringArray(forKey: scopeKey + ".delivered") ?? [], dismissed: defaults.stringArray(forKey: scopeKey + ".dismissed") ?? [])
+        notificationsEnabled = defaults.bool(forKey: scopeKey + ".enabled")
+        resultNotificationsEnabled = defaults.object(forKey: scopeKey + ".results") as? Bool ?? true
+        showNotificationPreviews = defaults.bool(forKey: scopeKey + ".previews")
+        // Honor a prior explicit opt-out once, then keep the two surfaces independent.
+        if let saved = defaults.object(forKey: scopeKey + ".bubblePreviews") as? Bool {
+            showBubblePreviews = saved
+        } else {
+            showBubblePreviews = defaults.object(forKey: scopeKey + ".previews") as? Bool ?? true
+            defaults.set(showBubblePreviews, forKey: scopeKey + ".bubblePreviews")
+        }
+        mutedUntil = defaults.object(forKey: scopeKey + ".muted") as? Date
+    }
+
+    private func signedOut() {
+        endSession()
+        connection = "signed-out"
+        dismissSpeech()
+        allItems = []
+        items = []
+        runningCount = 0; queuedCount = 0; activeWork = []
+        usage.dismiss()
+    }
+
+    private func receiveAttention(_ event: CompanionAttention.Event) {
+        switch event {
+        case .signedOut:
+            signedOut()
+        case .disconnected:
+            connection = "offline"
+            ledger.disconnected()
+            delivery?.interrupt()
+            clearApprovalContexts()
+        case .snapshot(let snapshot):
+            connection = "connected"
+            runningCount = snapshot.runningCount
+            queuedCount = snapshot.queuedCount
+            activeWork = snapshot.activeWork ?? []
+            let keys = Set(snapshot.items.map(\.key))
+            confirmationFailures.formIntersection(keys)
+            submittedApprovals.formIntersection(keys)
+            allItems = snapshot.items
+            let fresh = ledger.receive(snapshot.items)
+            for item in snapshot.items where isViewing?(item) == true { ledger.markSeen(item.key) }
+            items = ledger.visible(snapshot.items)
+            saveLedger()
+            clearResolvedNotifications()
+            delivery?.receive(fresh)
+            checkBudget()
         }
     }
-    private func scheduleRefresh() {
-        // Coalesce tool-stream invalidations instead of downloading history for every token.
-        guard reconnectTask == nil else { return }
-        let current = generation
-        reconnectTask = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: 700_000_000) } catch { return }
-            guard let self, self.generation == current else { return }
-            self.reconnectTask = nil
-            if let pending = self.refreshTask { await pending.value }
-            guard self.generation == current, !Task.isCancelled, self.connection != "signed-out" else { return }
-            self.refresh()
-        }
-    }
-    private func scheduleReconnect() {
-        connection = "offline"
-        ledger.disconnected()
-        delivery?.interrupt()
-        sync.close(); socketOpen = false
-        guard reconnectTask == nil else { return }
-        let current = generation
-        let delay = min(30, pow(2, Double(retry))); retry += 1
-        reconnectTask = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) } catch { return }
-            guard let self, self.generation == current else { return }
-            self.reconnectTask = nil
-            if let pending = self.refreshTask { await pending.value }
-            guard self.generation == current, !Task.isCancelled, self.connection != "signed-out", !self.socketOpen else { return }
-            self.refresh()
-        }
-    }
+
     private func saveLedger() {
         guard !scopeKey.isEmpty else { return }
         defaults.set(Array(ledger.attempted).sorted(), forKey: scopeKey + ".attempted")
@@ -478,6 +426,26 @@ private final class CompanionSpeechPanel: NSPanel {
         defaults.set(enabled, forKey: scopeKey + ".bubblePreviews")
         showBubblePreviews = enabled
     }
+    private func monitorBudget() {
+        budgetTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                guard let self else { return }
+                self.checkBudget()
+            }
+        }
+    }
+
+    private func checkBudget() {
+        guard budgetCheck == nil, notificationsEnabled, !isMuted else { return }
+        let current = generation
+        budgetCheck = Task { [weak self] in
+            guard let self, self.generation == current else { return }
+            await self.presentBudgetPause(generation: current)
+            if self.generation == current { self.budgetCheck = nil }
+        }
+    }
+
     // The server claims one attempt per account cycle across Agents and app restarts.
     // Permission/quiet mode are checked before claiming; an uncertain send is never retried.
     private func presentBudgetPause(generation current: UUID) async {
@@ -657,7 +625,7 @@ private final class CompanionSpeechPanel: NSPanel {
                 else { self.confirmationFailures.insert(item.key) }
             }
             // Let the server resolve the item without holding the submit lock through a refresh.
-            if self.refreshTask == nil { self.refresh() } else { self.scheduleRefresh() }
+            self.attention?.refresh()
         }
     }
 
@@ -673,7 +641,6 @@ private final class CompanionSpeechPanel: NSPanel {
             panel.level = .floating; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel.hidesOnDeactivate = false; panel.isMovableByWindowBackground = true
             panel.acceptsMouseMovedEvents = true
-            panel.contentView = NSHostingView(rootView: CompanionPanelView(model: self).focusEffectDisabled())
             self.panel = panel
             observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
                 Task { @MainActor [weak self] in
@@ -683,9 +650,13 @@ private final class CompanionSpeechPanel: NSPanel {
             })
         }
         guard let pet, let panel else { return }
+        // Focus belongs to this presentation. The chat owns its draft across presentations.
+        panel.contentView = NSHostingView(rootView: CompanionPanelView(model: self).focusEffectDisabled())
         let target = NSPoint(x: pet.frame.maxX - panel.frame.width - 10, y: pet.frame.maxY + 8)
         panel.setFrameOrigin(clamped(target, size: panel.frame.size)); panel.makeKeyAndOrderFront(nil)
         loadApprovalContexts()
+        // Outside-click monitors bypass NSWindow's own mouse-event filtering.
+        guard !panel.ignoresMouseEvents else { return }
         let mouseDown: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         if let monitor = NSEvent.addLocalMonitorForEvents(matching: mouseDown, handler: { [weak self] event in
             if let self, event.window !== self.panel, event.window !== self.pet { self.dismissUsageOrPanel() }
@@ -703,7 +674,10 @@ private final class CompanionSpeechPanel: NSPanel {
         clearApprovalContexts()
         for monitor in panelClickMonitors { NSEvent.removeMonitor(monitor) }
         panelClickMonitors.removeAll()
+        // A hidden SwiftUI editor must not regain the key window on a late receipt.
+        panel?.makeFirstResponder(nil)
         panel?.orderOut(nil)
+        panel?.contentView = nil
     }
     @objc func togglePetVisibility() { setPetVisible(!petVisible) }
     func setPetVisible(_ visible: Bool) {

@@ -341,7 +341,11 @@ internal sealed class DesktopWindow : Window
             };
             toast.Click += (_, _) => notifications?.SetToastEnabled(!toast.Checked);
         }
-        Activated += (_, _) => pet?.RefreshViewedConversation();
+        Activated += (_, _) => {
+            // A system toast may be in flight even if the pet window is hidden.
+            Pets?.InterruptDelivery();
+            pet?.RefreshViewedConversation();
+        };
         PreviewKeyDown += CloseOnShortcut;
         Loaded += Start;
     }

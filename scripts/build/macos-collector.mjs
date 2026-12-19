@@ -108,6 +108,7 @@ const sources = [
   'apps/desktop/native/DesktopAttachments.swift',
   'apps/desktop/native/CompanionState.swift',
   'apps/desktop/native/CompanionChat.swift',
+  'apps/desktop/native/CompanionAttention.swift',
   'apps/desktop/native/CompanionDelivery.swift',
   'apps/desktop/native/CompanionUsage.swift',
   'apps/desktop/native/DesktopCompanion.swift',

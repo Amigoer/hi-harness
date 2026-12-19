@@ -55,6 +55,15 @@ Check(!await chat.Send(default, (_, _, body) => {
     throw new System.Net.Http.HttpRequestException("rejected", null, System.Net.HttpStatusCode.Forbidden);
 }));
 Check(chat.Error == PetSendError.Unconfirmed);
+// An explicitly rejected edit does not resolve the first submission either.
+chat.Edit("different");
+Check(!await chat.Send(default, (_, _, body) => {
+    if (body == null) return Task.FromResult(JsonSerializer.SerializeToElement(new { conversationId = "main_1" }));
+    Check(JsonSerializer.SerializeToElement(body).GetProperty("clientMessageId").GetString() != attempts[0]);
+    throw new System.Net.Http.HttpRequestException("rejected", null, System.Net.HttpStatusCode.BadRequest);
+}));
+Check(chat.Error == PetSendError.Rejected && chat.Draft == "different");
+chat.Edit(text);
 Check(await chat.Send(default, Request));
 Check(reopened[^1] == ("", false, false));
 chat.Edit(text);

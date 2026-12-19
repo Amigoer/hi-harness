@@ -103,6 +103,7 @@ enum CollectorApp {
             model.onOpen = { _ in opened = true }
             model.isForeground = { false }
             do {
+                try await checkReconnect(accounts, config)
                 try model.setPetScale(0.25)
                 precondition(model.petScale == 0.25)
                 try model.setPetScale(5)
@@ -149,7 +150,7 @@ enum CollectorApp {
                 guard model.items.isEmpty && model.speech == nil && !opened else { throw NSError(domain: "shutdown-revived", code: 4) }
                 guard app.windows.isEmpty else { throw NSError(domain: "shutdown-created-window", code: 5) }
                 let after = try await accounts.request("/test/status") as! [String: Any]
-                guard after["notificationRequests"] as? Int == 2 else { throw NSError(domain: "shutdown-restarted-requests", code: 6) }
+                guard after["notificationRequests"] as? Int == 6 else { throw NSError(domain: "shutdown-restarted-requests", code: 6) }
                 model.close()
                 print("native companion shutdown passed")
                 exit(0)
@@ -161,6 +162,32 @@ enum CollectorApp {
         }
         app.run()
     }
+    @MainActor static func checkReconnect(_ accounts: DesktopAccounts, _ config: CollectorConfig) async throws {
+        var ledger = CompanionLedger()
+        var cursors: [String] = []
+        var fresh: [String] = []
+        var disconnected = false
+        let feed = CompanionAttention(accounts: accounts, config: config) { event in
+            switch event {
+            case .snapshot(let snapshot):
+                cursors.append(snapshot.cursor)
+                fresh += ledger.receive(snapshot.items).map(\.key)
+            case .disconnected:
+                ledger.disconnected()
+                disconnected = true
+            case .signedOut:
+                preconditionFailure("Socket loss must preserve the account")
+            }
+        }
+        defer { feed.close() }
+        feed.refresh()
+        try await until { disconnected }
+        _ = try await accounts.request("/test/stale", post: true)
+        try await until { cursors.count >= 3 }
+        precondition(cursors == ["phase-1", "phase-3", "phase-4"], "Unexpected reads: \(cursors)")
+        precondition(fresh == ["fresh"], "The reconnect baseline must not replay missed items: \(fresh)")
+    }
+
     @MainActor static func until(_ predicate: () -> Bool) async throws {
         for _ in 0..<100 {
             if predicate() { return }

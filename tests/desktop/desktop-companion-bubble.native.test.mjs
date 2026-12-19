@@ -2,22 +2,50 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, rm, cp } from 'node:fs/promises';
+import { buildNativeCompanion } from '../support/native-companion.mjs';
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { bundlePetFixture, petFixture } from '../support/pet-fixture.mjs';
 
+const enabled = process.platform === 'darwin' && process.env.HH_NATIVE_COMPANION_UI === '1';
+const exec = promisify(execFile);
+let directory;
+let binary;
+
+// A cold Swift module cache must not consume the interaction timeout.
+test.before(
+  async (t) => {
+    if (!enabled) return;
+    directory = await mkdtemp(join(tmpdir(), 'hh-companion-transport-'));
+    binary = await buildNativeCompanion({
+      directory,
+      name: 'CompanionAcceptance',
+      identifier: 'dev.hh.companion-acceptance',
+      source: 'tests/desktop/native-companion-transport.swift',
+      signal: t.signal,
+      async resources(path) {
+        await bundlePetFixture(join(path, 'companion/default-pet'));
+        await cp('apps/desktop/public/hh-app-icon.png', join(path, 'HHStatusIcon.png'));
+      },
+    });
+  },
+  { timeout: 90000 },
+);
+test.after(async () => {
+  if (directory) await rm(directory, { recursive: true, force: true });
+});
+
 test(
   'native companion only speaks in background, opens and reads items, and isolates a PA switch',
   {
-    skip: process.platform !== 'darwin' || process.env.HH_NATIVE_COMPANION_UI !== '1',
+    skip: !enabled,
     timeout: 90000,
   },
   async (t) => {
     const { createServer } = await import('node:http');
     const { createRequire } = await import('node:module');
-    const { mkdir, writeFile } = await import('node:fs/promises');
     const require = createRequire(new URL('../../packages/gateway/package.json', import.meta.url));
     const { WebSocketServer } = require('ws');
     const requests = [];
@@ -28,6 +56,7 @@ test(
     let reconnectItems;
     const connected = Promise.withResolvers();
     const revealed = Promise.withResolvers();
+    const pendingChat = Promise.withResolvers();
     let notificationsOffline = false;
     const delivery = (state) => ({
       state,
@@ -88,6 +117,10 @@ test(
         reconnectItems = [
           { ...item('missed'), outputRequestId: 'missed', outputChannels: ['companion_bubble'] },
         ];
+        return res.end('{}');
+      }
+      if (req.url === '/fixture/blurred') {
+        (await pendingChat.promise).end(JSON.stringify({ messageId: 'accepted' }));
         return res.end('{}');
       }
       if (req.url === '/fixture/revealed') {
@@ -204,6 +237,7 @@ test(
           assert.equal(message.text, expected[sent.length]);
           assert.ok(message.clientMessageId);
           sent.push(message.clientMessageId);
+          if (message.text === 'switch away') return pendingChat.resolve(res);
           if (sent.length === 1) failLookup = true;
           res.end(JSON.stringify(sent.length === 1 ? {} : { messageId: 'accepted' }));
         });
@@ -271,7 +305,7 @@ test(
       } else
         res.end(
           JSON.stringify({
-            cursor: 'fixture-cursor',
+            cursor: 'phase-' + phase,
             runningCount: req.headers['x-agent-id'] === 'second' ? 0 : 1,
             queuedCount: 0,
             activeWork:
@@ -347,12 +381,13 @@ test(
           }),
         );
         if (reconnectItems) connected.resolve(socket);
-        if (input.agentId === 'first') {
-          if (phase === 0) phase = 1;
+        // An advance can race the subscription between the initial HTTP read and WS auth.
+        if (input.agentId === 'first' && phase === 0) phase = 1;
+        const cursor = 'phase-' + phase;
+        if (!reconnectItems && input.cursor !== cursor)
           socket.send(
-            JSON.stringify({ type: 'invalidate', cursor: 'next', conversationIds: ['first-chat'] }),
+            JSON.stringify({ type: 'invalidate', cursor, conversationIds: ['first-chat'] }),
           );
-        }
       }),
     );
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -361,52 +396,6 @@ test(
       await new Promise((resolve) => sockets.close(resolve));
       await new Promise((resolve) => server.close(resolve));
     });
-    const directory = await mkdtemp(join(tmpdir(), 'hh-companion-transport-'));
-    t.after(() => rm(directory, { recursive: true, force: true }));
-    const app = join(directory, 'CompanionAcceptance.app');
-    const binary = join(app, 'Contents/MacOS/CompanionAcceptance');
-    await mkdir(join(app, 'Contents/MacOS'), { recursive: true });
-    await bundlePetFixture(join(app, 'Contents/Resources/companion/default-pet'));
-    await cp(
-      'apps/desktop/public/hh-app-icon.png',
-      join(app, 'Contents/Resources/HHStatusIcon.png'),
-    );
-    await writeFile(
-      join(app, 'Contents/Info.plist'),
-      '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.hh.companion-acceptance</string><key>CFBundleExecutable</key><string>CompanionAcceptance</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>',
-    );
-    const exec = promisify(execFile);
-    await exec(
-      'xcrun',
-      [
-        'swiftc',
-        '-target',
-        process.arch === 'arm64' ? 'arm64-apple-macos14.0' : 'x86_64-apple-macos14.0',
-        ...[
-          'DesktopLanguage',
-          'DesktopStorage',
-          'DesktopEdition',
-          'RuntimeLog',
-          'CompanionState',
-          'CompanionChat',
-          'CompanionDelivery',
-          'CompanionUsage',
-          'CompanionView',
-          'CompanionSprite',
-          'PetDefinition',
-          'DesktopPets',
-          'DesktopCompanion',
-          'DesktopIdentity',
-          'DesktopAccounts',
-          'DesktopSync',
-        ].map((file) => 'apps/desktop/native/' + file + '.swift'),
-        'tests/desktop/native-companion-transport.swift',
-        '-o',
-        binary,
-      ],
-      { signal: t.signal },
-    );
-    await exec('codesign', ['--force', '--sign', '-', app]);
     const origin = 'http://127.0.0.1:' + server.address().port;
     const preferences = join(directory, 'pets', createHash('sha256').update(origin).digest('hex'));
     await mkdir(preferences, { recursive: true });
@@ -414,6 +403,7 @@ test(
     await writeFile(join(directory, 'startup-pet.json'), '{"frames":[],"durationsMs":[]}');
     const result = await exec(binary, [origin, directory, locale], {
       signal: t.signal,
+      env: { ...process.env, HOME: directory, CFFIXED_USER_HOME: directory },
     });
     assert.match(result.stdout, /native companion transport passed/);
     assert.equal(

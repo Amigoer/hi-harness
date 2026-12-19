@@ -93,6 +93,48 @@ async function fixture(t) {
   return { state, deps, service, create, request, storage };
 }
 
+test('desktop previews preserve complete emoji and leave the full conversation text intact', async (t) => {
+  for (const size of [158, 159, 160]) {
+    const f = await fixture(t);
+    const prefix = '字'.repeat(size);
+    const text = prefix + '😀more';
+    const expected = size === 158 ? prefix + '😀' : prefix;
+    const r = await settled(f.service, (await f.request(text)).requestId);
+    assert.equal(r.expression.conversation, text);
+    assert.equal(r.expression.preview, expected);
+    const snapshot = await f.service.attention(context, { items: [] });
+    assert.equal(snapshot.items[0].summary, expected);
+    const claim = await f.service.claim(context, r.requestId, 'companion_bubble');
+    assert.equal(claim.preview, expected);
+  }
+});
+
+test('legacy desktop previews cut through an emoji are safe in both attention and claim', async (t) => {
+  const f = await fixture(t);
+  const prefix = 'a'.repeat(159);
+  const text = prefix + '😀';
+  const r = await settled(f.service, (await f.request(text)).requestId);
+  await f.storage.transaction(context, async (tx) => {
+    const row = await tx.get('output-requests', r.requestId);
+    row.value.expression.preview = text.slice(0, 160);
+    await tx.put('output-requests', {
+      id: r.requestId,
+      expectedRevision: row.revision,
+      value: row.value,
+    });
+  });
+  assert.equal((await f.service.get(context, r.requestId)).expression.preview, prefix);
+  f.deps.describe = async () => ({ title: 'Side\ud83d', purpose: 'history' });
+  const snapshot = await f.service.attention(context, { items: [] });
+  assert.equal(snapshot.items[0].summary, prefix);
+  assert.equal(snapshot.items[0].title, 'Side');
+  assert.equal(snapshot.items[0].sourceLabel, 'Side');
+  assert.equal(snapshot.items[0].presentation.conversationTitle, 'Side');
+  const claim = await f.service.claim(context, r.requestId, 'desktop_notification');
+  assert.equal(claim.preview, prefix);
+  assert.equal((await f.service.get(context, r.requestId)).expression.conversation, text);
+});
+
 test('desktop claim is exclusive across clients and channels; accepted never downgrades to failed', async (t) => {
   const f = await fixture(t);
   const r = await settled(f.service, (await f.request()).requestId);
