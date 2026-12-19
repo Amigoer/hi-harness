@@ -17,8 +17,6 @@ import {
   loadInstalledPlugins,
 } from '../../packages/plugin-sdk/dist/index.js';
 const { zipSync } = createRequire(resolve('packages/plugin-sdk/package.json'))('fflate');
-// A 1x1 lossless WebP, independent of the bundled themes.
-const previewWebp = Buffer.from('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', 'base64');
 const manifest = {
   kind: 'theme',
   contractVersion: 1,
@@ -26,6 +24,8 @@ const manifest = {
   version: '1.0.0',
   name: 'Sample',
 };
+// A 1x1 lossless WebP, independent of the bundled themes.
+const previewWebp = Buffer.from('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', 'base64');
 const context = (accountId) => ({ scope: { accountId, tenantId: 'test', agentId: 'main' } });
 const archive = (theme) => zipSync({ 'theme.json': Buffer.from(JSON.stringify(theme)) });
 test('declarative themes register without loading code and imports are account scoped', async (t) => {
@@ -320,6 +320,34 @@ test('local selection survives restart, protects replacements and resets only on
   assert.equal((await open().catalog(ctx)).currentId, 'official-default');
   assert.equal(changes.length, 5);
   stop();
+});
+test('installing a custom theme cannot reactivate a retired built-in selection', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-retired-theme-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const builtin = { manifest, builtin: true, contentDigest: 'a'.repeat(64) };
+  const old = createManagedThemes(
+    { reserved: (id) => id === manifest.id, catalog: async () => [builtin] },
+    root,
+  );
+  const open = () => createManagedThemes({ reserved: () => false, catalog: async () => [] }, root);
+  for (const startup of [true, false]) {
+    const ctx = context(startup ? 'desktop' : 'agent');
+    await old.apply(ctx, manifest.id, builtin.contentDigest);
+    const themes = open();
+    if (startup) {
+      assert.equal((await themes.catalog(ctx)).currentId, 'official-default');
+      const { assetDirectory } = await import('../../packages/plugin-sdk/dist/asset-packages.js');
+      assert.equal(
+        await readFile(join(assetDirectory(root, ctx), 'current.txt'), 'utf8'),
+        'official-default',
+      );
+    }
+    const item = await themes.importArchive(ctx, archive(manifest), null);
+    assert.equal((await open().catalog(ctx)).currentId, 'official-default');
+    await themes.apply(ctx, manifest.id, item.contentDigest);
+    await themes.importArchive(ctx, archive(manifest), null);
+    assert.equal((await open().catalog(ctx)).currentId, manifest.id);
+  }
 });
 test('reading an incompatible archive never permits overwriting it without removal', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hh-theme-legacy-'));
