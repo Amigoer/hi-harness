@@ -2566,25 +2566,6 @@ function PersonalAgentApp({
               onNavigate={navigate}
               onClose={closeSettings}
               storageSpaceAvailable={storageSpaceAvailable}
-              headingActions={
-                showStorageSpace && (
-                  <button
-                    type="button"
-                    className="icon-button storage-refresh"
-                    aria-label={
-                      storageSpace.busy === 'refresh'
-                        ? t('settings.App.refreshing2')
-                        : t('settings.App.refreshStorage')
-                    }
-                    aria-busy={storageSpace.busy === 'refresh'}
-                    data-ui-tooltip={t('settings.App.refreshStorage')}
-                    disabled={Boolean(storageSpace.busy)}
-                    onClick={storageSpace.refresh}
-                  >
-                    <Icon name="refresh" />
-                  </button>
-                )
-              }
               connectionsNeedAttention={connectorCli.needsAttention}
               runtimeCountRef={setRuntimeCountSlot}
               extraPages={pages.items.filter((item) => item.id.includes(':'))}

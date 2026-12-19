@@ -5107,9 +5107,6 @@ button.processing-bubble > svg:last-child {
   font-size: 12px;
   color: var(--muted);
 }
-.settings-heading:has(.plugin-install-actions) {
-  container-type: inline-size;
-}
 .plugin-install-actions {
   --hh-icon-size: 15px;
   --hh-button-height: var(--hh-button-height-sm);
@@ -5690,6 +5687,7 @@ button.processing-bubble > svg:last-child {
   min-height: 0;
 }
 .settings-heading {
+  container-type: inline-size;
   display: flex;
   align-items: center;
   justify-content: space-between;

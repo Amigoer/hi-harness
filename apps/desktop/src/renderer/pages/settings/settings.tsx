@@ -60,7 +60,6 @@ export function SettingsDialog({
   extraPages,
   connectionsNeedAttention,
   storageSpaceAvailable,
-  headingActions,
   runtimeCountRef,
   detailHostRef,
 }: {
@@ -71,7 +70,6 @@ export function SettingsDialog({
   extraPages: PluginUiItem[];
   connectionsNeedAttention?: boolean;
   storageSpaceAvailable: boolean;
-  headingActions?: ReactNode;
   detailHostRef(slot: HTMLDivElement | null): void;
   runtimeCountRef(slot: HTMLSpanElement | null): void;
 }) {
@@ -183,7 +181,6 @@ export function SettingsDialog({
               ref={page === 'runtime' ? runtimeCountRef : setHeadingSlot}
             />
             <div className="settings-heading-actions">
-              {headingActions}
               <div className="settings-page-actions" ref={setActionSlot} />
               <IconButton label={t('settings.close')} icon="close" onClick={onClose} />
             </div>
