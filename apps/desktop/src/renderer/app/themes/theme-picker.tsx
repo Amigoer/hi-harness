@@ -17,6 +17,7 @@ import {
   previewWallpaper,
   changeTheme,
   selectTheme,
+  cancelPendingSelection,
   useThemeCatalog,
   current,
   personalize,
@@ -75,6 +76,7 @@ export function ThemePicker({
     setError('');
     return () => {
       alive.current = false;
+      cancelPendingSelection();
       releaseImages([current(), selected()]);
     };
   }, [identity]);

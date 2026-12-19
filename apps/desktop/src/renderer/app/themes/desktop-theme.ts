@@ -3,6 +3,7 @@ import type { ThemeCatalogItem } from '@hi-harness/contracts';
 import { useSyncExternalStore } from 'react';
 import {
   saveOverrides,
+  withOverrides,
   releaseImages,
   assetUrl,
   initialSkin,
@@ -88,25 +89,32 @@ export function useThemeCatalog() {
 }
 type ThemeSession = {
   apply: (id: string, digest: string) => Promise<unknown>;
-  reload: () => Promise<void>;
+  reload: (prepared?: Skin, refresh?: boolean) => Promise<void>;
   change: (action: () => Promise<unknown>, prepared?: Skin) => Promise<void>;
 };
 let session: ThemeSession | undefined;
+let selectionRevision = 0;
+export function cancelPendingSelection() {
+  selectionRevision++;
+}
 export async function selectTheme(item: ThemeCatalogItem, prepared?: Skin) {
   const owner = session;
   const identity = desktopIdentity();
   if (!owner) throw new Error('theme_unavailable');
+  const ticket = ++selectionRevision;
   // Validate and decode before changing the persisted selection.
   const next = prepared ?? (await readTheme(item, identity));
+  if (ticket !== selectionRevision) return;
   if (owner !== session || identity !== desktopIdentity()) throw new Error('identity_changed');
   await owner.change(() => owner.apply(item.manifest.id, item.contentDigest), next);
 }
 export async function changeTheme(action: () => Promise<unknown>) {
   if (!session) throw new Error('theme_unavailable');
+  cancelPendingSelection();
   await session.change(action);
 }
 export async function refreshThemes() {
-  await session?.reload();
+  await session?.reload(undefined, true);
 }
 
 export function connectThemes({
@@ -120,7 +128,7 @@ export function connectThemes({
   let catalogRevision = 0;
   let changing = false;
   // Every notification supersedes pending reads, including a startup read.
-  async function reload(prepared?: Skin) {
+  async function reload(prepared?: Skin, refresh = false) {
     const ticket = ++catalogRevision;
     const identity = desktopIdentity();
     const valid = () => ticket === catalogRevision && identity === desktopIdentity();
@@ -130,7 +138,17 @@ export function connectThemes({
       showCatalog({ items, failed: false });
       const item = items.find((entry) => !entry.invalid && entry.manifest.id === currentId);
       if (!item) throw new Error('theme_unavailable');
-      if (active.item?.contentDigest === item.contentDigest) return;
+      if (active.item?.contentDigest === item.contentDigest) {
+        if (!refresh) return;
+        await writes;
+        const pending = writes;
+        const updated = await withOverrides(active.source ?? active, identity);
+        if (!valid() || pending !== writes || preview) return;
+        active = updated;
+        previewTheme();
+        releaseImages([active]);
+        return;
+      }
       let next: Skin;
       try {
         next =

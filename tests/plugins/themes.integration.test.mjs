@@ -743,7 +743,12 @@ async function desktopFixture(t, intercept = () => {}) {
     close();
     rememberIdentity({ revision: null, session: null });
   });
-  const globals = { document: new EventTarget(), window: new EventTarget() };
+  class TestImage {
+    naturalWidth = 1;
+    naturalHeight = 1;
+    async decode() {}
+  }
+  const globals = { document: new EventTarget(), window: new EventTarget(), Image: TestImage };
   for (const [key, value] of Object.entries(globals)) {
     const old = Object.getOwnPropertyDescriptor(globalThis, key);
     Object.defineProperty(globalThis, key, { value, configurable: true });
@@ -791,6 +796,73 @@ async function desktopFixture(t, intercept = () => {}) {
     ctx,
   };
 }
+
+test('a slow selection cannot override a newer choice or outlive the picker', async (t) => {
+  const loading = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const { b, selectTheme, current, themes, ctx } = await desktopFixture(t, async (url) => {
+    if (url.endsWith('/alternate/preferences')) {
+      loading.resolve();
+      await resume.promise;
+    }
+  });
+  const newer = await themes.importArchive(ctx, archive({ ...manifest, id: 'newer' }), null);
+  const applied = [];
+  themes.subscribe(ctx, () => applied.push('change'));
+  const slow = selectTheme(b);
+  await loading.promise;
+  await selectTheme(newer);
+  resume.resolve();
+  await slow;
+  assert.equal(current().theme.id, 'newer');
+  assert.equal(applied.length, 1);
+  const { cancelPendingSelection } = await import(
+    '../../apps/desktop/dist/renderer/app/themes/desktop-theme.js'
+  );
+  const leaving = selectTheme(b);
+  cancelPendingSelection();
+  await leaving;
+  assert.equal((await themes.catalog(ctx)).currentId, 'newer');
+});
+
+test('a wallpaper edit preserves another window’s color and refresh reads it back', async (t) => {
+  const { customWallpaper } = await import(
+    '../../apps/desktop/dist/renderer/app/themes/catalog.js'
+  );
+  const { a, themes, ctx, current, personalize, edit, refreshThemes } = await desktopFixture(t);
+  const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
+  await personalize(customWallpaper(current(), 'light', new Blob([gif], { type: 'image/gif' })));
+  await edit('#AABB29');
+  const read = async () =>
+    JSON.parse(
+      Buffer.from(
+        unzipSync(await themes.preferences(ctx, a.manifest.id, a.contentDigest))[
+          'preferences.json'
+        ],
+      ),
+    );
+  const other = await read();
+  other.colors.mainChatCardColor = '#777777';
+  other.light.opacity = 0.7;
+  other.colors.accent = 'green';
+  await themes.savePreferences(
+    ctx,
+    zipSync({ 'preferences.json': Buffer.from(JSON.stringify(other)) }),
+  );
+  const skin = current();
+  const chat = { ...skin.theme.light.backgrounds.chat, blur: 1 };
+  await personalize({ ...skin, theme: { ...skin.theme, light: { backgrounds: { chat } } } });
+  other.light.blur = 1;
+  assert.deepEqual(await read(), other);
+  await edit('#334455');
+  other.colors.mainChatCardColor = '#334455';
+  assert.deepEqual(await read(), other);
+  await refreshThemes();
+  assert.deepEqual(current().theme.appearance, other.colors);
+  assert.equal(current().theme.light.backgrounds.chat.opacity, 0.7);
+  await personalize(current().source);
+  assert.equal((await themes.preferences(ctx, a.manifest.id, a.contentDigest)).length, 0);
+});
 
 test('selection checks the target before applying and reuses the decoded theme', async (t) => {
   let reads = 0;
