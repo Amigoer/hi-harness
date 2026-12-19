@@ -301,27 +301,31 @@ export function createVoiceCallService(
   const scheduledTimers = new Map<string, RequestContext>();
   const inFlight = new Map<string, Promise<void>>();
   const controllers = new Set<AbortController>();
-  const verificationLocks = new Map<string, Promise<void>>();
+  const principalLocks = new Map<string, Promise<void>>();
 
   function tx<T>(context: RequestContext, fn: (t: StorageTransaction) => Promise<T>): Promise<T> {
     return deps.storage.transaction(context, fn);
   }
 
-  async function withVerificationLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
-    const previous = verificationLocks.get(key) ?? Promise.resolve();
+  function principalLockKey(kind: 'settings' | 'verification', context: RequestContext): string {
+    return `${kind}:${dataScopeKey(context.scope)}:${context.principalId}`;
+  }
+
+  async function withPrincipalLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const previous = principalLocks.get(key) ?? Promise.resolve();
     let release!: () => void;
     const current = new Promise<void>((resolve) => {
       release = resolve;
     });
     const tail = previous.then(() => current);
-    verificationLocks.set(key, tail);
+    principalLocks.set(key, tail);
     await previous;
     try {
       return await fn();
     } finally {
       release();
-      if (verificationLocks.get(key) === tail) {
-        verificationLocks.delete(key);
+      if (principalLocks.get(key) === tail) {
+        principalLocks.delete(key);
       }
     }
   }
@@ -543,11 +547,17 @@ export function createVoiceCallService(
     };
   }
 
-  async function readStoredSettings(context: RequestContext): Promise<StoredVoiceCallSettings> {
+  async function readStoredSettingsRow(
+    context: RequestContext,
+  ): Promise<{ settings: StoredVoiceCallSettings; revision: number | null }> {
     const row = await tx(context, (t) =>
       t.get<StoredVoiceCallSettings>(SETTINGS_COLLECTION, context.principalId),
     );
-    return normalizeSettings(row?.value);
+    return { settings: normalizeSettings(row?.value), revision: row?.revision ?? null };
+  }
+
+  async function readStoredSettings(context: RequestContext): Promise<StoredVoiceCallSettings> {
+    return (await readStoredSettingsRow(context)).settings;
   }
 
   async function toPublicSettings(
@@ -1265,166 +1275,174 @@ export function createVoiceCallService(
         return toPublicSettings(context, stored);
       }
 
-      const previous = await readStoredSettings(context);
-      let nextProviderSelection = previous.provider;
-      let providerChanged = false;
-      let validatedProvider: VoiceCallProvider | null = null;
-      let pendingSecrets: Record<string, string> = {};
+      // Serialize read-modify-write updates per principal so concurrent partial updates
+      // (for example two quiet-hour edits) cannot overwrite each other.
+      return withPrincipalLock(principalLockKey('settings', context), async () => {
+        const { settings: previous, revision: previousRevision } =
+          await readStoredSettingsRow(context);
+        let nextProviderSelection = previous.provider;
+        let providerChanged = false;
+        let validatedProvider: VoiceCallProvider | null = null;
+        let pendingSecrets: Record<string, string> = {};
 
-      if (update.provider !== undefined) {
-        const built = buildStoredProviderSelection(update.provider);
-        nextProviderSelection = built?.selection ?? null;
-        validatedProvider = built?.provider ?? null;
-        providerChanged =
-          previous.provider?.id !== nextProviderSelection?.id ||
-          previous.provider?.targetFingerprint !== nextProviderSelection?.targetFingerprint;
-        if (built) {
-          pendingSecrets = validateProviderSecrets(built.provider, update.provider?.secrets);
+        if (update.provider !== undefined) {
+          const built = buildStoredProviderSelection(update.provider);
+          nextProviderSelection = built?.selection ?? null;
+          validatedProvider = built?.provider ?? null;
+          providerChanged =
+            previous.provider?.id !== nextProviderSelection?.id ||
+            previous.provider?.targetFingerprint !== nextProviderSelection?.targetFingerprint;
+          if (built) {
+            pendingSecrets = validateProviderSecrets(built.provider, update.provider?.secrets);
+          }
         }
-      }
 
-      const nextPhone =
-        update.phoneNumber !== undefined ? update.phoneNumber : previous.phoneNumber;
-      const phoneChanged =
-        update.phoneNumber !== undefined && update.phoneNumber !== previous.phoneNumber;
-      const previousTrustKey = computeTrustKey(previous.phoneNumber, previous.provider);
-      const nextTrustKey = computeTrustKey(nextPhone, nextProviderSelection);
-      const trustBoundaryChanged =
-        phoneChanged || providerChanged || previousTrustKey !== nextTrustKey;
+        const nextPhone =
+          update.phoneNumber !== undefined ? update.phoneNumber : previous.phoneNumber;
+        const phoneChanged =
+          update.phoneNumber !== undefined && update.phoneNumber !== previous.phoneNumber;
+        const previousTrustKey = computeTrustKey(previous.phoneNumber, previous.provider);
+        const nextTrustKey = computeTrustKey(nextPhone, nextProviderSelection);
+        const trustBoundaryChanged =
+          phoneChanged || providerChanged || previousTrustKey !== nextTrustKey;
 
-      const nextVerified =
-        !trustBoundaryChanged && Boolean(nextTrustKey) && isVerifiedForCurrentBoundary(previous);
-      const nextVerifiedAt = nextVerified ? previous.verifiedAt : null;
-      const nextVerifiedTrustKey = nextVerified ? nextTrustKey : null;
+        const nextVerified =
+          !trustBoundaryChanged && Boolean(nextTrustKey) && isVerifiedForCurrentBoundary(previous);
+        const nextVerifiedAt = nextVerified ? previous.verifiedAt : null;
+        const nextVerifiedTrustKey = nextVerified ? nextTrustKey : null;
 
-      const nextQuietHours: VoiceCallQuietHours = {
-        mode: update.quietHours?.mode ?? previous.quietHours.mode,
-        quietStart: update.quietHours?.quietStart ?? previous.quietHours.quietStart,
-        quietStartMinute:
-          update.quietHours?.quietStartMinute ?? previous.quietHours.quietStartMinute,
-        quietEnd: update.quietHours?.quietEnd ?? previous.quietHours.quietEnd,
-        quietEndMinute: update.quietHours?.quietEndMinute ?? previous.quietHours.quietEndMinute,
-      };
-      validateQuietHours(nextQuietHours);
+        const nextQuietHours: VoiceCallQuietHours = {
+          mode: update.quietHours?.mode ?? previous.quietHours.mode,
+          quietStart: update.quietHours?.quietStart ?? previous.quietHours.quietStart,
+          quietStartMinute:
+            update.quietHours?.quietStartMinute ?? previous.quietHours.quietStartMinute,
+          quietEnd: update.quietHours?.quietEnd ?? previous.quietHours.quietEnd,
+          quietEndMinute: update.quietHours?.quietEndMinute ?? previous.quietHours.quietEndMinute,
+        };
+        validateQuietHours(nextQuietHours);
 
-      const nextEvents: VoiceCallSettings['events'] = {
-        approvalPending: update.events?.approvalPending ?? previous.events.approvalPending,
-        approvalDelayMinutes:
-          update.events?.approvalDelayMinutes ?? previous.events.approvalDelayMinutes,
-        urgentAlert: update.events?.urgentAlert ?? previous.events.urgentAlert,
-        taskAttention: update.events?.taskAttention ?? previous.events.taskAttention,
-      };
+        const nextEvents: VoiceCallSettings['events'] = {
+          approvalPending: update.events?.approvalPending ?? previous.events.approvalPending,
+          approvalDelayMinutes:
+            update.events?.approvalDelayMinutes ?? previous.events.approvalDelayMinutes,
+          urgentAlert: update.events?.urgentAlert ?? previous.events.urgentAlert,
+          taskAttention: update.events?.taskAttention ?? previous.events.taskAttention,
+        };
 
-      let nextEnabled = update.enabled !== undefined ? update.enabled : previous.enabled;
-      if (!nextPhone || !nextVerified || !nextProviderSelection) {
-        if (update.enabled === true) {
-          throw new ApplicationError(
-            'invalid_request',
-            !nextPhone
-              ? 'Enter and verify a phone number before enabling phone calls'
-              : !nextProviderSelection
-                ? 'Configure a voice call provider before enabling phone calls'
-                : 'Verify your phone number for the current voice provider before enabling phone calls',
-          );
+        let nextEnabled = update.enabled !== undefined ? update.enabled : previous.enabled;
+        if (!nextPhone || !nextVerified || !nextProviderSelection) {
+          if (update.enabled === true) {
+            throw new ApplicationError(
+              'invalid_request',
+              !nextPhone
+                ? 'Enter and verify a phone number before enabling phone calls'
+                : !nextProviderSelection
+                  ? 'Configure a voice call provider before enabling phone calls'
+                  : 'Verify your phone number for the current voice provider before enabling phone calls',
+            );
+          }
+          nextEnabled = false;
         }
-        nextEnabled = false;
-      }
 
-      if (nextEnabled) {
-        const resolved = await resolveProviderRuntime(
-          context,
-          nextProviderSelection,
-          pendingSecrets,
-        );
-        if (!resolved) {
-          throw new ApplicationError(
-            'invalid_request',
-            'Voice call provider credentials are incomplete',
+        if (nextEnabled) {
+          const resolved = await resolveProviderRuntime(
+            context,
+            nextProviderSelection,
+            pendingSecrets,
           );
+          if (!resolved) {
+            throw new ApplicationError(
+              'invalid_request',
+              'Voice call provider credentials are incomplete',
+            );
+          }
         }
-      }
 
-      // All validation has passed; write new destination secrets with rollback before committing settings,
-      // and purge the previous destination's secrets only after the settings transaction succeeds.
-      const rollbackSecrets =
-        validatedProvider && nextProviderSelection
-          ? await writeProviderSecretsWithRollback(
-              context,
-              validatedProvider,
-              nextProviderSelection.targetFingerprint,
-              pendingSecrets,
-            )
-          : async () => {};
+        // All validation has passed; write new destination secrets with rollback before committing settings,
+        // and purge the previous destination's secrets only after the settings transaction succeeds.
+        const rollbackSecrets =
+          validatedProvider && nextProviderSelection
+            ? await writeProviderSecretsWithRollback(
+                context,
+                validatedProvider,
+                nextProviderSelection.targetFingerprint,
+                pendingSecrets,
+              )
+            : async () => {};
 
-      let stored: StoredVoiceCallSettings;
-      try {
-        stored = await tx(context, async (t) => {
-          const row = await t.get<StoredVoiceCallSettings>(
-            SETTINGS_COLLECTION,
-            context.principalId,
-          );
-          const value: StoredVoiceCallSettings = {
-            enabled: nextEnabled,
-            phoneNumber: nextPhone,
-            phoneNumberVerified: nextVerified,
-            verifiedAt: nextVerifiedAt,
-            verifiedTrustKey: nextVerifiedTrustKey,
-            locale: update.locale ?? previous.locale,
-            provider: nextProviderSelection,
-            events: nextEvents,
-            quietHours: nextQuietHours,
-          };
-          await t.put(SETTINGS_COLLECTION, {
-            id: context.principalId,
-            expectedRevision: row?.revision ?? null,
-            value,
+        let stored: StoredVoiceCallSettings;
+        try {
+          stored = await tx(context, async (t) => {
+            const value: StoredVoiceCallSettings = {
+              enabled: nextEnabled,
+              phoneNumber: nextPhone,
+              phoneNumberVerified: nextVerified,
+              verifiedAt: nextVerifiedAt,
+              verifiedTrustKey: nextVerifiedTrustKey,
+              locale: update.locale ?? previous.locale,
+              provider: nextProviderSelection,
+              events: nextEvents,
+              quietHours: nextQuietHours,
+            };
+            // Compare against the revision every derived field was computed from, so a write
+            // outside this lock (such as confirming verification) is never silently overwritten.
+            await t.put(SETTINGS_COLLECTION, {
+              id: context.principalId,
+              expectedRevision: previousRevision,
+              value,
+            });
+            if (trustBoundaryChanged || !nextPhone) {
+              await t.delete(VERIFICATIONS_COLLECTION, context.principalId);
+            }
+            return value;
           });
-          if (trustBoundaryChanged || !nextPhone) {
-            await t.delete(VERIFICATIONS_COLLECTION, context.principalId);
+        } catch (error) {
+          await rollbackSecrets();
+          if (error instanceof ApplicationError && error.code === 'conflict') {
+            throw new ApplicationError(
+              'conflict',
+              'Voice call settings changed while saving. Reload the settings and try again.',
+            );
           }
-          return value;
-        });
-      } catch (error) {
-        await rollbackSecrets();
-        throw error;
-      }
-
-      if (providerChanged) {
-        await clearProviderSecrets(context, previous.provider);
-        const active = await loadActivePrincipalRecords(context);
-        const stalePlacedIds: string[] = [];
-        for (const record of active) {
-          if (
-            record.state === 'placed' &&
-            (record.providerId !== stored.provider?.id ||
-              record.providerTargetFingerprint !== stored.provider?.targetFingerprint)
-          ) {
-            cancelStatusPollTimers(context, record.callId);
-            stalePlacedIds.push(record.callId);
-          }
+          throw error;
         }
-        await retireFromActiveIndex(context, stalePlacedIds);
-      }
 
-      if (!stored.enabled) {
-        await cancelMatchingScheduled(context, () => true, 'settings_disabled');
-      } else if (
-        update.events?.approvalDelayMinutes !== undefined &&
-        update.events.approvalDelayMinutes !== previous.events.approvalDelayMinutes
-      ) {
-        await rescheduleMatchingApprovalCalls(
-          context,
-          (record) => record.triggerSource === 'policy',
-          stored.events.approvalDelayMinutes,
-        );
-      }
+        if (providerChanged) {
+          await clearProviderSecrets(context, previous.provider);
+          const active = await loadActivePrincipalRecords(context);
+          const stalePlacedIds: string[] = [];
+          for (const record of active) {
+            if (
+              record.state === 'placed' &&
+              (record.providerId !== stored.provider?.id ||
+                record.providerTargetFingerprint !== stored.provider?.targetFingerprint)
+            ) {
+              cancelStatusPollTimers(context, record.callId);
+              stalePlacedIds.push(record.callId);
+            }
+          }
+          await retireFromActiveIndex(context, stalePlacedIds);
+        }
 
-      return toPublicSettings(context, stored);
+        if (!stored.enabled) {
+          await cancelMatchingScheduled(context, () => true, 'settings_disabled');
+        } else if (
+          update.events?.approvalDelayMinutes !== undefined &&
+          update.events.approvalDelayMinutes !== previous.events.approvalDelayMinutes
+        ) {
+          await rescheduleMatchingApprovalCalls(
+            context,
+            (record) => record.triggerSource === 'policy',
+            stored.events.approvalDelayMinutes,
+          );
+        }
+
+        return toPublicSettings(context, stored);
+      });
     },
 
     async startVerification(context) {
-      const lockKey = `${dataScopeKey(context.scope)}:${context.principalId}`;
-      return withVerificationLock(lockKey, async () => {
+      return withPrincipalLock(principalLockKey('verification', context), async () => {
         const settings = await readStoredSettings(context);
         if (!settings.phoneNumber) {
           throw new ApplicationError('invalid_request', 'Save a phone number before verifying it');

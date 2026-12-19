@@ -71,6 +71,18 @@ function findFieldInput(labelText) {
   return input;
 }
 
+function timeTriggerLabel(rowLabel) {
+  const trigger = findRow(rowLabel).querySelector('.settings-time-trigger');
+  if (!trigger) throw new Error('Missing time trigger in row: ' + rowLabel);
+  return trigger.getAttribute('aria-label') ?? '';
+}
+
+function incrementHour(rowLabel) {
+  const hour = findRow(rowLabel).querySelector('[role="spinbutton"]');
+  if (!hour) throw new Error('Missing hour segment in row: ' + rowLabel);
+  hour.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+}
+
 function findButton(text) {
   const button = [...document.querySelectorAll('button')].find((el) => el.textContent === text);
   if (!button) throw new Error('Missing button: ' + text);
@@ -107,6 +119,8 @@ async function verify(language) {
   };
 
   const writes = [];
+  const heldResponses = [];
+  let holdResponses = false;
   client.voiceCallProviders = async () => providerCatalog;
   client.voiceCallSettings = async () => structuredClone(savedSettings);
   client.voiceCallRecords = async () => ({ items: [] });
@@ -114,6 +128,12 @@ async function verify(language) {
     writes.push(structuredClone(update));
     if ('locale' in update && update.locale) {
       savedSettings = { ...savedSettings, locale: update.locale };
+    }
+    if (update.quietHours) {
+      savedSettings = {
+        ...savedSettings,
+        quietHours: { ...savedSettings.quietHours, ...update.quietHours },
+      };
     }
     if ('phoneNumber' in update) {
       savedSettings = {
@@ -137,7 +157,10 @@ async function verify(language) {
         },
       };
     }
-    return structuredClone(savedSettings);
+    const response = structuredClone(savedSettings);
+    if (!holdResponses) return response;
+    // The service has applied the write; only its response is delayed.
+    return new Promise((resolve) => heldResponses.push(() => resolve(response)));
   };
 
   const root = createRoot(document.querySelector('#root'));
@@ -223,6 +246,54 @@ async function verify(language) {
 
     if (writes.length !== 3) {
       throw new Error('Expected 3 settings saves, got ' + writes.length);
+    }
+
+    // 5. Edit the quiet-hour start and then the end before the first save returns:
+    //    both edits stay visible, are saved in order, and the stored window keeps both.
+    await selectChoice(t('settings.voiceCall.quietMode'), 'custom');
+    const startLabel = t('settings.output.start');
+    const endLabel = t('settings.output.end');
+    const quietWritesFrom = writes.length;
+    holdResponses = true;
+    await act(async () => incrementHour(startLabel));
+    await act(async () => incrementHour(endLabel));
+    if (!timeTriggerLabel(startLabel).endsWith(' 23:00')) {
+      throw new Error('Pending start edit was not shown: ' + timeTriggerLabel(startLabel));
+    }
+    if (!timeTriggerLabel(endLabel).endsWith(' 09:00')) {
+      throw new Error('Pending end edit was not shown: ' + timeTriggerLabel(endLabel));
+    }
+    if (writes.length !== quietWritesFrom + 1 || heldResponses.length !== 1) {
+      throw new Error('The end-time save should wait for the start-time response');
+    }
+    await act(async () => heldResponses.shift()());
+    if (writes.length !== quietWritesFrom + 2 || heldResponses.length !== 1) {
+      throw new Error('The end-time save was not sent after the start-time response');
+    }
+    if (!timeTriggerLabel(endLabel).endsWith(' 09:00')) {
+      throw new Error('An earlier response overwrote the pending end edit');
+    }
+    await act(async () => heldResponses.shift()());
+    holdResponses = false;
+    const quietWrites = JSON.stringify(writes.slice(quietWritesFrom));
+    const expectedQuietWrites = JSON.stringify([
+      { quietHours: { quietStart: 23, quietStartMinute: 0 } },
+      { quietHours: { quietEnd: 9, quietEndMinute: 0 } },
+    ]);
+    if (quietWrites !== expectedQuietWrites) {
+      throw new Error('Quiet-hour saves should send only the changed fields: ' + quietWrites);
+    }
+    const { quietStart, quietStartMinute, quietEnd, quietEndMinute } = savedSettings.quietHours;
+    if (quietStart !== 23 || quietStartMinute !== 0 || quietEnd !== 9 || quietEndMinute !== 0) {
+      throw new Error(
+        'Stored quiet hours lost an edit: ' + JSON.stringify(savedSettings.quietHours),
+      );
+    }
+    if (
+      !timeTriggerLabel(startLabel).endsWith(' 23:00') ||
+      !timeTriggerLabel(endLabel).endsWith(' 09:00')
+    ) {
+      throw new Error('Saved quiet hours are not shown after both saves return');
     }
   } finally {
     await act(async () => root.unmount());

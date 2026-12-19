@@ -826,6 +826,78 @@ test('P0: rejected provider settings update preserves active provider configurat
   assert.ok(!rawSecretsAfterRollback.includes('rolled-back-token'));
 });
 
+test('P1: concurrent partial settings updates keep every change and never overwrite an interleaved write', async (t) => {
+  const mockServer = await startMockVoiceServer(t);
+  const fx = await createFixture(t, mockServer);
+  await fx.setupVerifiedWebhook();
+
+  // 1. Partial updates sent at the same time each merge onto the result of the previous one.
+  await Promise.all([
+    fx.service.settings(context, {
+      quietHours: { mode: 'custom', quietStart: 23, quietStartMinute: 0 },
+    }),
+    fx.service.settings(context, { quietHours: { quietEnd: 9, quietEndMinute: 30 } }),
+    fx.service.settings(context, { events: { approvalDelayMinutes: 3 } }),
+    fx.service.settings(context, { locale: 'zh-CN' }),
+  ]);
+  const merged = await fx.service.settings(context);
+  assert.deepEqual(merged.quietHours, {
+    mode: 'custom',
+    quietStart: 23,
+    quietStartMinute: 0,
+    quietEnd: 9,
+    quietEndMinute: 30,
+  });
+  assert.equal(merged.events.approvalDelayMinutes, 3);
+  assert.equal(merged.locale, 'zh-CN');
+  assert.equal(merged.enabled, true);
+
+  // 2. A settings write that lands after an update read the settings but before it commits
+  //    (for example a verification confirmed elsewhere) makes the update fail instead of being lost.
+  const scoped = (ctx) =>
+    createScopedSecretStore(
+      createRuntimeSecretStore(fx.secretFile),
+      ctx,
+      'notifications',
+      'voice-call',
+    );
+  let interleave = null;
+  const racing = createVoiceCallService({
+    storage: fx.storage,
+    secrets: {
+      async read(ctx, key) {
+        const write = interleave;
+        interleave = null;
+        if (write) await write();
+        return scoped(ctx).read(key);
+      },
+      write: (ctx, key, value) => scoped(ctx).write(key, value),
+      delete: (ctx, key) => scoped(ctx).delete(key),
+    },
+    now: () => fx.harness.now,
+    schedule() {},
+    cancel() {},
+  });
+  t.after(() => racing.close());
+  interleave = () =>
+    fx.storage.transaction(context, async (tx) => {
+      const row = await tx.get('voice-call-settings', context.principalId);
+      await tx.put('voice-call-settings', {
+        id: context.principalId,
+        expectedRevision: row.revision,
+        value: { ...row.value, locale: 'en' },
+      });
+    });
+  await assert.rejects(
+    () => racing.settings(context, { events: { approvalDelayMinutes: 5 } }),
+    (error) => error.code === 'conflict' && /changed while saving/.test(error.message),
+  );
+  const afterConflict = await fx.service.settings(context);
+  assert.equal(afterConflict.locale, 'en');
+  assert.equal(afterConflict.events.approvalDelayMinutes, 3);
+  assert.equal(afterConflict.enabled, true);
+});
+
 test('P1: status polling binds each call to its original destination fingerprint and stops polling after destination change', async (t) => {
   const mockServer = await startMockVoiceServer(t);
   const fx = await createFixture(t, mockServer);

@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { I18nProvider } from '@heroui/react/rac';
 import { Button } from '@heroui/react/button';
 import { Switch } from '@heroui/react/switch';
@@ -138,6 +138,8 @@ export function VoiceCallSettings() {
   const [verificationCode, setVerificationCode] = useState('');
   const [invalidCustomQuiet, setInvalidCustomQuiet] = useState(false);
   const quietErrorId = useId();
+  const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const latestSave = useRef(0);
 
   async function refreshRecords() {
     try {
@@ -177,11 +179,18 @@ export function VoiceCallSettings() {
   }, [attempt]);
 
   async function saveUpdate(update: VoiceCallSettingsUpdate, successMessage?: string) {
+    const sequence = ++latestSave.current;
     setBusy(true);
     setFeedback(null);
+    // Ordered writes let controls that stay enabled (such as quiet hours) be edited again
+    // while an earlier save is in flight without the requests racing each other.
+    const write = () => client.saveVoiceCallSettings(update);
+    const request = saveQueue.current.then(write, write);
+    saveQueue.current = request;
     try {
-      const updated = await client.saveVoiceCallSettings(update);
-      setSettings(updated);
+      const updated = await request;
+      // An older response would overwrite optimistic edits that are still being saved.
+      if (sequence === latestSave.current) setSettings(updated);
       setDrafts((current) => applyVoiceCallUpdateToDrafts(current, update, updated, providers));
       if (successMessage) setFeedback({ tone: 'default', text: successMessage });
       await refreshRecords();
@@ -194,9 +203,13 @@ export function VoiceCallSettings() {
             ? error.message
             : t('settings.voiceCall.saveFailed'),
       });
+      if (sequence === latestSave.current) {
+        // Replace optimistic edits with what the service actually stored.
+        await client.voiceCallSettings().then(setSettings, () => undefined);
+      }
       return null;
     } finally {
-      setBusy(false);
+      if (sequence === latestSave.current) setBusy(false);
     }
   }
 
@@ -458,7 +471,12 @@ export function VoiceCallSettings() {
       return;
     }
     setInvalidCustomQuiet(false);
-    void saveUpdate({ quietHours: next });
+    // Show the edit right away and send only the changed fields, so an edit made before an
+    // earlier save returns builds on the latest draft instead of the last saved window.
+    setSettings((current) =>
+      current ? { ...current, quietHours: { ...current.quietHours, ...patch } } : current,
+    );
+    void saveUpdate({ quietHours: patch });
   }
 
   const customStart = settings.quietHours.quietStart * 60 + settings.quietHours.quietStartMinute;

@@ -15,7 +15,7 @@ const chrome =
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
     : 'google-chrome');
 
-test('Voice call settings preserve unrelated unsaved drafts when saving another setting', async (t) => {
+test('Voice call settings preserve unsaved drafts and quiet-hour edits made before a save returns', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'hh-voice-call-settings-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await build({
