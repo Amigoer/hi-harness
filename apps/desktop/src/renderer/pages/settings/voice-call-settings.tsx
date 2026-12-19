@@ -178,15 +178,20 @@ export function VoiceCallSettings() {
     };
   }, [attempt]);
 
-  async function saveUpdate(update: VoiceCallSettingsUpdate, successMessage?: string) {
+  // Ordered writes let controls that stay enabled (such as quiet hours) be edited again
+  // while an earlier write is in flight without the requests racing each other. Only the
+  // newest write may replace the settings the panel shows.
+  function enqueueSettingsWrite(write: () => Promise<VoiceCallSettings>) {
     const sequence = ++latestSave.current;
-    setBusy(true);
-    setFeedback(null);
-    // Ordered writes let controls that stay enabled (such as quiet hours) be edited again
-    // while an earlier save is in flight without the requests racing each other.
-    const write = () => client.saveVoiceCallSettings(update);
     const request = saveQueue.current.then(write, write);
     saveQueue.current = request;
+    return { sequence, request };
+  }
+
+  async function saveUpdate(update: VoiceCallSettingsUpdate, successMessage?: string) {
+    setBusy(true);
+    setFeedback(null);
+    const { sequence, request } = enqueueSettingsWrite(() => client.saveVoiceCallSettings(update));
     try {
       const updated = await request;
       // An older response would overwrite optimistic edits that are still being saved.
@@ -204,8 +209,10 @@ export function VoiceCallSettings() {
             : t('settings.voiceCall.saveFailed'),
       });
       if (sequence === latestSave.current) {
-        // Replace optimistic edits with what the service actually stored.
-        await client.voiceCallSettings().then(setSettings, () => undefined);
+        // Replace optimistic edits with what the service actually stored, unless a newer
+        // write started while this read was in flight.
+        const stored = await client.voiceCallSettings().catch(() => null);
+        if (stored && sequence === latestSave.current) setSettings(stored);
       }
       return null;
     } finally {
@@ -386,9 +393,12 @@ export function VoiceCallSettings() {
     }
     setBusy(true);
     setFeedback(null);
+    const { sequence, request } = enqueueSettingsWrite(() =>
+      client.confirmVoiceCallVerification(code),
+    );
     try {
-      const updated = await client.confirmVoiceCallVerification(code);
-      setSettings(updated);
+      const updated = await request;
+      if (sequence === latestSave.current) setSettings(updated);
       setVerificationSentTo(null);
       setVerificationCode('');
       setFeedback({ tone: 'default', text: t('settings.voiceCall.verifiedFeedback') });
@@ -401,7 +411,7 @@ export function VoiceCallSettings() {
             : t('settings.voiceCall.verificationFailed'),
       });
     } finally {
-      setBusy(false);
+      if (sequence === latestSave.current) setBusy(false);
     }
   }
 

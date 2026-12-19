@@ -77,10 +77,14 @@ function timeTriggerLabel(rowLabel) {
   return trigger.getAttribute('aria-label') ?? '';
 }
 
-function incrementHour(rowLabel) {
+function stepHour(rowLabel, key) {
   const hour = findRow(rowLabel).querySelector('[role="spinbutton"]');
   if (!hour) throw new Error('Missing hour segment in row: ' + rowLabel);
-  hour.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+  hour.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+}
+
+function shownQuietHours(startLabel, endLabel) {
+  return timeTriggerLabel(startLabel).slice(-5) + '-' + timeTriggerLabel(endLabel).slice(-5);
 }
 
 function findButton(text) {
@@ -120,11 +124,28 @@ async function verify(language) {
 
   const writes = [];
   const heldResponses = [];
+  const heldReads = [];
   let holdResponses = false;
+  let holdReads = false;
+  let failNextSave = false;
+  // The service has applied a write (or taken a read) when it is received; only the
+  // response is delayed while held.
+  const respond = (held, hold, value) =>
+    hold ? new Promise((resolve) => held.push(() => resolve(value))) : value;
   client.voiceCallProviders = async () => providerCatalog;
-  client.voiceCallSettings = async () => structuredClone(savedSettings);
+  client.voiceCallSettings = async () =>
+    respond(heldReads, holdReads, structuredClone(savedSettings));
   client.voiceCallRecords = async () => ({ items: [] });
+  client.startVoiceCallVerification = async () => ({ maskedPhoneNumber: '+1******0999' });
+  client.confirmVoiceCallVerification = async () => {
+    savedSettings = { ...savedSettings, phoneNumberVerified: true };
+    return respond(heldResponses, holdResponses, structuredClone(savedSettings));
+  };
   client.saveVoiceCallSettings = async (update) => {
+    if (failNextSave) {
+      failNextSave = false;
+      throw new Error('Simulated save failure');
+    }
     writes.push(structuredClone(update));
     if ('locale' in update && update.locale) {
       savedSettings = { ...savedSettings, locale: update.locale };
@@ -157,10 +178,7 @@ async function verify(language) {
         },
       };
     }
-    const response = structuredClone(savedSettings);
-    if (!holdResponses) return response;
-    // The service has applied the write; only its response is delayed.
-    return new Promise((resolve) => heldResponses.push(() => resolve(response)));
+    return respond(heldResponses, holdResponses, structuredClone(savedSettings));
   };
 
   const root = createRoot(document.querySelector('#root'));
@@ -255,8 +273,8 @@ async function verify(language) {
     const endLabel = t('settings.output.end');
     const quietWritesFrom = writes.length;
     holdResponses = true;
-    await act(async () => incrementHour(startLabel));
-    await act(async () => incrementHour(endLabel));
+    await act(async () => stepHour(startLabel, 'ArrowUp'));
+    await act(async () => stepHour(endLabel, 'ArrowUp'));
     if (!timeTriggerLabel(startLabel).endsWith(' 23:00')) {
       throw new Error('Pending start edit was not shown: ' + timeTriggerLabel(startLabel));
     }
@@ -294,6 +312,61 @@ async function verify(language) {
       !timeTriggerLabel(endLabel).endsWith(' 09:00')
     ) {
       throw new Error('Saved quiet hours are not shown after both saves return');
+    }
+
+    // 6. A failed save reloads the stored settings. When a newer edit saves before that
+    //    recovery read returns, the late read must not replace the newer settings.
+    holdReads = true;
+    failNextSave = true;
+    await act(async () => stepHour(endLabel, 'ArrowUp'));
+    if (heldReads.length !== 1) {
+      throw new Error('Expected a recovery read after the failed save');
+    }
+    await act(async () => stepHour(startLabel, 'ArrowDown'));
+    holdReads = false;
+    if (shownQuietHours(startLabel, endLabel) !== '22:00-09:00') {
+      throw new Error('The newer save was not shown: ' + shownQuietHours(startLabel, endLabel));
+    }
+    await act(async () => heldReads.shift()());
+    if (shownQuietHours(startLabel, endLabel) !== '22:00-09:00') {
+      throw new Error(
+        'A late recovery read replaced newer settings: ' + shownQuietHours(startLabel, endLabel),
+      );
+    }
+
+    // 7. Confirming verification is ordered with settings saves: a quiet-hour edit made while
+    //    the confirmation is in flight is sent after it, and the late confirmation response
+    //    does not replace the newer quiet hours.
+    await act(async () => findButton(t('settings.voiceCall.sendVerification')).click());
+    const codeInput = document.querySelector(
+      `input[aria-label="${t('settings.voiceCall.verificationCode')}"]`,
+    );
+    if (!codeInput) throw new Error('Missing verification code input');
+    await act(async () => setNativeInputValue(codeInput, '123456'));
+    const writesBeforeConfirm = writes.length;
+    holdResponses = true;
+    await act(async () => findButton(t('settings.voiceCall.confirmCode')).click());
+    await act(async () => stepHour(startLabel, 'ArrowDown'));
+    if (writes.length !== writesBeforeConfirm || heldResponses.length !== 1) {
+      throw new Error('The quiet-hour save should wait for the verification response');
+    }
+    await act(async () => heldResponses.shift()());
+    if (writes.length !== writesBeforeConfirm + 1 || heldResponses.length !== 1) {
+      throw new Error('The quiet-hour save was not sent after the verification response');
+    }
+    if (shownQuietHours(startLabel, endLabel) !== '21:00-09:00') {
+      throw new Error(
+        'The verification response replaced the pending quiet-hour edit: ' +
+          shownQuietHours(startLabel, endLabel),
+      );
+    }
+    await act(async () => heldResponses.shift()());
+    holdResponses = false;
+    if (shownQuietHours(startLabel, endLabel) !== '21:00-09:00') {
+      throw new Error('Saved quiet hours are not shown: ' + shownQuietHours(startLabel, endLabel));
+    }
+    if (!document.body.textContent?.includes(t('settings.voiceCall.phoneVerified'))) {
+      throw new Error('The confirmed verification is not shown');
     }
   } finally {
     await act(async () => root.unmount());
