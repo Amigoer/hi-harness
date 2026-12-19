@@ -1559,7 +1559,6 @@ export class CodexDriver implements DriverPort {
     signal?: AbortSignal,
     execution?: DriverExecution,
   ): Promise<RunResult> {
-    if (this.rpc.closed || this.reconnecting) await this.prepareRun(nativeId);
     const { rpc, ready } = this.transport;
     await ready;
     signal?.throwIfAborted();

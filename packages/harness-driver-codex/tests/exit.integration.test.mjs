@@ -98,6 +98,7 @@ test('Codex resumes a bound thread for a new turn before the old pipe closes', a
   const { child, driver, processes, requests } = startDriver(t);
   const id = await driver.create(snapshot);
   exit(child);
+  await driver.prepareRun(id);
   const result = driver.run(id, 'hello', async () => null);
   await setImmediate();
   assert.deepEqual(
