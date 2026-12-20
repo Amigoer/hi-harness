@@ -150,6 +150,10 @@ export async function routeRuntime(
         'forbidden',
         'Runtime installation management requires an administrator credential',
       );
+    if (parts.length === 3 && kind === 'progress' && request.method === 'GET' && service.progress) {
+      send(service.progress());
+      return true;
+    }
     if (
       parts.length === 4 &&
       kind === 'opencode' &&
@@ -176,6 +180,18 @@ export async function routeRuntime(
       return true;
     }
     if (parts.length === 5 && request.method === 'POST' && parts[4] === 'cancel') {
+      if (statusKind && parts[3] === 'install' && service.cancelInstall) {
+        const { attemptId } = await input();
+        if (
+          typeof attemptId !== 'string' ||
+          !attemptId ||
+          attemptId.length > 64 ||
+          !(await service.cancelInstall(statusKind, attemptId))
+        )
+          throw new ChannelError('invalid_input');
+        send({});
+        return true;
+      }
       if (kind === 'dsh' && parts[3] === 'configure' && service.cancelConfigure) {
         send(await service.cancelConfigure('dsh'));
         return true;

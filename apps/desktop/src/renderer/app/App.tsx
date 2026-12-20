@@ -1946,6 +1946,22 @@ function PersonalAgentApp({
             key={dataScopeKey(scope)}
             scope={scope}
             countSlot={runtimeCountSlot}
+            isolation={
+              !hasSetup(session.account.providerId) &&
+              !workbenchEnabled &&
+              (typeof installedStatus?.codexIsolation === 'boolean' ? (
+                <CodexIsolationSettings
+                  key={String(installedStatus.codexIsolation)}
+                  enabled={installedStatus.codexIsolation}
+                  archiveAvailable={installedStatus.codexArchiveAvailable === true}
+                />
+              ) : (
+                <div className="runtime-isolation-unavailable settings-group">
+                  <strong>{t('settings.App.codexDirectoryIsolation')}</strong>
+                  <p>{t('settings.App.thisLaunchModeDoesNot')}</p>
+                </div>
+              ))
+            }
             selection={selection}
             codexWarning={installedStatus?.codexWarning}
             initiallyExpandCodex={openCodexRepair}
@@ -2273,20 +2289,6 @@ function PersonalAgentApp({
       {settingsPage === 'runtime' && (
         <section className="page runtime-settings grouped-settings">
           <div ref={setRuntimeSettingsContainer} />
-          {!hasSetup(session.account.providerId) &&
-            !workbenchEnabled &&
-            (typeof installedStatus?.codexIsolation === 'boolean' ? (
-              <CodexIsolationSettings
-                key={String(installedStatus.codexIsolation)}
-                enabled={installedStatus.codexIsolation}
-                archiveAvailable={installedStatus.codexArchiveAvailable === true}
-              />
-            ) : (
-              <div className="runtime-isolation-unavailable settings-group">
-                <strong>{t('settings.App.codexDirectoryIsolation')}</strong>
-                <p>{t('settings.App.thisLaunchModeDoesNot')}</p>
-              </div>
-            ))}
         </section>
       )}
       {settingsPage === 'models' && (

@@ -6,6 +6,7 @@ import type {
   ChatProfile,
   RuntimeKind,
   HarnessInstallationStatus,
+  HarnessInstallProgress,
   InstallableHarnessKind,
   ComputerUseAppGrant,
   AgentView,
@@ -496,6 +497,10 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       request<HarnessInstallationStatus & { canManage: boolean }>(
         '/v1/harness-installations' + (kind ? '/' + kind + '/status' : ''),
       ),
+    harnessInstallProgress: () =>
+      request<HarnessInstallProgress[]>('/v1/harness-installations/progress'),
+    cancelHarnessInstall: (kind: InstallableHarnessKind, attemptId: string) =>
+      request<void>('/v1/harness-installations/' + kind + '/install/cancel', 'POST', { attemptId }),
     installHarness: (kind: InstallableHarnessKind) =>
       request<{ version: string }>('/v1/harness-installations/' + kind + '/install', 'POST', {}),
     openCodeSetup: () =>
@@ -770,13 +775,20 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         body,
       );
     },
-    channelApplications: (query: ChannelCatalogQuery = {}) =>
-      request<ChannelApplicationPage & { unavailable: string[] }>(
-        '/v1/channel-applications' +
-          (query && Object.values(query).some(Boolean)
-            ? '?' +
-              new URLSearchParams(Object.entries(query).filter(([, value]) => !!value)).toString()
-            : ''),
+    channelApplications: ({ logos, ...filters }: ChannelCatalogQuery = {}) => {
+      const params = new URLSearchParams();
+      if (logos) params.set('logos', logos);
+      for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value);
+      return request<ChannelApplicationPage & { unavailable: string[] }>(
+        '/v1/channel-applications' + (params.size ? '?' + params : ''),
+      );
+    },
+    channelApplicationLogo: (pluginId: string, key: string) =>
+      request<{ logo: string }>(
+        '/v1/channel-applications/' +
+          encodeURIComponent(pluginId) +
+          '/logos/' +
+          encodeURIComponent(key),
       ),
     addChannel: (application: ChannelApplication, identity?: ChannelIdentity) =>
       request<ChannelConnection>('/v1/connections', 'POST', {

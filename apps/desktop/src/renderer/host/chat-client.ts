@@ -179,7 +179,9 @@ const transport: ChatTransport = {
         ? 1_900_000
         : path.startsWith('/v1/harness-installations')
           ? method === 'GET'
-            ? 60_000
+            ? path === '/v1/harness-installations/progress'
+              ? 3_000
+              : 60_000
             : path === '/v1/harness-installations/dsh/install'
               ? 50 * 60_000
               : 1_200_000
