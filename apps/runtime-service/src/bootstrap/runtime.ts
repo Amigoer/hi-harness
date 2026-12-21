@@ -739,13 +739,10 @@ export async function assembleRuntime(
   });
   const sidechatDispatchTools = createSidechatDispatchToolService({
     historySources: (ctx) => bundle.chat.historySources(ctx),
-    createDraft: (ctx, profileId, clientConversationId) =>
-      bundle.chat.createHistoryDraft(ctx, profileId, clientConversationId),
+    createDraft: (...args) => bundle.chat.createHistoryDraft(...args),
+    mainConversation: (ctx) => bundle.chat.mainConversation(ctx),
     rename: (ctx, conversationId, name) =>
       bundle.chat.manageSidechats(ctx, { action: 'rename', conversationId, name }),
-    mainPermission: async (ctx) => (await bundle.conversations.main(ctx)).runtimePermission,
-    setPermission: (ctx, conversationId, profileId, permission) =>
-      bundle.chat.selectRuntime(ctx, conversationId, { profileId, permission }),
     getSnapshot: (ctx, conversationId) => bundle.chat.get(ctx, conversationId),
     notifyMainOnComplete: async (ctx, done) => {
       const main = await bundle.conversations.main(ctx);
@@ -760,7 +757,8 @@ export async function assembleRuntime(
         wake: 'now',
       });
     },
-    append: (ctx, input) => bundle.chat.append(ctx, input, 'receipt'),
+    append: (ctx, input, permission) =>
+      bundle.conversations.deliver(ctx, { ...input, wake: 'now', steer: false }, permission),
     sidechats: (ctx, page) => bundle.chat.sidechats(ctx, page),
   });
   const combined = combineToolServices(() => [
