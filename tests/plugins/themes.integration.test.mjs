@@ -864,6 +864,75 @@ test('a wallpaper edit preserves another window’s color and refresh reads it b
   assert.equal((await themes.preferences(ctx, a.manifest.id, a.contentDigest)).length, 0);
 });
 
+test('first slider edits merge on the original wallpaper and respect a later removal', async (t) => {
+  const { saveOverrides } = await import('../../apps/desktop/dist/renderer/app/themes/catalog.js');
+  const { withWallpaper } = await import('../../apps/desktop/dist/renderer/app/themes/theme.js');
+  const { themes, ctx, selectTheme, current, personalize, refreshThemes } = await desktopFixture(t);
+  const layer = { image: 'assets/wall.gif', opacity: 0.94 };
+  const theme = {
+    ...manifest,
+    id: 'wallpaper',
+    light: { backgrounds: { chat: layer } },
+    dark: { backgrounds: { window: layer } },
+  };
+  const bytes = zipSync({
+    'theme.json': Buffer.from(JSON.stringify(theme)),
+    [layer.image]: Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64'),
+  });
+  await selectTheme(await themes.importArchive(ctx, bytes, null));
+  for (const mode of ['light', 'dark']) {
+    const original = current();
+    const edit = (chat) => ({
+      ...original,
+      source: original.source ?? original,
+      theme: withWallpaper(original.theme, mode, chat),
+    });
+    await saveOverrides(edit({ ...layer, opacity: 0.93 }), 'local', original);
+    await personalize(edit({ ...layer, blur: 1 }));
+    await refreshThemes();
+    assert.deepEqual(current().theme[mode].backgrounds.chat, { ...layer, opacity: 0.93, blur: 1 });
+
+    const saved = current();
+    await saveOverrides(
+      { ...saved, theme: withWallpaper(saved.theme, mode, null) },
+      'local',
+      saved,
+    );
+    await personalize({
+      ...saved,
+      theme: withWallpaper(saved.theme, mode, { ...saved.theme[mode].backgrounds.chat, blur: 2 }),
+    });
+    await refreshThemes();
+    assert.equal(current().theme[mode].backgrounds.chat, null);
+  }
+});
+
+test('a stale blur edit uses the replacement wallpaper without uploading the old file', async (t) => {
+  const { customWallpaper, saveOverrides } = await import(
+    '../../apps/desktop/dist/renderer/app/themes/catalog.js'
+  );
+  const { withWallpaper } = await import('../../apps/desktop/dist/renderer/app/themes/theme.js');
+  const { current, personalize, refreshThemes, writes } = await desktopFixture(t);
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64',
+  );
+  const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
+  await personalize(customWallpaper(current(), 'light', new Blob([png], { type: 'image/png' })));
+  const stale = current();
+  const replacement = customWallpaper(stale, 'light', new Blob([gif], { type: 'image/gif' }));
+  await saveOverrides(replacement, 'local', stale);
+  await personalize({
+    ...stale,
+    theme: withWallpaper(stale.theme, 'light', { ...stale.theme.light.backgrounds.chat, blur: 1 }),
+  });
+  assert.deepEqual(Object.keys(writes.at(-1)), ['preferences.json']);
+  await refreshThemes();
+  const chat = current().theme.light.backgrounds.chat;
+  assert.deepEqual(chat, { ...replacement.theme.light.backgrounds.chat, blur: 1 });
+  assert.deepEqual(Buffer.from(await current().files[chat.image].arrayBuffer()), gif);
+});
+
 test('selection checks the target before applying and reuses the decoded theme', async (t) => {
   let reads = 0;
   const { a, b, client, current, selectTheme } = await desktopFixture(t, (url) => {

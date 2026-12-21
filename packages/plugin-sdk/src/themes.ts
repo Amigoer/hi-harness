@@ -356,13 +356,23 @@ export function createManagedThemes(builtin: InstalledThemes, root: string) {
             patch.hideDecoration = latest?.hideDecoration;
           for (const mode of ['light', 'dark'] as const) {
             const layer = patch[mode];
-            if (layer && (files[layer.image] || layer.image !== base[mode]?.image)) continue;
-            // A replaced wallpaper owns its entire layer.
-            const before = base[mode],
-              current = latest?.[mode];
-            if (JSON.stringify(before) === JSON.stringify(layer)) patch[mode] = current;
-            else if (before && layer && current && before.image === current.image)
-              patch[mode] = mergeEdit(before, layer, current);
+            // An upload replaces the image even when the filename stays the same.
+            if (layer && files[layer.image]) continue;
+            const current = latest?.[mode];
+            if (JSON.stringify(base[mode]) === JSON.stringify(layer)) {
+              patch[mode] = current;
+              continue;
+            }
+            if (!layer) continue;
+            // Missing overrides inherit the theme. An explicit null hides the wallpaper.
+            const backgrounds = item.manifest[mode]?.backgrounds;
+            const original =
+              backgrounds?.chat === undefined ? backgrounds?.window : backgrounds.chat;
+            const before = base[mode] === undefined ? original : base[mode];
+            if (before?.image !== layer.image) continue;
+            // Apply slider changes to the latest image without reviving a removed one.
+            const target = current === undefined ? original : current;
+            patch[mode] = target ? mergeEdit(before, layer, target) : current;
           }
           files['preferences.json'] = strToU8(JSON.stringify({ id, contentDigest, ...patch }));
         }
