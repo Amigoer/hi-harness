@@ -374,6 +374,55 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         'POST',
         input,
       ),
+    voiceCallProviders: () =>
+      request<readonly import('@hi-harness/contracts').VoiceCallProviderDescriptor[]>(
+        '/v1/notifications/voice-call/providers',
+      ),
+    voiceCallSettings: () =>
+      request<import('@hi-harness/contracts').VoiceCallSettings>(
+        '/v1/notifications/voice-call/settings',
+      ),
+    saveVoiceCallSettings: (input: import('@hi-harness/contracts').VoiceCallSettingsUpdate) =>
+      request<import('@hi-harness/contracts').VoiceCallSettings>(
+        '/v1/notifications/voice-call/settings',
+        'POST',
+        input,
+      ),
+    startVoiceCallVerification: () =>
+      request<import('@hi-harness/contracts').VoiceCallVerificationStartResult>(
+        '/v1/notifications/voice-call/verify/start',
+        'POST',
+        {},
+      ),
+    confirmVoiceCallVerification: (code: string) =>
+      request<import('@hi-harness/contracts').VoiceCallSettings>(
+        '/v1/notifications/voice-call/verify/confirm',
+        'POST',
+        { code },
+      ),
+    sendVoiceCallTest: () =>
+      request<import('@hi-harness/contracts').VoiceCallRecord>(
+        '/v1/notifications/voice-call/test',
+        'POST',
+        {},
+      ),
+    voiceCallRecords: (query?: import('@hi-harness/contracts').VoiceCallListQuery) => {
+      const params = new URLSearchParams();
+      if (query?.state) params.set('state', query.state);
+      if (query?.conversationId) params.set('conversationId', query.conversationId);
+      if (query?.limit !== undefined) params.set('limit', String(query.limit));
+      if (query?.cursor) params.set('cursor', query.cursor);
+      const suffix = params.size ? `?${params.toString()}` : '';
+      return request<
+        import('@hi-harness/contracts').Page<import('@hi-harness/contracts').VoiceCallRecord>
+      >(`/v1/notifications/voice-call/records${suffix}`);
+    },
+    cancelVoiceCall: (callId: string) =>
+      request<import('@hi-harness/contracts').VoiceCallRecord>(
+        `/v1/notifications/voice-call/records/${encodeURIComponent(callId)}/cancel`,
+        'POST',
+        {},
+      ),
     decisionSettings: () =>
       request<import('@hi-harness/contracts').DecisionModelConfiguration>('/v1/decision-settings'),
     decisionProviders: () =>
@@ -725,7 +774,10 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       return get(conversationId);
     },
     pluginCatalog: () => request<readonly PluginCatalogEntry[]>('/v1/plugins/catalog'),
-    themes: () => request<import('@hi-harness/contracts').ThemeCatalog>('/v1/themes'),
+    themes: (currentOnly = false) =>
+      request<import('@hi-harness/contracts').ThemeCatalog>(
+        currentOnly ? '/v1/themes/current' : '/v1/themes',
+      ),
     applyTheme: (id: string, contentDigest: string, failedDigest?: string) =>
       request('/v1/themes/apply', 'POST', {
         id,
