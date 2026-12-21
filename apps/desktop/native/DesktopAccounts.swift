@@ -143,6 +143,8 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         var request = CollectorApp.request(config, path)
         let pluginPackageRequest = post && (path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")
         let deviceManagementRequest =
+            path == "/v1/devices/push/settings" ||
+            (post && path == "/v1/devices/push/settings/test") ||
             (!post && (path == "/v1/direct-access/status" || path == "/v1/devices")) ||
             (post && (path == "/v1/direct-access/settings" || path == "/v1/devices/pairing" || path == "/v1/devices/pairing/clear" || path.range(of: #"^/v1/devices/[a-zA-Z0-9_-]{1,128}/(?:revoke|rename)$"#, options: .regularExpression) != nil))
         var selected = anonymous ? nil : try (credential ?? identity.current())

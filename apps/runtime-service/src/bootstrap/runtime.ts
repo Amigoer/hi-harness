@@ -31,7 +31,11 @@ import {
   type ToolService,
 } from '@hi-harness/tools';
 import { advanceGoal, createGoalWorkspace, goalWorkspaceDirectory } from '@hi-harness/goals';
-import { notifyGoal, createGoalUpdateService } from '@hi-harness/notifications';
+import {
+  notifyGoal,
+  createGoalUpdateService,
+  type createMobileReminders,
+} from '@hi-harness/notifications';
 import { createRuntimeConversationService } from '@hi-harness/conversations';
 import { createPromptService } from '@hi-harness/prompts';
 import type { SqliteStorageHandle } from '@hi-harness/storage';
@@ -201,6 +205,7 @@ export async function assembleRuntime(
     storage: import('@hi-harness/storage').StorageService;
     workspace?(context: RequestContext): Promise<string>;
     goalTasks?: GoalTaskService;
+    reminderEvents?: ReturnType<typeof createMobileReminders>['events'];
     deviceEnvironmentFile?: string;
     modelUsage?: import('@hi-harness/model-usage').ModelUsageService;
     canStartBackground?: import('@hi-harness/contracts').BackgroundAdmissionCheck;
@@ -597,6 +602,9 @@ export async function assembleRuntime(
           enabled: () => integration?.registry?.policy('hh-goals')?.enabled !== false,
           onGoalCreated,
           ...(integration?.onGoalChanged ? { onGoalChanged: integration.onGoalChanged } : {}),
+          ...(integration?.reminderEvents && {
+            onProgressCreated: integration.reminderEvents.onProgressCreated,
+          }),
           ...(integration?.onTaskChanged ? { onTaskChanged: integration.onTaskChanged } : {}),
           ...(integration?.memoryEvidence
             ? { issuedEvidence: integration.memoryEvidence.has }
@@ -1109,6 +1117,9 @@ export async function assembleRuntime(
     ...(integration?.authorizeDispatch ? { authorizeDispatch: integration.authorizeDispatch } : {}),
   });
   outputs = createUnifiedOutput({
+    ...(integration?.reminderEvents && {
+      onMessageWritten: integration.reminderEvents.onMessageWritten,
+    }),
     ...(integration?.onOutputGate && { onOutputGate: integration.onOutputGate }),
     ...(integration?.reviewModelPriority
       ? { reviewModelPriority: integration.reviewModelPriority }

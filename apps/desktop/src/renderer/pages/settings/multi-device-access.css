@@ -133,7 +133,7 @@
 .multi-device-actions .icon-button {
   color: var(--muted);
 }
-.multi-device-actions .icon-button:is(:hover, :focus-visible):not(:disabled) {
+.multi-device-actions .icon-button:is(:hover, :focus-visible):not(:disabled, [aria-pressed]) {
   color: var(--ink);
 }
 .multi-device-qr-panel .multi-device-danger-btn,

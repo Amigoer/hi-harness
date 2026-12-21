@@ -145,6 +145,8 @@ export async function createRemoteAccessManager(
   function startIfEnabled() {
     return serialize(async () => {
       if (enabled && !agent && relayUrl) connect(await ensureHost());
+      else if (options.pushRegistry && (await isLocalRegularFile(join(directory, 'bindings.json'))))
+        await ensureHost();
     });
   }
 

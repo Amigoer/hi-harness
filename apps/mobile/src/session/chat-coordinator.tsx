@@ -1,3 +1,4 @@
+import { syncDelivered } from './push-inbox';
 import { lastSidechatUpdate, sendFirstTurn, type FirstTurn } from '../features/chat/sidechats';
 import {
   createContext,
@@ -465,6 +466,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
     }
 
     if (notifRes.status === 'fulfilled') {
+      syncDelivered(activeSession);
       const items = notifRes.value?.items ?? [];
       setUnreadNotifications(items.filter((item) => !item.seen).length);
     }

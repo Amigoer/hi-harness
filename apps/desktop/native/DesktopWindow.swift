@@ -1562,6 +1562,9 @@ private final class DesktopTitlebarDragView: NSView {
                   DesktopLocation.allowsGoalUpdatesV2Route(verb: verb, path: path) ||
                   (path.count < 600 && (
                       (verb == "POST" && (path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")) ||
+                      ((verb == "GET" || verb == "POST") && path == "/v1/devices/push/settings") ||
+                      (verb == "POST" && path == "/v1/devices/push/settings/test") ||
+                      (verb == "POST" && (path == "/v1/notifications/read" || path == "/v1/notifications/items/read")) ||
                       (verb == "GET" && (path == "/v1/direct-access/status" || path == "/v1/devices" || path == "/v1/harness-installations/progress")) ||
                       (verb == "GET" && path.range(of: #"^/v1/channel-applications(?:\?logos=deferred(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,3}|/[a-z][a-z0-9-]{0,63}/logos/[a-f0-9]{64})$"#, options: .regularExpression) != nil) ||
                       (verb == "POST" && path.range(of: #"^/v1/harness-installations/(pi|codex|openclaw|opencode|antigravity|gemini|claude-code|dsh)/install/cancel$"#, options: .regularExpression) != nil) ||

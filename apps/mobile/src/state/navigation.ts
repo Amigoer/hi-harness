@@ -1,11 +1,11 @@
 import type { ConversationArtifact, Schedule } from '@hi-harness/contracts';
 import type { WorkTab } from '../features/work/WorkScreen';
 
-export type SettingsView = 'root' | 'general' | 'account' | 'about' | 'output-rules';
+export type SettingsView = 'root' | 'push' | 'general' | 'account' | 'about' | 'output-rules';
 
 export type WorkspaceRoute =
   | { kind: 'main-chat' }
-  | { kind: 'work'; tab?: WorkTab; goalId?: string }
+  | { kind: 'work'; tab?: WorkTab; goalId?: string; taskId?: string; progressId?: string }
   | { kind: 'notifications' }
   | { kind: 'schedules'; schedule?: Schedule }
   | { kind: 'settings'; subview: SettingsView }

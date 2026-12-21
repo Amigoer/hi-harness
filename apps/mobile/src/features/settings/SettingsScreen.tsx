@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { OutputSettings } from '@hi-harness/contracts';
 import { useTheme, type AppearancePreference } from '../../theme/theme';
+import { PushSettings } from './PushSettings';
 import { dictationPreference } from '../chat/useDictation';
 import { PrivacyPolicy } from '../privacy/PrivacyPolicy';
 import { useLocale } from '../../i18n/locale';
@@ -98,7 +99,7 @@ export function SettingsScreen({
   const { theme, preference, setPreference } = useTheme();
   const { language, languagePreference, setLanguage, t } = useLocale();
   const isZh = language === 'zh-CN';
-  const { session, activeProfile, selectAgent, signOut } = useConnection();
+  const { session, activeProfile, selectAgent, signOut, iosPush } = useConnection();
   const profile = session?.profile ?? activeProfile;
   const { client, syncState } = useChatCoordinator();
 
@@ -524,6 +525,20 @@ export function SettingsScreen({
     );
   }
 
+  if (view === 'push' && iosPush) {
+    return (
+      <SafeAreaView
+        style={[styles.screen, { backgroundColor: theme.colors.canvas }]}
+        edges={['top', 'bottom']}
+      >
+        <AppBar title={t('push.title')} left={backButton} />
+        <ScrollView contentContainerStyle={styles.scrollPadded}>
+          <PushSettings />
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
   if (view === 'general') {
     return (
       <SafeAreaView
@@ -661,6 +676,15 @@ export function SettingsScreen({
           showDivider
           onPress={() => onOpen('general')}
         />
+        {iosPush && (
+          <ListRow
+            title={t('push.title')}
+            icon="bell"
+            showChevron
+            showDivider
+            onPress={() => onOpen('push')}
+          />
+        )}
         <ListRow
           title={t('settings.outputRules')}
           icon="bell"

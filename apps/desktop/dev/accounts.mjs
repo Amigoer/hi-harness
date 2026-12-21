@@ -666,8 +666,12 @@ export function desktopAccounts(
               target,
             );
           const receiptRoute =
-            request.method === 'POST' &&
-            /^\/v1\/chat\/conversations\/[a-zA-Z0-9_-]+\/messages\?response=receipt$/.test(target);
+            (request.method === 'POST' &&
+              (target === '/v1/notifications/read' || target === '/v1/notifications/items/read')) ||
+            (request.method === 'POST' &&
+              /^\/v1\/chat\/conversations\/[a-zA-Z0-9_-]+\/messages\?response=receipt$/.test(
+                target,
+              ));
           const activityRoute =
             (request.method === 'GET' &&
               /^\/v1\/(?:delivery|events\?limit=50(?:&cursor=[A-Za-z0-9_-]+)?|events\/[a-f0-9]{64}(?:\/request(?:\?batchId=[A-Za-z0-9_-]{1,200})?)?)$/.test(
@@ -732,6 +736,8 @@ export function desktopAccounts(
               target,
             );
           const deviceManagementRoute =
+            (request.method === 'POST' && target === '/v1/devices/push/settings/test') ||
+            (['GET', 'POST'].includes(request.method) && target === '/v1/devices/push/settings') ||
             (request.method === 'GET' &&
               (target === '/v1/direct-access/status' || target === '/v1/devices')) ||
             (request.method === 'POST' &&

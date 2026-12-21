@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
-import { randomBytes } from 'node:crypto';
+import { localPushService } from '../support/ios-push.mjs';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -59,9 +60,11 @@ async function writeOwnerHistory(t, dir, app) {
   );
 }
 
-async function fixture(t, direct, legacy = undefined) {
+async function fixture(t, direct, legacy = undefined, push = undefined) {
   const dir = await mkdtemp(join(tmpdir(), 'hh-connectors-'));
-  const ca = getCACertificates();
+  const originalCa = getCACertificates();
+  const ca = push ? [...originalCa, push.caPem] : originalCa;
+  if (push) setDefaultCACertificates(ca);
   let service,
     relay,
     proxy,
@@ -72,7 +75,7 @@ async function fixture(t, direct, legacy = undefined) {
     proxy?.close();
     await service?.stop();
     await relay?.close();
-    setDefaultCACertificates(ca);
+    setDefaultCACertificates(originalCa);
     await rm(dir, { recursive: true, force: true, maxRetries: 3 });
   });
   const id = direct ? 'direct-lan-connector' : 'hub-connector';
@@ -141,40 +144,37 @@ async function fixture(t, direct, legacy = undefined) {
       ],
     }),
   );
-  const config = readConfig(
-    {},
-    {
-      version: 1,
-      logLevel: 'silent',
-      gateway: {
-        host: '127.0.0.1',
-        port: 0,
-        syncIntervalMs: 80,
-        ...(!direct
-          ? {
-              hubAccess: {
-                relayUrl: relay.url,
-                relayToken: relay.hostToken,
-                allowInsecureLoopbackHttp: true,
-              },
-            }
-          : {}),
-      },
-      storage: { dataRoot: dir },
-      accounts: [
-        {
-          tenantId: direct ? 'desktop-test' : 'local',
-          accountId: 'local-user',
-          token: host,
-          manageHarnesses: true,
-        },
-      ],
-      agent: { config: { workspaceRoot: join(dir, 'agents') } },
-      pluginCatalog: catalog,
-      runtimeConfigPath,
-      ...(legacy ? { pluginDefaults: { [id]: { enabled: true } } } : {}),
+  const config = readConfig(push?.env ?? {}, {
+    version: 1,
+    logLevel: 'silent',
+    gateway: {
+      host: '127.0.0.1',
+      port: 0,
+      syncIntervalMs: 80,
+      ...(!direct
+        ? {
+            hubAccess: {
+              relayUrl: relay.url,
+              relayToken: relay.hostToken,
+              allowInsecureLoopbackHttp: true,
+            },
+          }
+        : {}),
     },
-  );
+    storage: { dataRoot: dir },
+    accounts: [
+      {
+        tenantId: direct ? 'desktop-test' : 'local',
+        accountId: 'local-user',
+        token: host,
+        manageHarnesses: true,
+      },
+    ],
+    agent: { config: { workspaceRoot: join(dir, 'agents') } },
+    pluginCatalog: catalog,
+    runtimeConfigPath,
+    ...(legacy ? { pluginDefaults: { [id]: { enabled: true } } } : {}),
+  });
   async function start() {
     proxy?.close();
     await service?.stop();
@@ -287,8 +287,317 @@ async function fixture(t, direct, legacy = undefined) {
   };
 }
 
+test('iOS push uses a public HTTPS origin and rejects shared service credentials', () => {
+  const token = secret();
+  const options = { HH_PUSH_SERVICE_URL: 'https://push.example.org' };
+  assert.deepEqual(readConfig(options).iosPush, { origin: options.HH_PUSH_SERVICE_URL });
+  assert.equal(readConfig({}).iosPush, undefined);
+  for (const env of [
+    { HH_PUSH_SERVICE_TOKEN: token },
+    { ...options, HH_PUSH_SERVICE_TOKEN: token },
+    { ...options, HH_PUSH_SERVICE_URL: 'http://push.example.org' },
+    { ...options, HH_PUSH_SERVICE_URL: 'https://user:password@push.example.org' },
+    { ...options, HH_PUSH_SERVICE_URL: 'https://push.example.org/path' },
+    { ...options, HH_PUSH_SERVICE_TOKEN: 'short' },
+  ]) {
+    assert.throws(
+      () => readConfig(env),
+      (error) => /HH_PUSH_SERVICE/.test(error.message) && !error.message.includes(token),
+    );
+  }
+});
+
 for (const direct of [false, true]) {
   const label = direct ? 'Runtime Direct' : 'Runtime Hub';
+  test(
+    label + ' restores encrypted registrations and keeps Mac tests bound to one authorized phone',
+    { timeout: 45000 },
+    async (t) => {
+      const push = await localPushService(t);
+      const { api, invite, register, connect, start } = await fixture(t, direct, undefined, push);
+      await register('host-push-test');
+      await connect();
+      const policy = direct ? { directChannel } : { allowInsecureLoopbackHttp: true };
+      const path = 'devices/push/settings/test';
+      async function phone() {
+        const paired = await pairEncryptedMobileDevice((await invite()).pairingUri, {
+          ...policy,
+          deviceName: 'phone',
+          platform: 'ios',
+        });
+        push.hosts.add(paired.hostSignPublic);
+        const mobile = await createMobileEncryptedTransport({ ...paired, ...policy }, {});
+        t.after(() => mobile.close());
+        const client = createDeviceClient(mobile);
+        const {
+          device: { deviceId },
+        } = await client.session();
+        const update = (token, kinds) =>
+          mobile.gateway.request('POST', '/v1/devices/push', {
+            v: 2,
+            provider: 'apns',
+            installationId: randomUUID(),
+            kinds,
+            appId: 'com.hiharness.mobile',
+            token,
+          });
+        return { client, deviceId, update, mobile };
+      }
+      const first = await phone(),
+        second = await phone();
+      const a = { deviceId: first.deviceId },
+        b = { deviceId: second.deviceId };
+      await api(path, a, 409);
+      await api(path, { deviceId: 'not-authorized' }, 403);
+      await api(path, { ...a, token: push.token }, 400);
+      await assert.rejects(first.client.testDevicePush(second.deviceId));
+      const preferences = 'devices/push/settings';
+      assert.deepEqual((await api(preferences)).settings.deviceIds, [
+        first.deviceId,
+        second.deviceId,
+      ]);
+      await first.update(secret(), ['speak']);
+      const saved = (await api(preferences)).settings;
+      assert.deepEqual(saved.deviceIds, [first.deviceId, second.deviceId]);
+      await api(preferences, { ...saved, deviceIds: [second.deviceId], progress: 'off' });
+      await first.update(secret(), ['speak', 'progress']);
+      assert.deepEqual((await api(preferences)).settings.deviceIds, [second.deviceId]);
+      await assert.rejects(second.update(push.token, ['chat']), { status: 400 });
+      await assert.rejects(second.update(push.token, ['progress', 'progress']), { status: 400 });
+      await second.update(secret(), []);
+      assert.deepEqual((await api(preferences)).settings, {
+        ...saved,
+        deviceIds: [second.deviceId],
+        progress: 'off',
+      });
+      const phones = await api('devices');
+      assert.deepEqual(
+        phones.items.find((d) => d.deviceId === first.deviceId).mobileReminderKinds,
+        ['speak', 'progress'],
+      );
+      assert.equal(
+        phones.items.find((d) => d.deviceId === second.deviceId).mobilePushRegistered,
+        true,
+      );
+      assert.deepEqual(
+        phones.items.find((d) => d.deviceId === second.deviceId).mobileReminderKinds,
+        [],
+      );
+      assert.ok(!JSON.stringify(phones).includes(push.token));
+      await second.update(push.token);
+      await second.mobile.gateway.request('POST', '/v1/devices/push/disable', {});
+      await api(path, b, 409);
+      assert.equal(
+        (await api('devices')).items.find((d) => d.deviceId === second.deviceId)
+          .mobileReminderKinds,
+        undefined,
+      );
+      await second.update(push.token, ['progress', 'todo']);
+      await api('devices/' + first.deviceId + '/revoke', {});
+      await api(path, a, 403);
+      first.mobile.close();
+      second.mobile.close();
+      await start();
+      const restored = await api(preferences);
+      assert.equal(restored.deliveryEnabled, false);
+      assert.deepEqual(restored.settings, {
+        ...saved,
+        deviceIds: [second.deviceId],
+        progress: 'off',
+      });
+      assert.deepEqual(
+        (await api('devices')).items.find((d) => d.deviceId === second.deviceId)
+          .mobileReminderKinds,
+        ['progress', 'todo'],
+      );
+      // No phone connection and no new token upload after the Runtime restart.
+      const test = await api(path, b);
+      assert.equal(test.accepted, true);
+      assert.equal(push.issued.length, 1);
+      assert.equal(push.issued[0].path, '/v1/push/test');
+      assert.equal(push.issued[0].body.token, push.token);
+      assert.deepEqual(push.traces[0], { source: 'mac_test', traceId: test.traceId });
+      await api(path, b, 429);
+      assert.equal(push.issued.length, 1);
+      await api('devices/' + second.deviceId + '/revoke', {});
+      await start();
+      await api(path, b, 403);
+    },
+  );
+  test(
+    label + ' cancels a desktop-read task and sends one alert for the unread task',
+    { timeout: 45000 },
+    async (t) => {
+      const push = await localPushService(t);
+      push.env.HH_PUSH_AUTO_DELIVERY = '1';
+      const { api, invite, register, connect } = await fixture(t, direct, undefined, push);
+      await register('test-mobile-reminders');
+      await connect();
+      const policy = direct ? { directChannel } : { allowInsecureLoopbackHttp: true };
+      const paired = await pairEncryptedMobileDevice((await invite()).pairingUri, {
+        ...policy,
+        deviceName: 'iPhone',
+        platform: 'ios',
+      });
+      push.hosts.add(paired.hostSignPublic);
+      const mobile = await createMobileEncryptedTransport({ ...paired, ...policy }, {});
+      t.after(() => mobile.close());
+      const { device } = await createDeviceClient(mobile).session();
+      const v2 = {
+        v: 2,
+        appId: 'com.hiharness.mobile',
+        provider: 'apns',
+        installationId: '0dad6ae5-fd3d-4152-9779-afa7e6007e60',
+        token: push.token,
+      };
+      const bind = (data) => mobile.gateway.request('POST', '/v1/devices/push', data);
+      await assert.rejects(bind({ ...v2, provider: 'fcm' }), { status: 400 });
+      await assert.rejects(bind({ ...v2, deviceId: device.deviceId }), { status: 400 });
+      assert.deepEqual(await bind(v2), { ok: true });
+      const path = 'devices/push/settings';
+      const defaults = await api(path);
+      assert.equal(defaults.deliveryEnabled, true);
+      assert.deepEqual(defaults.settings, {
+        speak: 'normal',
+        progress: 'normal',
+        todo: 'normal',
+        delaySeconds: 15,
+        deviceIds: [device.deviceId],
+      });
+      const settings = { ...defaults.settings, enabled: true, delaySeconds: 5 };
+      await api(path, { ...settings, enabled: 'false' }, 400);
+      await api(path, { ...settings, enabled: false });
+      assert.deepEqual((await api(path)).settings, { ...settings, enabled: false });
+      await assert.rejects(createDeviceClient(mobile).setPushSettings(settings));
+      await api(path, { ...settings, deviceIds: ['unknown'] }, 403);
+      assert.deepEqual((await api(path, settings)).settings, settings);
+      assert.deepEqual((await api(path)).settings, settings);
+      const desktop = createChatClient({
+        request: (path, method, body) => api(path.slice(4), body),
+      });
+      const goal = await desktop.followGoal({ title: 'Push fixtures', description: 'Run locally' });
+      const create = (title) =>
+        desktop.createTask(goal.goalId, {
+          worker: 'human',
+          title,
+          description: 'Confidential',
+          doneWhen: [],
+          dependsOn: [],
+        });
+      const read = await create('Read');
+      assert.ok(read.taskId);
+      await api('notifications/items/read', { kind: 'todo', ids: [read.taskId] });
+      await delay(5300);
+      assert.equal(push.issued.length, 0);
+      const unread = await create('Unread');
+      assert.notEqual(unread.taskId, read.taskId);
+      assert.equal(push.issued.length, 0);
+      for (let i = 0; i < 90 && !push.issued.length; i++) await delay(100);
+      assert.equal(push.issued.length, 1);
+      assert.equal(push.issued[0].path, '/v1/push/notice');
+      assert.deepEqual(push.issued[0].body, {
+        token: push.token,
+        appId: 'com.hiharness.mobile',
+        binding: createHash('sha256').update(device.deviceId).digest('hex'),
+        id: push.traces[0].traceId,
+        kind: push.traces[0].source,
+      });
+      const reference = createHash('sha256').update(push.traces[0].traceId).digest('hex');
+      const lookup = () => createDeviceClient(mobile).resolvePushNotices([reference]);
+      const notice = { kind: 'todo', id: unread.taskId };
+      await assert.rejects(createDeviceClient(mobile).resolvePushNotices([unread.taskId]), {
+        status: 400,
+      });
+      assert.deepEqual(await lookup(), { items: [{ reference, notice, read: false }] });
+      await api('notifications/items/read', { kind: 'todo', ids: [unread.taskId] });
+      assert.deepEqual(await lookup(), { items: [{ reference, notice, read: true }] });
+      for (let i = 0; i < 40 && !push.reads.length; i++) await delay(50);
+      assert.deepEqual(push.reads, [push.traces[0].traceId]);
+      assert.equal(push.issued.length, 1);
+    },
+  );
+  test(
+    label + ' only sends the current iOS session’s registered test alert',
+    { timeout: 45000 },
+    async (t) => {
+      const push = await localPushService(t);
+      const { api, invite, register, connect } = await fixture(t, direct, undefined, push);
+      await register('test-push');
+      await connect();
+      async function open(platform = 'ios') {
+        const policy = direct ? { directChannel } : { allowInsecureLoopbackHttp: true };
+        const paired = await pairEncryptedMobileDevice((await invite()).pairingUri, {
+          ...policy,
+          deviceName: 'phone',
+          platform,
+        });
+        push.hosts.add(paired.hostSignPublic);
+        const mobile = await createMobileEncryptedTransport({ ...paired, ...policy }, {});
+        t.after(() => mobile.close());
+        const { device } = await createDeviceClient(mobile).session();
+        return {
+          device,
+          bind: (input) => mobile.gateway.request('POST', '/v1/devices/push', input),
+          test: (input = {}) => mobile.gateway.request('POST', '/v1/devices/push/test', input),
+          disable: (input = {}) =>
+            mobile.gateway.request('POST', '/v1/devices/push/disable', input),
+          logout: () => createDeviceClient(mobile).logout(),
+        };
+      }
+      const phone = await open();
+      const other = await open();
+      const android = await open('android');
+      const token = push.token;
+      await assert.rejects(android.bind({ token }), { status: 403 });
+      await assert.rejects(phone.bind({ token: 'not-hex' }), { status: 400 });
+      await assert.rejects(phone.bind({ token, deviceId: other.device.deviceId }), { status: 400 });
+      await assert.rejects(phone.test(), { status: 409 });
+      assert.deepEqual(await phone.bind({ token: secret() }), { ok: true });
+      await assert.rejects(phone.test(), { status: 403 });
+      assert.deepEqual(await phone.bind({ token }), { ok: true });
+      await assert.rejects(other.test(), { status: 409 });
+      await assert.rejects(phone.test({ token }), { status: 400 });
+      await assert.rejects(phone.test({ message: 'private' }), { status: 400 });
+      await assert.rejects(other.disable({ deviceId: phone.device.deviceId }), { status: 400 });
+      assert.deepEqual(await other.disable(), { ok: true });
+      assert.deepEqual(push.issued, []);
+      assert.deepEqual(await phone.test(), { accepted: true });
+      assert.deepEqual(push.issued, [
+        {
+          path: '/v1/push/test',
+          body: {
+            token,
+            appId: 'com.hiharness.mobile',
+            binding: createHash('sha256').update(phone.device.deviceId).digest('hex'),
+          },
+        },
+      ]);
+      await assert.rejects(phone.test(), { status: 429 });
+      assert.deepEqual(await phone.disable(), { ok: true });
+      assert.equal(push.issued.length, 1);
+      await assert.rejects(phone.test(), { status: 409 });
+      await phone.bind({ token });
+      await other.bind({ token });
+      await other.logout();
+      await assert.rejects(other.test(), { status: 401 });
+      assert.equal((await api('devices/' + phone.device.deviceId + '/revoke', {})).revoked, true);
+      const revoked = (error) => error.status === 401 || error.code === 'session_unknown';
+      await assert.rejects(phone.test(), revoked);
+      await assert.rejects(phone.bind({ token }), revoked);
+      const expiring = await open();
+      await expiring.bind({ token });
+      const future = Date.now() + 31 * 86400_000;
+      const clock = t.mock.method(Date, 'now', () => future);
+      try {
+        await assert.rejects(expiring.test(), { status: 401 });
+        await assert.rejects(expiring.bind({ token }), { status: 401 });
+      } finally {
+        clock.mock.restore();
+      }
+      assert.equal(push.issued.length, 1);
+    },
+  );
+
   for (const version of ['0.1.0', '0.2.0', '0.3.0-dev.0'])
     test(
       label + ' rejects a simulated ' + version + ' manifest before activation',

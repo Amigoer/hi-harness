@@ -9,7 +9,39 @@ import type {
 import { t, desktopLanguage } from '../../i18n/locale.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
 import { SelfSignedRoot } from './self-signed-root.js';
+import { Icon } from '../../ui/components.js';
+import { UiSwitch } from '../../ui/ui-switch.js';
 import { UiSelect } from '../../ui/ui-select.js';
+
+export function ChannelActions({
+  label,
+  checked,
+  toggle,
+  configure,
+}: {
+  label: string;
+  checked: boolean;
+  toggle: (() => void) | undefined;
+  configure: (() => void) | undefined;
+}) {
+  return (
+    <div className="multi-device-actions">
+      <UiSwitch checked={checked} aria-label={label} disabled={!toggle} onClick={toggle} />
+      <Button
+        className="multi-device-configure"
+        variant="ghost"
+        size="sm"
+        aria-label={t('settings.devices.configureChannel', { channel: label })}
+        aria-haspopup="dialog"
+        isDisabled={!configure}
+        onPress={() => configure?.()}
+      >
+        {t('settings.devices.configure')}
+        <Icon name="chevron" />
+      </Button>
+    </div>
+  );
+}
 
 type Save<T> = (input: T) => Promise<boolean>;
 interface DialogProps {

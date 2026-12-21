@@ -1,3 +1,5 @@
+import { iosPushModule } from '../../session/ios-push';
+import { syncDelivered } from '../../session/push-inbox';
 import { selectRuntimeModel } from '@hi-harness/contracts/model';
 import { harnessName, projectsFor, projectFor, sidechatSource } from './sidechats';
 import { GestureDetector, type PanGesture } from 'react-native-gesture-handler';
@@ -231,9 +233,12 @@ export function LiveChatScreen({
   );
   const markRead = useCallback(
     async (ids: string[]) => {
-      if (client && conversationId) await client.markNotificationsRead(conversationId, ids);
+      if (client && conversationId && session) {
+        await client.markNotificationsRead(conversationId, ids);
+        syncDelivered(session);
+      }
     },
-    [client, conversationId],
+    [client, conversationId, session],
   );
   const chatVisible =
     !covered &&
@@ -248,6 +253,18 @@ export function LiveChatScreen({
     !artifactsSheetOpen &&
     !stepsSheetOpen;
 
+  useEffect(() => {
+    if (!session || !chatVisible || !conversationId || isOfflineBrowsing || !isNetworkOnline)
+      return;
+    const native = iosPushModule();
+    if (!native) return;
+    const id = session.profile.deviceId;
+    const warn = () => console.warn('Could not update the visible chat for notifications');
+    void native.setVisibleChat(id, conversationId).catch(warn);
+    return () => {
+      void native.setVisibleChat(id, null).catch(warn);
+    };
+  }, [session, chatVisible, conversationId, isOfflineBrowsing, isNetworkOnline]);
   const history = useMemo(
     () => (historyScope && snapshot ? deriveRunHistory(snapshot, historyScope, t) : []),
     [historyScope, snapshot, t],

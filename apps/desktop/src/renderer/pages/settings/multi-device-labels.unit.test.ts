@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { deviceLabels } from './multi-device-labels.js';
+import { deviceLabels, labeledDevices } from './multi-device-labels.js';
 
 test('Apple hardware identifiers resolve to model names across generations and variants', () => {
   for (const [deviceName, expected] of [
@@ -47,4 +47,17 @@ test('unknown IDs, custom names and other devices are preserved verbatim', () =>
     assert.equal(deviceLabels({ deviceName: value }).name, value);
     assert.equal(deviceLabels({ deviceName: 'Desk', deviceModel: value }).model, value);
   }
+});
+
+test('only matching iOS labels get a device suffix', () => {
+  const phone = { platform: 'ios' as const, deviceName: 'iPhone19,2' };
+  const rows = labeledDevices([
+    { ...phone, deviceId: 'device-123456' },
+    { ...phone, deviceId: 'device-987654', deviceName: 'iPhone 18 Pro' },
+    { platform: 'web', deviceId: 'browser', deviceName: 'iPhone 18 Pro' },
+  ]);
+  assert.deepEqual(
+    rows.map(({ label }) => label),
+    ['iPhone 18 Pro · 123456', 'iPhone 18 Pro · 987654', 'iPhone 18 Pro'],
+  );
 });

@@ -153,3 +153,21 @@ export function deviceLabels(
     : fromName;
   return { name, model: model === name ? undefined : model };
 }
+
+// Only identical iOS labels need a suffix to distinguish notification recipients.
+export function labeledDevices<
+  T extends Pick<DeviceGrantView, 'deviceId' | 'deviceName' | 'platform'>,
+>(devices: T[]) {
+  const counts = new Map<string, number>();
+  const rows = devices.map((device) => {
+    const { name, model } = deviceLabels(device);
+    const label = model ? name + ' · ' + model : name;
+    if (device.platform === 'ios') counts.set(label, (counts.get(label) ?? 0) + 1);
+    return { device, label };
+  });
+  for (const row of rows) {
+    if (row.device.platform === 'ios' && (counts.get(row.label) ?? 0) > 1)
+      row.label += ' · ' + row.device.deviceId.slice(-6);
+  }
+  return rows;
+}

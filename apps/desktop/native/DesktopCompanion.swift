@@ -100,6 +100,7 @@ private final class CompanionSpeechPanel: NSPanel {
     private var scopeKey = ""
     private var refreshTask: Task<Void, Never>?
     private var budgetTask: Task<Void, Never>?
+    private var readTask: Task<Void, Never>?
     private var resultTask: Task<Void, Never>?
     private var pendingResults: Set<String> = []
     private var reconnectTask: Task<Void, Never>?
@@ -210,6 +211,7 @@ private final class CompanionSpeechPanel: NSPanel {
         resetApprovals()
         dismissSpeech(); speechPanel?.close(); speechPanel = nil
         budgetTask?.cancel(); budgetTask = nil
+        readTask?.cancel(); readTask = nil
         generation = UUID(); refreshTask?.cancel(); reconnectTask?.cancel(); resultTask?.cancel(); pendingResults = []; sync.close()
         refreshTask = nil; reconnectTask = nil; resultTask = nil
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
@@ -247,6 +249,7 @@ private final class CompanionSpeechPanel: NSPanel {
         guard !isClosed else { return }
         dismissSpeech()
         budgetTask?.cancel(); budgetTask = nil
+        readTask?.cancel(); readTask = nil
         generation = UUID(); refreshTask?.cancel(); reconnectTask?.cancel(); resultTask?.cancel(); pendingResults = []; sync.close()
         refreshTask = nil; reconnectTask = nil; resultTask = nil; socketOpen = false; cursor = nil; retry = 0
         allItems = []; items = []; runningCount = 0; queuedCount = 0; activeWork = []; noticeExpired = false
@@ -420,7 +423,24 @@ private final class CompanionSpeechPanel: NSPanel {
         if !preview { clearResolvedNotifications() }
     }
     func markResultsRead() {
-        for item in items where !item.requiresAction { ledger.markSeen(item.key) }
+        let results = items.filter { !$0.requiresAction }
+        for item in results { ledger.markSeen(item.key) }
+        if !preview, let accounts, !results.isEmpty {
+            let groups = Dictionary(grouping: results, by: \.conversationId)
+            let previous = readTask, current = generation
+            readTask = Task { [weak self] in
+                await previous?.value
+                for (conversationId, group) in groups {
+                    let ids = group.compactMap(\.messageId)
+                    for offset in stride(from: 0, to: ids.count, by: 100) {
+                        guard self?.generation == current, !Task.isCancelled else { return }
+                        let body: [String: Any] = ["conversationId": conversationId, "messageIds": Array(ids.dropFirst(offset).prefix(100))]
+                        // Local state remains usable while disconnected. Visible rows resend receipts.
+                        _ = try? await accounts.request("/v1/notifications/read", post: true, body: body, timeout: 8)
+                    }
+                }
+            }
+        }
         items = ledger.visible(allItems); saveLedger(); if !preview { clearResolvedNotifications() }
     }
     func dismissReminder(_ item: CompanionItem) {
@@ -456,7 +476,7 @@ private final class CompanionSpeechPanel: NSPanel {
         }
         if showNotificationPreviews { return (item.displayTitle, String(item.displaySummary.prefix(160))) }
         let titles = ["approval": DesktopLanguage.text("有一项请求等待你确认", "A request needs your confirmation"), "unknown": DesktopLanguage.text("有一项执行结果需要核对", "A run result needs review"), "failed": DesktopLanguage.text("有一项请求未能完成", "A request did not complete"), "result": DesktopLanguage.text("你等待的回复已准备好", "The reply you’re waiting for is ready")]
-        return (titles[item.kind]!, DesktopLanguage.text("打开 hi harness 查看详情。", "Open hi harness for details."))
+        return (titles[item.kind] ?? "hi harness", DesktopLanguage.text("打开 hi harness 查看详情。", "Open hi harness for details."))
     }
     // Claim is durable before presenting. A lost acknowledgement remains unknown, never retried as a new send.
     private func claimOutputs(_ items: [CompanionItem], channel: String, generation current: UUID) async -> [(CompanionItem, String?)] {
