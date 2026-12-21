@@ -236,12 +236,29 @@ private struct CompanionComposer: View {
 struct CompanionPanelView: View {
     @ObservedObject var model: DesktopCompanion
     @State private var closeHovered = false
+    @State private var mainHovered = false
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
                 CompanionPetArtwork(pets: model.pets, state: model.spriteState, eventKey: model.spriteEventKey, onClick: {}, onHover: { _ in }).frame(width: 32, height: 35)
-                Text(model.agentName).font(.system(size: 12, weight: .semibold))
-                Spacer()
+                let openMain = DesktopLanguage.text("打开主会话", "Open Main Chat")
+                Button { model.open() } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: model.agentName).font(.system(size: 12, weight: .semibold))
+                        HStack(spacing: 3) {
+                            Text(verbatim: openMain).underline(mainHovered)
+                            Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .semibold))
+                        }
+                        .font(.system(size: 11, weight: .medium)).foregroundStyle(companionBlue)
+                    }
+                    .lineLimit(1).frame(height: 36).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { mainHovered = $0 }
+                .accessibilityLabel(openMain)
+                .accessibilityValue(model.agentName)
+                .accessibilityIdentifier("companion.openMain")
+                Spacer(minLength: 0)
                 if model.preview {
                     Menu {
                         Button(DesktopLanguage.text("安静陪伴", "Idle")) { model.setPreview("idle") }

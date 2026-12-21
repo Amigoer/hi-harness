@@ -137,6 +137,7 @@ internal sealed partial class InstalledRuntime : IDisposable
             "pet.result" => english ? "Updates" : "新消息",
             "pet.viewMessages" => english ? "View messages" : "查看消息",
             "pet.open" => english ? "Open Main Chat" : "打开主聊",
+            "pet.openMainConversation" => english ? "Open Main Chat" : "打开主会话",
             "pet.openMainTitle" => english ? "Main Chat" : "主聊",
             "pet.chatWith" => english ? "Chat with {0}" : "和 {0} 聊聊",
             "pet.send" => english ? "Send to Main Chat" : "发送到主聊",

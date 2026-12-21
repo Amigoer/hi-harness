@@ -228,6 +228,13 @@ internal sealed partial class CompanionWindow : Window
     {
         var body = new DockPanel();
         var heading = PanelText("", 12, FontWeights.SemiBold);
+        heading.TextWrapping = TextWrapping.NoWrap;
+        heading.TextTrimming = TextTrimming.CharacterEllipsis;
+        var shortcut = PanelText("", 11, FontWeights.Medium, Brushes.RoyalBlue);
+        shortcut.TextWrapping = TextWrapping.NoWrap;
+        var openMain = PanelButton(new StackPanel { Children = { heading, shortcut } }, double.NaN, 36);
+        openMain.HorizontalAlignment = HorizontalAlignment.Left;
+        openMain.Click += (_, _) => { panel.IsOpen = false; OpenMainWindow(PetPage.MainChat); };
         var avatar = new System.Windows.Controls.Image { Width = 32, Height = 35, Margin = new Thickness(0, 0, 9, 0) };
         avatar.SetBinding(System.Windows.Controls.Image.SourceProperty, new System.Windows.Data.Binding(nameof(sprite.Source)) { Source = sprite });
         var more = PanelButton("⋯", 28, 36);
@@ -251,7 +258,7 @@ internal sealed partial class CompanionWindow : Window
         header.Children.Add(usageButton);
         header.Children.Add(more);
         header.Children.Add(avatar);
-        header.Children.Add(heading);
+        header.Children.Add(openMain);
         DockPanel.SetDock(header, Dock.Top);
         body.Children.Add(header);
 
@@ -277,6 +284,9 @@ internal sealed partial class CompanionWindow : Window
         };
         panel.Opened += (_, _) => {
             heading.Text = appearance?.Name(main.PetLanguage) ?? main.PetText("pet.title");
+            var openLabel = main.PetText("pet.openMainConversation");
+            shortcut.Text = openLabel + " ↗";
+            System.Windows.Automation.AutomationProperties.SetName(openMain, openLabel);
             RefreshComposer(heading.Text);
             close.ToolTip = main.PetText("pet.closePanel");
             usageButton.ToolTip = main.PetText("pet.usage");
@@ -639,7 +649,7 @@ internal sealed partial class CompanionWindow : Window
         if (main.IsMainForeground) DismissBubble();
         if (snapshot != null && main.ViewedCompanionConversation != null) Update(snapshot);
     }
-    private void Update(JsonElement? next)
+    private void Update(JsonElement? next, bool notify = false)
     {
         var changed = PetSnapshot.Changed(snapshot, next);
         snapshot = next;
@@ -649,7 +659,7 @@ internal sealed partial class CompanionWindow : Window
             changed |= pets.MarkResultsRead(values.EnumerateArray().Where(item =>
                 item.GetProperty("conversationId").GetString() == conversation));
         }
-        UpdateBubble(next);
+        UpdateBubble(next, notify);
         if (panel.IsOpen && changed) RenderPanel();
         int count = items?.EnumerateArray().Count(i => i.GetProperty("requiresAction").GetBoolean()) ?? 0;
         bool hasResult = items?.EnumerateArray().Any(item => !pets.IsResultRead(item)) == true;

@@ -61,7 +61,7 @@ internal static class PetBubble
         private HashSet<string>? previous;
         private readonly HashSet<string> atLatest = new();
 
-        internal List<JsonElement> Receive(JsonElement snapshot)
+        internal List<JsonElement> Receive(JsonElement snapshot, bool notify = true)
         {
             var fresh = new List<JsonElement>();
             var keys = new HashSet<string>();
@@ -76,7 +76,7 @@ internal static class PetBubble
                     if (time < cutoff || (time == cutoff && atLatest.Contains(key))) continue;
                     if (time > latest) latest = time;
                 }
-                if (previous != null && !previous.Contains(key) && Eligible(item)) fresh.Add(item);
+                if (notify && previous != null && !previous.Contains(key) && Eligible(item)) fresh.Add(item);
             }
             if (latest > cutoff) atLatest.Clear();
             foreach (var item in snapshot.GetProperty("items").EnumerateArray()) {

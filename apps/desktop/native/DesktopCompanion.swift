@@ -71,6 +71,7 @@ private final class CompanionSpeechPanel: NSPanel {
     let chat: CompanionChat
     private var delivery: CompanionDelivery?
     @Published var agentName = DesktopLanguage.defaultAgentName
+    private var notificationChoice = UUID()
     @Published var notificationsEnabled = false
     @Published var notificationError = ""
     @Published var noticeExpired = false
@@ -329,6 +330,8 @@ private final class CompanionSpeechPanel: NSPanel {
             ledger.disconnected()
             delivery?.interrupt()
             clearApprovalContexts()
+        case .reading:
+            delivery?.beginSnapshot()
         case .snapshot(let snapshot):
             connection = "connected"
             runningCount = snapshot.runningCount
@@ -414,6 +417,8 @@ private final class CompanionSpeechPanel: NSPanel {
         if !preview { clearResolvedNotifications() }
     }
     func setResultNotifications(_ enabled: Bool) {
+        guard enabled != resultNotificationsEnabled else { return }
+        delivery?.resultsChanged()
         resultNotificationsEnabled = enabled
         if !scopeKey.isEmpty { defaults.set(enabled, forKey: scopeKey + ".results") }
     }
@@ -481,31 +486,37 @@ private final class CompanionSpeechPanel: NSPanel {
         }
         if !scopeKey.isEmpty { defaults.set(mutedUntil, forKey: scopeKey + ".muted") }
     }
+    private func applyNotifications(_ enabled: Bool) {
+        guard notificationsEnabled != enabled else { return }
+        delivery?.bannersChanged()
+        notificationsEnabled = enabled
+        if !scopeKey.isEmpty { defaults.set(enabled, forKey: scopeKey + ".enabled") }
+    }
+
     func setNotifications(_ enabled: Bool) {
         notificationError = ""
         guard !preview else { notificationsEnabled = enabled; return }
+        let choice = UUID()
+        notificationChoice = choice
+        guard enabled else { applyNotifications(false); return }
         let current = generation
         Task {
             do {
-                if enabled {
-                    let center = UNUserNotificationCenter.current()
-                    let settings = await center.notificationSettings()
-                    guard self.generation == current else { return }
-                    if settings.authorizationStatus == .denied {
-                        self.notificationError = DesktopLanguage.text("系统通知已关闭，请到系统设置 → 通知中允许当前 hi harness 应用。", "System notifications are off. Allow notifications for hi harness in System Settings.")
-                        return
-                    }
-                    let allowed = try await center.requestAuthorization(options: [.alert])
-                    guard self.generation == current else { return }
-                    guard allowed else { self.notificationError = DesktopLanguage.text("系统通知尚未允许，请在系统设置中开启。", "Allow notifications in System Settings."); return }
+                let center = UNUserNotificationCenter.current()
+                let settings = await center.notificationSettings()
+                guard self.generation == current && self.notificationChoice == choice else { return }
+                if settings.authorizationStatus == .denied {
+                    self.notificationError = DesktopLanguage.text("系统通知已关闭，请到系统设置 → 通知中允许当前 hi harness 应用。", "System notifications are off. Allow notifications for hi harness in System Settings.")
+                    return
                 }
-                guard self.generation == current else { return }
-                self.notificationsEnabled = enabled
-                if !self.scopeKey.isEmpty { self.defaults.set(enabled, forKey: self.scopeKey + ".enabled") }
+                let allowed = try await center.requestAuthorization(options: [.alert])
+                guard self.generation == current && self.notificationChoice == choice else { return }
+                guard allowed else { self.notificationError = DesktopLanguage.text("系统通知尚未允许，请在系统设置中开启。", "Allow notifications in System Settings."); return }
+                self.applyNotifications(true)
             } catch {
                 let error = error as NSError
                 NSLog("hi harness notification authorization failed: %@ (%ld)", error.domain, error.code)
-                if self.generation == current {
+                if self.generation == current && self.notificationChoice == choice {
                     self.notificationError = error.domain == UNErrorDomain && error.code == UNError.Code.notificationsNotAllowed.rawValue
                         ? DesktopLanguage.text("系统未允许通知，请到系统设置 → 通知中允许当前 hi harness 应用。", "Allow hi harness notifications in System Settings → Notifications.")
                         : DesktopLanguage.text("暂时无法开启系统通知，请稍后重试。", "Could not enable system notifications. Try again later.")

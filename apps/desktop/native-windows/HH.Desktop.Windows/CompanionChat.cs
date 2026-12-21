@@ -199,14 +199,14 @@ internal sealed partial class CompanionWindow
 
     private PetBubble.History bubbleHistory = new();
 
-    private void UpdateBubble(JsonElement? next)
+    private void UpdateBubble(JsonElement? next, bool notify)
     {
         if (next == null) {
             bubbleHistory = new();
             DismissBubble();
             return;
         }
-        var fresh = bubbleHistory.Receive(next.Value);
+        var fresh = bubbleHistory.Receive(next.Value, notify);
         if (main.IsMainForeground || panel.IsOpen || pets.IsMuted || pets.Identity is not { } identity) {
             DismissBubble();
             return;

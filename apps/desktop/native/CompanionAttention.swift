@@ -4,6 +4,7 @@ import Foundation
 // feed's work. A read that started before a disconnect cannot publish a baseline.
 @MainActor final class CompanionAttention {
     enum Event {
+        case reading
         case snapshot(CompanionSnapshot)
         case disconnected
         case signedOut
@@ -69,6 +70,7 @@ import Foundation
         read = Task { [weak self] in
             guard let self, self.active, self.interval == current else { return }
             do {
+                self.emit(.reading)
                 let (data, _) = try await self.accounts.requestData("/v1/notifications", post: false)
                 guard self.active, self.interval == current else { return }
                 let snapshot = try JSONDecoder().decode(CompanionSnapshot.self, from: data)

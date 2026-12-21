@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 
 // The harness supplies only the loopback request constructor and desktop config;
@@ -48,7 +49,11 @@ private final class CompanionTestApplication: NSApplication {
             var seen: Set<String> = []
             var opened: String?
             var unreadChanges: [CompanionUnread] = []
-            model.onOpen = { opened = $0?.key }
+            var mainOpens = 0
+            model.onOpen = { item in
+                if item == nil { mainOpens += 1 }
+                opened = item?.key
+            }
             model.onUnreadChanged = { unreadChanges.append(model.unread) }
             model.isForeground = { foreground }
             model.isViewing = { seen.contains($0.key) }
@@ -79,6 +84,7 @@ private final class CompanionTestApplication: NSApplication {
                 model.togglePetVisibility()
                 precondition(model.petVisible && app.windows.contains { $0.title == DesktopLanguage.text("hi harness 桌宠", "hi harness pet") && $0.isVisible })
                 precondition(visibilityChanges == [true, false, true])
+                let english = DesktopLanguage.languageTag == "en"
                 model.dismissPanel()
                 let startup = StartupPetAnimation.cacheURL(collector: URL(fileURLWithPath: CommandLine.arguments[2]))
                 precondition(FileManager.default.fileExists(atPath: startup.path))
@@ -90,7 +96,6 @@ private final class CompanionTestApplication: NSApplication {
                 precondition(reopened.notice == installed.notice && !FileManager.default.fileExists(atPath: startup.path))
                 try await until { model.pendingCount == 1 && model.resultCount == 2 }
                 let approval = model.items.first(where: { $0.key == "approval" })!
-                let english = DesktopLanguage.languageTag == "en"
                 precondition(model.showBubblePreviews && !model.showNotificationPreviews)
                 precondition(model.canEditBubblePreviews)
                 let approvalSpeech = CompanionSpeech([approval])!
@@ -105,6 +110,13 @@ private final class CompanionTestApplication: NSApplication {
                 precondition(model.items.contains { $0.key == "fresh" })
                 precondition(model.items.contains { $0.key == "history" })
                 precondition(model.speech == nil)
+                model.chat.draft = "keep this draft"
+                model.togglePanel()
+                try await until("show the panel for the main chat shortcut") { panel.isVisible && panel.isKeyWindow }
+                pressMainShortcut(panel)
+                try await until("open main chat without targeting an item") { mainOpens == 1 && !panel.isVisible }
+                precondition(model.chat.draft == "keep this draft")
+                model.chat.draft = ""
                 model.openNotice("approval")
                 precondition(opened == "approval" && model.pendingCount == 1)
                 seen = ["approval"]; model.viewingDidChange()
@@ -388,11 +400,45 @@ private final class CompanionTestApplication: NSApplication {
                 model.setResultNotifications(true)
                 foreground = false
                 model.dismissSpeech()
-                _ = try await accounts.request("/fixture/disconnect", post: true)
-                try await until { model.connection == "offline" }
+                var sawDisconnect = false
+                let observer = model.$connection.sink { if $0 == "offline" { sawDisconnect = true } }
+                _ = try await accounts.request("/fixture/disconnect", post: true, timeout: 10)
+                observer.cancel()
+                precondition(sawDisconnect)
                 try await until { model.connection == "connected" && model.items.contains { $0.key == "missed" } }
                 precondition(!panel.isVisible && !panel.isKeyWindow, "Late receipt reopened the panel")
                 precondition(model.speech == nil && model.resultCount == 1)
+                // Both local alerts and managed outputs must stay silent while the
+                // list advances across a full interruption or a read started in mute.
+                for key in ["mute", "paused", "foreground"] {
+                    if key == "paused" { model.mute() }
+                    _ = try await accounts.request("/fixture/hold-read/" + key, post: true, timeout: 5)
+                    if key == "foreground" {
+                        foreground = true
+                        model.viewingDidChange()
+                        foreground = false
+                    } else {
+                        if key == "mute" { model.mute() }
+                        model.mute()
+                    }
+                    _ = try await accounts.request("/fixture/release-read", post: true)
+                    try await until { model.items.contains { $0.key == key } }
+                    precondition(model.speech == nil && model.resultCount == 2)
+                }
+                // An approval in the same read survives a result-only interruption.
+                _ = try await accounts.request("/fixture/hold-read/results", post: true, timeout: 5)
+                model.setResultNotifications(false)
+                model.setResultNotifications(true)
+                _ = try await accounts.request("/fixture/release-read", post: true)
+                try await until { model.speech?.lead.key == "still-urgent" }
+                precondition(model.speech?.items.count == 1 && model.resultCount == 2)
+                model.dismissSpeech()
+                // Invalidate a held claim and its queued successor, then allow new alerts.
+                _ = try await accounts.request("/fixture/preferences", post: true, timeout: 5)
+                model.setResultNotifications(false)
+                model.setResultNotifications(true)
+                _ = try await accounts.request("/fixture/release/preference", post: true, timeout: 5)
+                precondition(model.speech == nil && model.resultCount == 2)
                 // Hold the claim while an approval arrives and is subsequently resolved.
                 _ = try await accounts.request("/fixture/slow", post: true, timeout: 5)
                 try await until {
@@ -434,6 +480,17 @@ private final class CompanionTestApplication: NSApplication {
             }
         }
         app.run()
+    }
+
+    // Hit the label under the pet name, independent of desktop position and display scale.
+    @MainActor static func pressMainShortcut(_ panel: NSWindow) {
+        panel.displayIfNeeded()
+        let point = NSPoint(x: 80, y: panel.frame.height - 46)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            panel.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+        }
     }
 
     @MainActor static func focusComposer(_ panel: NSWindow, draft: String) async throws {

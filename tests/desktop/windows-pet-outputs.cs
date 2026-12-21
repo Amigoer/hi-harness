@@ -90,7 +90,7 @@ Task<JsonElement> Feed(string path, object? body, CancellationToken token) =>
     path == "/windows-host/attention"
         ? Task.FromResult(frames.Dequeue() ?? throw new System.Net.Http.HttpRequestException())
         : Post(path, body, token);
-var attention = new PetAttention(Feed, Select, () => updates++, default);
+var attention = new PetAttention(Feed, Select, () => true, _ => updates++, default);
 await attention.Refresh();
 await attention.Refresh();
 Check(updates == 2 && attention.Snapshot != null && receipts.Last() == "last:accepted");
@@ -106,7 +106,7 @@ var frame = Snapshot();
 Task<JsonElement> Slow(string path, object? body, CancellationToken token) =>
     path == "/windows-host/attention" ? Task.FromResult(frame) :
         path == "/windows-host/outputs/" + Id("slow") + "/claim" ? slow.Task : Post(path, body, token);
-var live = new PetAttention(Slow, Select, () => updates++, default);
+var live = new PetAttention(Slow, Select, () => true, _ => updates++, default);
 await live.Refresh();
 frame = Snapshot("slow");
 var pending = live.Refresh();
@@ -136,7 +136,7 @@ frame = Snapshot();
 var worker = new PetAttention(Hold, _ => new("companion_bubble", (current, _) => {
     presented.Add(current.GetProperty("summary").GetString()!);
     return true;
-}), () => updates++, default);
+}), () => true, _ => updates++, default);
 await worker.Refresh();
 frame = Snapshot("hold", "read", "withdrawn", "updated");
 var first = worker.Refresh();
@@ -221,3 +221,31 @@ await acrossInterrupt;
 Check(!claims.Contains("queued-before") && claims.Last() == "queued-after");
 Check(presented.Skip(priorShows).SequenceEqual(new[] { "valid", "after" }));
 Check(receipts.TakeLast(2).SequenceEqual(new[] { "hold:failed", "queued-after:accepted" }));
+
+// Exercise the same read boundary for managed outputs and the window's local alerts.
+var enabled = true;
+var notifications = new List<bool>();
+var readGate = new TaskCompletionSource<JsonElement>();
+var delayed = new PetAttention((path, body, token) => path == "/windows-host/attention"
+    ? readGate.Task : Post(path, body, token), Select, () => enabled, notifications.Add, default);
+readGate.SetResult(Snapshot());
+await delayed.Refresh();
+readGate = new();
+var beforeMute = delayed.Refresh();
+delayed.InterruptDelivery();
+readGate.SetResult(Snapshot("before-mute"));
+await beforeMute;
+Check(delayed.Snapshot!.Value.GetProperty("items").GetArrayLength() == 1);
+enabled = false;
+readGate = new();
+var whileMuted = delayed.Refresh();
+enabled = true;
+readGate.SetResult(Snapshot("before-mute", "while-muted"));
+await whileMuted;
+Check(delayed.Snapshot!.Value.GetProperty("items").GetArrayLength() == 2);
+readGate = new();
+readGate.SetResult(Snapshot("before-mute", "while-muted", "after-mute"));
+await delayed.Refresh();
+Check(notifications.SequenceEqual(new[] { false, false, false, true }));
+Check(!claims.Contains("before-mute") && !claims.Contains("while-muted") && claims.Last() == "after-mute");
+Check(receipts.Last() == "after-mute:accepted");

@@ -24,6 +24,13 @@ Check(eligible.Length == 4);
 var local = history.Receive(Snapshot(items.EnumerateArray().Cast<object>().ToArray()));
 Check(local.Select(i => i.GetProperty("key").GetString()).SequenceEqual(new[] { "short", "pending" }));
 
+var silent = new PetBubble.History();
+silent.Receive(Snapshot());
+Check(silent.Receive(Snapshot(local[0], local[1]), notify: false).Count == 0);
+Check(silent.Receive(Snapshot(local[0], local[1])).Count == 0);
+var later = new { key = "new", kind = "result", requiresAction = false, createdAt = time.AddSeconds(1) };
+Check(silent.Receive(Snapshot(local[0], local[1], later)).Single().GetProperty("key").GetString() == "new");
+
 var reply = JsonSerializer.SerializeToElement(new {
     kind = "result", summary = "Line 1\nLine 2",
     presentation = new { source = "side", conversationTitle = "  检查链接\n可访问性  " }

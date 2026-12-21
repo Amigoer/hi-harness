@@ -270,13 +270,13 @@ struct CompanionSpeech: Equatable {
         return items.count > 1 ? DesktopLanguage.text("查看全部消息", "View all messages") : DesktopLanguage.text("打开会话查看详情", "Open conversation")
     }
     func retaining(_ live: [CompanionItem], seen: Set<String>) -> CompanionSpeech? {
-        // A managed output has no claimable channel between claim and receipt.
-        // Keep its accepted preview while the same unread request is present.
-        CompanionSpeech(items.filter { item in
-            !seen.contains(item.key) && live.contains {
-                $0.key == item.key && $0.outputRequestId == item.outputRequestId &&
-                    $0.seen != true && (item.outputRequestId != nil || $0.canShowBubble)
-            }
+        CompanionSpeech(items.compactMap { item in
+            guard !seen.contains(item.key), let current = live.first(where: {
+                $0.key == item.key && $0.outputRequestId == item.outputRequestId
+            }), current.seen != true else { return nil }
+            // A Goal report can move to Main Chat under the same key. Only a
+            // claimed output keeps its approved preview after the offer disappears.
+            return item.outputRequestId == nil ? current : item
         })
     }
 }

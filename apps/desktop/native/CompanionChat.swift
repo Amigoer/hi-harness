@@ -1,7 +1,8 @@
 import Combine
+import CryptoKit
 import Foundation
 
-// A draft and its unresolved submission belong to one authenticated identity.
+// The draft and unresolved submissions belong to one authenticated identity.
 // Notification availability and panel visibility do not affect chat.
 @MainActor final class CompanionChat: ObservableObject {
     @Published var draft = "" {
@@ -12,7 +13,8 @@ import Foundation
     @Published private var identity: String?
     private let accounts: DesktopAccounts?
     private var sendTask: Task<Void, Never>?
-    private var unconfirmed: (text: String, id: String)?
+    // Retain only the fingerprint and retry ID for each unresolved POST.
+    private var unconfirmed: [SHA256.Digest: String] = [:]
 
     init(accounts: DesktopAccounts?) { self.accounts = accounts }
 
@@ -31,15 +33,25 @@ import Foundation
         identity = nil
         draft = ""
         error = nil
-        unconfirmed = nil
+        unconfirmed.removeAll()
         sending = false
+    }
+
+    // A persisted message may still have an uncertain handoff to an active run.
+    private static func confirmed(_ receipt: [String: Any]) -> Bool {
+        guard let id = receipt["messageId"] as? String,
+              !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        guard let steering = receipt["steering"] else { return true }
+        let delivery = (steering as? [String: Any])?["receipt"] as? [String: Any]
+        return delivery?["status"] as? String == "accepted"
     }
 
     func send() {
         guard canSend, let accounts, let identity else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let retry = unconfirmed?.text == text ? unconfirmed : nil
-        let messageID = retry?.id ?? UUID().uuidString
+        let key = SHA256.hash(data: Data(text.utf8))
+        let retry = unconfirmed[key]
+        let messageID = retry ?? UUID().uuidString
         sending = true
         error = nil
         sendTask = Task { [weak self] in
@@ -62,17 +74,17 @@ import Foundation
                 let receipt = try await accounts.request("/v1/chat/conversations/\(id)/messages?response=receipt",
                     post: true, body: ["text": text, "clientMessageId": messageID], timeout: 15) as? [String: Any]
                 guard !Task.isCancelled, accounts.identity.revision == identity else { return }
-                guard let message = receipt?["messageId"] as? String, !message.isEmpty else {
+                guard let receipt, Self.confirmed(receipt) else {
                     throw BridgeError(code: "unknown_outcome")
                 }
-                self.unconfirmed = nil
+                self.unconfirmed[key] = nil
                 self.draft = ""
             } catch {
                 guard !Task.isCancelled, accounts.identity.revision == identity else { return }
                 // A failed lookup on retry cannot settle the original POST.
                 let failure = retry != nil ? CompanionSendError.unconfirmed :
                     CompanionSendError(submitted: submitted, code: (error as? BridgeError)?.code)
-                if failure == .unconfirmed { self.unconfirmed = (text, messageID) }
+                if failure == .unconfirmed { self.unconfirmed[key] = messageID }
                 self.error = failure
             }
         }

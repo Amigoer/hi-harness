@@ -92,3 +92,30 @@ Check(!await chat.Send(default, (_, _, _) => throw new System.Net.Http.HttpReque
 Check(chat.Error == PetSendError.NotSent);
 chat.Edit("corrected");
 Check(chat.Error == null);
+
+// A durable message ID alone cannot settle an uncertain steer. Interleaved edits
+// must keep independent IDs even when the second submission succeeds first.
+var ids = new System.Collections.Generic.List<string>();
+async Task Submit(string draft, object? steering, bool confirmed)
+{
+    chat.Edit(draft);
+    var sent = await chat.Send(default, (_, _, body) => {
+        if (body == null) return Task.FromResult(JsonSerializer.SerializeToElement(new { conversationId = "main_1" }));
+        ids.Add(JsonSerializer.SerializeToElement(body).GetProperty("clientMessageId").GetString()!);
+        return Task.FromResult(JsonSerializer.SerializeToElement(new { messageId = "stored", steering }));
+    });
+    Check(sent == confirmed && chat.Draft == (confirmed ? "" : draft));
+    Check(confirmed ? chat.Error == null : chat.Error == PetSendError.Unconfirmed);
+}
+var unknown = new { runId = "run", receipt = new { status = "unknown" } };
+var accepted = new { runId = "run", receipt = new { status = "accepted" } };
+await Submit("  A ", unknown, false);
+await Submit("B", unknown, false);
+await Submit("A", new { receipt = new { } }, false);
+await Submit("B", accepted, true);
+await Submit("A", accepted, true);
+await Submit("A", accepted, true);
+Check(ids[0] == ids[2] && ids[2] == ids[4] && ids[1] == ids[3] && ids[0] != ids[1] && ids[4] != ids[5]);
+await Submit("C", null, false);
+await Submit("C", new { receipt = new { status = "not_supported" } }, false);
+Check(ids[6] == ids[7]);

@@ -55,6 +55,7 @@ test(
     let failLookup = true;
     let reconnectItems;
     const connected = Promise.withResolvers();
+    let heldRead;
     const revealed = Promise.withResolvers();
     const pendingChat = Promise.withResolvers();
     let notificationsOffline = false;
@@ -68,6 +69,7 @@ test(
       slow: delivery('failed'),
       shown: delivery('accepted'),
       interrupted: delivery('failed'),
+      preference: delivery('failed'),
     };
     const invalidate = async (cursor) =>
       (await connected.promise).send(JSON.stringify({ type: 'invalidate', cursor }));
@@ -117,6 +119,29 @@ test(
         reconnectItems = [
           { ...item('missed'), outputRequestId: 'missed', outputChannels: ['companion_bubble'] },
         ];
+        // Return the acknowledgement after recovery, not during a transient offline state.
+        await connected.promise;
+        return res.end('{}');
+      }
+      if (req.url.startsWith('/fixture/hold-read/')) {
+        const key = req.url.split('/').at(-1);
+        heldRead = Promise.withResolvers();
+        reconnectItems = [item(key), managed(key + '-managed')];
+        if (key === 'results') reconnectItems.push(item('still-urgent', true));
+        await invalidate(key);
+        await heldRead.promise;
+        return res.end('{}');
+      }
+      if (req.url === '/fixture/release-read') {
+        const release = await heldRead.promise;
+        heldRead = undefined;
+        release();
+        return res.end('{}');
+      }
+      if (req.url === '/fixture/preferences') {
+        reconnectItems = [managed('preference'), managed('queued')];
+        await invalidate('preferences');
+        await outputs.preference.claim.promise;
         return res.end('{}');
       }
       if (req.url === '/fixture/blurred') {
@@ -149,7 +174,7 @@ test(
         await outputs.interrupted.claim.promise;
         return res.end('{}');
       }
-      const release = /^\/fixture\/release\/(fast|slow|interrupted)$/.exec(req.url);
+      const release = /^\/fixture\/release\/(fast|slow|interrupted|preference)$/.exec(req.url);
       if (release) {
         const id = release[1];
         const output = outputs[id];
@@ -192,6 +217,8 @@ test(
           return res.end('{"error":"unavailable"}');
         }
       }
+      if (req.url === '/v1/notifications' && heldRead)
+        await new Promise((release) => heldRead.resolve(release));
       if (req.url === '/v1/notifications' && reconnectItems)
         return res.end(
           JSON.stringify({
@@ -380,7 +407,10 @@ test(
             agentId: input.agentId,
           }),
         );
-        if (reconnectItems) connected.resolve(socket);
+        if (reconnectItems) {
+          assert.equal(input.cursor, 'reconnect');
+          connected.resolve(socket);
+        }
         // An advance can race the subscription between the initial HTTP read and WS auth.
         if (input.agentId === 'first' && phase === 0) phase = 1;
         const cursor = 'phase-' + phase;
@@ -436,7 +466,15 @@ test(
       ['second', 'second'],
     );
     // Includes conversation reads and restoring dismissed errors across identity switches.
-    assert.ok(!requests.some((r) => r.path === '/v1/outputs/missed/claim'));
+    for (const id of [
+      'missed',
+      'mute-managed',
+      'paused-managed',
+      'foreground-managed',
+      'results-managed',
+      'queued',
+    ])
+      assert.ok(!requests.some((r) => r.path === '/v1/outputs/' + id + '/claim'), id);
     const beforeDisconnect = requests.slice(
       0,
       requests.findIndex((r) => r.path === '/fixture/disconnect'),

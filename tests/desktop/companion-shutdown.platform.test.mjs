@@ -65,7 +65,8 @@ test(
           ...(phase === 4 ? [item('fresh')] : []),
         ],
       });
-    const server = createServer((req, res) => {
+    const attempts = [];
+    const server = createServer(async (req, res) => {
       res.setHeader('content-type', 'application/json');
       if (req.url === '/v1/auth/session')
         res.end(
@@ -74,7 +75,25 @@ test(
             agent: { agentId: 'first', name: 'Test' },
           }),
         );
-      else if (req.url === '/v1/runtime-profiles/quotas') {
+      else if (req.url === '/v1/chat/conversations/main') res.end('{"conversationId":"main"}');
+      else if (req.url === '/v1/chat/conversations/main/messages?response=receipt') {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        attempts.push(JSON.parse(body));
+        const status = [
+          'unknown',
+          'unknown',
+          undefined,
+          'accepted',
+          'accepted',
+          'accepted',
+          'unknown',
+          'accepted',
+        ][attempts.length - 1];
+        res.end(
+          JSON.stringify({ messageId: 'stored', steering: { runId: 'run', receipt: { status } } }),
+        );
+      } else if (req.url === '/v1/runtime-profiles/quotas') {
         res.end(
           JSON.stringify([
             { profileId: 'local', kind: 'codex', limits: [{ remainingPercent: 0 }] },
@@ -145,6 +164,20 @@ test(
       env: { ...process.env, HOME: directory, CFFIXED_USER_HOME: directory },
     });
     assert.match(result.stdout, /native companion shutdown passed/);
+    assert.deepEqual(
+      attempts.map(({ text }) => text),
+      ['A', 'B', 'A', 'B', 'A', 'A', 'C', 'C'],
+    );
+    const ids = attempts.map(({ clientMessageId }) => clientMessageId);
+    assert.ok(ids.every(Boolean));
+    assert.equal(ids[0], ids[2]);
+    assert.equal(ids[0], ids[4]);
+    assert.equal(ids[1], ids[3]);
+    assert.equal(
+      new Set(ids).size,
+      5,
+      'confirmation and identity reset release only their retry IDs',
+    );
     assert.equal(
       count,
       6,

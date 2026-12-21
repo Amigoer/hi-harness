@@ -67,7 +67,7 @@ internal sealed class WindowsPets : IDisposable
     }
     internal event Action? Changed;
     internal event Action<string>? SelectionChanged;
-    internal event Action<JsonElement?>? AttentionChanged;
+    internal event Action<JsonElement?, bool>? AttentionChanged;
     internal event Action? ApprovalChanged;
     internal JsonElement? Attention => attention?.Snapshot;
     private readonly Dictionary<PetApproval, string> decisions = new();
@@ -147,13 +147,13 @@ internal sealed class WindowsPets : IDisposable
         return result;
     }
 
-    private void AttentionUpdated()
+    private void AttentionUpdated(bool notify = false)
     {
         if (Attention is { } live && decisions.Count > 0) {
             var pending = live.GetProperty("items").EnumerateArray().Select(PetApproval.FromItem).ToHashSet();
             foreach (var key in decisions.Keys.Where(key => !pending.Contains(key)).ToArray()) decisions.Remove(key);
         }
-        AttentionChanged?.Invoke(Attention);
+        AttentionChanged?.Invoke(Attention, notify);
     }
 
     private PetOutputs.Target? SelectOutput(string expected, JsonElement item)
@@ -253,9 +253,10 @@ internal sealed class WindowsPets : IDisposable
             var expected = result.GetProperty("revision").GetString() ?? throw new InvalidDataException("missing_revision");
             identity = expected;
             attention = new PetAttention((route, body, ct) => Request(route, expected, ct, body),
-                item => SelectOutput(expected, item), AttentionUpdated, scope.Token);
+                item => SelectOutput(expected, item), () => !IsMuted && !owner.IsMainForeground,
+                AttentionUpdated, scope.Token);
             Changed?.Invoke();
-            AttentionChanged?.Invoke(Attention);
+            AttentionChanged?.Invoke(Attention, false);
             RefreshAttention();
         }
         if (requested != null && identity != requested) throw new InvalidOperationException("identity_changed");

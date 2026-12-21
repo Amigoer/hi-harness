@@ -73,11 +73,26 @@ enum CollectorApp {
         precondition(ledger.receive([]).isEmpty && ledger.receive([result]) == [result])
         let bubble = CompanionSpeech([result])!
         result.outputChannels = []
+        result.summary = "Snapshot after claim"
         precondition(bubble.retaining([result], seen: []) == bubble)
         result.seen = true
         precondition(bubble.retaining([result], seen: []) == nil)
         ledger.disconnected()
         precondition(ledger.receive([result]).isEmpty && ledger.visible([result]).isEmpty)
+
+        // The same result can acquire a new summary and destination without a new alert.
+        let goal = CompanionItem(key: "result:source-run", kind: "result", conversationId: "goal-chat",
+            goalId: "g1", runId: "source-run", approvalId: nil, title: "Goal", summary: "Draft",
+            createdAt: "", requiresAction: false, systemNotification: false)
+        var report = CompanionItem(key: goal.key, kind: "result", conversationId: "main", goalId: nil,
+            runId: "main-reply", approvalId: nil, title: "Main Chat", summary: "Report ready",
+            createdAt: "", requiresAction: false, systemNotification: false, messageId: "spoken-reply")
+        let original = CompanionSpeech([goal])!
+        let refreshed = original.retaining([report], seen: [])
+        precondition(refreshed?.lead == report && refreshed?.detail(previews: true) == "Report ready")
+        precondition(original.retaining([report], seen: [goal.key]) == nil)
+        report.outputChannels = []
+        precondition(original.retaining([report], seen: []) == nil)
 
         var dock = CompanionPetDock()
         let pet = CGRect(x: 10, y: 10, width: 100, height: 100)
@@ -103,6 +118,7 @@ enum CollectorApp {
             model.onOpen = { _ in opened = true }
             model.isForeground = { false }
             do {
+                try await checkChat(accounts)
                 try await checkReconnect(accounts, config)
                 try model.setPetScale(0.25)
                 precondition(model.petScale == 0.25)
@@ -162,6 +178,26 @@ enum CollectorApp {
         }
         app.run()
     }
+    @MainActor static func checkChat(_ accounts: DesktopAccounts) async throws {
+        let chat = CompanionChat(accounts: accounts)
+        chat.bind()
+        for (index, text) in ["  A ", "B", "A", "B", "A", "A", "C", "C"].enumerated() {
+            if index == 7 {
+                chat.reset()
+                chat.bind()
+            }
+            chat.draft = text
+            precondition(chat.canSend)
+            chat.send()
+            try await until { !chat.sending }
+            if [0, 1, 2, 6].contains(index) {
+                precondition(chat.error == .unconfirmed && chat.draft == text)
+            } else {
+                precondition(chat.error == nil && chat.draft.isEmpty)
+            }
+        }
+    }
+
     @MainActor static func checkReconnect(_ accounts: DesktopAccounts, _ config: CollectorConfig) async throws {
         var ledger = CompanionLedger()
         var cursors: [String] = []
@@ -169,6 +205,7 @@ enum CollectorApp {
         var disconnected = false
         let feed = CompanionAttention(accounts: accounts, config: config) { event in
             switch event {
+            case .reading: break
             case .snapshot(let snapshot):
                 cursors.append(snapshot.cursor)
                 fresh += ledger.receive(snapshot.items).map(\.key)

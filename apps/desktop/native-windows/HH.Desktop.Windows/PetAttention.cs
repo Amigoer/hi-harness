@@ -12,16 +12,22 @@ namespace HH.Desktop.Windows;
 internal sealed class PetAttention(
     Func<string, object?, CancellationToken, Task<JsonElement>> request,
     Func<JsonElement, PetOutputs.Target?> select,
-    Action changed,
+    Func<bool> canNotify,
+    Action<bool> changed,
     CancellationToken scope)
 {
     private bool reading;
+    private bool allowAlerts;
     private int interval;
     private readonly PetOutputs outputs = new();
     internal JsonElement? Snapshot { get; private set; }
 
     // Keep the feed and its baseline when muting or entering the foreground.
-    internal void InterruptDelivery() => outputs.Interrupt();
+    internal void InterruptDelivery()
+    {
+        allowAlerts = false;
+        outputs.Interrupt();
+    }
 
     internal void Disconnect()
     {
@@ -29,7 +35,7 @@ internal sealed class PetAttention(
         InterruptDelivery();
         if (Snapshot == null) return;
         Snapshot = null;
-        changed();
+        changed(false);
     }
 
     internal async Task Refresh()
@@ -37,6 +43,8 @@ internal sealed class PetAttention(
         if (reading || scope.IsCancellationRequested) return;
         var current = interval;
         JsonElement snapshot;
+        // A read started under mute stays silent even if the timer expires mid-request.
+        allowAlerts = canNotify();
         reading = true;
         try {
             using var read = CancellationTokenSource.CreateLinkedTokenSource(scope);
@@ -59,7 +67,9 @@ internal sealed class PetAttention(
         if (current != interval || scope.IsCancellationRequested) return;
         var previous = Snapshot;
         Snapshot = snapshot;
-        changed();
+        var notify = previous != null && allowAlerts && canNotify();
+        changed(notify);
+        if (!notify || current != interval || scope.IsCancellationRequested) return;
         // Release the read lock before claiming. New snapshots can resolve approvals during a slow claim.
         try { await outputs.Deliver(previous, snapshot, select, request, scope); }
         catch (Exception ex) when (scope.IsCancellationRequested && ex is

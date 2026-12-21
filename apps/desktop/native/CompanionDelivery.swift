@@ -23,7 +23,15 @@ enum CompanionChannel: String {
     private let accounts: DesktopAccounts
     private let identity: String
     private let scope: String
-    private var interval = 0
+    // A snapshot may still update the list after its presentation opportunity expires.
+    // Approval and result work have different lifetimes, as do bubbles and banners.
+    private struct Period {
+        var all = 0
+        var results = 0
+        var banners = 0
+    }
+    private var period = Period()
+    private var reading: Period?
     private var bubbles: [CompanionItem] = []
     private var results: [CompanionItem] = []
     private var urgent: [CompanionItem] = []
@@ -40,12 +48,38 @@ enum CompanionChannel: String {
         self.scope = scope
     }
 
-    // Foreground, mute and disconnect suppress presentation. Finish outstanding
-    // claims so each one can still receive its own receipt.
+    // The feed permits one read at a time, including across reconnects.
+    func beginSnapshot() {
+        reading = host?.deliveryChannel == nil ? nil : period
+    }
+
+    private func permits(_ start: Period, action: Bool, via channel: CompanionChannel) -> Bool {
+        start.all == period.all && (action || start.results == period.results) &&
+            (channel == .bubble || start.banners == period.banners)
+    }
+
+    // Invalidate queued work immediately. Keep claims alive to report their outcome.
     func interrupt() {
-        interval += 1
+        period.all += 1
+        reading = nil
         bubbles.removeAll()
         urgent.removeAll()
+        cancelBatch()
+    }
+
+    func resultsChanged() {
+        period.results += 1
+        bubbles.removeAll { !$0.requiresAction }
+        cancelBatch()
+    }
+
+    func bannersChanged() {
+        period.banners += 1
+        urgent.removeAll()
+        cancelBatch()
+    }
+
+    private func cancelBatch() {
         results.removeAll()
         batchDeadline = nil
         if let scheduledBatch {
@@ -66,8 +100,11 @@ enum CompanionChannel: String {
     private var active: Bool { host != nil && accounts.identity.revision == identity }
 
     func receive(_ fresh: [CompanionItem]) {
-        guard active, !fresh.isEmpty, let channel = host?.deliveryChannel else { return }
-        let candidates = fresh.compactMap { host?.currentDeliveryItem($0) }
+        let start = reading
+        reading = nil
+        guard active, let start, !fresh.isEmpty, let channel = host?.deliveryChannel else { return }
+        let candidates = fresh.filter { permits(start, action: $0.requiresAction, via: channel) }
+            .compactMap { host?.currentDeliveryItem($0) }
         switch channel {
         case .bubble:
             enqueueBubbles(candidates.filter(\.canShowBubble))
@@ -84,7 +121,7 @@ enum CompanionChannel: String {
                 while self.active, !self.urgent.isEmpty {
                     let batch = self.urgent
                     self.urgent.removeAll()
-                    await self.presentBanner(batch, interval: self.interval)
+                    await self.presentBanner(batch, action: true)
                 }
             }
         }
@@ -100,7 +137,7 @@ enum CompanionChannel: String {
             defer { self.worker = nil }
             while self.active, !self.bubbles.isEmpty {
                 let next = self.bubbles.removeFirst()
-                await self.presentBubble(next, interval: self.interval)
+                await self.presentBubble(next)
             }
         }
     }
@@ -123,7 +160,7 @@ enum CompanionChannel: String {
             self.results = []
             switch self.host?.deliveryChannel {
             case .bubble: self.enqueueBubbles(items.filter(\.canShowBubble))
-            case .banner: await self.presentBanner(items, interval: self.interval)
+            case .banner: await self.presentBanner(items, action: false)
             case nil: break
             }
             self.bannerTasks[id] = nil
@@ -168,34 +205,40 @@ enum CompanionChannel: String {
         }
     }
 
-    private func presentBubble(_ candidate: CompanionItem, interval current: Int) async {
+    private func presentBubble(_ candidate: CompanionItem) async {
+        let start = period
         guard host?.deliveryChannel == .bubble,
               let claimed = await claim(candidate, channel: .bubble), active else { return }
         // Claiming consumes outputChannels. Recheck identity and unread state,
         // never require a second opportunity to claim the same output.
-        let shown = current == interval && host?.deliveryChannel == .bubble &&
+        let shown = permits(start, action: candidate.requiresAction, via: .bubble) &&
+            host?.deliveryChannel == .bubble &&
             host?.currentDeliveryItem(claimed.item) != nil && host?.showSpeech([claimed.item]) == true
         if shown { host?.recordDelivery([claimed.item], via: .bubble) }
         await report(claimed, shown ? .accepted : .failed)
     }
 
-    private func presentBanner(_ candidates: [CompanionItem], interval current: Int) async {
+    private func presentBanner(_ candidates: [CompanionItem], action: Bool) async {
+        let start = period
+        func eligible() -> Bool {
+            active && permits(start, action: action, via: .banner) && host?.deliveryChannel == .banner
+        }
         guard !candidates.isEmpty else { return }
         let center = UNUserNotificationCenter.current()
         let settings = await center.notificationSettings()
-        guard active, interval == current, host?.deliveryChannel == .banner else { return }
+        guard eligible() else { return }
         guard settings.authorizationStatus == .authorized else {
             host?.notificationError = DesktopLanguage.text("系统通知未允许，请到系统设置 → 通知中检查当前 hi harness 应用。", "System notifications aren’t allowed. Check hi harness in System Settings → Notifications.")
             return
         }
         var claims: [Claim] = []
         for item in candidates {
-            guard active, current == interval, host?.deliveryChannel == .banner else { break }
+            guard eligible() else { break }
             if let entry = await claim(item, channel: .banner) { claims.append(entry) }
         }
         guard active else { return }
         let live = claims.filter {
-            current == interval && host?.deliveryChannel == .banner && host?.currentDeliveryItem($0.item) != nil
+            eligible() && host?.currentDeliveryItem($0.item) != nil
         }.map(\.item)
         let shown = Set(live.map(\.key))
         let outcome = live.isEmpty ? Outcome.failed : await postBanner(live)

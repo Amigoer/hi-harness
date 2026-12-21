@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,7 +16,7 @@ internal enum PetSendError { NotSent, Rejected, Unconfirmed }
 // A retry after a missing receipt must use the same client message ID.
 internal sealed class PetChat
 {
-    private (string Text, string Id)? unconfirmed;
+    private readonly Dictionary<string, string> unconfirmed = new();
     internal string Draft { get; private set; } = "";
     internal bool Sending { get; private set; }
     internal PetSendError? Error { get; private set; }
@@ -27,12 +30,23 @@ internal sealed class PetChat
         Changed?.Invoke();
     }
 
+    // A message ID alone does not confirm delivery to an active run.
+    private static bool Confirmed(JsonElement receipt)
+    {
+        if (string.IsNullOrWhiteSpace(receipt.GetProperty("messageId").GetString())) return false;
+        return !receipt.TryGetProperty("steering", out var steering) ||
+            (steering.ValueKind == JsonValueKind.Object && steering.TryGetProperty("receipt", out var delivery) &&
+             delivery.ValueKind == JsonValueKind.Object && delivery.TryGetProperty("status", out var status) &&
+             status.ValueKind == JsonValueKind.String && status.GetString() == "accepted");
+    }
+
     internal async Task<bool> Send(CancellationToken scope,
         Func<string, CancellationToken, object?, Task<JsonElement>> request)
     {
         var text = Draft.Trim();
         if (Sending || text.Length == 0 || scope.IsCancellationRequested) return false;
-        var retryId = unconfirmed is { } previous && previous.Text == text ? previous.Id : null;
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+        unconfirmed.TryGetValue(key, out var retryId);
         string? submittedId = null;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(scope);
         timeout.CancelAfter(TimeSpan.FromSeconds(25));
@@ -49,9 +63,9 @@ internal sealed class PetChat
             var receipt = await request(path + id + "/messages?response=receipt", timeout.Token,
                 new { text, clientMessageId = submittedId });
             timeout.Token.ThrowIfCancellationRequested();
-            if (string.IsNullOrEmpty(receipt.GetProperty("messageId").GetString())) return false;
+            if (!Confirmed(receipt)) return false;
             Draft = "";
-            unconfirmed = null;
+            unconfirmed.Remove(key);
             return true;
         } catch (HttpRequestException error) when (submittedId != null && error.StatusCode is
             System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Forbidden
@@ -60,12 +74,12 @@ internal sealed class PetChat
             if (retryId == null) Error = PetSendError.Rejected;
             return false;
         } catch (Exception error) when (error is HttpRequestException or OperationCanceledException or IOException
-            or JsonException or InvalidOperationException or System.Collections.Generic.KeyNotFoundException or InvalidDataException) {
+            or JsonException or InvalidOperationException or KeyNotFoundException or InvalidDataException) {
             return false;
         } finally {
             Sending = false;
             if (Draft.Length != 0 && !scope.IsCancellationRequested && Error == null) {
-                if (submittedId != null) unconfirmed = (text, submittedId);
+                if (submittedId != null) unconfirmed[key] = submittedId;
                 Error = submittedId != null || retryId != null ? PetSendError.Unconfirmed : PetSendError.NotSent;
             }
             Changed?.Invoke();
