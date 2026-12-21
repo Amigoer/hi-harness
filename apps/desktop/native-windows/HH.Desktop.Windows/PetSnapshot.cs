@@ -9,6 +9,16 @@ namespace HH.Desktop.Windows;
 // Both attention snapshots and output claims come from this JSON boundary.
 internal static class PetJson
 {
+    internal static bool MatchesSession(JsonElement result, string expected)
+    {
+        if (result.ValueKind != JsonValueKind.Object || !result.TryGetProperty("session", out var session))
+            throw new InvalidDataException("invalid_pet_session");
+        if (session.ValueKind == JsonValueKind.Null) return false;
+        if (session.ValueKind != JsonValueKind.Object || !result.TryGetProperty("revision", out var revision) ||
+            ReadString(revision) is not { Length: > 0 } value) throw new InvalidDataException("invalid_pet_session");
+        return value == expected;
+    }
+
     internal static string? ReadString(JsonElement value)
     {
         if (value.ValueKind != JsonValueKind.String) return null;

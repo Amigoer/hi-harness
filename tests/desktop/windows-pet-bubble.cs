@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using System.Text.Json;
 using HH.Desktop.Windows;
 
@@ -58,7 +59,7 @@ var newest = JsonSerializer.SerializeToElement(old with { key = "newest", create
 var delayed = JsonSerializer.SerializeToElement(new {
     key = "delayed", requiresAction = false, createdAt = "1970-01-01T07:59:59+08:00", outputRequestId = "claim"
 });
-var reminders = new System.Collections.Generic.OrderedDictionary<string, (JsonElement Item, string? Preview)> {
+var reminders = new OrderedDictionary<string, (JsonElement Item, string? Preview)> {
     ["first"] = (first, null), ["newest"] = (newest, "latest preview"), ["delayed"] = (delayed, "old preview")
 };
 Check(PetBubble.Lead(reminders.Values).Preview == "latest preview");
@@ -99,3 +100,16 @@ var replacement = JsonSerializer.SerializeToElement(new {
     key = "output:claimed", kind = "result", requiresAction = false, outputRequestId = "different"
 });
 Check(!PetBubble.Retains(consumed, replacement));
+
+// Batch membership, order and claimed previews survive a single refresh.
+var batch = new OrderedDictionary<string, (JsonElement Item, string? Preview)> {
+    ["output:claimed"] = (consumed, "claimed preview"), ["old"] = (JsonSerializer.SerializeToElement(old), null)
+};
+Check(PetBubble.UpdateReminders(batch, Snapshot(consumed, local[0], local[1]), local, _ => false));
+Check(batch.Keys.SequenceEqual(new[] { "output:claimed", "short", "pending" }));
+Check(batch["output:claimed"].Preview == "claimed preview");
+Check(!PetBubble.UpdateReminders(batch, Snapshot(local[0], replacement), [],
+    item => PetSnapshot.IsResultRead(item, ["short"])));
+Check(batch.Count == 0);
+Check(!PetBubble.UpdateReminders(batch, Snapshot(local[0]), [local[0]], _ => true));
+Check(batch.Count == 0);

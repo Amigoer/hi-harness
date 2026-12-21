@@ -102,6 +102,10 @@ Delay a reply claim while an approval arrives. The approval should appear immedi
 
 Switch agents while the app is in the background. The first snapshot should update the list without replaying old alerts. Read a queued reply on another device and verify that its bubble stays hidden. If only notification sync fails, send a Main Chat message from the pet panel. If the original send was unconfirmed and looking up Main Chat fails on retry, the prompt to check Main Chat should remain visible.
 
+Restart during a notification cooldown. A saved reply should stay unread in Main Chat or its Goal without showing a bubble. Read it before cooldown ends and verify that it stays silent. Leave another reply unread and verify that it alerts once when eligible.
+
+On Windows, return 403 or 409 for notification sync while the session stays valid. Check that both the draft and its retry ID survive. On macOS, return a malformed preview with a valid delivery ID. Verify a `failed` receipt and no bubble. Omit the preview on a separate claim and check that the snapshot summary appears.
+
 Send A and B while a run is active. Return a message ID with an `unknown` steering receipt for each. Retry B successfully, then retry A. Each retry should reuse its own client message ID. Sending A again after confirmation should use a new ID.
 
 Hold a notification response across mute and unmute, then repeat across a foreground visit. Check that the list updates silently and that the next new item alerts once. On macOS, disable and re-enable result alerts while a claim is pending. Verify that the held result reports `failed`, queued results stay silent and a new approval can still appear.

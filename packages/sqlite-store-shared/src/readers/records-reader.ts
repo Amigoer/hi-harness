@@ -869,6 +869,7 @@ export function createSqliteRecordsReader(
         history: 'output_history',
         children: 'output_children',
         attention: 'output_attention',
+        pendingText: 'output_resume',
         resume: 'output_resume',
       }[query.kind];
       switch (query.kind) {
@@ -890,6 +891,10 @@ export function createSqliteRecordsReader(
           break;
         case 'attention':
           clause = "status='written' AND merged IS NULL AND text=1 ORDER BY created DESC LIMIT 100";
+          break;
+        case 'pendingText':
+          clause =
+            "outstanding=1 AND status IN ('deferred','reviewing','accepted','unknown_outcome') AND text=1 AND merged IS NULL ORDER BY created DESC LIMIT 100";
           break;
         case 'resume':
           clause = 'outstanding=1 AND id>? ORDER BY id LIMIT 100';

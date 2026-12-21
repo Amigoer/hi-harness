@@ -374,6 +374,24 @@ describe('@hi-harness/sqlite-store-shared', () => {
         );
       });
 
+      await manager.transaction(ctxA, async (tx) => {
+        const row = await tx.get('output-requests', 'out-1');
+        await tx.put('output-requests', {
+          id: 'out-3',
+          expectedRevision: null,
+          value: {
+            ...row.value,
+            status: 'deferred',
+            origin: { ...row.value.origin, runId: 'run-3' },
+          },
+        });
+      });
+      await manager.transaction(ctxA, async (tx) => {
+        assert.deepEqual(await tx.outputIds('user-1', { kind: 'pendingText' }), ['out-3']);
+        assert.deepEqual(await tx.outputIds('user-2', { kind: 'pendingText' }), []);
+        assert.deepEqual(await tx.outputIds('user-1', { kind: 'attention' }), ['out-1']);
+      });
+
       // Delete out-2 and confirm trigger removes it from output_index
       await manager.transaction(ctxA, async (tx) => {
         await tx.delete('output-requests', 'out-2');
@@ -567,6 +585,10 @@ describe('@hi-harness/sqlite-store-shared', () => {
       assert.deepEqual(
         await peer.reader.records.outputIds(scopeA, 'user-1', { kind: 'attention' }),
         ['out-1'],
+      );
+      assert.deepEqual(
+        await peer.reader.records.outputIds(scopeA, 'user-1', { kind: 'pendingText' }),
+        ['out-3'],
       );
       assert.equal(await peer.reader.records.eventOutstanding(scopeA, 'ev-1'), 'pending');
     } finally {

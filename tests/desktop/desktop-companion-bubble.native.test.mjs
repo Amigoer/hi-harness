@@ -67,6 +67,8 @@ test(
     const outputs = {
       fast: delivery('accepted'),
       slow: delivery('failed'),
+      malformed: delivery('failed'),
+      brokenText: delivery('failed'),
       shown: delivery('accepted'),
       interrupted: delivery('failed'),
       preference: delivery('failed'),
@@ -169,7 +171,12 @@ test(
         return res.end('{}');
       }
       if (req.url === '/fixture/interrupt') {
-        reconnectItems = [managed('shown'), managed('interrupted')];
+        reconnectItems = [
+          managed('malformed'),
+          managed('brokenText'),
+          managed('shown'),
+          managed('interrupted'),
+        ];
         await invalidate('interrupt');
         await outputs.interrupted.claim.promise;
         return res.end('{}');
@@ -198,6 +205,8 @@ test(
         if (operation === 'claim') {
           assert.deepEqual(JSON.parse(body), { channelId: 'companion_bubble' });
           output.claim.resolve(res);
+          if (id === 'malformed') res.end(JSON.stringify({ deliveryId: id, preview: null }));
+          if (id === 'brokenText') res.end(JSON.stringify({ deliveryId: id, preview: '\ud800' }));
           if (id === 'shown') res.end(JSON.stringify({ deliveryId: id }));
           return;
         }

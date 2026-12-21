@@ -467,6 +467,8 @@ private final class CompanionTestApplication: NSApplication {
                 // Foreground suppresses the outstanding claim, without losing either receipt.
                 _ = try await accounts.request("/fixture/interrupt", post: true, timeout: 5)
                 try await until { model.speech?.lead.outputRequestId == "shown" }
+                precondition(model.speech?.items.count == 1)
+                precondition(model.speech?.lead.summary == "外部原文 / R&D")
                 foreground = true
                 model.viewingDidChange()
                 _ = try await accounts.request("/fixture/release/interrupted", post: true, timeout: 5)

@@ -392,9 +392,26 @@ export function createOutputService(deps: OutputDependencies): OutputService {
     const published = new Set(
       records.filter((r) => r.deliveries.some((d) => d.messageId)).map((r) => r.origin.runId),
     );
-    const remaining = projected.filter(
-      (item) => item.kind !== 'result' || !item.runId || !published.has(item.runId),
-    );
+    // A confirmed conversation write stays unread during cooldown and re-review, even if
+    // its conversation checkpoint rolls over. Only replace the matching message copy.
+    const silent = new Map<string, ToolOrigin>();
+    for (const r of await indexed(t, ctx, { kind: 'pendingText' })) {
+      const messageId = r.deliveries.find(
+        (d) => d.channelId === 'conversation' && d.state === 'written',
+      )?.messageId;
+      if (!messageId) continue;
+      silent.set(messageId, r.origin);
+      records.push(r);
+    }
+    if (silent.size) records.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const remaining = projected.filter((item) => {
+      if (item.kind !== 'result' || !item.runId) return true;
+      if (published.has(item.runId)) return false;
+      const origin = item.messageId && silent.get(item.messageId);
+      return (
+        !origin || origin.runId !== item.runId || origin.conversationId !== item.conversationId
+      );
+    });
     // Conversation writes can precede desktop eligibility or outlive the recent output window.
     // Check only the remaining result runs, in the same transaction as the desktop offers.
     const runIds = remaining.flatMap((item) =>
@@ -1794,12 +1811,12 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           descriptions.get(r.origin.conversationId) ?? (await deps.describe(context, r.origin));
         descriptions.set(r.origin.conversationId, description);
         const title = notificationText(description.title);
-        const pending = r.deliveries.some(
-          (d) => d.channelId === 'desktop' && d.state === 'pending',
-        );
-        const bubble = r.deliveries.some(
-          (d) => d.channelId === 'companion_bubble' && d.state === 'accepted',
-        );
+        const pending =
+          r.status === 'written' &&
+          r.deliveries.some((d) => d.channelId === 'desktop' && d.state === 'pending');
+        const bubble =
+          r.status === 'written' &&
+          r.deliveries.some((d) => d.channelId === 'companion_bubble' && d.state === 'accepted');
         items.push({
           key: 'output:' + r.requestId,
           kind: 'result' as const,

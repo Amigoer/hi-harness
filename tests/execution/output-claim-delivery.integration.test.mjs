@@ -432,14 +432,19 @@ test('a conversation copy outside the 100 recent desktop offers stays managed', 
 });
 
 for (const outcome of ['written', 'cancelled', 'expired']) {
-  test('desktop cooldown hides the conversation copy through restart and ' + outcome, async (t) => {
+  test('cooldown keeps replies unread across restart and ' + outcome, async (t) => {
     const f = await fixture(t);
     await f.service.settings(context, { dailyLimit: 5, cooldownMinutes: 5 });
     await settled(f.service, (await f.request('first')).requestId);
-    const runId = 'second';
+    const runId = outcome === 'cancelled' ? origin.runId : 'second';
+    const goalId = outcome === 'expired' ? 'goal' : undefined;
+    f.deps.describe = async () => ({ title: 'Thread', purpose: 'main', goalId });
     const { requestId } = await f.service.request(
       context,
-      { ...input('meeting link'), latestUsefulAt: new Date(+f.state.time + 600_000).toISOString() },
+      {
+        ...input('meeting link'),
+        latestUsefulAt: new Date(+f.state.time + 600_000).toISOString(),
+      },
       { origin: { ...origin, runId }, callId: 'later' },
     );
     const deferred = await settled(f.service, requestId);
@@ -460,10 +465,36 @@ for (const outcome of ['written', 'cancelled', 'expired']) {
       return items.filter((x) => x.messageId === messageId);
     };
     assert.deepEqual(await f.service.claim(context, requestId, 'companion_bubble'), {});
-    assert.deepEqual(await projected(f.service), []);
+    if (runId !== origin.runId) {
+      const other = { ...copy, key: 'result:other', messageId: 'other' };
+      const { items } = await f.service.attention(context, { items: [other] });
+      assert.ok(items.some((x) => x.key === other.key));
+    }
+    const [silent] = await projected(f.service);
+    assert.equal(silent.key, 'output:' + requestId);
+    assert.equal(silent.outputRequestId, requestId);
+    assert.equal(silent.goalId, goalId);
+    assert.equal(silent.conversationId, 'main');
+    assert.equal(silent.systemNotification, false);
+    assert.deepEqual(silent.outputChannels, []);
+    assert.notEqual(silent.seen, true);
+    assert.deepEqual(await projected(f.service), [silent]);
+    // A checkpoint may no longer include the original conversation copy.
+    const withoutCopy = await f.service.attention(context, { items: [] });
+    assert.deepEqual(
+      withoutCopy.items.filter((x) => x.messageId === messageId),
+      [silent],
+    );
     await f.service.close();
+    f.state.time = new Date(+f.state.time + 60_000);
+    const cooling = f.create();
+    await cooling.resume(context);
+    assert.equal((await settled(cooling, requestId)).status, 'deferred');
+    assert.deepEqual(await projected(cooling), [silent]);
+    assert.deepEqual(await cooling.claim(context, requestId, 'desktop_notification'), {});
+    await cooling.close();
     f.state.valid = outcome !== 'cancelled';
-    f.state.time = new Date(+f.state.time + (outcome === 'expired' ? 601_000 : 301_000));
+    f.state.time = new Date(+f.state.time + (outcome === 'expired' ? 541_000 : 241_000));
     const restarted = f.create();
     await restarted.resume(context);
     const recovered = await settled(restarted, requestId);
@@ -474,6 +505,8 @@ for (const outcome of ['written', 'cancelled', 'expired']) {
       results.map((x) => x.outputRequestId),
       [requestId],
     );
+    assert.equal(results[0].key, silent.key);
+    assert.equal(results[0].goalId, goalId);
     if (outcome === 'written') {
       assert.ok(results[0].outputChannels.includes('companion_bubble'));
       assert.ok((await restarted.claim(context, requestId, 'companion_bubble')).deliveryId);

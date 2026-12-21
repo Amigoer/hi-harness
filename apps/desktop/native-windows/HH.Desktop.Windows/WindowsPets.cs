@@ -173,12 +173,7 @@ internal sealed class WindowsPets : IDisposable
     {
         if (disposed || attention == null || (!owner.PetVisible && prepareToast == null) ||
             (runtime == null && owner.PetCore == null)) return;
-        var current = attention;
-        try { await current.Refresh(); }
-        catch (HttpRequestException error) when (error.StatusCode is System.Net.HttpStatusCode.Unauthorized
-            or System.Net.HttpStatusCode.Conflict or System.Net.HttpStatusCode.Forbidden) {
-            if (current == attention && !disposed) Reset(false);
-        }
+        await attention.Refresh();
     }
 
     // Decisions belong to the signed-in pet, including while its window is hidden or recreated.
@@ -253,8 +248,12 @@ internal sealed class WindowsPets : IDisposable
             var expected = result.GetProperty("revision").GetString() ?? throw new InvalidDataException("missing_revision");
             identity = expected;
             attention = new PetAttention((route, body, ct) => Request(route, expected, ct, body),
-                item => SelectOutput(expected, item), () => !IsMuted && !owner.IsMainForeground,
-                AttentionUpdated, scope.Token);
+                item => SelectOutput(expected, item), () => !IsMuted && !owner.IsMainForeground && !owner.PetReading,
+                AttentionUpdated, scope.Token, async ct => {
+                    var current = await Request("/hh-account/session", null, ct);
+                    ct.ThrowIfCancellationRequested();
+                    if (!PetJson.MatchesSession(current, expected)) Reset(false);
+                });
             Changed?.Invoke();
             AttentionChanged?.Invoke(Attention, false);
             RefreshAttention();

@@ -16,6 +16,30 @@ enum CollectorApp {
 }
 
 @main struct CompanionShutdownTest {
+    private static func checkDeferredUnread() {
+        var main = CompanionItem(key: "output:m", kind: "result", conversationId: "m",
+            goalId: nil, runId: "r", approvalId: nil, title: "Reply", summary: "Main",
+            createdAt: "2026-12-21T10:00:00Z", requiresAction: false, systemNotification: false,
+            messageId: "main-message", outputRequestId: "m", outputChannels: [])
+        var goal = CompanionItem(key: "output:g", kind: "result", conversationId: "g",
+            goalId: "goal", runId: "s", approvalId: nil, title: "Reply", summary: "Goal",
+            createdAt: main.createdAt, requiresAction: false, systemNotification: false,
+            messageId: "goal-message", outputRequestId: "g", outputChannels: [])
+        var ledger = CompanionLedger()
+        _ = ledger.receive([])
+        precondition(ledger.receive([main, goal]).isEmpty)
+        precondition(ledger.unread([main, goal]) == CompanionUnread(main: true, goalIds: ["goal"]))
+        precondition(CompanionSpeech([main, goal]) == nil)
+        ledger.markSeen(main.key)
+        var restored = CompanionLedger(seen: Array(ledger.seen), attempted: Array(ledger.attempted))
+        precondition(restored.receive([main, goal]).isEmpty)
+        precondition(restored.unread([main, goal]) == CompanionUnread(main: false, goalIds: ["goal"]))
+        main.outputChannels = ["companion_bubble"]
+        goal.outputChannels = ["companion_bubble"]
+        precondition(restored.receive([main, goal]).map(\.key) == [goal.key])
+        precondition(restored.receive([main, goal]).isEmpty)
+    }
+
     private static func checkBubblePreview() {
         func reply(_ key: String, _ createdAt: String, action: Bool = false) -> CompanionItem {
             CompanionItem(key: key, kind: action ? "approval" : "result", conversationId: "main",
@@ -76,6 +100,7 @@ enum CollectorApp {
     @MainActor static func main() {
         checkBubblePlacement()
         checkBubblePreview()
+        checkDeferredUnread()
         var publisher = CompanionUnreadPublisher()
         let empty = CompanionUnread(main: false, goalIds: [])
         let mainOnly = CompanionUnread(main: true, goalIds: [])

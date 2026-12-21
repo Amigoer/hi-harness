@@ -59,6 +59,30 @@ internal static class PetBubble
             latest.GetString() == id.GetString() && CanDisplay(current);
     }
 
+    // Merge a whole snapshot before touching WPF. Only newly added items restart the timer.
+    internal static bool UpdateReminders(
+        OrderedDictionary<string, (JsonElement Item, string? Preview)> reminders,
+        JsonElement snapshot, List<JsonElement> fresh, Func<JsonElement, bool> isRead)
+    {
+        if (reminders.Count != 0) {
+            var live = new Dictionary<string, JsonElement>();
+            foreach (var item in snapshot.GetProperty("items").EnumerateArray())
+                live.TryAdd(item.GetProperty("key").GetString()!, item);
+            foreach (var (key, reminder) in reminders.ToArray()) {
+                if (!live.TryGetValue(key, out var current) || !Retains(reminder.Item, current) || isRead(current))
+                    reminders.Remove(key);
+                else reminders[key] = (current, reminder.Preview);
+            }
+        }
+        var added = false;
+        foreach (var item in fresh) {
+            if (isRead(item)) continue;
+            reminders[item.GetProperty("key").GetString()!] = (item, null);
+            added = true;
+        }
+        return added;
+    }
+
     // The server exposes a moving window. An older result entering the window is not a new message.
     internal sealed class History
     {

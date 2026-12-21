@@ -25,6 +25,9 @@ internal sealed class PetOutputs
         item.TryGetProperty("outputChannels", out var channels) &&
         channels.EnumerateArray().Any(c => c.GetString() == channel);
 
+    // Presence alone is not an offer. Remember actual attempts across the empty-channel
+    // snapshot published by a claim, bounded to the current attention window.
+    private readonly HashSet<Output> evaluated = new();
     private readonly OrderedDictionary<Output, string> pending = new();
     private readonly Dictionary<Output, JsonElement> live = new();
     private bool delivering;
@@ -38,21 +41,35 @@ internal sealed class PetOutputs
         interval++;
     }
 
-    internal async Task Deliver(JsonElement? previous, JsonElement snapshot, Func<JsonElement, Target?> select,
+    internal async Task Deliver(JsonElement snapshot, bool notify, Func<JsonElement, Target?> select,
         Func<string, object, CancellationToken, Task<JsonElement>> post, CancellationToken token)
     {
-        // The first snapshot after startup, sign-in or a lost connection is a baseline.
-        if (previous is not { } before) return;
-        // A successful claim consumes the offer before its HTTP response arrives. Track
-        // presence independently so an empty channel list cannot cancel or replay a claim.
-        var seen = Managed(before).Select(Identity).ToHashSet();
+        var present = new HashSet<Output>();
         live.Clear();
         foreach (var item in Managed(snapshot)) {
             var output = Identity(item);
-            if (PetSnapshot.IsResultRead(item)) continue;
+            if (!present.Add(output)) continue;
+            if (PetSnapshot.IsResultRead(item)) {
+                evaluated.Add(output);
+                continue;
+            }
             live[output] = item;
-            if (seen.Add(output) && select(item) is { } target && Offered(item, target.Channel))
+            if (evaluated.Contains(output) || !item.TryGetProperty("outputChannels", out var channels) ||
+                channels.GetArrayLength() == 0) continue;
+            // Startup, reconnect and muted snapshots consume available offers silently.
+            if (!notify) {
+                evaluated.Add(output);
+                continue;
+            }
+            if (select(item) is { } target && Offered(item, target.Channel)) {
+                evaluated.Add(output);
                 pending[output] = target.Channel;
+            }
+        }
+        evaluated.IntersectWith(present);
+        if (!notify) {
+            Interrupt();
+            return;
         }
         foreach (var output in pending.Keys.ToArray())
             if (!live.TryGetValue(output, out var item) || !Offered(item, pending[output])) pending.Remove(output);

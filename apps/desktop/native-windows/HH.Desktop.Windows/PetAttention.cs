@@ -14,9 +14,11 @@ internal sealed class PetAttention(
     Func<JsonElement, PetOutputs.Target?> select,
     Func<bool> canNotify,
     Action<bool> changed,
-    CancellationToken scope)
+    CancellationToken scope,
+    Func<CancellationToken, Task> verifyIdentity)
 {
     private bool reading;
+    private bool needsVerification;
     private bool allowAlerts;
     private int interval;
     private readonly PetOutputs outputs = new();
@@ -49,15 +51,27 @@ internal sealed class PetAttention(
         try {
             using var read = CancellationTokenSource.CreateLinkedTokenSource(scope);
             read.CancelAfter(TimeSpan.FromSeconds(8));
+            if (needsVerification) {
+                await verifyIdentity(read.Token);
+                read.Token.ThrowIfCancellationRequested();
+                if (current != interval) return;
+                needsVerification = false;
+            }
             snapshot = await request("/windows-host/attention", null, read.Token);
             read.Token.ThrowIfCancellationRequested();
             PetSnapshot.Validate(snapshot);
         }
         catch (Exception) when (scope.IsCancellationRequested || current != interval) { return; }
         catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized
-            or HttpStatusCode.Conflict or HttpStatusCode.Forbidden) { throw; }
+            or HttpStatusCode.Conflict or HttpStatusCode.Forbidden) {
+            // An attention endpoint can reject a still-valid session. Pause this feed alone
+            // until the owner has verified the session, then establish a fresh baseline.
+            needsVerification = true;
+            Disconnect();
+            return;
+        }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException
-            or IOException or JsonException or InvalidDataException) {
+            or IOException or JsonException or InvalidDataException or UnauthorizedAccessException) {
             Disconnect();
             Console.Error.WriteLine("pet_attention: " + error.GetType().Name);
             return;
@@ -69,9 +83,9 @@ internal sealed class PetAttention(
         Snapshot = snapshot;
         var notify = previous != null && allowAlerts && canNotify();
         changed(notify);
-        if (!notify || current != interval || scope.IsCancellationRequested) return;
+        if (current != interval || scope.IsCancellationRequested) return;
         // Release the read lock before claiming. New snapshots can resolve approvals during a slow claim.
-        try { await outputs.Deliver(previous, snapshot, select, request, scope); }
+        try { await outputs.Deliver(snapshot, notify, select, request, scope); }
         catch (Exception ex) when (scope.IsCancellationRequested && ex is
             OperationCanceledException or HttpRequestException or IOException) { }
     }

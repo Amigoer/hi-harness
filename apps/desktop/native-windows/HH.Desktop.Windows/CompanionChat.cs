@@ -169,11 +169,16 @@ internal sealed partial class CompanionWindow
         if (!IsVisible || panel.IsOpen || main.IsMainForeground || pets.IsMuted || pets.Identity != identity ||
             pets.IsResultRead(item) || !PetBubble.CanDisplay(item)) return false;
         reminders[item.GetProperty("key").GetString()!] = (item, preview);
+        PresentBubble();
+        return true;
+    }
+
+    private void PresentBubble()
+    {
         RenderBubble();
         bubble.IsOpen = true;
         timeout.Stop();
         if (!bubble.Child.IsMouseOver) timeout.Start();
-        return true;
     }
 
     private void RenderBubble()
@@ -207,18 +212,13 @@ internal sealed partial class CompanionWindow
             return;
         }
         var fresh = bubbleHistory.Receive(next.Value, notify);
-        if (main.IsMainForeground || panel.IsOpen || pets.IsMuted || pets.Identity is not { } identity) {
+        if (!IsVisible || main.IsMainForeground || panel.IsOpen || pets.IsMuted || pets.Identity == null) {
             DismissBubble();
             return;
         }
-        var live = next.Value.GetProperty("items").EnumerateArray();
-        foreach (var (key, reminder) in reminders.ToArray()) {
-            var current = live.FirstOrDefault(item => PetBubble.Retains(reminder.Item, item));
-            if (current.ValueKind == JsonValueKind.Undefined || pets.IsResultRead(current)) reminders.Remove(key);
-            else reminders[key] = (current, reminder.Preview);
-        }
+        var added = PetBubble.UpdateReminders(reminders, next.Value, fresh, pets.IsResultRead);
         if (reminders.Count == 0) DismissBubble();
+        else if (added) PresentBubble();
         else RenderBubble();
-        foreach (var item in fresh) ShowBubble(item, identity, null);
     }
 }

@@ -4,7 +4,7 @@
 
 业务 transaction 采用 `tenantId/accountId/agentId` 三层隔离，records 主键为 `(tenant,account,agent,collection,id)`。get/list/delete/put、revision CAS 与 appendOutbox 共用事务；accountTransaction 单独用于账号目录，保留内部空 Agent 分区，不能作为业务默认分区。principalId 用于授权和审计，不替代数据归属。
 
-通知服务可用 `outputIds` 的 `textByRun` 查询按当前主体和一组运行 ID 查找未合并的文本输出。查询涵盖全部状态，供通知服务核对会话消息的归属，不受近期已写入输出数量限制。
+通知服务通过 `pendingText` 从待处理索引中读取最近 100 条未合并的文本请求，独立核对会话写入回执和桌面投递状态。通知服务可用 `outputIds` 的 `textByRun` 查询按当前主体和一组运行 ID 查找未合并的文本输出。查询涵盖全部状态，供通知服务核对会话消息的归属，不受近期已写入输出数量限制。
 
 Wiki 管理列表按账号与 Agent 的创建时间、类型索引读取。读取页与计数共享事务，排除旧版未评分事实和已替代条目。对记忆文档启用读取拦截器时保留拦截后的查询语义。
 

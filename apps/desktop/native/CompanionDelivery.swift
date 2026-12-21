@@ -173,17 +173,39 @@ enum CompanionChannel: String {
         let deliveryID: String?
     }
 
+    private struct ClaimReply: Decodable {
+        private enum CodingKeys: String, CodingKey { case deliveryId, preview }
+        let deliveryId: String
+        let hasPreview: Bool
+        let preview: String?
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            deliveryId = try fields.decode(String.self, forKey: .deliveryId)
+            // Keep the receipt ID even if the supplied preview cannot be decoded.
+            hasPreview = fields.contains(.preview)
+            preview = try? fields.decode(String.self, forKey: .preview)
+        }
+    }
+
     private func claim(_ candidate: CompanionItem, channel: CompanionChannel) async -> Claim? {
         guard active, var item = host?.currentDeliveryItem(candidate) else { return nil }
         if channel == .banner && !item.systemNotification { return nil }
         guard let request = item.outputRequestId else { return Claim(item: item, deliveryID: nil) }
         guard item.outputChannels?.contains(channel.rawValue) == true else { return nil }
         do {
-            let reply = try await accounts.request("/v1/outputs/\(request)/claim", post: true,
-                body: ["channelId": channel.rawValue], timeout: 30) as? [String: Any]
-            guard let id = reply?["deliveryId"] as? String else { return nil }
-            if let preview = reply?["preview"] as? String { item.summary = preview }
-            return Claim(item: item, deliveryID: id)
+            let (data, _) = try await accounts.requestData("/v1/outputs/\(request)/claim", post: true,
+                body: ["channelId": channel.rawValue], timeout: 30)
+            let reply = try JSONDecoder().decode(ClaimReply.self, from: data)
+            guard !reply.deliveryId.isEmpty else { return nil }
+            if reply.hasPreview {
+                guard let preview = reply.preview else {
+                    await report(Claim(item: item, deliveryID: reply.deliveryId), .failed)
+                    return nil
+                }
+                item.summary = preview
+            }
+            return Claim(item: item, deliveryID: reply.deliveryId)
         } catch {
             // A claim with an unknown outcome must never be replayed on another channel.
             return nil
