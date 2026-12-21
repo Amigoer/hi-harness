@@ -1507,6 +1507,22 @@ for (const [question, title] of [
   );
 }
 
+test('side chat title suggestion excludes attachment paths from the opening message', async (t) => {
+  const runtimes = fakeRuntimes({});
+  const prompts = [];
+  runtimes.completeSidechatTitle = async (_ctx, _profile, request) => {
+    prompts.push(request.prompt);
+    return 'Chart review';
+  };
+  const side = await titleFixture(t, { runtimes });
+  await side.finishTurn(
+    'Describe this chart\n\n![demo.png](</demo/.hh-attachments/sample/demo.png>)',
+  );
+  await eventually(() => prompts.length === 1);
+  assert.match(prompts[0], /Describe this chart/);
+  assert.doesNotMatch(prompts[0], /\.hh-attachments/);
+});
+
 test('a late title cannot overwrite an explicit rename, even back to the fallback', async (t) => {
   const response = Promise.withResolvers();
   const requests = [];
