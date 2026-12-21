@@ -4,6 +4,7 @@ import {
   ApplicationError,
   dataScopeKey,
   type RequestContext,
+  type AttentionItem,
   type OutputInput,
   type OutputGateEvent,
   type OutputGateObserver,
@@ -381,6 +382,42 @@ export function createOutputService(deps: OutputDependencies): OutputService {
   async function indexed(t: StorageTransaction, ctx: RequestContext, q: OutputIndexQuery) {
     const ids = await t.outputIds(ctx.principalId, q);
     return ids.length ? (await t.getMany<Record>(collection, ids)).map((row) => row.value) : [];
+  }
+  async function attentionSources(
+    t: StorageTransaction,
+    ctx: RequestContext,
+    projected: AttentionItem[],
+  ) {
+    const records = await indexed(t, ctx, { kind: 'attention' });
+    const published = new Set(
+      records.filter((r) => r.deliveries.some((d) => d.messageId)).map((r) => r.origin.runId),
+    );
+    const remaining = projected.filter(
+      (item) => item.kind !== 'result' || !item.runId || !published.has(item.runId),
+    );
+    // Conversation writes can precede desktop eligibility or outlive the recent output window.
+    // Check only the remaining result runs, in the same transaction as the desktop offers.
+    const runIds = remaining.flatMap((item) =>
+      item.kind === 'result' && item.runId ? [item.runId] : [],
+    );
+    if (!runIds.length) return { records, remaining };
+    const candidates = await indexed(t, ctx, { kind: 'textByRun', runIds });
+    const managed = (item: AttentionItem) =>
+      candidates.some(
+        (r) =>
+          r.origin.runId === item.runId &&
+          r.origin.conversationId === item.conversationId &&
+          r.deliveries.some(
+            (d) =>
+              d.channelId === 'conversation' &&
+              (d.state === 'unknown_outcome' ||
+                (d.state === 'written' && d.messageId && d.messageId === item.messageId)),
+          ),
+      );
+    return {
+      records,
+      remaining: remaining.filter((item) => item.kind !== 'result' || !managed(item)),
+    };
   }
   async function runReview(
     ctx: RequestContext,
@@ -1745,7 +1782,9 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       return value;
     },
     async attention(context, snapshot) {
-      const records = await tx(context, (t) => indexed(t, context, { kind: 'attention' }));
+      const { records, remaining } = await tx(context, (t) =>
+        attentionSources(t, context, snapshot.items),
+      );
       const items = [];
       const descriptions = new Map<string, Awaited<ReturnType<typeof deps.describe>>>();
       for (const r of records.reverse()) {
@@ -1802,15 +1841,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
               : [],
         });
       }
-      // The output ledger owns notifications for newly unified messages; old records keep their projection.
-      const ids = new Set(items.map((x) => x.runId));
-      return {
-        ...snapshot,
-        items: [
-          ...snapshot.items.filter((x) => x.kind !== 'result' || !ids.has(x.runId ?? '')),
-          ...items,
-        ],
-      };
+      return { ...snapshot, items: [...remaining, ...items] };
     },
     async claim(context, id, channelId) {
       if (

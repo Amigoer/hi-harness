@@ -358,6 +358,11 @@ describe('@hi-harness/sqlite-store-shared', () => {
           'out-1',
         ]);
         assert.deepEqual(await tx.outputIds('user-1', { kind: 'attention' }), ['out-1']);
+        const runs = { kind: 'textByRun', runIds: ['run-1', 'run-2', 'missing'] };
+        assert.deepEqual(await tx.outputIds('user-1', runs), ['out-1']);
+        assert.deepEqual(await tx.outputIds('user-2', runs), []);
+        assert.deepEqual(await tx.outputIds('user-1', { ...runs, runIds: [] }), []);
+        assert.deepEqual(await tx.outputIds('user-1', { ...runs, runIds: ['run-2'] }), []);
         assert.deepEqual(await tx.outputIds('user-1', { kind: 'resume', after: '' }), ['out-1']);
         assert.deepEqual(
           await tx.outputIds('user-1', { kind: 'children', parent: 'out-1', after: '' }),

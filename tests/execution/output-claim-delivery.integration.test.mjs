@@ -6,6 +6,7 @@ import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import {
   createOutputService,
   builtinOutputDeclarations,
+  projectAttention,
 } from '../../packages/notifications/dist/index.js';
 
 import { createOutputToolService } from '../../packages/tools/dist/index.js';
@@ -377,6 +378,115 @@ test('an unresponsive source cannot hold up an eligible mention or its desktop c
   assert.equal(signals.length, 2);
   assert.ok(signals.every((s) => s.aborted));
 });
+
+function projectedSpeech(runId, messageId, time) {
+  return projectAttention({
+    cursor: '2',
+    conversations: [{ conversationId: 'main', title: 'Main', purpose: 'main' }],
+    messages: [
+      {
+        messageId,
+        conversationId: 'main',
+        role: 'system',
+        text: 'meeting link',
+        sourceRef: 'speak:main:' + runId,
+      },
+    ],
+    turns: [
+      {
+        turnId: 't',
+        conversationId: 'main',
+        runId,
+        state: 'succeeded',
+        updatedAt: time.toISOString(),
+      },
+    ],
+    runtimeRuns: [{ run: { runId, status: 'succeeded', trigger: origin.trigger }, events: [] }],
+  });
+}
+
+test('a conversation copy outside the 100 recent desktop offers stays managed', async (t) => {
+  const f = await fixture(t);
+  const r = await settled(f.service, (await f.request('meeting link')).requestId);
+  const snapshot = projectedSpeech(origin.runId, r.deliveries[0].messageId, f.state.time);
+  await f.storage.transaction(context, async (tx) => {
+    const { value } = await tx.get('output-requests', r.requestId);
+    for (let i = 1; i <= 100; i++) {
+      const id = 'new-' + i;
+      await tx.put('output-requests', {
+        id,
+        expectedRevision: null,
+        value: {
+          ...value,
+          requestId: id,
+          createdAt: new Date(+f.state.time + i).toISOString(),
+          origin: { ...origin, runId: id },
+          deliveries: [{ ...r.deliveries[0], messageId: id }],
+        },
+      });
+    }
+  });
+  const { items } = await f.service.attention(context, snapshot);
+  assert.equal(items.length, 100);
+  assert.ok(items.every((item) => item.outputRequestId && item.runId !== origin.runId));
+});
+
+for (const outcome of ['written', 'cancelled', 'expired']) {
+  test('desktop cooldown hides the conversation copy through restart and ' + outcome, async (t) => {
+    const f = await fixture(t);
+    await f.service.settings(context, { dailyLimit: 5, cooldownMinutes: 5 });
+    await settled(f.service, (await f.request('first')).requestId);
+    const runId = 'second';
+    const { requestId } = await f.service.request(
+      context,
+      { ...input('meeting link'), latestUsefulAt: new Date(+f.state.time + 600_000).toISOString() },
+      { origin: { ...origin, runId }, callId: 'later' },
+    );
+    const deferred = await settled(f.service, requestId);
+    assert.equal(deferred.status, 'deferred');
+    assert.equal(deferred.deferReason, 'cooldown');
+    const messageId = deferred.deliveries[0].messageId;
+    assert.ok(messageId);
+    const snapshot = projectedSpeech(runId, messageId, f.state.time);
+    const [copy] = snapshot.items;
+    assert.equal(copy.messageId, messageId);
+    const legacy = { ...copy, key: 'result:old', runId: 'old', messageId: 'old' };
+    const approval = { key: 'approval:second:a', kind: 'approval', runId, requiresAction: true };
+    snapshot.items.push(legacy, approval);
+    const projected = async (service) => {
+      const { items } = await service.attention(context, snapshot);
+      assert.ok(items.some((x) => x.key === legacy.key));
+      assert.ok(items.some((x) => x.key === approval.key));
+      return items.filter((x) => x.messageId === messageId);
+    };
+    assert.deepEqual(await f.service.claim(context, requestId, 'companion_bubble'), {});
+    assert.deepEqual(await projected(f.service), []);
+    await f.service.close();
+    f.state.valid = outcome !== 'cancelled';
+    f.state.time = new Date(+f.state.time + (outcome === 'expired' ? 601_000 : 301_000));
+    const restarted = f.create();
+    await restarted.resume(context);
+    const recovered = await settled(restarted, requestId);
+    assert.equal(recovered.status, 'written');
+    assert.equal(f.state.delivered.length, 2);
+    const results = await projected(restarted);
+    assert.deepEqual(
+      results.map((x) => x.outputRequestId),
+      [requestId],
+    );
+    if (outcome === 'written') {
+      assert.ok(results[0].outputChannels.includes('companion_bubble'));
+      assert.ok((await restarted.claim(context, requestId, 'companion_bubble')).deliveryId);
+    } else {
+      const desktop = recovered.deliveries.find((d) => d.channelId === 'desktop');
+      assert.equal(desktop.state, 'suppressed');
+      assert.equal(desktop.reason, outcome === 'expired' ? 'expired' : 'item_changed');
+      assert.deepEqual(results[0].outputChannels, []);
+      assert.equal(results[0].systemNotification, false);
+    }
+    assert.deepEqual(await restarted.claim(context, requestId, 'companion_bubble'), {});
+  });
+}
 
 test('action windows reserve default cooldown early but honor an explicit interval and never write a second conversation copy', async (t) => {
   const f = await fixture(t);
@@ -844,9 +954,17 @@ test('a lost conversation receipt is reconciled before expiring the desktop remi
   };
   f.state.time = new Date(Date.parse(deadline) + 1);
   const resumed = f.create();
+  const projected = projectedSpeech(origin.runId, delivered.messageId, f.state.time);
+  assert.deepEqual((await resumed.attention(context, projected)).items, []);
   await resumed.resume(context);
   const recovered = await settled(resumed, r.requestId);
   assert.equal(lookups, 1);
+  const { items } = await resumed.attention(context, projected);
+  assert.deepEqual(
+    items.map((x) => x.outputRequestId),
+    [r.requestId],
+  );
+  assert.deepEqual(items[0].outputChannels, []);
   assert.equal(f.state.delivered.length, 1);
   assert.equal(recovered.status, 'written');
   assert.equal(recovered.deliveries[0].messageId, delivered.messageId);

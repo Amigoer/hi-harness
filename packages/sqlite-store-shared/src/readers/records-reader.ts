@@ -853,6 +853,15 @@ export function createSqliteRecordsReader(
       if (!db) return [];
       const scopeVals = scopeTuple(scope);
       ensureOutputIndex(db, scopeVals);
+      if (query.kind === 'textByRun') {
+        if (!query.runIds.length) return [];
+        return prepareCached(
+          db,
+          'SELECT id AS value FROM output_index WHERE tenant=? AND account=? AND agent=? AND principal=? AND text=1 AND merged IS NULL AND run IN (SELECT value FROM json_each(?))',
+        )
+          .all(...scopeVals, principal, JSON.stringify(query.runIds))
+          .map((row) => String(row['value']));
+      }
       let clause: string;
       const args: string[] = [];
       const index = {
