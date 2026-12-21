@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '../../ui/use-backdrop-dismiss.js';
 import { UiTooltip } from '../../ui/ui-tooltip.js';
 import type { NavigationIntentGuard } from './conversation-search.js';
 import { ForkIcon, useSidechatFork } from './sidechat-fork.js';
@@ -536,6 +537,7 @@ export function RunModal({
   const settings = useContext(SettingsDetailContext);
   const displayText = hideSidechatSystemText ? stripSidechatSystemText : (text: string) => text;
   const dialog = useRef<HTMLDialogElement>(null);
+  const backdrop = useBackdropDismiss(onClose);
   const st = runStatus[run.status];
   const active = ['starting', 'running', 'awaiting_approval'].includes(run.status);
   const steps = buildSteps(run).map((step) => ({
@@ -798,9 +800,7 @@ export function RunModal({
         event.stopPropagation();
         onClose();
       }}
-      onClick={(event) => {
-        if (event.target === dialog.current) onClose();
-      }}
+      {...backdrop}
     >
       {content}
     </dialog>

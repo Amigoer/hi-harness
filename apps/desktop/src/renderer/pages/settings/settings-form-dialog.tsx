@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '../../ui/use-backdrop-dismiss.js';
 import { OverlayClosingContext } from '../../ui/overlay-presence.js';
 import { useContext, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -51,6 +52,7 @@ export function SettingsFormDialog({
   const closing = useContext(OverlayClosingContext);
   const Layout = onSubmit ? 'form' : 'div';
   const dialog = useRef<HTMLDialogElement>(null);
+  const backdrop = useBackdropDismiss(busy ? undefined : onClose);
   const titleId = useId();
   const descriptionId = useId();
   useLayoutEffect(() => {
@@ -97,9 +99,7 @@ export function SettingsFormDialog({
         event.stopPropagation();
         if (!busy) onClose();
       }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget && !busy) onClose();
-      }}
+      {...backdrop}
     >
       <Layout
         className="settings-form-layout"

@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '../../ui/use-backdrop-dismiss.js';
 import { isModelUsagePage } from '../models/model-usage-navigation.js';
 import './settings-navigation.css';
 import { t } from '../../i18n/locale.js';
@@ -70,6 +71,7 @@ export function SettingsDialog({
   runtimeCountRef(slot: HTMLSpanElement | null): void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const backdrop = useBackdropDismiss(onClose);
   const title = useRef<HTMLHeadingElement>(null);
   const [headingSlot, setHeadingSlot] = useState<HTMLSpanElement | null>(null);
   useLayoutEffect(() => {
@@ -123,9 +125,7 @@ export function SettingsDialog({
         event.stopPropagation();
         returnOrClose();
       }}
-      onClick={(event) => {
-        if (event.target === dialog.current) onClose();
-      }}
+      {...backdrop}
     >
       <div className="settings-layout">
         <aside className="settings-sidebar">

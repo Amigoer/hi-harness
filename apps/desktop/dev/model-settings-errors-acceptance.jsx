@@ -332,7 +332,7 @@ async function verifyMissingRuntime(language) {
   }
 }
 
-async function verifyModelDialogReturnFocus() {
+async function verifyModelDialogBackdropAndFocus() {
   const settings = document.createElement('dialog');
   const back = document.createElement('button');
   const catalog = document.createElement('button');
@@ -345,12 +345,33 @@ async function verifyModelDialogReturnFocus() {
   try {
     await act(async () =>
       root.render(
-        <SettingsFormDialog title="Models" returnFocusTo={catalog} onClose={noop}>
-          Models
+        <SettingsFormDialog
+          title="Models"
+          returnFocusTo={catalog}
+          onClose={() => root.render(null)}
+        >
+          <input aria-label="Model name" />
         </SettingsFormDialog>,
       ),
     );
-    await act(async () => root.render(null));
+    const dialog = document.querySelector('dialog.settings-form-dialog[open]');
+    const input = dialog.querySelector('input');
+    input.value = 'Unsaved model name';
+    const gesture = (start, end) =>
+      act(async () => {
+        const options = { bubbles: true, pointerId: 1, isPrimary: true, clientX: 1, clientY: 1 };
+        start.dispatchEvent(new PointerEvent('pointerdown', options));
+        end.dispatchEvent(new PointerEvent('pointerup', options));
+        // A drag between the field and backdrop can send click to their common ancestor.
+        dialog.dispatchEvent(new PointerEvent('click', options));
+      });
+    await gesture(input, dialog);
+    if (!dialog.open || input.value !== 'Unsaved model name' || document.activeElement !== input)
+      throw new Error('Dragging a selection outside the dialog lost the focused draft');
+    await gesture(dialog, input);
+    if (!dialog.open) throw new Error('Releasing inside the dialog dismissed it');
+    await gesture(dialog, dialog);
+    if (dialog.open) throw new Error('Clicking the backdrop did not close the dialog');
     if (document.activeElement !== catalog) throw new Error('Focus did not return to the catalog');
   } finally {
     await act(async () => root.unmount());
@@ -384,7 +405,7 @@ async function verifyToastLifetime() {
 }
 
 window.IS_REACT_ACT_ENVIRONMENT = true;
-await verifyModelDialogReturnFocus();
+await verifyModelDialogBackdropAndFocus();
 await verifyToastLifetime();
 for (const language of ['zh-CN', 'en']) {
   await verifyTitleModel(language);
