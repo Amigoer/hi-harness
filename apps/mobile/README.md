@@ -40,7 +40,7 @@ If iOS reports an untrusted issuer for your own automatic Direct certificate, fo
 
 On iOS, swipe right from the left edge of the chat to open the drawer. Back from Settings returns to the previous screen. Scroll wide tables and code horizontally within each block. A file link opens a matching conversation artifact or offers to copy the path on the host.
 
-In the iOS image preview, double-tap or pinch to zoom. The toolbar saves the original, attaches it to the draft or opens Markup. In Markup, draw with one finger and pan or zoom with two. Undo, clear or save a copy to Photos. The checkmark attaches a new still image without sending it. The original stays unchanged.
+In the iOS and Android image preview, double-tap or pinch to zoom. The toolbar saves the original, attaches it to the draft or opens Markup. In Markup, draw with one finger and pan or zoom with two. Undo, clear or save a copy to the photo library. The checkmark attaches a new still image without sending it. The original stays unchanged. Android 9 and earlier request storage access when saving.
 
 Tap the microphone to switch to voice input. Hold to talk and follow the audio level, timer and live transcript above the composer. Release to insert text at the cursor or replace the selection. Slide up and release to cancel just this recording. You can dictate more or send the draft yourself. Voice input stays selected after sending. Tap the draft or keyboard icon to type again. Model, permission and attachment controls remain available between recordings.
 
@@ -60,7 +60,7 @@ Tap the account in the drawer footer or go to Settings → Accounts & connection
 
 在 iOS 聊天页从左缘右滑打开侧边栏。从设置返回会回到原页面。宽表和代码可在块内横滑。文件链接可预览匹配的会话产物，其他主机文件可复制路径。
 
-在 iOS 全屏图片预览中，双击或双指缩放。底栏可保存原图、引用到草稿或进入标记。标记时单指绘制，双指移动或缩放。可撤销、清空或将副本存到相册。点对勾将标记后的静态图加入草稿，原图不变，消息仍需手动发送。
+在 iOS 和 Android 全屏图片预览中，双击或双指缩放。底栏可保存原图、引用到草稿或进入标记。标记时单指绘制，双指移动或缩放。可撤销、清空或将副本存到相册。点对勾将标记后的静态图加入草稿，原图不变，消息仍需手动发送。Android 9 及更早版本保存时会申请存储权限。
 
 点麦克风切到语音输入，按住说话时可在输入框上方查看音量、时长和实时文字。松手将文字插入光标位置或替换选区，上滑松手只取消本次听写。可以继续按住补充，也可以手动发送。发送后仍保持语音模式，点草稿或键盘图标可切回打字。未录音时仍可切换模型、权限或添加附件。
 
