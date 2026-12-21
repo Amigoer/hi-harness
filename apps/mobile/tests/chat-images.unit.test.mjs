@@ -24,6 +24,8 @@ test('chat renders scoped images in order, loads visible ones and previews cache
   let image, press, dismiss, longPress, menu, markup, zoomActions;
   let acceptAttachment = true;
   const buttons = new Map();
+  const sheetRows = new Map();
+  const platform = { OS: 'ios' };
   const click = (label) =>
     act(async () => {
       const button = buttons.get(label);
@@ -41,6 +43,16 @@ test('chat renders scoped images in order, loads visible ones and previews cache
     },
   };
   globalThis.chatHost = {
+    platform,
+    ListRow({ title, onPress }) {
+      sheetRows.set(title, onPress);
+      return null;
+    },
+    AndroidImageZoom({ image: source, onLongPress }) {
+      longPress = onLongPress;
+      image = { source };
+      return null;
+    },
     session: { transport, epoch: 1 },
     requireNativeView(name) {
       assert.equal(name, 'HhPhotos');
@@ -130,9 +142,12 @@ test('chat renders scoped images in order, loads visible ones and previews cache
   const mocks = {
     expo: 'export const {requireNativeModule,requireNativeView}=globalThis.chatHost',
     'react-native': `export const {View,Text,Pressable,Image,Modal,ActionSheetIOS}=globalThis.chatHost,
-      Platform={OS:'ios'},
+      Platform=globalThis.chatHost.platform,
       ScrollView=View,StyleSheet={create:v=>v},ActivityIndicator=()=>null,Linking={},Alert={alert:globalThis.chatHost.alert}`,
     'react-native-safe-area-context': 'export const SafeAreaProvider=({children})=>children',
+    'react-native-gesture-handler': 'export const GestureHandlerRootView=({children})=>children',
+    '@gorhom/bottom-sheet': 'export const BottomSheetModalProvider=({children})=>children',
+    './AndroidImageZoom': 'export const {AndroidImageZoom}=globalThis.chatHost',
     'expo-clipboard': 'export {}',
     'expo-file-system': `export const File = class {
       write(data,{encoding}) { if(encoding!=='base64')throw Error('expected original bytes');this.data=data;this.exists=true; }
@@ -141,7 +156,8 @@ test('chat renders scoped images in order, loads visible ones and previews cache
     'expo-sharing': 'export {}',
     '../../session/connection-manager': 'export const useConnection=()=>globalThis.chatHost',
     '../../ui': `export const {AppBar,IconButton,Screen}=globalThis.chatHost;export const NullView=()=>null,
-      HaiAvatar=NullView,MobileIcon=NullView,StatusLabel=NullView,AppBottomSheet=NullView,
+      HaiAvatar=NullView,MobileIcon=NullView,StatusLabel=NullView,ListRow=globalThis.chatHost.ListRow,
+      AppBottomSheet=({visible,children})=>visible?children:null,
       Button=NullView,TextField=NullView`,
     './Icon': 'export const MobileIcon=()=>null',
   };
@@ -318,6 +334,30 @@ test('chat renders scoped images in order, loads visible ones and previews cache
   assert.equal(buttons.has('chat.markup'), false);
   assert.equal(buttons.has('chat.referenceImage'), false);
   await act(async () => dismiss());
+
+  platform.OS = 'android';
+  buttons.clear();
+  await render('attached', [attachment]);
+  await act(async () => longPress());
+  assert.deepEqual(
+    [...sheetRows.keys()],
+    ['chat.saveImage', 'chat.referenceImage', 'chat.artifactShare', 'common.cancel'],
+  );
+  await act(async () => sheetRows.get('chat.saveImage')());
+  assert.equal(saved.at(-1), 'YWJj');
+  await act(async () => press());
+  assert.equal(image.source.label, 'photo.png');
+  sheetRows.clear();
+  await act(async () => longPress());
+  assert.ok(sheetRows.has('chat.artifactShare'));
+  await act(async () => dismiss()); // Android back dismisses the sheet before the preview.
+  await click('chat.markup');
+  assert.equal(markup.imageData.base64, 'YWJj');
+  await act(async () => markup.onMarkupChange({ nativeEvent: { count: 1 } }));
+  await click('chat.markup.attach');
+  assert.equal(references.length, 4);
+  assert.equal(references.at(-1).uri, 'data:image/png;base64,cG5n');
+
   transport.fetchBinaryBase64 = async () => ({ status: 404, headers: {} });
   await render(`![missing](${chatInlineImagePath('chat', 'reply', 1)})`);
   assert.ok(output.includes('missing · chat.imageUnavailable'));
