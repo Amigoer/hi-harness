@@ -112,7 +112,7 @@ private final class CompanionSpeechPanel: NSPanel {
     private var readTask: Task<Void, Never>?
     private var panel: NSPanel?
     enum Surface: Equatable {
-        case composer, messages, stack(Set<String>), usage
+        case composer, messages, stack(CompanionSpeech), usage
     }
     @Published private(set) var surface: Surface?
     var showingMessages: Bool {
@@ -122,8 +122,8 @@ private final class CompanionSpeechPanel: NSPanel {
         }
     }
     var panelItems: [CompanionItem] {
-        guard case let .stack(keys) = surface else { return items }
-        return items.filter { keys.contains($0.key) }
+        guard case let .stack(group) = surface else { return items }
+        return group.expanded(in: items)
     }
     var panelIsKey: Bool { panel?.isVisible == true && panel?.isKeyWindow == true }
     private var panelClickMonitors: [Any] = []
@@ -350,7 +350,7 @@ private final class CompanionSpeechPanel: NSPanel {
             signedOut()
         case .disconnected:
             connection = "offline"
-            refreshWorkBubble()
+            refreshBubble()
             ledger.disconnected()
             delivery?.interrupt()
             clearApprovalContexts()
@@ -361,7 +361,7 @@ private final class CompanionSpeechPanel: NSPanel {
             runningCount = snapshot.runningCount
             queuedCount = snapshot.queuedCount
             activeWork = snapshot.activeWork ?? []
-            refreshWorkBubble()
+            refreshBubble()
             let keys = Set(snapshot.items.map(\.key))
             confirmationFailures.formIntersection(keys)
             submittedApprovals.formIntersection(keys)
@@ -525,6 +525,7 @@ private final class CompanionSpeechPanel: NSPanel {
             dismissSpeech()
             delivery?.interrupt()
         }
+        if !isMuted { refreshBubble() }
         if !scopeKey.isEmpty { defaults.set(mutedUntil, forKey: scopeKey + ".muted") }
     }
     private func applyNotifications(_ enabled: Bool) {
@@ -691,14 +692,16 @@ private final class CompanionSpeechPanel: NSPanel {
 
     private func showPanel(_ next: Surface) {
         guard !isClosed, pet != nil else { return }
-        if next != .composer { dismissSpeech() }
         noticeExpired = false
         if surface != next {
             if surface == .usage { usage.dismiss() }
             clearApprovalContexts()
             surface = next
             if next == .usage { usage.load() }
-            if next == .composer { refreshWorkBubble() }
+            switch next {
+            case .messages, .stack: dismissSpeech()
+            case .composer, .usage: refreshBubble()
+            }
         }
         if let panel, panel.isVisible {
             sizePanel(panel.frame.size)
@@ -801,26 +804,26 @@ private final class CompanionSpeechPanel: NSPanel {
         onPetFrameChanged?()
     }
     @discardableResult func showSpeech(_ candidates: [CompanionItem]) -> Bool {
-        guard !candidates.isEmpty, !isMuted, isForeground?() != true, pet?.isVisible == true, panel?.isVisible != true,
+        guard !candidates.isEmpty, deliveryChannel == .bubble,
               let next = CompanionSpeech((speech?.items ?? []) + candidates) else { return false }
         speech = next
-        revealBubble()
+        refreshBubble()
         speechHover(speechPanel?.frame.contains(NSEvent.mouseLocation) == true)
         return true
     }
 
     // The status above the editor is a view of current work, not a notification.
     var composingWork: CompanionWork? {
-        guard surface == .composer, petVisible, connection == "connected", !isMuted else { return nil }
+        guard surface == .composer, petVisible, !petCompacted, !isClosed, connection == "connected", !isMuted else { return nil }
         return activeWork.last
     }
-    private func refreshWorkBubble() {
-        guard surface == .composer, speech == nil else { return }
-        guard composingWork != nil else { speechPanel?.orderOut(nil); return }
-        if speechPanel?.isVisible != true {
-            revealBubble()
-            if let panel, panel.isVisible { sizePanel(panel.frame.size) }
-        }
+    // Reminders take precedence over work. Only reposition the other window when
+    // the occupied area changes, including when a reminder arrives after editing began.
+    private func refreshBubble() {
+        let visible = speech != nil || composingWork != nil
+        guard visible != (speechPanel?.isVisible == true) else { return }
+        if visible { revealBubble() } else { speechPanel?.orderOut(nil) }
+        if let panel, panel.isVisible { sizePanel(panel.frame.size) }
     }
     private func revealBubble() {
         if speechPanel == nil {
@@ -844,7 +847,8 @@ private final class CompanionSpeechPanel: NSPanel {
         if bubble.frame != target { bubble.setFrame(target, display: true, animate: false) }
     }
     func dismissSpeech() {
-        speechTask?.cancel(); speechTask = nil; speech = nil; speechPanel?.orderOut(nil)
+        speechTask?.cancel(); speechTask = nil; speech = nil
+        refreshBubble()
     }
     func speechHover(_ hovered: Bool) {
         speechTask?.cancel(); speechTask = nil
@@ -858,9 +862,8 @@ private final class CompanionSpeechPanel: NSPanel {
         guard let speech else { return }
         if speech.items.count > 1 {
             // Expand only these messages. Follow live state for reads and approval changes.
-            let keys = Set(speech.items.map(\.key))
-            guard items.contains(where: { keys.contains($0.key) }) else { dismissSpeech(); return }
-            showPanel(.stack(keys))
+            guard !speech.expanded(in: items).isEmpty else { dismissSpeech(); return }
+            showPanel(.stack(speech))
         } else if preview { togglePanel() }
         else { openNotice(speech.lead.key) }
     }
@@ -881,6 +884,7 @@ private final class CompanionSpeechPanel: NSPanel {
         default: items = []
         }
         allItems = items
+        refreshBubble()
         if scene == "attention" { dismissPanel(); showSpeech(items) }
     }
 }
@@ -888,7 +892,8 @@ private final class CompanionSpeechPanel: NSPanel {
 extension DesktopCompanion: CompanionDeliveryHost {
     var deliveryChannel: CompanionChannel? {
         guard !isClosed, !isMuted, isForeground?() != true else { return nil }
-        if pet?.isVisible == true && panel?.isVisible != true { return .bubble }
+        // Only the full inbox already shows every incoming item.
+        if pet?.isVisible == true && surface != .messages { return .bubble }
         return notificationsEnabled ? .banner : nil
     }
 

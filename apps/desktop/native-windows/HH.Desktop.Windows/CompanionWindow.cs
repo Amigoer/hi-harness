@@ -51,13 +51,14 @@ internal sealed partial class CompanionWindow : Window
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
     };
     private readonly StackPanel input;
-    private HashSet<string>? expanded;
+    private PetSurface surface;
+    private PetBubble.Group? expanded;
     private readonly StackPanel rows = new();
     private sealed record ApprovalRow(PetApproval Approval, TextBlock Caption, Button Allow, TextBlock Status);
     private readonly List<ApprovalRow> approvalRows = new();
     private CancellationTokenSource? lookup;
     private bool covered;
-    internal bool Reading => panel.IsOpen;
+    internal bool Reading => surface.Reading();
     private HwndSource? panelSource;
     private JsonElement? snapshot;
     private PetAppearance? appearance;
@@ -123,7 +124,7 @@ internal sealed partial class CompanionWindow : Window
         SetupBubble(grid);
         panel.PlacementTarget = grid;
         input = BuildComposer();
-        panel.CustomPopupPlacementCallback = PositionPanel;
+        panel.CustomPopupPlacementCallback = (size, target, _) => PositionPopup(size, target, false);
         panel.Child = BuildPanel();
         MouseEnter += (_, e) => {
             hoverExit.Stop();
@@ -157,13 +158,18 @@ internal sealed partial class CompanionWindow : Window
         panel.Closed += (_, _) => {
             if (panelSource is { IsDisposed: false }) panelSource.RemoveHook(PanelMouse);
             panelSource = null;
-            if (reminders.Count == 0) DismissBubble();
+            surface = PetSurface.Closed;
+            bubblePress.Cancel();
+            RefreshBubble();
             ClearPanel();
             expanded = null;
             lastClickAt = null;
             RefreshLabel();
         };
-        IsVisibleChanged += (_, _) => Restart();
+        IsVisibleChanged += (_, _) => {
+            if (!IsVisible) { panel.IsOpen = false; DismissBubble(); }
+            Restart();
+        };
         animation.Tick += (_, _) => Advance();
         SystemParameters.StaticPropertyChanged += SettingsChanged;
         // A press only becomes a click when it ends without dragging.
@@ -219,10 +225,17 @@ internal sealed partial class CompanionWindow : Window
 
     private IntPtr PanelMouse(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        // The open WPF popup captures the second press even when it lands on the pet.
-        const int leftButtonDown = 0x0201, leftButtonDoubleClick = 0x0203;
-        if (message is not (leftButtonDown or leftButtonDoubleClick)) return IntPtr.Zero;
+        // WPF routes moves and clicks outside the panel to the capture owner.
+        const int mouseMove = 0x0200;
+        if (message == mouseMove && reminders.Count > 0) UpdateBubbleTimeout();
+        const int leftButtonDown = 0x0201, leftButtonUp = 0x0202, leftButtonDoubleClick = 0x0203;
+        if (message is not (leftButtonDown or leftButtonDoubleClick or leftButtonUp)) return IntPtr.Zero;
         var point = Forms.Cursor.Position;
+        if (HandleCapturedBubbleClick(point, message == leftButtonUp)) {
+            handled = true;
+            return IntPtr.Zero;
+        }
+        if (message == leftButtonUp) return IntPtr.Zero;
         if (GetAncestor(WindowFromPoint(point), 2) != handle || !IsDoubleClick(point)) return IntPtr.Zero;
         handled = true;
         lastClickAt = null;
@@ -271,48 +284,59 @@ internal sealed partial class CompanionWindow : Window
         };
     }
 
-    private CustomPopupPlacement[] PositionPanel(Size size, Size target, Point offset)
+    private CustomPopupPlacement[] PositionPopup(Size size, Size target, bool isBubble)
     {
-        var x = (target.Width - size.Width) / 2;
-        double top = 0, bottom = target.Height;
-        if (bubble.IsOpen && bubble.Child.IsVisible) {
-            var origin = panel.PlacementTarget.PointFromScreen(bubble.Child.PointToScreen(new Point()));
-            top = Math.Min(top, origin.Y);
-            bottom = Math.Max(bottom, origin.Y + bubble.Child.RenderSize.Height);
+        var origin = panel.PlacementTarget.PointToScreen(new Point());
+        var pet = new System.Drawing.Rectangle((int)origin.X, (int)origin.Y, (int)target.Width, (int)target.Height);
+        System.Drawing.Rectangle? occupied = null;
+        if (!isBubble && bubble.IsOpen && bubble.Child.IsVisible) {
+            var top = bubble.Child.PointToScreen(new Point());
+            var bottom = bubble.Child.PointToScreen(new Point(bubble.Child.RenderSize.Width, bubble.Child.RenderSize.Height));
+            occupied = System.Drawing.Rectangle.FromLTRB((int)top.X, (int)top.Y, (int)bottom.X, (int)bottom.Y);
         }
-        var above = new CustomPopupPlacement(new Point(x, top - size.Height - 4), PopupPrimaryAxis.Horizontal);
-        var below = new CustomPopupPlacement(new Point(x, bottom + 4), PopupPrimaryAxis.Horizontal);
-        return input.Visibility == Visibility.Visible ? [below, above] : [above, below];
+        var frame = PetPresentation.Place(Forms.Screen.FromHandle(handle).WorkingArea, pet,
+            new((int)Math.Ceiling(size.Width), (int)Math.Ceiling(size.Height)),
+            !isBubble && surface == PetSurface.Composer, occupied);
+        return [new CustomPopupPlacement(new Point(frame.X - origin.X, frame.Y - origin.Y), PopupPrimaryAxis.None)];
+    }
+
+    private static void Reposition(Popup popup)
+    {
+        if (!popup.IsOpen) return;
+        // WPF caches the placement until the popup itself changes.
+        popup.HorizontalOffset += 1;
+        popup.HorizontalOffset -= 1;
     }
 
     private void ShowComposer()
     {
         RefreshComposer(appearance?.Name(main.PetLanguage) ?? main.PetText("pet.title"));
-        ShowSurface(input);
+        ShowSurface(PetSurface.Composer);
     }
 
-    private void ShowMessages(HashSet<string>? keys = null)
-    {
-        expanded = keys;
-        RenderPanel();
-        messages.ScrollToTop();
-        ShowSurface(messages);
-    }
+    private void ShowMessages(PetBubble.Group? group = null) =>
+        ShowSurface(group == null ? PetSurface.Inbox : PetSurface.Stack, group);
 
-    private void ShowSurface(FrameworkElement surface)
+    private void ShowSurface(PetSurface next, PetBubble.Group? group = null)
     {
-        if (surface != messages) {
-            expanded = null;
-            ClearPanel();
-        }
+        surface = next;
+        expanded = group;
         HideUsage();
-        messages.Visibility = surface == messages ? Visibility.Visible : Visibility.Collapsed;
-        input.Visibility = surface == input ? Visibility.Visible : Visibility.Collapsed;
-        if (surface == input) RefreshWorkBubble();
-        else DismissBubble();
-        if (surface == usage) _ = ShowUsage();
-        panel.IsOpen = true;
-        if (surface == input && draft.IsEnabled) { Activate(); draft.Focus(); }
+        var listing = next is PetSurface.Inbox or PetSurface.Stack;
+        messages.Visibility = listing ? Visibility.Visible : Visibility.Collapsed;
+        input.Visibility = next == PetSurface.Composer ? Visibility.Visible : Visibility.Collapsed;
+        if (listing) {
+            DismissBubble();
+            RenderPanel();
+            messages.ScrollToTop();
+        } else {
+            ClearPanel();
+            RefreshBubble();
+        }
+        if (next == PetSurface.Usage) _ = ShowUsage();
+        if (panel.IsOpen) Reposition(panel);
+        else panel.IsOpen = true;
+        if (next == PetSurface.Composer && draft.IsEnabled) { Activate(); draft.Focus(); }
         else panel.Child.Focus();
     }
 
@@ -362,7 +386,7 @@ internal sealed partial class CompanionWindow : Window
 
     internal void RefreshAppearance()
     {
-        if (usage.IsVisible && usageIdentity != pets.Identity) panel.IsOpen = false;
+        if (surface == PetSurface.Usage && usageIdentity != pets.Identity) panel.IsOpen = false;
         var chat = pets.Identity == null ? null : pets.Chat;
         if (composer != chat) {
             BindComposer(chat);
@@ -472,7 +496,7 @@ internal sealed partial class CompanionWindow : Window
             var isApproval = kind == "approval";
             var caption = PanelText(summary ?? "", 12, FontWeights.Normal, PanelMuted);
             if (kind == "result") {
-                var copy = PetBubble.ReplyDetails(item, true, summary, title);
+                var copy = PetBubble.ReplyDetails(item, true, expanded?.Preview(item) ?? summary, title);
                 var text = PanelText("", 13, FontWeights.Normal);
                 if (copy.Title.Length > 0) text.Inlines.Add(new Run(copy.Title + "\n") { FontWeight = FontWeights.SemiBold });
                 text.Inlines.Add(new Run(copy.Summary.Length == 0 ? main.PetText("pet.newReply") : copy.Summary) {
@@ -503,7 +527,7 @@ internal sealed partial class CompanionWindow : Window
             message.Click += (_, _) => {
                 panel.IsOpen = false;
                 if (identity == null || identity != pets.Identity) return;
-                if (pets.MarkResultsRead([item])) Update(snapshot);
+                // Only a confirmed foreground conversation marks its items seen.
                 OpenMainWindow(PetPage.MainChat, item, identity);
             };
             if (!isApproval) { rows.Children.Add(message); continue; }
@@ -594,7 +618,7 @@ internal sealed partial class CompanionWindow : Window
             hide.Header = main.PetText("tray.hidePet");
         };
         inbox.Click += (_, _) => ShowMessages();
-        quotas.Click += (_, _) => ShowSurface(usage);
+        quotas.Click += (_, _) => ShowSurface(PetSurface.Usage);
         chat.Click += (_, _) => { panel.IsOpen = false; OpenMainWindow(PetPage.MainChat); };
         manage.Click += (_, _) => { panel.IsOpen = false; OpenMainWindow(PetPage.Settings); };
         void SetPreference(object sender, RoutedEventArgs args) {
@@ -603,6 +627,7 @@ internal sealed partial class CompanionWindow : Window
                 if (sender == previews) pets.SetPreviewReplies(!pets.PreviewReplies);
                 else pets.SetMuted(!resume);
                 DismissBubble();
+                RefreshBubble();
             } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
                 MessageBox.Show(this, main.PetText("pet.preferenceSaveFailed"), Title);
             }
@@ -710,8 +735,8 @@ internal sealed partial class CompanionWindow : Window
         if (covered && IsVisible && !Covered()) Restart();
         var items = next?.GetProperty("items");
         UpdateBubble(next, notify);
-        if (panel.IsOpen && messages.IsVisible && changed) RenderPanel();
-        int unreadCount = items?.EnumerateArray().Count(i => !PetSnapshot.Seen(i) && !pets.IsResultRead(i)) ?? 0;
+        if (changed && surface is PetSurface.Inbox or PetSurface.Stack) RenderPanel();
+        int unreadCount = items?.EnumerateArray().Count(i => !pets.IsSeen(i)) ?? 0;
         unread.Text = unreadCount > 99 ? "99+" : unreadCount.ToString();
         unread.Visibility = unreadCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         int count = items?.EnumerateArray().Count(i => i.GetProperty("requiresAction").GetBoolean()) ?? 0;

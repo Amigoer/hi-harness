@@ -1,10 +1,36 @@
 using System;
 using System.Linq;
+using System.Drawing;
 using System.Collections.Generic;
 using System.Text.Json;
 using HH.Desktop.Windows;
 
 static void Check(bool condition) { if (!condition) throw new Exception("Unexpected pet bubble policy"); }
+Check(PetSurface.Inbox.Reading());
+foreach (var surface in new[] { PetSurface.Closed, PetSurface.Composer, PetSurface.Usage, PetSurface.Stack })
+    Check(!surface.Reading());
+Check(PetSurface.Composer.ShowWork(true) && !PetSurface.Composer.ShowWork(false));
+Check(!PetSurface.Stack.ShowWork(true) && !PetSurface.Closed.ShowWork(true));
+
+// Recompute after the bubble opens. Include negative monitor origins and a
+// tall stack that only fits beside the pet once the second popup is visible.
+var screen = new Rectangle(-1920, -120, 1920, 1080);
+foreach (var dpi in new[] { 1.0, 1.5, 2.0 }) {
+    Size Pixels(int width, int height) => new((int)(width * dpi), (int)(height * dpi));
+    foreach (var top in new[] { screen.Top, screen.Top + 560, screen.Bottom - Pixels(104, 136).Height }) {
+        var pet = new Rectangle(new Point(-250, top), Pixels(104, 136));
+        var bubble = PetPresentation.Place(screen, pet, Pixels(346, 72), false);
+        Check(screen.Contains(bubble) && !bubble.IntersectsWith(pet));
+        foreach (var height in new[] { 40, 272 }) {
+            var panel = PetPresentation.Place(screen, pet, Pixels(330, height), height == 40, bubble);
+            Check(screen.Contains(panel) && !panel.IntersectsWith(pet) && !panel.IntersectsWith(bubble));
+        }
+    }
+}
+var center = new Rectangle(-1000, 320, 104, 136);
+Check(PetPresentation.Place(screen, center, new Size(330, 40), true).Top > center.Bottom);
+Check(PetPresentation.Place(screen, center, new Size(346, 72), false).Bottom < center.Top);
+
 var history = new PetBubble.History();
 static JsonElement Snapshot(params object[] items) => JsonSerializer.SerializeToElement(new { items });
 var old = new { key = "old", kind = "result", requiresAction = false, createdAt = DateTimeOffset.UnixEpoch };
@@ -32,11 +58,13 @@ Check(silent.Receive(Snapshot(local[0], local[1])).Count == 0);
 var later = new { key = "new", kind = "result", requiresAction = false, createdAt = time.AddSeconds(1) };
 Check(silent.Receive(Snapshot(local[0], local[1], later)).Single().GetProperty("key").GetString() == "new");
 
-var stack = new HashSet<string> { "old", "short", "new", "read" };
+var stack = new PetBubble.Group([
+    (items[0], null), (local[0], null), (JsonSerializer.SerializeToElement(later), null), (items[2], null)
+]);
 var liveStack = Snapshot(old, later, local[0], items[2], new {
     key = "unrelated", requiresAction = true, createdAt = time
 });
-string[] VisibleKeys(HashSet<string>? keys) => PetBubble.VisibleItems(liveStack, keys, i => PetSnapshot.IsResultRead(i))
+string[] VisibleKeys(PetBubble.Group? keys) => PetBubble.VisibleItems(liveStack, keys, i => PetSnapshot.IsResultRead(i))
     .Select(i => i.GetProperty("key").GetString()!).ToArray();
 Check(VisibleKeys(stack).SequenceEqual(new[] { "new", "short", "old" }));
 Check(VisibleKeys(null).SequenceEqual(new[] { "unrelated", "new", "short", "old" }));
@@ -119,6 +147,17 @@ var batch = new OrderedDictionary<string, (JsonElement Item, string? Preview)> {
 Check(PetBubble.UpdateReminders(batch, Snapshot(consumed, local[0], local[1]), local, _ => false));
 Check(batch.Keys.SequenceEqual(new[] { "output:claimed", "short", "pending" }));
 Check(batch["output:claimed"].Preview == "claimed preview");
+var expanded = new PetBubble.Group(batch.Values);
+var live = JsonSerializer.SerializeToElement(new {
+    key = "output:claimed", kind = "result", requiresAction = false, outputRequestId = "claimed",
+    summary = "obsolete actions", createdAt = time, outputChannels = Array.Empty<string>()
+});
+var projected = PetBubble.VisibleItems(Snapshot(live, later), expanded, _ => false).Single();
+Check(PetBubble.ReplyDetails(projected, true, expanded.Preview(projected), "").Summary == "claimed preview");
+var reissued = JsonSerializer.SerializeToElement(new {
+    key = "output:claimed", kind = "result", requiresAction = false, outputRequestId = "claimed", outputOffer = 2
+});
+Check(!expanded.Contains(reissued) && !expanded.Contains(replacement) && !PetBubble.Retains(consumed, reissued));
 Check(!PetBubble.UpdateReminders(batch, Snapshot(local[0], replacement), [],
     item => PetSnapshot.IsResultRead(item, ["short"])));
 Check(batch.Count == 0);

@@ -417,14 +417,18 @@ readFeed = new PetAttention(ToastRequest, Toast, () => viewing == null,
     _ => readFeed.MarkViewed(viewing, Mark), readScope.Token, UnexpectedSessionCheck);
 currentFrame = Frame(Offer("goal", 1, silent: true, chat: "goal"), Offer("other", 1, silent: true, chat: "other"));
 await readFeed.Refresh();
-Check(!readFeed.MarkViewed(null, Mark) && localReads.Count == 0);
+// A pending or failed navigation has no confirmed destination.
+Check(!readFeed.MarkViewed(null, Mark) && !readFeed.MarkViewed("previous-chat", Mark) && localReads.Count == 0);
 Check(readFeed.MarkViewed("goal", Mark) && !readFeed.MarkViewed("goal", Mark));
 viewing = "chat";
 currentFrame = Frame(Offer("main", 1, silent: true), Offer("other", 1, silent: true, chat: "other"),
     new { key = "approval", kind = "approval", conversationId = "chat", title = "Check", summary = "Check",
         createdAt = "2026-12-01T00:00:00Z", requiresAction = true, systemNotification = false });
 await readFeed.Refresh();
-Check(localReads.SetEquals(new[] { "goal", "main" }));
+Check(localReads.SetEquals(new[] { "goal", "main", "approval" }));
+var viewedAction = currentFrame.GetProperty("items").EnumerateArray().Last();
+Check(PetSnapshot.IsSeen(viewedAction, null, ["approval"]) && !PetSnapshot.IsResultRead(viewedAction));
+Check(!PetSnapshot.IsSeen(viewedAction, ["approval"], null));
 viewing = null;
 currentFrame = Frame(Offer("main", 2), Offer("goal", 2, chat: "goal"), Offer("other", 1, chat: "other"));
 await readFeed.Refresh();

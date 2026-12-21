@@ -292,10 +292,23 @@ struct CompanionSpeech: Equatable {
         }
         return items.count > 1 ? DesktopLanguage.text("查看全部消息", "View all messages") : DesktopLanguage.text("打开会话查看详情", "Open conversation")
     }
+    // Resolve navigation and approvals against the live feed. A claim can have
+    // removed stale actions from the preview before that feed catches up.
+    func expanded(in live: [CompanionItem]) -> [CompanionItem] {
+        let members = Dictionary(uniqueKeysWithValues: items.map { ($0.key, $0) })
+        return live.compactMap { current in
+            guard let held = members[current.key], held.outputRequestId == current.outputRequestId,
+                  held.outputOffer == current.outputOffer else { return nil }
+            var row = current
+            if held.outputRequestId != nil { row.summary = held.summary }
+            return row
+        }
+    }
+
     func retaining(_ live: [CompanionItem], seen: Set<String>) -> CompanionSpeech? {
         CompanionSpeech(items.compactMap { item in
             guard !seen.contains(item.key), let current = live.first(where: {
-                $0.key == item.key && $0.outputRequestId == item.outputRequestId
+                $0.key == item.key && $0.outputRequestId == item.outputRequestId && $0.outputOffer == item.outputOffer
             }), current.seen != true else { return nil }
             // A Goal report can move to Main Chat under the same key. Only a
             // claimed output keeps its approved preview after the offer disappears.

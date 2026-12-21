@@ -21,10 +21,21 @@ internal static class PetBubble
             .ThenBy(r => r.Item.GetProperty("createdAt").GetDateTimeOffset()).Last();
 
     // The bell shows all outstanding items. An expanded stack keeps only its live members.
+    internal sealed class Group(IEnumerable<(JsonElement Item, string? Preview)> reminders)
+    {
+        private readonly Dictionary<string, (JsonElement Item, string? Preview)> members =
+            reminders.ToDictionary(r => r.Item.GetProperty("key").GetString()!, StringComparer.Ordinal);
+
+        internal bool Contains(JsonElement item) =>
+            members.TryGetValue(item.GetProperty("key").GetString()!, out var held) && SameOffer(held.Item, item);
+
+        internal string? Preview(JsonElement item) => members[item.GetProperty("key").GetString()!].Preview;
+    }
+
     internal static IEnumerable<JsonElement> VisibleItems(JsonElement snapshot,
-        HashSet<string>? expanded, Func<JsonElement, bool> isRead) =>
+        Group? expanded, Func<JsonElement, bool> isRead) =>
         snapshot.GetProperty("items").EnumerateArray()
-            .Where(item => !isRead(item) && (expanded == null || expanded.Contains(item.GetProperty("key").GetString()!)))
+            .Where(item => !isRead(item) && (expanded == null || expanded.Contains(item)))
             .Reverse()
             .OrderByDescending(item => item.GetProperty("requiresAction").GetBoolean())
             .ThenByDescending(item => item.GetProperty("createdAt").GetDateTimeOffset());
@@ -61,14 +72,16 @@ internal static class PetBubble
             ? item.GetProperty("systemNotification").GetBoolean()
             : item.GetProperty("kind").GetString() == "result");
 
-    internal static bool Retains(JsonElement held, JsonElement current)
+    private static bool SameOffer(JsonElement held, JsonElement current)
     {
-        if (held.GetProperty("key").GetString() != current.GetProperty("key").GetString()) return false;
-        if (!held.TryGetProperty("outputRequestId", out var id))
-            return !current.TryGetProperty("outputRequestId", out _) && Eligible(current);
-        return current.TryGetProperty("outputRequestId", out var latest) &&
-            latest.GetString() == id.GetString() && CanDisplay(current);
+        static string? Request(JsonElement row) => row.TryGetProperty("outputRequestId", out var id) ? id.GetString() : null;
+        static int Offer(JsonElement row) => row.TryGetProperty("outputOffer", out var value) ? value.GetInt32() : 0;
+        return Request(held) == Request(current) && Offer(held) == Offer(current);
     }
+
+    internal static bool Retains(JsonElement held, JsonElement current) =>
+        held.GetProperty("key").GetString() == current.GetProperty("key").GetString() && SameOffer(held, current) &&
+        (held.TryGetProperty("outputRequestId", out _) ? CanDisplay(current) : Eligible(current));
 
     // Merge a whole snapshot before touching WPF. Only newly added items restart the timer.
     internal static bool UpdateReminders(

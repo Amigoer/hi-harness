@@ -94,7 +94,13 @@ private final class CompanionTestApplication: NSApplication {
                 let reopened = DesktopPets(accounts: accounts, config: config)
                 await reopened.refresh()
                 precondition(reopened.notice == installed.notice && !FileManager.default.fileExists(atPath: startup.path))
-                try await until { model.pendingCount == 1 && model.resultCount == 2 }
+                // WebSocket authentication can race the first HTTP read. Drive
+                // the fixture from the observed baseline, never from a socket callback.
+                try await until("initial history snapshot") { model.items.map(\.key) == ["history"] }
+                _ = try await accounts.request("/fixture/advance", post: true)
+                try await until("first approval and foreground reply") {
+                    model.pendingCount == 1 && model.resultCount == 2
+                }
                 let approval = model.items.first(where: { $0.key == "approval" })!
                 precondition(model.showBubblePreviews && !model.showNotificationPreviews)
                 precondition(model.canEditBubblePreviews)
@@ -145,6 +151,10 @@ private final class CompanionTestApplication: NSApplication {
                 try await Task.sleep(nanoseconds: 5_500_000_000)
                 precondition(model.speech == nil)
                 foreground = false
+                model.toggleComposer()
+                try await until("composer accepts incoming reminders") {
+                    panel.isKeyWindow && model.surface == .composer && model.deliveryChannel == .bubble
+                }
                 _ = try await accounts.request("/fixture/advance", post: true)
                 try await until { model.speech?.items.count == 2 }
                 let reminder = app.windows.first { $0.title == DesktopLanguage.text("hi harness 桌宠提醒", "hi harness pet reminder") }!
@@ -155,6 +165,12 @@ private final class CompanionTestApplication: NSApplication {
                 precondition(model.speech!.groupLabel == (english ? "2 new messages" : "有 2 条新消息"))
                 precondition(model.speech!.detail(previews: true) == "Most recent reply")
                 precondition(model.speech!.detail(previews: false) == (english ? "View all messages" : "查看全部消息"))
+                let group = model.speech!
+                model.dismissSpeech()
+                precondition(work.isVisible && model.composingWork?.goalId == "weekly" && panel.isKeyWindow)
+                model.dismissPanel()
+                precondition(!work.isVisible)
+                precondition(model.showSpeech(group.items))
                 model.toggleComposer()
                 try await until("keep the folded preview above the editor") { panel.isKeyWindow && reminder.isVisible }
                 precondition(model.speech?.items.count == 2 && !panel.frame.intersects(reminder.frame))
@@ -162,7 +178,7 @@ private final class CompanionTestApplication: NSApplication {
                 precondition(model.speech == nil && model.resultCount == 2 && model.unreadCount == 2)
                 precondition(opened == "approval")
                 try await until("grouped speech opens the messages panel") {
-                    model.surface == .stack(["result-a", "result-b"]) && panel.isVisible &&
+                    model.surface == .stack(group) && model.deliveryChannel == .bubble && panel.isVisible &&
                         app.keyWindow === panel && panel.frame.height >= 112
                 }
                 precondition(model.panelItems.count == 2 && model.panelItems.allSatisfy { $0.kind == "result" })
@@ -300,7 +316,12 @@ private final class CompanionTestApplication: NSApplication {
                 // Opening a foreground conversation reads all of its items, including
                 // off-screen history and Goal reports, without reading other conversations.
                 var openedConversation: String? = "second-chat"
-                model.isViewing = { foreground && openedConversation == $0.conversationId }
+                var viewedNewGoalReply = false
+                model.isViewing = { item in
+                    let viewing = foreground && openedConversation == item.conversationId
+                    if viewing && item.key == "goal-b-new" { viewedNewGoalReply = true }
+                    return viewing
+                }
                 _ = try await accounts.request("/fixture/advance", post: true)
                 try await until { model.resultCount == 7 }
                 model.viewingDidChange()
@@ -314,9 +335,10 @@ private final class CompanionTestApplication: NSApplication {
                 openedConversation = "goal-b-chat"; model.viewingDidChange()
                 precondition(model.unread == CompanionUnread(main: false, goalIds: []))
                 precondition(model.unreadCount == 1 && model.pendingCount == 3)
-                let updates = unreadChanges.count
+                // Focus changes also publish unread counts. Wait for this snapshot's
+                // specific reply to reach the foreground read check before navigating.
                 _ = try await accounts.request("/fixture/advance", post: true)
-                try await until { unreadChanges.count > updates }
+                try await until("incoming reply read in the open goal") { viewedNewGoalReply }
                 precondition(model.unreadCount == 1 && model.resultCount == 1)
                 precondition(model.items.contains { $0.key == "side-chat-result" })
                 openedConversation = "side-chat"; model.viewingDidChange()
@@ -483,7 +505,14 @@ private final class CompanionTestApplication: NSApplication {
                 try await until {
                     model.items.contains { $0.outputRequestId == "fast" && $0.outputChannels == ["companion_bubble"] }
                 }
-                precondition(model.speech?.items.contains { $0.outputRequestId == "fast" } == true)
+                let claimed = model.speech!
+                let approved = claimed.items.first { $0.outputRequestId == "fast" }!
+                var stale = model.items.first { $0.outputRequestId == "fast" }!
+                stale.summary = "removed action"
+                stale.outputChannels = []
+                precondition(claimed.expanded(in: [stale]).first?.summary == approved.summary)
+                stale.outputOffer = 2
+                precondition(claimed.expanded(in: [stale]).isEmpty && claimed.retaining([stale], seen: []) == nil)
                 _ = try await accounts.request("/fixture/resolve", post: true)
                 try await until { model.speech?.lead.key == "live" && model.pendingCount == 0 }
                 _ = try await accounts.request("/fixture/release/slow", post: true, timeout: 5)
@@ -506,10 +535,24 @@ private final class CompanionTestApplication: NSApplication {
                 try await until { !model.chat.sending && model.chat.draft.isEmpty }
                 precondition(model.chat.error == nil)
                 model.close()
+
+                // The standalone preview changes scenes without a live feed.
+                let demo = DesktopCompanion(preview: true)
+                demo.show()
+                demo.setPreview("idle")
+                demo.toggleComposer()
+                demo.setPreview("working")
+                let demoBubble = app.windows.first {
+                    $0.title == DesktopLanguage.text("hi harness 桌宠提醒", "hi harness pet reminder") && $0.isVisible
+                }
+                precondition(demo.composingWork?.goalId == "preview-todo" && demoBubble != nil)
+                demo.setPreview("idle")
+                precondition(demo.composingWork == nil && demoBubble?.isVisible == false)
+                demo.close()
                 print("native companion transport passed (\(DesktopLanguage.languageTag))")
                 exit(0)
             } catch {
-                let state = "visible=\(panel.isVisible) key=\(panel.isKeyWindow) editor=\(panel.firstResponder is NSTextView) sending=\(model.chat.sending) surface=\(String(describing: model.surface)) connection=\(model.connection)"
+                let state = "visible=\(panel.isVisible) key=\(panel.isKeyWindow) editor=\(panel.firstResponder is NSTextView) sending=\(model.chat.sending) surface=\(String(describing: model.surface)) connection=\(model.connection) items=\(model.items.map(\.key))"
                 FileHandle.standardError.write(Data("native companion transport failed (\(DesktopLanguage.languageTag)) \(error) \(state)\n".utf8))
                 model.close()
                 exit(1)

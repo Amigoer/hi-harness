@@ -6,7 +6,7 @@ import { buildNativeCompanion } from '../support/native-companion.mjs';
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { bundlePetFixture, petFixture } from '../support/pet-fixture.mjs';
 
 const enabled = process.platform === 'darwin' && process.env.HH_NATIVE_COMPANION_UI === '1';
@@ -22,7 +22,7 @@ test.before(
     binary = await buildNativeCompanion({
       directory,
       name: 'CompanionAcceptance',
-      identifier: 'dev.hh.companion-acceptance',
+      identifier: 'dev.hh.companion-acceptance.' + randomUUID(),
       source: 'tests/desktop/native-companion-transport.swift',
       signal: t.signal,
       async resources(path) {
@@ -442,7 +442,6 @@ test(
           connected.resolve(socket);
         }
         // An advance can race the subscription between the initial HTTP read and WS auth.
-        if (input.agentId === 'first' && phase === 0) phase = 1;
         const cursor = 'phase-' + phase;
         if (!reconnectItems && input.cursor !== cursor)
           socket.send(

@@ -457,6 +457,11 @@ struct CompanionPanelView: View {
             case nil:
                 EmptyView()
             }
+            if model.preview {
+                Text(DesktopLanguage.text("仅预览外观 · 示例事项", "Preview · Sample tasks"))
+                    .font(.system(size: 10)).foregroundStyle(companionMuted)
+                    .padding(.horizontal, 10).padding(.vertical, 4).background(.regularMaterial, in: Capsule())
+            }
         }
         .frame(width: Self.composerSize.width)
         .fixedSize(horizontal: false, vertical: true)
