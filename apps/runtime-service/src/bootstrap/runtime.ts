@@ -10,7 +10,7 @@ import { createSubagentResults } from './conversations/subagent-results.js';
 import { createChatInlineImages } from './conversations/chat-inline-images.js';
 import { artifactItems, previewArtifactFile, resolveProgressMediaForOrigin } from './artifacts.js';
 import { createComputerUseAccess } from '@hi-harness/policy';
-import { prepareLocalCodexLogin } from '@hi-harness/credentials';
+import { createRuntimeSecretStore, prepareLocalCodexLogin } from '@hi-harness/credentials';
 import { randomBytes, generateKeyPairSync, createHash, randomUUID } from 'node:crypto';
 import { delimiter, join, dirname, resolve } from 'node:path';
 import { openCodePaths } from '../install/opencode-setup.js';
@@ -24,6 +24,7 @@ import { usesHostHistory } from '../session-reference-sources.js';
 import {
   createArtifactToolService,
   createOutputToolService,
+  createVoiceCallToolService,
   createConversationHistoryToolService,
   createGoalToolService,
   combineToolServices,
@@ -45,8 +46,13 @@ import type {
   ToolInvocation,
   ToolOrigin,
 } from '@hi-harness/contracts';
-import { ApplicationError, allowsFreshBackgroundTool } from '@hi-harness/contracts';
+import {
+  ApplicationError,
+  allowsFreshBackgroundTool,
+  goalContactDenial,
+} from '@hi-harness/contracts';
 import { createUnifiedOutput } from './conversations/unified-output.js';
+import { createRuntimeVoiceCalls } from './conversations/voice-calls.js';
 import { createSidechatDispatchToolService } from './conversations/sidechat-dispatch-tools.js';
 import { modelSettingsRoutes } from './conversations/inference-model-catalog.js';
 import { bindGoalTools } from './goals/goal-tool-binding.js';
@@ -247,6 +253,7 @@ export async function assembleRuntime(
     readOutputReplies?: import('@hi-harness/channel-host').ChannelHost['readOutputReplies'];
     outputChannels?: import('@hi-harness/plugin-sdk').PluginHost['outputs'];
     scheduler?(): import('@hi-harness/scheduler').SchedulerService | undefined;
+    voiceCallSecrets?: import('@hi-harness/credentials').SecretStore;
     registry?: import('@hi-harness/plugin-sdk').PluginRegistry;
   },
 ) {
@@ -644,6 +651,7 @@ export async function assembleRuntime(
     async (request) => (await bundle.conversations.main(request)).conversationId,
   );
   let outputs: ReturnType<typeof createUnifiedOutput>;
+  let voiceCalls: ReturnType<typeof createRuntimeVoiceCalls>;
   const { sidechatTitleSettings, outputReviewModels } = modelSettingsRoutes(
     storage,
     integration?.modelSettings,
@@ -654,6 +662,35 @@ export async function assembleRuntime(
     request: (...args) => outputs.request(...args),
     get: (...args) => outputs.get(...args),
   });
+  const voiceCallTools = createVoiceCallToolService(
+    {
+      settings: (...args) => voiceCalls.settings(...args),
+      setWatch: (...args) => voiceCalls.setWatch(...args),
+      cancelWatch: (...args) => voiceCalls.cancelWatch(...args),
+      scheduleCall: (...args) => voiceCalls.scheduleCall(...args),
+      cancelCall: (...args) => voiceCalls.cancelCall(...args),
+    },
+    {
+      async authorizeOrigin(context, origin, toolName) {
+        if (origin.freshBackground) {
+          return 'Outbound phone calls are not permitted from isolated background sessions.';
+        }
+        let isGoal = false;
+        try {
+          const conversation = await bundle.conversations.get(context, origin.conversationId);
+          isGoal = Boolean(conversation.goalId);
+        } catch {
+          return 'Conversation context could not be verified for outbound phone calls.';
+        }
+        const goalDenial = goalContactDenial(isGoal, origin.trigger);
+        if (goalDenial) return goalDenial;
+        if (origin.trigger?.kind !== 'human') {
+          return `Tool "${toolName}" requires an explicit human-initiated conversation turn.`;
+        }
+        return null;
+      },
+    },
+  );
   const artifactTools = createArtifactToolService({
     present: (ctx, input, call) =>
       bundle.conversations.presentArtifacts(ctx, { artifacts: artifactItems(input) }, call),
@@ -738,6 +775,7 @@ export async function assembleRuntime(
   const combined = combineToolServices(() => [
     boundTools,
     conversationTools,
+    voiceCallTools,
     artifactTools,
     sidechatDispatchTools,
     createConversationHistoryToolService({
@@ -887,7 +925,12 @@ export async function assembleRuntime(
     previewArtifactFile: previewRuntimeFile,
     storage: integration?.storage ?? storage,
     runtimes,
-    ...(integration?.onRunEvent ? { onRunEvent: integration.onRunEvent } : {}),
+    onRunEvent(context, runId, event) {
+      integration?.onRunEvent?.(context, runId, event);
+      void voiceCalls?.onRunEvent(context, runId, event).catch(() => {
+        log.warn('runtime.voice_call_run_event_failed');
+      });
+    },
     ...(integration?.onQuery ? { onQuery: integration.onQuery } : {}),
     ...(integration?.onRuntimeSelection
       ? { onRuntimeSelection: integration.onRuntimeSelection }
@@ -1132,6 +1175,16 @@ export async function assembleRuntime(
     scheduler: () => integration?.scheduler?.(),
     ...(integration?.modelSettings ? { models: integration.modelSettings } : {}),
   });
+  voiceCalls = createRuntimeVoiceCalls({
+    storage,
+    secrets:
+      integration?.voiceCallSecrets ??
+      createRuntimeSecretStore(join(storage.databasePath, '..', '..', 'auth', 'voice-calls.json')),
+    conversations: bundle.conversations,
+    chat: bundle.chat,
+    outputs: () => outputs,
+    scheduler: () => integration?.scheduler?.(),
+  });
   const conversationIntegration = integration?.createConversationIntegration?.({
     storage,
     conversations: bundle.conversations,
@@ -1250,6 +1303,7 @@ export async function assembleRuntime(
     ),
     goalWorkspace,
     outputs,
+    voiceCalls,
     sidechatTitleSettings,
     outputReviewModels,
     runtimes,
@@ -1267,6 +1321,7 @@ export async function assembleRuntime(
         await upgradeConversationModels(context);
         await bundle.conversations.resume(context);
         await outputs.resume(context);
+        await voiceCalls.resume(context);
         const recoveringSubagents = subagentResults.resume(context);
         if (integration?.backgroundSubagentRecovery)
           void recoveringSubagents.catch(() => {
@@ -1281,6 +1336,7 @@ export async function assembleRuntime(
       bundle.tryPauseForRestart(
         () =>
           outputs.isIdle() &&
+          voiceCalls.isIdle() &&
           subagentResults.isIdle() &&
           (conversationIntegration?.isIdle() ?? true),
       ),
@@ -1288,6 +1344,7 @@ export async function assembleRuntime(
     followups,
     updates,
     async close() {
+      await voiceCalls.close();
       await outputs.close();
       await conversationIntegration?.close();
       await subagentResults.close();

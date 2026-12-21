@@ -16,6 +16,7 @@ import { createDshSetupManager } from '../install/dsh-setup.js';
 import { createGeminiSetupManager } from '../install/gemini-setup.js';
 import { builtInIdeas } from '../plugins/ideas.js';
 import { createRuntimeFollowups } from './conversations/followups.js';
+import { createRuntimeVoiceCalls } from './conversations/voice-calls.js';
 import { modelSettingsRoutes } from './conversations/inference-model-catalog.js';
 import { runtimeEnvironmentTool } from './conversations/runtime-environment.js';
 import { currentModelUsageSource, withModelUsageSource } from '@hi-harness/model-usage';
@@ -1285,6 +1286,10 @@ async function startWithProvider(
       }
     },
   };
+  const voiceCallSecrets = createRuntimeSecretStore(
+    join(config.storage.dataRoot, 'auth', 'voice-calls.json'),
+  );
+  let standaloneVoiceCalls: ReturnType<typeof createRuntimeVoiceCalls> | undefined;
   if (config.runtimeConfigPath && !dependencies.execution && !dependencies.createExecution) {
     try {
       nativeRuntime = await assembleRuntime(
@@ -1310,6 +1315,7 @@ async function startWithProvider(
             ingestion!.channels.readOutputReplies(context, event, id, signal),
           outputChannels: (context) => plugins.outputs(context),
           scheduler: () => processing?.scheduler,
+          voiceCallSecrets,
           transformPrompt: (context, prompt) => plugins.transformPrompt(context, prompt),
           sharedProfiles: true,
           ...(dependencies.harnessInstallations
@@ -1577,6 +1583,7 @@ async function startWithProvider(
       );
       memoryProcessing?.resume(context);
       await conversations.resume(context);
+      await standaloneVoiceCalls?.resume(context);
       await taskNudge?.resume(context);
       await resumeTaskConfirmations?.(context);
       await goalDefaultSchedules?.resume(context);
@@ -2989,7 +2996,15 @@ async function startWithProvider(
       };
     const { sidechatTitleSettings, outputReviewModels } =
       nativeRuntime ?? modelSettingsRoutes(storage, modelSettings);
-
+    standaloneVoiceCalls = nativeRuntime
+      ? undefined
+      : createRuntimeVoiceCalls({
+          storage,
+          secrets: voiceCallSecrets,
+          conversations,
+          scheduler: () => processing?.scheduler,
+        });
+    const voiceCalls = nativeRuntime?.voiceCalls ?? standaloneVoiceCalls!;
     const baseGatewayDeps: import('@hi-harness/gateway').GatewayDependencies = {
       ...(config.gateway.tls ? { iosPush } : {}),
       testDevicePush: iosPush.test,
@@ -3004,6 +3019,7 @@ async function startWithProvider(
       conversations,
       attentionReads,
       mobileReminders: reminders,
+      voiceCalls,
       ...(nativeRuntime ? { outputs: nativeRuntime.outputs } : {}),
       // A registered read hook can change what the companion may display without a conversation change.
       ...(!registrations.some(
@@ -3473,6 +3489,7 @@ async function startWithProvider(
             ['task_nudge', () => taskNudge?.close()],
             ['memory_processing', () => memoryProcessing?.close()],
             ['conversations', () => conversations.close()],
+            ['voice_calls', () => standaloneVoiceCalls?.close()],
             ['runtime', () => nativeRuntime?.close()],
             ['models', () => modelSettings.close()],
             ['enterprise_context_refresh', () => enterpriseContextRefresh?.stop()],
