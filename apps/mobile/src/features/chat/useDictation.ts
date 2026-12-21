@@ -45,7 +45,9 @@ interface Session {
 }
 
 const speech =
-  Platform.OS === 'ios' ? requireOptionalNativeModule<DictationModule>('HhDictation') : null;
+  Platform.OS === 'ios' || Platform.OS === 'android'
+    ? requireOptionalNativeModule<DictationModule>('HhDictation')
+    : null;
 export const dictationPreference = speech
   ? {
       get: () => speech.allowsOnlineRecognition(),
