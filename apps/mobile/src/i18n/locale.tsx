@@ -277,7 +277,9 @@ const enMessages = {
   'chat.dictation.micDenied': 'Allow microphone access in Settings to dictate.',
   'chat.dictation.speechDenied': 'Allow speech recognition in Settings to dictate.',
   'chat.dictation.unsupported':
-    'On-device dictation is unavailable for English on this device. Check the dictation languages in Settings → General → Keyboard.',
+    Platform.OS === 'android'
+      ? 'English dictation is unavailable. Check your Android speech service and installed languages, or use the keyboard.'
+      : 'On-device dictation is unavailable for English on this device. Check the dictation languages in Settings → General → Keyboard.',
   'chat.dictation.unavailable': 'Speech recognition is unavailable. Try again later.',
   'chat.dictation.noInput': 'Unable to start the microphone. Check your audio input and try again.',
   'chat.dictation.noSpeech': 'No speech detected. Your draft is unchanged.',
@@ -400,11 +402,18 @@ const enMessages = {
   'push.accepted': 'Test accepted. Check this iPhone for delivery.',
   'push.sendFailed': 'Could not send a test. Check the connection and notification settings.',
   'settings.dictation': 'Dictation',
-  'settings.dictation.online': 'Allow Apple online recognition',
+  'settings.dictation.online':
+    Platform.OS === 'android'
+      ? 'Allow online speech recognition'
+      : 'Allow Apple online recognition',
   'settings.dictation.automatic':
-    'Dictation prefers this device. If the language is unavailable locally, audio may be sent to Apple for recognition.',
+    Platform.OS === 'android'
+      ? 'Dictation prefers on-device recognition when it can confirm the language is installed. Otherwise, your Android speech service may send audio to its provider.'
+      : 'Dictation prefers this device. If the language is unavailable locally, audio may be sent to Apple for recognition.',
   'settings.dictation.local':
-    'Audio stays on this device. Dictation requires a supported language installed on this iPhone.',
+    Platform.OS === 'android'
+      ? 'Dictation uses only on-device recognition. Requires Android 12 or later and a compatible speech service with the language installed.'
+      : 'Audio stays on this device. Dictation requires a supported language installed on this iPhone.',
   'settings.appearance': 'Appearance',
   'settings.appearanceSystem': 'System',
   'settings.appearanceLight': 'Light',
@@ -717,7 +726,9 @@ const zhMessages: Record<MobileMessageKey, string> = {
   'chat.dictation.micDenied': '请在系统设置中允许访问麦克风后再听写。',
   'chat.dictation.speechDenied': '请在系统设置中允许语音识别后再听写。',
   'chat.dictation.unsupported':
-    '当前设备暂不支持中文本地听写。请在系统设置的「通用 → 键盘」中检查听写语言。',
+    Platform.OS === 'android'
+      ? '当前无法使用中文听写。请检查 Android 系统语音服务和已安装的语言，或使用键盘输入。'
+      : '当前设备暂不支持中文本地听写。请在系统设置的「通用 → 键盘」中检查听写语言。',
   'chat.dictation.unavailable': '语音识别暂不可用，请稍后再试。',
   'chat.dictation.noInput': '无法启动麦克风，请检查音频输入设备后重试。',
   'chat.dictation.noSpeech': '没有检测到语音，原草稿已保留。',
@@ -840,10 +851,16 @@ const zhMessages: Record<MobileMessageKey, string> = {
   'push.accepted': '推送服务已受理，请在本机确认是否收到提醒。',
   'push.sendFailed': '发送失败，请检查网络和通知设置。',
   'settings.dictation': '听写',
-  'settings.dictation.online': '允许 Apple 在线识别',
+  'settings.dictation.online':
+    Platform.OS === 'android' ? '允许在线语音识别' : '允许 Apple 在线识别',
   'settings.dictation.automatic':
-    '优先在本机识别。当前语言无法在本机识别时，音频可能会发送给 Apple 进行识别。',
-  'settings.dictation.local': '仅在本机识别，听写音频不会离开设备。需要本机支持并已下载相应语言。',
+    Platform.OS === 'android'
+      ? '能确认已安装当前语言时，优先在本机识别。否则，系统语音服务可能将音频发送给服务提供方。'
+      : '优先在本机识别。当前语言无法在本机识别时，音频可能会发送给 Apple 进行识别。',
+  'settings.dictation.local':
+    Platform.OS === 'android'
+      ? '仅在本机识别。需要 Android 12 或更高版本、支持本机识别的语音服务和已安装的对应语言。'
+      : '仅在本机识别，听写音频不会离开设备。需要本机支持并已下载相应语言。',
   'settings.appearance': '外观',
   'settings.appearanceSystem': '跟随系统',
   'settings.appearanceLight': '浅色',

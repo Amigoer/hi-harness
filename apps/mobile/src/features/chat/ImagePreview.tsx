@@ -25,6 +25,7 @@ import { useLocale } from '../../i18n/locale';
 import { useTheme } from '../../theme/theme';
 import { AppBar, IconButton, MobileIcon, Screen, type MobileIconName } from '../../ui';
 import { imageBytes, type ChatImageSource } from './image-file';
+import { AndroidImageZoom } from './AndroidImageZoom';
 
 type Tool = 'pen' | 'rectangle';
 interface MarkupHandle {
@@ -34,7 +35,7 @@ interface MarkupHandle {
 }
 
 const MarkupView =
-  Platform.OS === 'ios'
+  Platform.OS === 'ios' || Platform.OS === 'android'
     ? requireNativeView<{
         ref: Ref<MarkupHandle>;
         style: StyleProp<ViewStyle>;
@@ -190,7 +191,7 @@ export function ImagePreview({
       },
     );
   } else {
-    if (Platform.OS === 'ios')
+    if (Platform.OS === 'ios' || Platform.OS === 'android')
       actions.push({ icon: 'download', label: t('chat.saveImage'), run: () => void onSave(image) });
     if (onReference)
       actions.push({
@@ -204,6 +205,21 @@ export function ImagePreview({
     if (canMarkup)
       actions.push({ icon: 'edit', label: t('chat.markup'), run: () => setTool('pen') });
   }
+
+  const canvas =
+    tool && MarkupView && pixels ? (
+      <MarkupView
+        ref={editor}
+        style={styles.fill}
+        imageData={pixels}
+        tool={tool}
+        onMarkupChange={({ nativeEvent }) => setHasMarks(nativeEvent.count > 0)}
+        onImageError={() => {
+          cancel();
+          Alert.alert(t('chat.markup.failed'));
+        }}
+      />
+    ) : null;
 
   return (
     <Screen
@@ -252,63 +268,59 @@ export function ImagePreview({
         )
       }
     >
-      <ScrollView
-        ref={scroll}
-        style={styles.fill}
-        contentContainerStyle={styles.fill}
-        onLayout={(event) => {
-          size.current = event.nativeEvent.layout;
-        }}
-        minimumZoomScale={1}
-        maximumZoomScale={5}
-        pinchGestureEnabled
-        showsHorizontalScrollIndicator={false}
-        showsVerticalScrollIndicator={false}
-        scrollEventThrottle={32}
-        onScroll={(event) => {
-          zoomed.current = event.nativeEvent.zoomScale > 1.01;
-        }}
-        pointerEvents={exporting ? 'none' : 'auto'}
-      >
-        {tool && MarkupView && pixels ? (
-          <MarkupView
-            ref={editor}
-            style={styles.fill}
-            imageData={pixels}
-            tool={tool}
-            onMarkupChange={({ nativeEvent }) => setHasMarks(nativeEvent.count > 0)}
-            onImageError={() => {
-              cancel();
-              Alert.alert(t('chat.markup.failed'));
-            }}
-          />
-        ) : (
-          <Pressable
-            style={styles.fill}
-            accessibilityRole="imagebutton"
-            accessibilityLabel={image.label}
-            accessibilityActions={[{ name: 'zoom', label: t('chat.zoomImage') }]}
-            onAccessibilityAction={({ nativeEvent }) => {
-              if (nativeEvent.actionName === 'zoom') toggleZoom();
-            }}
-            onLongPress={onLongPress}
-            onPress={({ nativeEvent }) => {
-              const now = Date.now();
-              if (now - lastTap.current < 300) {
-                lastTap.current = 0;
-                toggleZoom(nativeEvent.locationX, nativeEvent.locationY);
-              } else lastTap.current = now;
-            }}
-          >
-            <Image
-              source={{ uri: image.uri }}
-              accessibilityLabel={image.label}
+      {Platform.OS === 'android' ? (
+        <View style={styles.fill} pointerEvents={exporting ? 'none' : 'auto'}>
+          {canvas ?? (
+            <AndroidImageZoom key={image.sourceKey} image={image} onLongPress={onLongPress} />
+          )}
+        </View>
+      ) : (
+        <ScrollView
+          ref={scroll}
+          style={styles.fill}
+          contentContainerStyle={styles.fill}
+          onLayout={(event) => {
+            size.current = event.nativeEvent.layout;
+          }}
+          minimumZoomScale={1}
+          maximumZoomScale={5}
+          pinchGestureEnabled
+          showsHorizontalScrollIndicator={false}
+          showsVerticalScrollIndicator={false}
+          scrollEventThrottle={32}
+          onScroll={(event) => {
+            zoomed.current = event.nativeEvent.zoomScale > 1.01;
+          }}
+          pointerEvents={exporting ? 'none' : 'auto'}
+        >
+          {canvas ?? (
+            <Pressable
               style={styles.fill}
-              resizeMode="contain"
-            />
-          </Pressable>
-        )}
-      </ScrollView>
+              accessibilityRole="imagebutton"
+              accessibilityLabel={image.label}
+              accessibilityActions={[{ name: 'zoom', label: t('chat.zoomImage') }]}
+              onAccessibilityAction={({ nativeEvent }) => {
+                if (nativeEvent.actionName === 'zoom') toggleZoom();
+              }}
+              onLongPress={onLongPress}
+              onPress={({ nativeEvent }) => {
+                const now = Date.now();
+                if (now - lastTap.current < 300) {
+                  lastTap.current = 0;
+                  toggleZoom(nativeEvent.locationX, nativeEvent.locationY);
+                } else lastTap.current = now;
+              }}
+            >
+              <Image
+                source={{ uri: image.uri }}
+                accessibilityLabel={image.label}
+                style={styles.fill}
+                resizeMode="contain"
+              />
+            </Pressable>
+          )}
+        </ScrollView>
+      )}
       {actions.length ? (
         <View style={[styles.toolbar, { borderTopColor: theme.colors.border }]}>
           {actions.map(({ label, icon, selected, disabled, run }) => (

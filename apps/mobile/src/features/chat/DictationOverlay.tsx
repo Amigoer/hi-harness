@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -37,7 +37,8 @@ function WaveBar({
 }
 
 const Waveform = memo(function Waveform({ meter, color }: { meter: LevelListener; color: string }) {
-  const heights = useSharedValue(Array<number>(barCount).fill(3));
+  // Android recognizers can omit RMS samples. Keep bars hidden until the first one.
+  const heights = useSharedValue(Array<number>(barCount).fill(Platform.OS === 'android' ? 0 : 3));
   useEffect(() => {
     // Only real RMS samples advance the history. Interpolate the whole row on
     // the UI thread, without reading shared values or laying out bars on JS.

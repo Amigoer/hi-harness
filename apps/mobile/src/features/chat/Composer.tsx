@@ -107,8 +107,9 @@ export function Composer({
 
   const recording = dictation.phase === 'listening';
   const overlay = recording || dictation.phase === 'finishing';
+  const capsuleLayout = ios || !!dictation.phase;
   const showPrimary =
-    !ios || submitting || isRunning || !!value.trim() || pendingAttachments.length > 0;
+    !capsuleLayout || submitting || isRunning || !!value.trim() || pendingAttachments.length > 0;
   const primaryDisabled =
     action.disabled || recording || dictation.phase === 'finishing' || dictation.phase === 'review';
   const handlePrimaryPress = () => {
@@ -230,10 +231,20 @@ export function Composer({
     styles.capsule,
     { backgroundColor: theme.colors.inputBackground, borderColor: theme.colors.border },
   ];
+  const microphone = dictation.visible && (
+    <IconButton
+      icon="microphone"
+      size={ios ? 24 : 21}
+      color={theme.colors.ink}
+      accessibilityLabel={t('chat.dictate')}
+      disabled={dictationPaused || submitting}
+      onPress={dictation.prepare}
+    />
+  );
   const actions = (
     <View style={styles.actions}>
-      {ios && <View style={styles.iconSlot}>{addButton}</View>}
-      {showPrimary && <View style={ios && styles.iconSlot}>{primaryButton}</View>}
+      {capsuleLayout && <View style={styles.iconSlot}>{addButton}</View>}
+      {showPrimary && <View style={capsuleLayout && styles.iconSlot}>{primaryButton}</View>}
     </View>
   );
   return (
@@ -399,7 +410,7 @@ export function Composer({
           </Text>
         ) : null}
 
-        {ios && meta}
+        {capsuleLayout && meta}
       </View>
       {dictation.phase ? (
         <DictationControls
@@ -432,20 +443,7 @@ export function Composer({
           }
         >
           <View style={ios ? styles.capsuleRow : styles.topRow}>
-            {ios
-              ? dictation.visible && (
-                  <View style={styles.iconSlot}>
-                    <IconButton
-                      icon="microphone"
-                      size={24}
-                      color={theme.colors.ink}
-                      accessibilityLabel={t('chat.dictate')}
-                      disabled={dictationPaused || submitting}
-                      onPress={dictation.prepare}
-                    />
-                  </View>
-                )
-              : addButton}
+            {ios ? microphone && <View style={styles.iconSlot}>{microphone}</View> : addButton}
             <TextInput
               ref={dictation.input}
               value={value}
@@ -469,6 +467,7 @@ export function Composer({
               ]}
             />
 
+            {!ios && microphone}
             {actions}
           </View>
           {!ios && meta}
