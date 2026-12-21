@@ -222,7 +222,9 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       if (before.nativeCursor) query.set('nativeCursor', before.nativeCursor);
       if (before.source) query.set('source', before.source);
     }
-    return request<ChatSnapshot>(path(id) + (query.size ? '?' + query : ''));
+    // Expo's URLSearchParams serializes correctly but has no size getter.
+    const suffix = query.toString();
+    return request<ChatSnapshot>(path(id) + (suffix ? '?' + suffix : ''));
   };
   function send(
     id: string,
@@ -480,7 +482,8 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       if (kind) query.set('kind', kind);
       if (desktopMain) query.set('view', desktopMain === 'selection' ? 'selection' : 'main');
       if (profileId) query.set('profileId', profileId);
-      return request<ChatProfile[]>('/v1/runtime-profiles' + (query.size ? '?' + query : ''));
+      const suffix = query.toString();
+      return request<ChatProfile[]>('/v1/runtime-profiles' + (suffix ? '?' + suffix : ''));
     },
     codexInstallation: (selectedOnly = false) =>
       request<import('@hi-harness/contracts').CodexInstallationStatus>(
