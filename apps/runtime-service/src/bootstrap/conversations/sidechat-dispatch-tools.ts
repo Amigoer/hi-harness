@@ -82,8 +82,7 @@ const definitions: ToolDefinition[] = [
   },
   {
     name: 'sidechat_list',
-    description:
-      'List recent sidechat workers and external Codex sessions with their status and available activity details.',
+    description: 'List recent sidechat workers with their status and available activity details.',
     inputSchema: z.toJSONSchema(listInput, { target: 'draft-7' }) as ToolDefinition['inputSchema'],
   },
 ];
@@ -102,7 +101,7 @@ export function createSidechatDispatchToolService(deps: SidechatDispatchDeps): T
         const limit = Math.min(Math.max(parsed.data.limit ?? 15, 1), 30);
         const ws = await deps.sidechats(context, { limit });
         const threads = ws.sessions
-          .filter((s) => !s.archived)
+          .filter((s) => !s.archived && !s.external)
           .slice(0, limit)
           .map((s) => ({
             conversationId: s.conversationId,

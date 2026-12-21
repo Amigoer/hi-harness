@@ -237,7 +237,6 @@ export function ConversationSearchPalette({
     { id: 'sidechat', label: t('desktop.search.scopeSidechat') },
     { id: 'goal', label: t('desktop.search.scopeGoal') },
     { id: 'main', label: t('desktop.search.scopeMain') },
-    { id: 'external', label: t('desktop.sidechats.externalCli') },
   ];
 
   return createPortal(
