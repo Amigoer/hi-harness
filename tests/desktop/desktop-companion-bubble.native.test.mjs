@@ -386,7 +386,16 @@ test(
                     item('history'),
                     ...errors('first-chat'),
                     ...(phase >= 1 ? [item('fresh'), item('approval', true)] : []),
-                    ...(phase >= 2 ? [item('result-a'), item('result-b')] : []),
+                    ...(phase >= 2
+                      ? [
+                          item('result-a'),
+                          {
+                            ...item('result-b'),
+                            summary: 'Most recent reply',
+                            createdAt: '2026-11-04T10:00:00.001Z',
+                          },
+                        ]
+                      : []),
                     ...(phase >= 3 ? [item('result-c'), item('another-approval', true)] : []),
                   ],
           }),

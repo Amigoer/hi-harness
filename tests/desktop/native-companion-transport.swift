@@ -130,8 +130,14 @@ private final class CompanionTestApplication: NSApplication {
                 foreground = false
                 _ = try await accounts.request("/fixture/advance", post: true)
                 try await until { model.speech?.items.count == 2 }
+                let reminder = app.windows.first { $0.title == DesktopLanguage.text("hi harness 桌宠提醒", "hi harness pet reminder") }!
+                let reminderFrame = reminder.frame
+                precondition(reminder.isVisible && reminderFrame.size == CompanionSpeechView.size)
+                precondition(pet.screen!.visibleFrame.contains(reminderFrame) && !reminderFrame.intersects(pet.frame))
                 precondition(model.speech!.items.allSatisfy { $0.kind == "result" })
                 precondition(model.speech!.headline(previews: true) == (english ? "2 new messages" : "有 2 条新消息"))
+                precondition(model.speech!.detail(previews: true) == "Most recent reply")
+                precondition(model.speech!.detail(previews: false) == (english ? "View all messages" : "查看全部消息"))
                 model.openSpeech()
                 precondition(model.speech == nil && model.resultCount == 2 && model.unreadCount == 2)
                 precondition(opened == "approval")
@@ -183,10 +189,13 @@ private final class CompanionTestApplication: NSApplication {
                 precondition(model.items.allSatisfy { $0.conversationId == "second-chat" })
                 precondition(model.activeWork.isEmpty && model.runningCount == 0)
                 precondition(unreadChanges.last == CompanionUnread(main: true, goalIds: []))
+                // A hidden SwiftUI bubble must not collapse and reopen across the display edge.
+                precondition(!reminder.isVisible && reminder.frame.size == reminderFrame.size)
                 // Background speech works with system notifications off and never steals focus.
                 precondition(model.speech == nil)
                 _ = try await accounts.request("/fixture/advance", post: true)
                 try await until { model.speech?.items.first?.key == "second-fresh-approval" }
+                precondition(reminder.isVisible && reminder.frame == reminderFrame)
                 precondition(model.pendingCount == 2 && model.unreadCount == 2)
                 precondition(!model.notificationsEnabled)
                 precondition(app.keyWindow?.title != DesktopLanguage.text("hi harness 桌宠提醒", "hi harness pet reminder"))
@@ -196,6 +205,7 @@ private final class CompanionTestApplication: NSApplication {
                 precondition(model.speech == nil && model.pendingCount == 2 && model.unreadCount == 1)
                 _ = try await accounts.request("/fixture/advance", post: true)
                 try await until { model.speech?.items.first?.key == "second-next-approval" }
+                precondition(reminder.isVisible && reminder.frame == reminderFrame)
                 model.openSpeech()
                 precondition(opened == "second-next-approval" && model.speech == nil)
                 precondition(model.pendingCount == 3 && model.unreadCount == 2)

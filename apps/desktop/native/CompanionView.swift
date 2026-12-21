@@ -83,6 +83,37 @@ struct CompanionPetView: View {
 
 struct CompanionSpeechView: View {
     static let size = NSSize(width: 348, height: 74)
+
+    static func frame(near pet: NSRect, in visibleFrame: NSRect) -> NSRect {
+        let gap: CGFloat = 8
+        let x = pet.midX - size.width / 2
+        let y = pet.midY - size.height / 2
+        let positions = [
+            NSPoint(x: x, y: pet.maxY + gap),
+            NSPoint(x: x, y: pet.minY - size.height - gap),
+            NSPoint(x: pet.maxX + gap, y: y),
+            NSPoint(x: pet.minX - size.width - gap, y: y),
+        ]
+        // Try all four sides after clamping. Give up the margin before covering the pet.
+        for bounds in [visibleFrame.insetBy(dx: 12, dy: 12), visibleFrame] {
+            guard bounds.width >= size.width, bounds.height >= size.height else { continue }
+            for point in positions {
+                let origin = NSPoint(
+                    x: min(max(point.x, bounds.minX), bounds.maxX - size.width),
+                    y: min(max(point.y, bounds.minY), bounds.maxY - size.height)
+                )
+                let bubble = NSRect(origin: origin, size: size)
+                if !NSIntersectsRect(bubble, pet) { return bubble }
+            }
+        }
+        // If no side fits, the corner farthest from the pet minimizes the overlap.
+        let corner = NSPoint(
+            x: pet.midX < visibleFrame.midX ? visibleFrame.maxX - size.width : visibleFrame.minX,
+            y: pet.midY < visibleFrame.midY ? visibleFrame.maxY - size.height : visibleFrame.minY
+        )
+        return NSRect(origin: corner, size: size)
+    }
+
     @ObservedObject var model: DesktopCompanion
     var body: some View {
         if let speech = model.speech {

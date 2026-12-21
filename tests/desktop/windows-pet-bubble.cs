@@ -52,6 +52,28 @@ var side = JsonSerializer.SerializeToElement(new { kind = "result", summary = "t
 Check(PetBubble.ReplyDetails(side, true, null, "Main Chat") == ("Main Chat", "text"));
 Check(PetBubble.ReplyDetails(reply, true, new string('x', 200), "Result ready").Summary.Length == 120);
 
+// Late claims must not replace the latest reply or pair its preview with another item.
+var first = JsonSerializer.SerializeToElement(old);
+var newest = JsonSerializer.SerializeToElement(old with { key = "newest", createdAt = old.createdAt.AddMilliseconds(1) });
+var delayed = JsonSerializer.SerializeToElement(new {
+    key = "delayed", requiresAction = false, createdAt = "1970-01-01T07:59:59+08:00", outputRequestId = "claim"
+});
+var reminders = new System.Collections.Generic.OrderedDictionary<string, (JsonElement Item, string? Preview)> {
+    ["first"] = (first, null), ["newest"] = (newest, "latest preview"), ["delayed"] = (delayed, "old preview")
+};
+Check(PetBubble.Lead(reminders.Values).Preview == "latest preview");
+reminders.Remove("newest");
+Check(PetBubble.Lead(reminders.Values).Item.Equals(first));
+var tiedReply = JsonSerializer.SerializeToElement(old with { key = "tied" });
+reminders["tied"] = (tiedReply, "later arrival");
+Check(PetBubble.Lead(reminders.Values).Preview == "later arrival");
+var urgent = JsonSerializer.SerializeToElement(new { requiresAction = true, createdAt = old.createdAt });
+reminders["approval"] = (urgent, null);
+reminders["newest"] = (newest, "latest preview");
+Check(PetBubble.Lead(reminders.Values).Item.Equals(urgent));
+reminders.Remove("approval");
+Check(PetBubble.Lead(reminders.Values).Preview == "latest preview");
+
 var backfilled = old with { key = "backfill", createdAt = time.AddMinutes(-1) };
 var next = old with { key = "next", createdAt = time.AddMinutes(1) };
 Check(history.Receive(Snapshot(backfilled)).Count == 0);

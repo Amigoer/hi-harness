@@ -112,7 +112,7 @@ internal sealed partial class CompanionWindow
         Placement = PlacementMode.Top, VerticalOffset = -6, StaysOpen = true, AllowsTransparency = true
     };
     private readonly DispatcherTimer timeout = new() { Interval = TimeSpan.FromSeconds(12) };
-    private readonly Dictionary<string, (JsonElement Item, string? Preview)> reminders = new();
+    private readonly OrderedDictionary<string, (JsonElement Item, string? Preview)> reminders = new();
     private readonly TextBlock bubbleText = PanelText("", 13, FontWeights.Normal);
     private readonly TextBlock bubbleIcon = PanelText("", 11, FontWeights.Bold, Brushes.White);
     private readonly Border bubbleBadge = new() { Width = 16, Height = 16, CornerRadius = new CornerRadius(8) };
@@ -178,7 +178,7 @@ internal sealed partial class CompanionWindow
 
     private void RenderBubble()
     {
-        var (item, preview) = reminders.Values.OrderByDescending(r => r.Item.GetProperty("requiresAction").GetBoolean()).First();
+        var (item, preview) = PetBubble.Lead(reminders.Values);
         var action = item.GetProperty("requiresAction").GetBoolean();
         var copy = PetBubble.ReplyDetails(item, pets.PreviewReplies, preview,
             InstalledRuntime.AttentionCopy(item, main.PetLanguage).Title);

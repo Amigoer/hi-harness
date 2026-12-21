@@ -235,13 +235,24 @@ struct CompanionUnreadPublisher {
 
 struct CompanionSpeech: Equatable {
     let items: [CompanionItem]
+    let lead: CompanionItem
+
     init?(_ candidates: [CompanionItem]) {
         var keys: Set<String> = []
         items = candidates.filter { $0.canShowBubble && keys.insert($0.key).inserted }
-            .sorted { $0.requiresAction && !$1.requiresAction }
-        if items.isEmpty { return nil }
+        guard let first = items.first else { return nil }
+        // A claim can finish after a newer reply. Arrival order only breaks timestamp ties.
+        lead = items.dropFirst().reduce(first) { current, next in
+            if current.requiresAction != next.requiresAction { return next.requiresAction ? next : current }
+            return Self.timestamp(next) >= Self.timestamp(current) ? next : current
+        }
     }
-    var lead: CompanionItem { items[0] }
+
+    private static func timestamp(_ item: CompanionItem) -> Date {
+        let format = Date.ISO8601FormatStyle(includingFractionalSeconds: item.createdAt.contains("."))
+        return (try? format.parse(item.createdAt)) ?? .distantPast
+    }
+
     private func singleLine(_ text: String) -> String {
         text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }

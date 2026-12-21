@@ -16,7 +16,66 @@ enum CollectorApp {
 }
 
 @main struct CompanionShutdownTest {
+    private static func checkBubblePreview() {
+        func reply(_ key: String, _ createdAt: String, action: Bool = false) -> CompanionItem {
+            CompanionItem(key: key, kind: action ? "approval" : "result", conversationId: "main",
+                goalId: nil, runId: nil, approvalId: nil, title: "Reply", summary: key,
+                createdAt: createdAt, requiresAction: action, systemNotification: action)
+        }
+        let first = reply("first", "2026-12-21T10:00:00Z")
+        let newest = reply("newest", "2026-12-21T10:00:00.001Z")
+        var delayed = reply("delayed", "2026-12-21T17:59:59+08:00")
+        delayed.outputRequestId = "claim"
+        delayed.outputChannels = ["companion_bubble"]
+        let visible = CompanionSpeech([first])!
+        let grouped = CompanionSpeech(visible.items + [newest, delayed, first])!
+        precondition(grouped.items.count == 3 && grouped.detail(previews: true) == newest.summary)
+        precondition(CompanionSpeech([newest, first])?.lead == newest)
+        let live = [delayed, newest, first]
+        precondition(grouped.retaining(live, seen: [newest.key])?.lead == first)
+        let tied = reply("tied", newest.createdAt)
+        let updated = CompanionSpeech(grouped.items + [tied])!
+        precondition(updated.lead == tied && updated.retaining([tied] + live, seen: [])?.lead == tied)
+        let approval = reply("private", first.createdAt, action: true)
+        let urgent = CompanionSpeech([approval, newest])!
+        precondition(urgent.lead == approval && urgent.detail(previews: true) == urgent.detail(previews: false))
+        precondition(urgent.retaining([newest], seen: [])?.lead == newest)
+    }
+
+    @MainActor private static func checkBubblePlacement() {
+        let compact = NSRect(x: 0, y: 0, width: 1024, height: 768)
+        // At 450% scale there is room below with a 5pt gap, but neither side fits.
+        let tall = NSRect(x: 224, y: 91, width: 576, height: 630)
+        let below = CompanionSpeechView.frame(near: tall, in: compact)
+        precondition(compact.insetBy(dx: 12, dy: 12).contains(below) && below.maxY == tall.minY - 5)
+        let tight = tall.offsetBy(dx: 0, dy: -12)
+        let flush = CompanionSpeechView.frame(near: tight, in: compact)
+        precondition(compact.contains(flush) && flush.maxY <= tight.minY)
+        // A centered 500% pet leaves no completely clear side on this display.
+        let centered = NSRect(x: 192, y: 34, width: 640, height: 700)
+        let corner = CompanionSpeechView.frame(near: centered, in: compact)
+        precondition(compact.contains(corner) && corner.intersection(centered).size == NSSize(width: 156, height: 40))
+
+        // The second display can be on either side and have a different Dock inset.
+        for screen in [NSRect(x: -1440, y: 25, width: 1440, height: 800),
+                       NSRect(x: 0, y: -90, width: 1280, height: 720)] {
+            let safe = screen.insetBy(dx: 12, dy: 12)
+            let lower = NSRect(x: safe.maxX - 128, y: safe.minY, width: 128, height: 140)
+            let upper = NSRect(x: safe.minX, y: safe.maxY - 140, width: 128, height: 140)
+            let large = NSRect(x: safe.minX, y: safe.midY - 350, width: 640, height: 700)
+            for pet in [lower, upper, large] {
+                let bubble = CompanionSpeechView.frame(near: pet, in: screen)
+                precondition(bubble.size == CompanionSpeechView.size && safe.contains(bubble))
+                precondition(!bubble.intersects(pet))
+            }
+            precondition(CompanionSpeechView.frame(near: lower, in: screen).minY > lower.maxY)
+            precondition(CompanionSpeechView.frame(near: upper, in: screen).maxY < upper.minY)
+        }
+    }
+
     @MainActor static func main() {
+        checkBubblePlacement()
+        checkBubblePreview()
         var publisher = CompanionUnreadPublisher()
         let empty = CompanionUnread(main: false, goalIds: [])
         let mainOnly = CompanionUnread(main: true, goalIds: [])

@@ -15,6 +15,11 @@ internal static class PetBubble
         return characters.LengthInTextElements <= limit ? line : characters.SubstringByTextElements(0, limit - 1) + "…";
     }
 
+    // A claim can finish after a newer reply. Arrival order only breaks timestamp ties.
+    internal static (JsonElement Item, string? Preview) Lead(IEnumerable<(JsonElement Item, string? Preview)> reminders) =>
+        reminders.OrderBy(r => r.Item.GetProperty("requiresAction").GetBoolean())
+            .ThenBy(r => r.Item.GetProperty("createdAt").GetDateTimeOffset()).Last();
+
     internal static (string Title, string Summary) ReplyDetails(JsonElement item, bool enabled, string? preview,
         string fallbackTitle)
     {

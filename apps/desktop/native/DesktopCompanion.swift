@@ -362,7 +362,6 @@ private final class CompanionSpeechPanel: NSPanel {
         if let speech {
             self.speech = speech.retaining(allItems, seen: ledger.seen)
             if self.speech == nil { dismissSpeech() }
-            else { positionSpeech() }
         }
         let current = generation, scope = scopeKey
         UNUserNotificationCenter.current().getDeliveredNotifications { [weak self] notifications in
@@ -741,7 +740,10 @@ private final class CompanionSpeechPanel: NSPanel {
             bubble.isOpaque = false; bubble.backgroundColor = .clear; bubble.hasShadow = false
             bubble.level = .floating; bubble.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             bubble.hidesOnDeactivate = false
-            bubble.contentView = NSHostingView(rootView: CompanionSpeechView(model: self).focusEffectDisabled())
+            let content = NSHostingView(rootView: CompanionSpeechView(model: self).focusEffectDisabled())
+            // The SwiftUI view is empty between alerts. Keep its window at the full bubble size.
+            content.sizingOptions = []
+            bubble.contentView = content
             speechPanel = bubble
         }
         positionSpeech(); speechPanel?.orderFrontRegardless()
@@ -750,11 +752,9 @@ private final class CompanionSpeechPanel: NSPanel {
     }
     private func positionSpeech() {
         guard let pet, let bubble = speechPanel, speech != nil else { return }
-        let frame = (pet.screen ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame
-        let speechBelowPet = pet.frame.maxY + bubble.frame.height + 8 > frame.maxY - 12
-        let x = min(max(pet.frame.midX - bubble.frame.width / 2, frame.minX + 12), frame.maxX - bubble.frame.width - 12)
-        let y = speechBelowPet ? pet.frame.minY - bubble.frame.height - 8 : pet.frame.maxY + 8
-        bubble.setFrameOrigin(NSPoint(x: x, y: min(max(y, frame.minY + 12), frame.maxY - bubble.frame.height - 12)))
+        let screen = pet.screen ?? NSScreen.main ?? NSScreen.screens[0]
+        let target = CompanionSpeechView.frame(near: pet.frame, in: screen.visibleFrame)
+        if bubble.frame != target { bubble.setFrame(target, display: true, animate: false) }
     }
     func dismissSpeech() {
         speechTask?.cancel(); speechTask = nil; speech = nil; speechPanel?.orderOut(nil)
