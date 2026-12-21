@@ -415,51 +415,6 @@ test('Codex selection without a default model returns the snapshot and does not 
   assert.equal((await bundle.conversations.main(owner)).runtimeProfileId, 'codex');
 });
 
-test('external CLI history excludes managed workers and rechecks profile access on cached reads', async (t) => {
-  const dataRoot = await directory(t);
-  const home = join(dataRoot, 'external');
-  const folder = join(home, 'sessions', '2026');
-  await mkdir(folder, { recursive: true });
-  for (const originator of ['codex-cli', 'hh-sidechat']) {
-    const records = [
-      { type: 'session_meta', payload: { id: originator, originator, cwd: '/demo' } },
-      {
-        type: 'response_item',
-        payload: { type: 'message', role: 'user', content: 'Check the release' },
-      },
-    ];
-    await writeFile(
-      join(folder, originator + '.jsonl'),
-      records.map((r) => JSON.stringify(r)).join('\n'),
-    );
-  }
-  const storage = await openSqliteStorage({ dataRoot });
-  const runtimes = fakeRuntimes();
-  const bundle = createRuntimeConversationService({
-    storage,
-    runtimes,
-    runtimeProfileId: 'codex',
-    externalCodex: { profileId: 'codex', home },
-  });
-  t.after(async () => {
-    await bundle.close();
-    await storage.close();
-  });
-  const { chat } = bundle;
-  const { sessions } = await chat.sidechats(owner);
-  assert.equal(sessions.length, 1);
-  const [row] = sessions;
-  assert.equal(row.title, 'Check the release');
-  assert.equal(row.sidechatOrigin, 'external');
-  const snapshot = await chat.get(owner, row.conversationId);
-  assert.equal(snapshot.canSend, false);
-  assert.equal(snapshot.extensions.externalCodex.sourceLabel, 'Codex CLI');
-
-  runtimes.sidechatSources = () => [];
-  assert.deepEqual((await chat.sidechats(owner)).sessions, []);
-  assert.equal(await chat.get(owner, row.conversationId), null);
-});
-
 for (const [outcome, expected] of [
   ['succeeded', 'review'],
   ['failed', 'attention'],

@@ -67,7 +67,9 @@ test('fuseHybridConversationHits merges local title, BM25 recent messages, and v
     ],
   };
 
+  ctx.sidechats.push({ ...ctx.sidechats[0], conversationId: 'legacy', external: true });
   const local = buildLocalConversationHits('启动', ctx);
+  assert.ok(!local.some((hit) => hit.conversationId === 'legacy'));
   const recent = [
     {
       conversation: { sourceKind: 'agent-main', connectionId: 'main', conversationId: 'sc-1' },
@@ -104,7 +106,12 @@ test('fuseHybridConversationHits merges local title, BM25 recent messages, and v
     },
   ];
 
+  recent.push({
+    ...recent[0],
+    conversation: { ...recent[0].conversation, conversationId: 'legacy' },
+  });
   const fused = fuseHybridConversationHits(local, recent, memory, ctx);
+  assert.ok(!fused.some((hit) => hit.conversationId === 'legacy'));
   assert.equal(fused[0].conversationId, 'sc-1');
   assert.ok(fused[0].matchKinds.includes('title'));
   assert.ok(fused[0].matchKinds.includes('keyword'));

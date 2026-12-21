@@ -38,6 +38,8 @@ Main Chat can call `sidechat_dispatch` with a task such as `{"harness":"codex","
 
 Find the same `conversationId` in `GET /v1/chat/sidechats`. The managed row has `sidechatOrigin: "hh"`, a `runtimeKind` and a display `sourceLabel`. Its status is `running` from queue acceptance through execution, `attention` for a pending approval, failure or unknown outcome, and `review` for 24 hours after success. Older successes, cancelled turns and idle drafts show `done`. Opening a returned thread clears its sidebar badge without changing the Runtime status.
 
+The sidechat list excludes native Codex sessions outside hi harness. Opening the list does not scan the Codex history directory.
+
 ## Create and identify a goal
 
 The client SDK’s `followGoal` sends `POST /v1/goals`. Send the user’s goal definition. The gateway binds the account and assistant from the authenticated request.

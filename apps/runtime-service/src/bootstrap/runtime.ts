@@ -858,17 +858,7 @@ export async function assembleRuntime(
       compile: compileConversationContext,
       supportsIncrementalHistory: true,
     });
-  const localCodex = config.profiles.find(
-    (profile) =>
-      profile.kind === 'codex' && (profile.codexHistoryHome || profile.requireConnection),
-  );
   const bundle = createRuntimeConversationService({
-    ...(localCodex?.kind === 'codex' && {
-      externalCodex: {
-        profileId: localCodex.profileId,
-        home: localCodex.codexHistoryHome ?? process.env.CODEX_HOME ?? join(homedir(), '.codex'),
-      },
-    }),
     ...(integration?.canStartBackground
       ? { canStartBackground: integration.canStartBackground }
       : {}),
