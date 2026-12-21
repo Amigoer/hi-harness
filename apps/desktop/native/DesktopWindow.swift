@@ -1448,15 +1448,20 @@ private final class DesktopTitlebarDragView: NSView {
             let response = await panel.beginSheetModal(for: window)
             guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
             return response == .OK ? (panel.url?.path as Any? ?? NSNull()) : NSNull()
-        case "previewArtifactImage":
-            guard let title = input["name"] as? String, !title.isEmpty, title.count <= 255,
-                  title == URL(fileURLWithPath: title).lastPathComponent,
-                  title != ".", title != "..",
-                  title.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }),
-                  let mime = input["mimeType"] as? String,
+        case "previewArtifactImage", "copyImage":
+            guard let mime = input["mimeType"] as? String,
                   let encoded = input["base64"] as? String,
                   encoded.count <= DesktopAttachmentFile.limit * 4 / 3 + 4,
                   let data = Data(base64Encoded: encoded), data.count <= DesktopAttachmentFile.limit
+            else { throw BridgeError(code: "invalid_image") }
+            if method == "copyImage" {
+                try DesktopAttachmentFile.copyImage(data)
+                return NSNull()
+            }
+            guard let title = input["name"] as? String, !title.isEmpty, title.count <= 255,
+                  title == URL(fileURLWithPath: title).lastPathComponent,
+                  title != ".", title != "..",
+                  title.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) })
             else { throw BridgeError(code: "invalid_image") }
             try showImagePreview(data, title: title, svg: mime == "image/svg+xml")
             return NSNull()
@@ -1489,37 +1494,17 @@ private final class DesktopTitlebarDragView: NSView {
                 return try DesktopAttachmentFile.save(data, name: name, root: root)
             }
             return NSNull()
-        case "readMessageImage", "previewMessageImage", "copyMessageImage":
+        case "readWorkspaceImage", "downloadFile", "revealAuthorizedFile":
             guard let path = input["path"] as? String, path.count <= 8192,
                   path.hasPrefix("/"), !path.hasPrefix("//"),
                   !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
             else { throw BridgeError(code: "invalid_request") }
             let revision = identity.revision
-            let url = URL(fileURLWithPath: path)
-            let (data, source) = try await Task.detached(priority: .userInitiated) {
-                let data = try DesktopAttachmentFile.readLocalFile(url)
-                let mime = try DesktopAttachmentFile.image(data)
-                let source = method == "readMessageImage" ? "data:\(mime);base64,\(data.base64EncodedString())" : nil
-                return (data, source)
-            }.value
-            guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
-            if let source { return source }
-            if method == "copyMessageImage" {
-                try DesktopAttachmentFile.copyImage(data)
-            } else {
-                try showImagePreview(data, title: url.lastPathComponent)
-            }
-            return NSNull()
-        case "readImage", "previewImage", "copyImage", "downloadFile", "revealAuthorizedFile":
-            guard let path = input["path"] as? String, path.count <= 8192,
-                  path.hasPrefix("/"), !path.hasPrefix("//"),
-                  !path.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { throw BridgeError(code: "invalid_request") }
-            let revision = identity.revision
             let roots: [URL]
-            if let conversationId = input["conversationId"] as? String {
-                roots = try await authorizedFileRoots(conversationId)
-            } else if method == "readImage" || method == "previewImage" || method == "copyImage" {
+            if method == "readWorkspaceImage" {
                 roots = [try await attachmentRoot()]
+            } else if let conversationId = input["conversationId"] as? String {
+                roots = try await authorizedFileRoots(conversationId)
             } else {
                 throw BridgeError(code: "invalid_request")
             }
@@ -1533,18 +1518,14 @@ private final class DesktopTitlebarDragView: NSView {
                 return NSNull()
             }
             let data = try DesktopAttachmentFile.read(url, roots: roots)
-            if method == "downloadFile" {
-                let panel = NSSavePanel()
-                panel.nameFieldStringValue = url.lastPathComponent
-                guard await panel.beginSheetModal(for: window) == .OK, let destination = panel.url else { return ["cancelled": true] }
-                try data.write(to: destination, options: .atomic)
-                return ["cancelled": false]
+            if method == "readWorkspaceImage" {
+                return try DesktopAttachmentFile.imageSource(data)
             }
-            let mime = try DesktopAttachmentFile.image(data)
-            if method == "readImage" { return "data:\(mime);base64,\(data.base64EncodedString())" }
-            if method == "copyImage" { try DesktopAttachmentFile.copyImage(data) }
-            else { try showImagePreview(data, title: url.lastPathComponent) }
-            return NSNull()
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = url.lastPathComponent
+            guard await panel.beginSheetModal(for: window) == .OK, let destination = panel.url else { return ["cancelled": true] }
+            try data.write(to: destination, options: .atomic)
+            return ["cancelled": false]
         case "revealLocalFile", "openLocalFile":
             guard let path = input["path"] as? String, path.count <= 8192,
                   path.hasPrefix("/"), !path.hasPrefix("//"),
@@ -1557,8 +1538,19 @@ private final class DesktopTitlebarDragView: NSView {
             return NSNull()
         case "chatRequest":
             guard let path = input["path"] as? String,
-                  let verb = input["verb"] as? String, ["GET", "POST"].contains(verb),
-                  DesktopLocation.allowsSkillRoute(verb: verb, path: path) ||
+                  let verb = input["verb"] as? String, ["GET", "POST"].contains(verb)
+            else { throw BridgeError(code: "invalid_request") }
+            if DesktopLocation.allowsChatImage(verb: verb, path: path) {
+                let revision = identity.revision
+                let (data, response) = try await accounts.requestData(path, post: false)
+                guard let mime = response.mimeType else { throw BridgeError(code: "invalid_image") }
+                let source = try await Task.detached(priority: .userInitiated) {
+                    try DesktopAttachmentFile.imageSource(data, expectedMime: mime)
+                }.value
+                guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
+                return source
+            }
+            guard DesktopLocation.allowsSkillRoute(verb: verb, path: path) ||
                   DesktopLocation.allowsGoalUpdatesV2Route(verb: verb, path: path) ||
                   (path.count < 600 && (
                       (verb == "POST" && (path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")) ||

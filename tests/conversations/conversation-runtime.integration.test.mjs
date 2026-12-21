@@ -2,6 +2,7 @@ import { testDirectory } from '../support/test-directory.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
@@ -11,7 +12,11 @@ import {
 } from '../../packages/conversations/dist/index.js';
 import { startGateway } from '../../packages/gateway/dist/index.js';
 import { createApplicationHandler } from '../../packages/gateway/dist/routes.js';
-import { createChatClient, createGatewayClient } from '../../packages/client-sdk/dist/index.js';
+import {
+  chatInlineImagePath,
+  createChatClient,
+  createGatewayClient,
+} from '../../packages/client-sdk/dist/index.js';
 import { ApplicationError, ChannelError } from '../../packages/contracts/dist/index.js';
 import { compileConversationContext } from '../../packages/context/dist/index.js';
 import { createHarnessRuntime } from '../../packages/execution/dist/index.js';
@@ -250,7 +255,7 @@ test('inline images are bound to the visible assistant message and its original 
     {
       conversationId,
       clientMessageId: 'test-images',
-      text: '![request](diagram.png)',
+      text: '![request](file:///workspace/diagram.png)',
     },
     'receipt',
   );
@@ -266,6 +271,9 @@ test('inline images are bound to the visible assistant message and its original 
   );
   await mkdir(workspace);
   await writeFile(join(workspace, 'diagram.png'), png);
+  const file = join(workspace, '图 A.png');
+  await writeFile(file, png);
+  const localURL = pathToFileURL(file).href;
   await writeFile(join(workspace, 'invalid.png'), 'invalid');
   await writeFile(join(dataRoot, 'outside.png'), png);
   await symlink(
@@ -279,13 +287,18 @@ test('inline images are bound to the visible assistant message and its original 
   }
   const original = [
     '![diagram](diagram.png)',
-    '![generated](<' + generated + '>)',
-    '![other thread](<' + foreign + '>)',
+    '![generated](<' + generated.replaceAll('\\', '/') + '>)',
+    '![other thread](<' + foreign.replaceAll('\\', '/') + '>)',
     '![outside](../outside.png)',
     '![invalid](invalid.png)',
     '![link](linked/outside.png)',
     'diagram.png',
     '`![example](diagram.png)`',
+    '![File](' + localURL + ')',
+    '[Location](' + localURL + ')',
+    '![outside](' + pathToFileURL(join(dataRoot, 'outside.png')).href + ')',
+    '![network](file://other/share.png)',
+    '![invalid](file:///work/%xx.png)',
   ].join('\n\n');
   const { messageId } = await bundle.conversations.appendExternalMessage(owner, {
     conversationId,
@@ -306,7 +319,39 @@ test('inline images are bound to the visible assistant message and its original 
   const read = (index) => images.read(owner, conversationId, messageId, index);
   assert.deepEqual(await read(0), { mimeType: 'image/png', bytes: png });
   assert.deepEqual(await read(1), { mimeType: 'image/png', bytes: png });
-  for (const index of [2, 3, 4, 5, 6]) await assert.rejects(read(index), { code: 'not_found' });
+  for (const index of [2, 3, 4, 5, 7, 8, 9, 10])
+    await assert.rejects(read(index), { code: 'not_found' });
+  const gateway = await startGateway(
+    { host: '127.0.0.1', port: 0 },
+    { conversations: bundle.chat, chatInlineImages: images, authenticate: async () => owner },
+  );
+  t.after(() => gateway.close());
+  const get = (path) => fetch(gateway.url + path, { headers: { authorization: 'Bearer test' } });
+  const history = await get('/v1/chat/conversations/' + conversationId);
+  assert.equal(history.status, 200);
+  const { messages } = await history.json();
+  const reply = messages.find((message) => message.id === messageId);
+  assert.equal(reply.text, original);
+  assert.deepEqual(reply.inlineFileImages, [
+    { url: generated.replaceAll('\\', '/'), index: 1 },
+    { url: foreign.replaceAll('\\', '/'), index: 2 },
+    { url: localURL, index: 6 },
+    { url: pathToFileURL(join(dataRoot, 'outside.png')).href, index: 7 },
+  ]);
+  assert.equal(
+    messages.find((message) => message.id === user.messageId).inlineFileImages,
+    undefined,
+  );
+  const preview = await get(
+    chatInlineImagePath(conversationId, messageId, reply.inlineFileImages[2].index),
+  );
+  assert.equal(preview.status, 200);
+  assert.equal(preview.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await preview.arrayBuffer()), png);
+  const outside = await get(
+    chatInlineImagePath(conversationId, messageId, reply.inlineFileImages[3].index),
+  );
+  assert.equal(outside.status, 404);
   await assert.rejects(read(-1), { code: 'invalid_request' });
   await assert.rejects(images.read(owner, conversationId, user.messageId, 0), {
     code: 'not_found',

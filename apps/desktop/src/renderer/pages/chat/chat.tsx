@@ -40,8 +40,8 @@ import { projectMonogram, projectTone } from './project-picker.js';
 import { runtimeIcons } from '../harnesses/harness-settings.js';
 import { currentRunProgress, progressLabel, runToolLabel } from './run-progress.js';
 import { toolFailure, runToolNotice } from '../diagnostics/tool-diagnostics.js';
+import { attachmentImage, ChatImage } from './chat-image.js';
 import {
-  ChatImage,
   attachmentMarkdown,
   chooseChatFiles,
   attachmentRequest,
@@ -3523,6 +3523,15 @@ export function ChatView({
                       <MessageMarkdown
                         text={message.text}
                         conversationId={chat?.fileRoots?.length ? chat.conversationId : undefined}
+                        imageSource={
+                          chat && message.inlineFileImages?.length
+                            ? {
+                                conversationId: chat.conversationId,
+                                messageId: message.id,
+                                images: message.inlineFileImages,
+                              }
+                            : undefined
+                        }
                         assistantMessage
                       />
                     ) : message.cardResponse ? (
@@ -3818,7 +3827,7 @@ export function ChatView({
                 {attachments.map((file) => (
                   <span className="attachment-draft" key={file.path}>
                     {file.kind === 'image' ? (
-                      <ChatImage path={file.path} name={file.name} />
+                      <ChatImage image={attachmentImage(file)} name={file.name} />
                     ) : (
                       <span>{file.name}</span>
                     )}
