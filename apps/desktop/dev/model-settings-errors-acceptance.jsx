@@ -225,6 +225,74 @@ async function verify(language, replyAt) {
   }
 }
 
+async function verifyChatFeedback(language) {
+  window.__hhDesktopLanguage = language;
+  initializeLanguage();
+  client.profiles = async () => [{ profileId: 'codex', kind: 'codex', availability: 'ready' }];
+  client.models = async () => [{ id: 'fixture', name: 'Fixture' }];
+  client.watch = () => ({ close: noop, refresh: noop });
+  client.send = async () => {
+    throw Error('fixture');
+  };
+  const messages = [
+    { status: 'accepted' },
+    { status: 'accepted', disposition: 'current-or-next-turn' },
+    { status: 'unknown' },
+    { status: 'not_supported' },
+  ].map((receipt, index) => ({
+    role: 'user',
+    id: String(index),
+    text: 'Follow-up ' + index,
+    createdAt: '2026-12-10T10:00:00Z',
+    steering: { runId: chat.runId, receipt },
+  }));
+  const root = createRoot(document.querySelector('#root'));
+  try {
+    await act(async () =>
+      root.render(
+        <>
+          <ChatView
+            agentName="Fixture"
+            initialChat={{ ...chat, messages }}
+            draftAddition={{ text: 'One more thing' }}
+            onOpenSettings={noop}
+            harnessRevision={0}
+            modelSettingsRevision={0}
+          />
+          <DesktopToastLayer />
+        </>,
+      ),
+    );
+    const send = document.querySelector('.composer button[type="submit"]:not(:disabled)');
+    if (
+      !send ||
+      send.textContent !== t('desktop.chat.addInstructions') ||
+      document.querySelector('.connection-hint')
+    )
+      throw Error('A running chat should offer Add instructions without extra guidance');
+    const accepted =
+      language === 'zh-CN'
+        ? '助手已接纳追加要求'
+        : 'The assistant accepted your additional instructions.';
+    const expected = [
+      accepted,
+      accepted,
+      t('desktop.steering.unknown'),
+      t('desktop.steering.unsupported'),
+    ];
+    const statuses = () =>
+      [...document.querySelectorAll('.steering-status')].map((node) => node.textContent);
+    if (JSON.stringify(statuses()) !== JSON.stringify(expected))
+      throw Error('Unexpected feedback: ' + statuses());
+    await act(async () => send.click());
+    const failure = t('desktop.chat.deliveryUnconfirmed');
+    if (statuses().at(-1) !== failure || document.body.textContent.split(failure).length !== 2)
+      throw Error('The send error should only appear on the message');
+  } finally {
+    await act(async () => root.unmount());
+  }
+}
+
 async function verifyMissingRuntime(language) {
   window.__hhDesktopLanguage = language;
   localStorage.setItem('hh.desktop.language', language);
@@ -322,5 +390,6 @@ for (const language of ['zh-CN', 'en']) {
   await verifyTitleModel(language);
   for (const replyAt of ['chat', 'settings', 'after-close']) await verify(language, replyAt);
   await verifyMissingRuntime(language);
+  await verifyChatFeedback(language);
 }
 document.documentElement.dataset.verification = 'passed';

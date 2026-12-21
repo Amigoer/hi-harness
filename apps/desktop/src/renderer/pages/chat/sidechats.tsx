@@ -1246,7 +1246,7 @@ export function Sidechats({
             tone="danger"
             timeout={0}
             action={{
-              children: t('first.retry'),
+              children: t('desktop.sidechats.refreshList'),
               onPress: () => void refresh(),
             }}
           >

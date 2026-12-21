@@ -264,7 +264,7 @@ type SubmittedMessage = {
   conversationId: string;
   clientMessageId: string;
   message: ChatMessage;
-  status?: string | { pluginProgress: MessageKey };
+  status?: MessageKey | { pluginProgress: MessageKey } | { pluginError: MessageKey };
 };
 const active = (
   chat?: ChatSnapshot,
@@ -296,7 +296,7 @@ const runStatus: Record<ConversationRunStatus, { text: MessageKey; tone: string 
     tone: 'grey',
   },
   unknown_outcome: {
-    text: 'desktop.chat.unconfirmed',
+    text: 'desktop.chat.incompleteOutcome',
     tone: 'grey',
   },
 };
@@ -2214,7 +2214,9 @@ export function ChatView({
                   ? 'plugins.working'
                   : 'plugins.installing',
           }
-        : t(active(chat) ? 'desktop.chat.appending' : 'desktop.chat.sending');
+        : active(chat)
+          ? 'desktop.chat.appending'
+          : 'desktop.chat.sending';
       setSubmittedMessages((previous) => [
         ...previous.filter((item) => item.clientMessageId !== submittedId),
         { conversationId, clientMessageId: submittedId, message: localMessage, status },
@@ -2259,27 +2261,27 @@ export function ChatView({
     } catch (cause) {
       if (mounted.current && version === viewVersion.current) {
         const code = cause instanceof Error ? cause.message : '';
-        const detail = Object.hasOwn(deliveryErrors, code) ? t(deliveryErrors[code]!) : undefined;
+        const failure = Object.hasOwn(deliveryErrors, code)
+          ? deliveryErrors[code]!
+          : packageCommand
+            ? 'desktop.chat.pluginCommandError'
+            : 'desktop.chat.deliveryUnconfirmed';
         if (!shownId) {
           if (pendingInput.current !== submission) return;
           pendingInput.current = undefined;
           if (clientMessageId && requestRef.current?.submitId === clientMessageId)
             invalidatePendingSubmit();
           if (readDraft() !== composer) return;
+          setError({ key: failure });
         } else {
           setSubmittedMessages((previous) =>
             previous.map((item) =>
               item.clientMessageId === shownId
-                ? { ...item, status: detail ?? t('desktop.chat.deliveryUnconfirmed') }
+                ? { ...item, status: packageCommand ? { pluginError: failure } : failure }
                 : item,
             ),
           );
         }
-        setError(
-          shownId
-            ? (detail ?? t('desktop.chat.deliveryUnconfirmedNoRetry'))
-            : t('desktop.chat.failed'),
-        );
         subscription.current?.refresh();
       }
     } finally {
@@ -3388,11 +3390,16 @@ export function ChatView({
           );
           const isLocal = Boolean(submitted && !persistedMessageIds.has(message.id));
           // The command can sync to chat before the plugin operation finishes.
+          const status = submitted?.status;
           const sendingStatus =
-            typeof submitted?.status === 'object' ? (
-              <LoadingLabel>{t(submitted.status.pluginProgress)}</LoadingLabel>
-            ) : isLocal || message.steering?.receipt.status === 'unknown' ? (
-              submitted?.status
+            typeof status === 'object' ? (
+              'pluginProgress' in status ? (
+                <LoadingLabel>{t(status.pluginProgress)}</LoadingLabel>
+              ) : (
+                t(status.pluginError)
+              )
+            ) : isLocal && status ? (
+              t(status)
             ) : undefined;
           const quoteEnabled =
             Boolean(chat && canQuoteMessage(message, chat)) &&
@@ -3762,13 +3769,6 @@ export function ChatView({
             refresh={() => subscription.current?.refresh()}
           />
         ))}
-        {draft && active(chat) && (
-          <p className="connection-hint">
-            {chat.status === 'starting'
-              ? t('desktop.chat.steerPreparing')
-              : t('desktop.chat.steerRunning')}
-          </p>
-        )}
         {composerAccessory}
         <div className="chat-composer-actions" ref={setComposerActions} />
         {runtimeFailure === missingAssistant && !editingRuntime && !error && !hidden && (
