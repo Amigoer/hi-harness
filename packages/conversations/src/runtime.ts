@@ -1,10 +1,5 @@
 import { forkOnce, requireSidechatOwner, verifyForkHistory } from './sidechat-fork.js';
 import { sidechatTitleGenerator } from './sidechat-title.js';
-import {
-  createExternalCodexReader,
-  harnessSourceLabel,
-  isExternalCodexId,
-} from './external-codex.js';
 import { extractAttachmentViews } from '@hi-harness/contracts/chat-attachment';
 import { observePreparation } from '@hi-harness/observability';
 import { traceServiceObject } from './spans.js';
@@ -2533,6 +2528,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       return nativeImagePages.read(context, view, messageId.slice('native:'.length));
     return options.storage.transaction(context, async (tx) => {
       let conversation = view;
+      let inherited = false;
       let text: string | undefined;
       let runId: string;
       if (messageId.startsWith('assistant-')) {
@@ -2565,6 +2561,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         text = message.displayText ?? message.text;
         if (message.role === 'assistant' && message.originRunId) {
           runId = message.originRunId;
+        } else if (
+          message.role === 'assistant' &&
+          message.forkSourceRunId &&
+          view.historySession?.localTranscript
+        ) {
+          runId = message.forkSourceRunId;
+          inherited = true;
         } else if (message.role === 'system') {
           // request_output writes a system row with a host-assigned source, rendered as an assistant.
           const { source } = messageSource(message.sourceRef);
@@ -2584,7 +2587,19 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         } else return null;
       }
       const result = await readRun(tx, context, runId);
-      if (!result || result.detail.run.conversationId !== conversation.conversationId) return null;
+      if (!result) return null;
+      if (inherited) {
+        // Even a nested fork uses the original run's workspace and generated-image thread.
+        await requireSidechatOwner(tx, context, { runId });
+        const origin = await tx.get<ConversationView>(
+          'conversation-views',
+          result.detail.run.conversationId,
+        );
+        if (origin?.value.purpose !== 'history' || origin.value.sidechatOrigin !== 'hh')
+          return null;
+        conversation = origin.value;
+      }
+      if (result.detail.run.conversationId !== conversation.conversationId) return null;
       if (text === undefined) {
         if (!showFinalText(view.purpose, result.detail.run.trigger)) return null;
         text = finalText(result.detail.run);
@@ -2645,12 +2660,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
   }
   const sidechatSources = (context: RequestContext) =>
     options.runtimes.sidechatSources?.(context) ?? options.runtimes.historySources(context);
-  const external = options.externalCodex;
-  const codexReader = external && createExternalCodexReader(external.home, external.profileId);
-  const externalReader = (sources: readonly { kind: string; profileId: string }[]) =>
-    sources.some((s) => s.kind === 'codex' && s.profileId === external?.profileId)
-      ? codexReader
-      : undefined;
   async function append(
     context: RequestContext,
     input: import('./chat-api.js').AppendMessageInput,
@@ -2886,15 +2895,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           // Non-fatal: skip spoken-to-main check if main conversation is unavailable.
         }
       }
-      const reader = externalReader(sources);
-      if (reader && !page?.before && !page?.archived && !page?.onlyId) {
-        try {
-          sessions.push(...(await reader.list()));
-        } catch (error) {
-          // Unreadable CLI history must not hide running managed workers.
-          reportError(context, 'codex', 'conversation.external_history', error);
-        }
-      }
       sessions.sort(
         (a, b) =>
           b.createdAt.localeCompare(a.createdAt) ||
@@ -3085,10 +3085,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       return choose(context, conversation.conversationId, input.profileId);
     },
     async get(context, id, limit, window) {
-      if (isExternalCodexId(id)) {
-        const reader = externalReader(await chat.historySources(context));
-        return reader ? reader.get(id) : null;
-      }
       if (!window) return snapshot(context, id, limit);
       const pageSize = limit ?? 60;
       if (window.paged && window.source === 'native')
@@ -3274,4 +3270,27 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       conversations.tryPauseDispatch(() => execution.isIdle() && isIdle()),
     close: () => chat.close(),
   };
+}
+
+function harnessSourceLabel(kind: import('@hi-harness/contracts').RuntimeKind): string {
+  switch (kind) {
+    case 'codex':
+      return 'Codex';
+    case 'antigravity':
+      return 'Antigravity';
+    case 'pi':
+      return 'Pi';
+    case 'openclaw':
+      return 'OpenClaw';
+    case 'opencode':
+      return 'OpenCode';
+    case 'claude-code':
+      return 'Claude Code';
+    case 'gemini':
+      return 'Gemini CLI';
+    case 'dsh':
+      return 'DeepSeek Harness';
+    default:
+      return kind;
+  }
 }

@@ -520,12 +520,9 @@ test('a dispatched worker appears live below Active without polling unrelated ru
   await tick();
   ui.render();
   assert.equal(reads, 3);
-  assert.match(
-    ui.text(),
-    /Existing.*sidechats.working.*Worker.*sidechats.settled.*sidechats.externalCli/,
-  );
+  assert.match(ui.text(), /Existing.*sidechats.working.*Worker.*sidechats.settled/);
   assert.match(JSON.stringify(ui.row('Worker')), /Codex/);
-  // Settled is expanded by default with compact summary rows; External CLI stays collapsed.
+  assert.equal(ui.section('externalCli'), undefined);
   assert.ok(ui.row('Old'));
   assert.equal(ui.row('CLI'), undefined);
   ui.section('working').onClick();
@@ -533,10 +530,9 @@ test('a dispatched worker appears live below Active without polling unrelated ru
   assert.equal(ui.section('working')['aria-expanded'], false);
   assert.equal(ui.row('Worker'), undefined);
   ui.section('settled').onClick();
-  ui.section('externalCli').onClick();
   ui.render();
   assert.equal(ui.row('Old'), undefined);
-  assert.ok(ui.row('CLI'));
+  assert.equal(ui.row('CLI'), undefined);
   ui.invalidate('worker');
   ui.render({ visible: false });
   t.mock.timers.tick(4000);

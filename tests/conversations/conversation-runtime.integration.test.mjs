@@ -44,6 +44,7 @@ async function eventually(check, timeoutMs = 5000) {
   throw new Error('integration condition timed out');
 }
 function fakeRuntimes({
+  answer = 'answer',
   approvals = false,
   beforeSession,
   unknown = false,
@@ -116,7 +117,7 @@ function fakeRuntimes({
       }
       yield event({ type: 'tool_completed', callId: 'tool', name: 'goals_list', failed: false });
       yield event({ type: 'text', text: 'checking', mode: 'replace', itemId: 'progress' });
-      yield event({ type: 'text', text: 'answer', mode: 'replace', itemId: 'answer' });
+      yield event({ type: 'text', text: answer, mode: 'replace', itemId: 'answer' });
       yield event({
         type: 'terminal',
         state:
@@ -412,51 +413,6 @@ test('Codex selection without a default model returns the snapshot and does not 
   assert.equal(selected.model, undefined);
   assert.equal(runtimes.sessions.length, 0);
   assert.equal((await bundle.conversations.main(owner)).runtimeProfileId, 'codex');
-});
-
-test('external CLI history excludes managed workers and rechecks profile access on cached reads', async (t) => {
-  const dataRoot = await directory(t);
-  const home = join(dataRoot, 'external');
-  const folder = join(home, 'sessions', '2026');
-  await mkdir(folder, { recursive: true });
-  for (const originator of ['codex-cli', 'hh-sidechat']) {
-    const records = [
-      { type: 'session_meta', payload: { id: originator, originator, cwd: '/demo' } },
-      {
-        type: 'response_item',
-        payload: { type: 'message', role: 'user', content: 'Check the release' },
-      },
-    ];
-    await writeFile(
-      join(folder, originator + '.jsonl'),
-      records.map((r) => JSON.stringify(r)).join('\n'),
-    );
-  }
-  const storage = await openSqliteStorage({ dataRoot });
-  const runtimes = fakeRuntimes();
-  const bundle = createRuntimeConversationService({
-    storage,
-    runtimes,
-    runtimeProfileId: 'codex',
-    externalCodex: { profileId: 'codex', home },
-  });
-  t.after(async () => {
-    await bundle.close();
-    await storage.close();
-  });
-  const { chat } = bundle;
-  const { sessions } = await chat.sidechats(owner);
-  assert.equal(sessions.length, 1);
-  const [row] = sessions;
-  assert.equal(row.title, 'Check the release');
-  assert.equal(row.sidechatOrigin, 'external');
-  const snapshot = await chat.get(owner, row.conversationId);
-  assert.equal(snapshot.canSend, false);
-  assert.equal(snapshot.extensions.externalCodex.sourceLabel, 'Codex CLI');
-
-  runtimes.sidechatSources = () => [];
-  assert.deepEqual((await chat.sidechats(owner)).sessions, []);
-  assert.equal(await chat.get(owner, row.conversationId), null);
 });
 
 for (const [outcome, expected] of [
@@ -1310,6 +1266,9 @@ async function titleFixture(t, { runtimes = fakeRuntimes(), sessionModel, ...opt
     get chat() {
       return bundle.chat;
     },
+    get chatImageSource() {
+      return bundle.chatImageSource;
+    },
     get conversations() {
       return bundle.conversations;
     },
@@ -1385,6 +1344,61 @@ test('forking a finished reply skips later queued inputs and cannot cross accoun
   assert.equal(fork.runs.length, 0);
   assert.equal(forks, 2);
   assert.deepEqual((await chat.get(owner, conversationId)).messages, source.messages);
+});
+
+test('inherited inline images stay bound to the original reply across forks and restarts', async (t) => {
+  const image = '![chart](chart.png)';
+  const runtimes = fakeRuntimes({ answer: image });
+  runtimes.sidechatForkCapabilities = () => ({ whole: true, throughTurn: true });
+  runtimes.forkSidechat = async (_context, _session, _turn, beforeDispatch) => {
+    await beforeDispatch();
+    return randomUUID();
+  };
+  const workspace = await directory(t);
+  const side = await titleFixture(t, {
+    runtimes,
+    context: {
+      async compile(context, input) {
+        return { ...(await compileConversationContext(context, input)), artifactRoot: workspace };
+      },
+    },
+  });
+  await side.finishTurn('Show me a chart');
+  const source = await side.chat.get(owner, side.conversationId);
+  const original = await side.chatImageSource(
+    owner,
+    source.conversationId,
+    source.messages.at(-1).id,
+  );
+  assert.equal(original.text, image);
+  assert.equal(original.root, workspace);
+  const copy = await side.chat.forkSidechat(owner, {
+    action: 'fork',
+    conversationId: source.conversationId,
+    requestId: randomUUID(),
+  });
+  const nested = await side.chat.forkSidechat(owner, {
+    action: 'fork',
+    conversationId: copy.conversationId,
+    messageId: copy.messages.at(-1).id,
+    requestId: randomUUID(),
+  });
+  await side.restart();
+  for (const branch of [copy, nested]) {
+    const { conversationId, messages } = branch;
+    const replyId = messages.at(-1).id;
+    assert.notEqual(branch.nativeSessionId, original.session.nativeSessionId);
+    assert.deepEqual(await side.chatImageSource(owner, conversationId, replyId), original);
+    assert.equal(await side.chatImageSource(owner, conversationId, messages[0].id), null);
+    assert.equal(
+      await side.chatImageSource({ ...owner, principalId: 'bob' }, conversationId, replyId),
+      null,
+    );
+    await assert.rejects(
+      side.chatImageSource({ ...owner, delegationRef: 'other' }, conversationId, replyId),
+      { code: 'forbidden' },
+    );
+  }
 });
 
 test('a fork with an unknown native outcome is not dispatched again after restart', async (t) => {

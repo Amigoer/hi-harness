@@ -98,7 +98,7 @@ test('a failed rename or rejected enqueue cannot return a successful dispatch re
   }
 });
 
-test('sidechat_list bounds the request and reports managed and external threads without archives', async () => {
+test('sidechat_list bounds the request and excludes archived and external threads', async () => {
   const { service } = fixture({
     async sidechats(context, page) {
       assert.deepEqual(context, owner);
@@ -120,7 +120,7 @@ test('sidechat_list bounds the request and reports managed and external threads 
             status: 'attention',
             toolCount: 3,
           },
-          { conversationId: 'older' },
+          { conversationId: 'older', status: 'review', toolCount: 4 },
         ],
       };
     },
@@ -131,14 +131,15 @@ test('sidechat_list bounds the request and reports managed and external threads 
     input: { limit: 2 },
   });
   assert.equal(result.output.count, 2);
-  const [worker, cli] = result.output.threads;
+  const [worker, older] = result.output.threads;
   assert.equal(worker.conversationId, 'worker');
   assert.equal(worker.title, input.title);
   assert.equal(worker.harness, 'codex');
   assert.equal(worker.status, 'running');
-  assert.equal(cli.external, true);
-  assert.equal(cli.status, 'attention');
-  assert.equal(cli.toolCount, 3);
+  assert.equal(older.conversationId, 'older');
+  assert.equal(older.external, false);
+  assert.equal(older.status, 'review');
+  assert.equal(older.toolCount, 4);
 });
 
 test('dispatched worker completing after 10 minutes still notifies Main Chat once terminal delivery succeeds', async (t) => {
