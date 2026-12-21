@@ -2837,6 +2837,8 @@ async function startWithProvider(
     const harnessInstallations: import('@hi-harness/gateway').GatewayServices['harnessInstallations'] =
       installs && {
         canManage: canManageInstallations,
+        progress: installs.progress,
+        cancelInstall: installs.cancelInstall,
         async codexStatus(context, selectedOnly) {
           const status = await installs.codexStatus(selectedOnly);
           const active = nativeRuntime?.runtimes.defaultEntryPath(context, 'codex');
@@ -2856,6 +2858,8 @@ async function startWithProvider(
             ? harnessKinds.filter((kind) => kind === requestedKind)
             : harnessKinds;
           const status: HarnessInstallationStatus = {};
+          if (canManage && !requestedKind && installs.installPlans)
+            status.installPlans = installs.installPlans();
           await Promise.all(
             kinds.map(async (kind) => {
               const entry = await installs.discover(kind, true);

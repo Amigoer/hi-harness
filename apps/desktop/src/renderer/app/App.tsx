@@ -1520,6 +1520,7 @@ function PersonalAgentApp({
   ]);
 
   function show(next: Page) {
+    if (next !== 'chat') navigationGuard.current.advance();
     if (!chatsPinned && sessionDrawerRef.current?.contains(document.activeElement)) {
       sessionToggleRef.current?.focus();
     }
@@ -1945,6 +1946,22 @@ function PersonalAgentApp({
             key={dataScopeKey(scope)}
             scope={scope}
             countSlot={runtimeCountSlot}
+            isolation={
+              !hasSetup(session.account.providerId) &&
+              !workbenchEnabled &&
+              (typeof installedStatus?.codexIsolation === 'boolean' ? (
+                <CodexIsolationSettings
+                  key={String(installedStatus.codexIsolation)}
+                  enabled={installedStatus.codexIsolation}
+                  archiveAvailable={installedStatus.codexArchiveAvailable === true}
+                />
+              ) : (
+                <div className="runtime-isolation-unavailable settings-group">
+                  <strong>{t('settings.App.codexDirectoryIsolation')}</strong>
+                  <p>{t('settings.App.thisLaunchModeDoesNot')}</p>
+                </div>
+              ))
+            }
             selection={selection}
             codexWarning={installedStatus?.codexWarning}
             initiallyExpandCodex={openCodexRepair}
@@ -2070,6 +2087,11 @@ function PersonalAgentApp({
           harnessRevision={harnessRevision}
           modelSettingsRevision={modelSettingsRevision}
           initialChat={chatTarget.snapshot}
+          navigationGuard={navigationGuard.current}
+          onOpenSidechat={(snapshot) => {
+            setSessionQuery('');
+            navigateChatTarget({ kind: 'history', snapshot });
+          }}
         />
       )}
       <ConversationSearchPalette
@@ -2272,20 +2294,6 @@ function PersonalAgentApp({
       {settingsPage === 'runtime' && (
         <section className="page runtime-settings grouped-settings">
           <div ref={setRuntimeSettingsContainer} />
-          {!hasSetup(session.account.providerId) &&
-            !workbenchEnabled &&
-            (typeof installedStatus?.codexIsolation === 'boolean' ? (
-              <CodexIsolationSettings
-                key={String(installedStatus.codexIsolation)}
-                enabled={installedStatus.codexIsolation}
-                archiveAvailable={installedStatus.codexArchiveAvailable === true}
-              />
-            ) : (
-              <div className="runtime-isolation-unavailable settings-group">
-                <strong>{t('settings.App.codexDirectoryIsolation')}</strong>
-                <p>{t('settings.App.thisLaunchModeDoesNot')}</p>
-              </div>
-            ))}
         </section>
       )}
       {settingsPage === 'models' && (
@@ -2421,7 +2429,9 @@ function PersonalAgentApp({
             onKeyDown={handleSessionEscape}
           >
             <Sidechats
+              navigationGuard={navigationGuard.current}
               key={scopeKey + ':' + harnessRevision}
+              scopeKey={scopeKey}
               client={client}
               visible={showChatSessions}
               query={sessionQuery}

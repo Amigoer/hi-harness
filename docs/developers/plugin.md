@@ -266,6 +266,8 @@ The Composio channel installs its CLI on first connection. It supports Windows x
 
 The public distribution connects Gmail through Composio. For example, a search for Gmail in `GET /v1/channel-applications?search=gmail` returns the Gmail toolkit with `pluginId` set to `composio` and `applicationId` set to `gmail`.
 
+To show applications before remote images arrive, request `GET /v1/channel-applications?logos=deferred&search=gmail`. A plugin can return a cached `presentation.logo` and a `logoKey` of 64 lowercase hexadecimal characters. If the image is missing or unreadable, resolve that key with `GET /v1/channel-applications/{pluginId}/logos/{key}`. The plugin's optional `applicationLogo(context, key)` supplies the response's `logo` field, an image data URL or an empty string if unavailable. Clients that omit `logos` retain the original behavior.
+
 The installed Windows desktop app offers **Windows notifications** during setup when paired with a local Runtime. The native picker merges apps from `shell:AppsFolder`, saved selections and, when access is granted, sources visible in Notification Center. It matches apps by AppUserModelID (AUMID), so users can choose a registered app before its first notification. Saving a nonempty selection requests access if needed. The catalog stays on the device. Only new notification previews from selected apps can reach the channel.
 
 | Reference module                            | What to inspect                                                 |

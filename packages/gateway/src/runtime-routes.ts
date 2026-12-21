@@ -15,6 +15,7 @@ import {
   CHAT_ATTACHMENT_MAX_BYTES,
   CHAT_ATTACHMENT_MAX_PER_MESSAGE,
   SidechatCommandSchema,
+  ForkSidechatSchema,
   SidechatTitleSettingsSchema,
   MessageQuoteInputSchema,
   MessageEventReferenceSchema,
@@ -150,6 +151,10 @@ export async function routeRuntime(
         'forbidden',
         'Runtime installation management requires an administrator credential',
       );
+    if (parts.length === 3 && kind === 'progress' && request.method === 'GET' && service.progress) {
+      send(service.progress());
+      return true;
+    }
     if (
       parts.length === 4 &&
       kind === 'opencode' &&
@@ -176,6 +181,18 @@ export async function routeRuntime(
       return true;
     }
     if (parts.length === 5 && request.method === 'POST' && parts[4] === 'cancel') {
+      if (statusKind && parts[3] === 'install' && service.cancelInstall) {
+        const { attemptId } = await input();
+        if (
+          typeof attemptId !== 'string' ||
+          !attemptId ||
+          attemptId.length > 64 ||
+          !(await service.cancelInstall(statusKind, attemptId))
+        )
+          throw new ChannelError('invalid_input');
+        send({});
+        return true;
+      }
       if (kind === 'dsh' && parts[3] === 'configure' && service.cancelConfigure) {
         send(await service.cancelConfigure('dsh'));
         return true;
@@ -1269,7 +1286,14 @@ export async function routeRuntime(
     return true;
   }
   if (url.pathname === '/v1/sidechats' && request.method === 'POST') {
-    const parsed = SidechatCommandSchema.safeParse(await input());
+    const body = await input();
+    if (body.action === 'fork') {
+      const fork = ForkSidechatSchema.safeParse(body);
+      if (!fork.success) throw new ChannelError('invalid_input');
+      send(await conversations.forkSidechat(context, fork.data));
+      return true;
+    }
+    const parsed = SidechatCommandSchema.safeParse(body);
     if (!parsed.success) throw new ChannelError('invalid_input');
     await conversations.manageSidechats(context, parsed.data);
     send({});
