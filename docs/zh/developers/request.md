@@ -30,6 +30,8 @@
 
 使用 Client SDK 的 `splitChatInlineImages` 解析正文，传入会话和消息 ID。图片进入可见区域后，把解析得到的路径和已认证的二进制传输方法交给 `readChatInlineImage`。Gateway 每次读取时根据原始回复和从零开始的图片序号定位文件，检查账号、会话和文件访问范围。客户端不能指定文件系统路径。支持不超过 10 MiB 的 PNG、JPEG、GIF 和 WebP。原文件移动或删除后，重新打开对话时图片可能无法显示。
 
+读取旁聊副本或分支中继承的回复时，请传入新旁聊的会话 ID 和消息 ID。Runtime 根据原回复的工作目录和原生会话查找图片。创建分支不会复制图片文件。
+
 ## 跟踪主聊派发的旁聊任务
 
 主聊可调用 `sidechat_dispatch`，例如传入 `{"harness":"codex","title":"检查构建","prompt":"运行发布检查。"}`。Runtime 保存标题并将指令入队后，返回 `conversationId`、`title`、`harness` 和 `status`。如果未配置指定的执行器，Runtime 会选用第一个支持旁聊的配置。对比 `requestedHarness` 和 `harness` 即可确认实际使用的执行器。

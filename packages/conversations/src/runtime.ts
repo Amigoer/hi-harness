@@ -2533,6 +2533,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       return nativeImagePages.read(context, view, messageId.slice('native:'.length));
     return options.storage.transaction(context, async (tx) => {
       let conversation = view;
+      let inherited = false;
       let text: string | undefined;
       let runId: string;
       if (messageId.startsWith('assistant-')) {
@@ -2565,6 +2566,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         text = message.displayText ?? message.text;
         if (message.role === 'assistant' && message.originRunId) {
           runId = message.originRunId;
+        } else if (
+          message.role === 'assistant' &&
+          message.forkSourceRunId &&
+          view.historySession?.localTranscript
+        ) {
+          runId = message.forkSourceRunId;
+          inherited = true;
         } else if (message.role === 'system') {
           // request_output writes a system row with a host-assigned source, rendered as an assistant.
           const { source } = messageSource(message.sourceRef);
@@ -2584,7 +2592,19 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         } else return null;
       }
       const result = await readRun(tx, context, runId);
-      if (!result || result.detail.run.conversationId !== conversation.conversationId) return null;
+      if (!result) return null;
+      if (inherited) {
+        // Even a nested fork uses the original run's workspace and generated-image thread.
+        await requireSidechatOwner(tx, context, { runId });
+        const origin = await tx.get<ConversationView>(
+          'conversation-views',
+          result.detail.run.conversationId,
+        );
+        if (origin?.value.purpose !== 'history' || origin.value.sidechatOrigin !== 'hh')
+          return null;
+        conversation = origin.value;
+      }
+      if (result.detail.run.conversationId !== conversation.conversationId) return null;
       if (text === undefined) {
         if (!showFinalText(view.purpose, result.detail.run.trigger)) return null;
         text = finalText(result.detail.run);
