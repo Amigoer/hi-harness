@@ -20,6 +20,15 @@ internal static class PetBubble
         reminders.OrderBy(r => r.Item.GetProperty("requiresAction").GetBoolean())
             .ThenBy(r => r.Item.GetProperty("createdAt").GetDateTimeOffset()).Last();
 
+    // The bell shows all outstanding items. An expanded stack keeps only its live members.
+    internal static IEnumerable<JsonElement> VisibleItems(JsonElement snapshot,
+        HashSet<string>? expanded, Func<JsonElement, bool> isRead) =>
+        snapshot.GetProperty("items").EnumerateArray()
+            .Where(item => !isRead(item) && (expanded == null || expanded.Contains(item.GetProperty("key").GetString()!)))
+            .Reverse()
+            .OrderByDescending(item => item.GetProperty("requiresAction").GetBoolean())
+            .ThenByDescending(item => item.GetProperty("createdAt").GetDateTimeOffset());
+
     internal static (string Title, string Summary) ReplyDetails(JsonElement item, bool enabled, string? preview,
         string fallbackTitle)
     {
@@ -34,7 +43,9 @@ internal static class PetBubble
             (!item.TryGetProperty("conversationPurpose", out var purpose) || purpose.GetString() != "history")) {
             title = "";
         }
-        return (SingleLine(title, 20), SingleLine(preview ?? item.GetProperty("summary").GetString(), 120));
+        var summary = preview ?? item.GetProperty("summary").GetString() ?? "";
+        summary = System.Text.RegularExpressions.Regex.Replace(summary, @"\[([^\[\]]+)\]\(https?://[^\s()]+\)", "$1");
+        return (SingleLine(title, 20), SingleLine(summary, 120));
     }
 
     internal static bool Eligible(JsonElement item)

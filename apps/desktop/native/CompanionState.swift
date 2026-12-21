@@ -73,10 +73,28 @@ struct CompanionItem: Codable, Identifiable, Equatable {
         default: return summary
         }
     }
+    var timestamp: Date {
+        let format = Date.ISO8601FormatStyle(includingFractionalSeconds: createdAt.contains("."))
+        return (try? format.parse(createdAt)) ?? .distantPast
+    }
     var id: String { key }
     // Reading is per message. Only a server-issued replacement offer permits another attempt.
     var systemKey: String { "system:" + key + (outputOffer.map { ":offer:\($0)" } ?? "") }
     var canDismiss: Bool { kind == "failed" || kind == "unknown" }
+    // The list also contains muted and deferred replies, independent of bubble eligibility.
+    var replyTitle: String? {
+        guard !isMainChat else { return nil }
+        let name = presentation?.conversationTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let line = (name.flatMap { $0.isEmpty ? nil : $0 } ?? displayTitle).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return line.isEmpty ? nil : line.count > 20 ? String(line.prefix(19)) + "…" : line
+    }
+    var replyExcerpt: String {
+        let line = displaySummary.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        // The entire row opens the conversation. Keep link text without spending
+        // the preview on a long destination or turning the link into a nested button.
+        return line.replacingOccurrences(of: #"\[([^\[\]]+)\]\(https?://[^\s()]+\)"#,
+                                         with: "$1", options: .regularExpression)
+    }
     var canShowBubble: Bool {
         (requiresAction ? systemNotification : kind == "result") &&
             (outputChannels?.contains("companion_bubble") ?? true)
@@ -246,28 +264,20 @@ struct CompanionSpeech: Equatable {
         // A claim can finish after a newer reply. Arrival order only breaks timestamp ties.
         lead = items.dropFirst().reduce(first) { current, next in
             if current.requiresAction != next.requiresAction { return next.requiresAction ? next : current }
-            return Self.timestamp(next) >= Self.timestamp(current) ? next : current
+            return next.timestamp >= current.timestamp ? next : current
         }
     }
 
-    private static func timestamp(_ item: CompanionItem) -> Date {
-        let format = Date.ISO8601FormatStyle(includingFractionalSeconds: item.createdAt.contains("."))
-        return (try? format.parse(item.createdAt)) ?? .distantPast
+    var groupLabel: String? {
+        items.count > 1 ? DesktopLanguage.text("有 \(items.count) 条新消息", "\(items.count) new messages") : nil
     }
 
-    private func singleLine(_ text: String) -> String {
-        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-    }
     func headline(previews: Bool) -> String? {
-        if items.count > 1 { return DesktopLanguage.text("有 \(items.count) 条新消息", "\(items.count) new messages") }
         if previews && lead.kind == "result" {
-            if lead.isMainChat {
-                return singleLine(lead.displaySummary).isEmpty ? DesktopLanguage.text("收到了新回复", "New reply") : nil
-            }
-            let name = singleLine(lead.presentation?.conversationTitle ?? "")
-            let title = name.isEmpty ? singleLine(lead.displayTitle) : name
-            if !title.isEmpty { return title.count > 20 ? String(title.prefix(19)) + "…" : title }
+            if let title = lead.replyTitle { return title }
+            if !lead.replyExcerpt.isEmpty { return nil }
         }
+        if let groupLabel { return groupLabel }
         switch lead.kind {
         case "approval": return DesktopLanguage.text("有一项请求等你确认", "Approval required")
         case "unknown": return DesktopLanguage.text("有一项结果需要核对", "Review the outcome")
@@ -277,7 +287,7 @@ struct CompanionSpeech: Equatable {
     }
     func detail(previews: Bool) -> String {
         if previews && lead.kind == "result" {
-            let summary = singleLine(lead.displaySummary)
+            let summary = lead.replyExcerpt
             if !summary.isEmpty { return String(summary.prefix(120)) }
         }
         return items.count > 1 ? DesktopLanguage.text("查看全部消息", "View all messages") : DesktopLanguage.text("打开会话查看详情", "Open conversation")

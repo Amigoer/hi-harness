@@ -75,7 +75,7 @@ private final class CompanionTestApplication: NSApplication {
             precondition(!model.petVisible && !app.windows.contains { $0.title == DesktopLanguage.text("hi harness 桌宠", "hi harness pet") && $0.isVisible })
             model.togglePanel()
             let panel = app.windows.first { $0.title == DesktopLanguage.text("hi harness 桌宠消息", "hi harness pet messages") }!
-            // Hover is driven explicitly below. Physical pointer movement must not open the usage card.
+            // Ignore external pointer movement while dispatching test events directly.
             panel.ignoresMouseEvents = true
             do {
                 try await until("hidden pet opens the messages panel") { panel.isVisible && panel.isKeyWindow }
@@ -110,12 +110,29 @@ private final class CompanionTestApplication: NSApplication {
                 precondition(model.items.contains { $0.key == "fresh" })
                 precondition(model.items.contains { $0.key == "history" })
                 precondition(model.speech == nil)
+                // Exercise the native hover tracking area without moving the physical pointer.
+                let hoverTarget = findSprite(in: pet.contentView!)!
+                let center = NSPoint(x: pet.frame.width / 2, y: pet.frame.height / 2)
+                hoverTarget.mouseEntered(with: NSEvent.enterExitEvent(with: .mouseEntered, location: center,
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: pet.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!)
+                pet.contentView?.layoutSubtreeIfNeeded()
+                press(pet, at: NSPoint(x: center.x + 19, y: 16))
+                try await until("bell opens messages only") {
+                    model.surface == .messages && panel.isVisible && panel.isKeyWindow
+                }
+                model.dismissPanel()
                 model.chat.draft = "keep this draft"
-                model.togglePanel()
-                try await until("show the panel for the main chat shortcut") { panel.isVisible && panel.isKeyWindow }
-                pressMainShortcut(panel)
+                press(pet, at: NSPoint(x: center.x - 19, y: 16))
+                try await until("pen opens only the composer") {
+                    model.surface == .composer && panel.isKeyWindow && panel.frame.size == CompanionPanelView.composerSize
+                }
+                let work = app.windows.first { $0.title == DesktopLanguage.text("hi harness 桌宠提醒", "hi harness pet reminder") }!
+                precondition(model.speech == nil && work.isVisible && model.composingWork?.goalId == "weekly")
+                precondition(!work.frame.intersects(panel.frame) && !pet.frame.intersects(panel.frame))
+                model.open()
                 try await until("open main chat without targeting an item") { mainOpens == 1 && !panel.isVisible }
-                precondition(model.chat.draft == "keep this draft")
+                precondition(model.chat.draft == "keep this draft" && !work.isVisible)
                 model.chat.draft = ""
                 model.openNotice("approval")
                 precondition(opened == "approval" && model.pendingCount == 1)
@@ -135,14 +152,23 @@ private final class CompanionTestApplication: NSApplication {
                 precondition(reminder.isVisible && reminderFrame.size == CompanionSpeechView.size)
                 precondition(pet.screen!.visibleFrame.contains(reminderFrame) && !reminderFrame.intersects(pet.frame))
                 precondition(model.speech!.items.allSatisfy { $0.kind == "result" })
-                precondition(model.speech!.headline(previews: true) == (english ? "2 new messages" : "有 2 条新消息"))
+                precondition(model.speech!.groupLabel == (english ? "2 new messages" : "有 2 条新消息"))
                 precondition(model.speech!.detail(previews: true) == "Most recent reply")
                 precondition(model.speech!.detail(previews: false) == (english ? "View all messages" : "查看全部消息"))
-                model.openSpeech()
+                model.toggleComposer()
+                try await until("keep the folded preview above the editor") { panel.isKeyWindow && reminder.isVisible }
+                precondition(model.speech?.items.count == 2 && !panel.frame.intersects(reminder.frame))
+                press(reminder, at: NSPoint(x: 102, y: 36))
                 precondition(model.speech == nil && model.resultCount == 2 && model.unreadCount == 2)
                 precondition(opened == "approval")
-                try await until("grouped speech opens the messages panel") { panel.isVisible && app.keyWindow === panel }
-                model.openNotice("result-a")
+                try await until("grouped speech opens the messages panel") {
+                    model.surface == .stack(["result-a", "result-b"]) && panel.isVisible &&
+                        app.keyWindow === panel && panel.frame.height >= 112
+                }
+                precondition(model.panelItems.count == 2 && model.panelItems.allSatisfy { $0.kind == "result" })
+                precondition(pet.screen!.visibleFrame.contains(panel.frame) && !panel.frame.intersects(pet.frame))
+                press(panel, at: NSPoint(x: 90, y: 28))
+                try await until("open the older reply from the expanded stack") { opened == "result-a" && !panel.isVisible }
                 precondition(opened == "result-a" && model.resultCount == 2)
                 seen.insert("result-a"); model.viewingDidChange()
                 precondition(model.resultCount == 1 && model.items.contains { $0.key == "result-b" })
@@ -235,11 +261,15 @@ private final class CompanionTestApplication: NSApplication {
                     requiresAction: false, systemNotification: false)
                 precondition(CompanionSpeech([legacy])!.headline(previews: true) == nil)
                 precondition(CompanionSpeech([legacy])!.detail(previews: true) == "主聊原文")
-                precondition(CompanionSpeech([mainReply, legacy])!.headline(previews: true) == (english ? "2 new messages" : "有 2 条新消息"))
+                precondition(CompanionSpeech([mainReply, legacy])!.headline(previews: true) == nil)
+                precondition(CompanionSpeech([mainReply, legacy])!.headline(previews: false) == (english ? "2 new messages" : "有 2 条新消息"))
                 let renamed = CompanionItem(key: "other", kind: "result", conversationId: "main", goalId: nil,
                     runId: nil, approvalId: nil, title: "Custom title", summary: "Hello", createdAt: "",
                     requiresAction: false, systemNotification: false)
                 precondition(CompanionSpeech([renamed])!.headline(previews: true) == nil)
+                legacy.summary = "[PR #527](https://example.com/pull/527) 还有\n两项"
+                precondition(legacy.replyTitle == nil && legacy.replyExcerpt == "PR #527 还有 两项")
+                precondition(legacy.summary.contains("https://"))
                 legacy.conversationPurpose = "history"
                 precondition(CompanionSpeech([legacy])!.headline(previews: true) == "主聊")
                 mainReply.summary = "  \n"
@@ -330,30 +360,24 @@ private final class CompanionTestApplication: NSApplication {
                 try await until { model.pendingCount == 2 && model.confirming == nil }
                 precondition(!model.items.contains(request) && opened == previous)
                 let usage = model.usage
-                precondition(usage.mode == .closed && usage.profiles == nil)
-                usage.hover(true)
-                try await until("usage preview") { usage.updatedAt != nil }
-                precondition(usage.mode == .preview && usage.profiles?.last?.limits.isEmpty == true)
+                precondition(usage.profiles == nil)
+                model.showUsage()
+                try await until("usage from pet menu") { usage.updatedAt != nil }
+                precondition(model.surface == .usage && usage.profiles?.last?.limits.isEmpty == true)
                 let weekly = usage.profiles!.first!.limits[1]
                 precondition(weekly.remainingPercent == 12 && weekly.title == (english ? "Weekly" : "每周"))
                 precondition(weekly.resetText(at: Date(timeIntervalSince1970: 1893451200)) == (english ? "Resets in 1h 20m" : "1 小时 20 分钟后重置"))
-                usage.hover(false)
-                usage.hover(true)
-                usage.toggle()
-                usage.hover(false)
-                try await Task.sleep(for: .milliseconds(240))
-                precondition(usage.mode == .pinned, "Pinned usage was dismissed; panel visible=\(panel.isVisible), key=\(panel.isKeyWindow)")
-                model.dismissUsageOrPanel()
-                precondition(usage.mode == .closed && usage.profiles == nil && panel.isVisible)
-                usage.toggle()
-                try await until("pinned usage") { usage.updatedAt != nil }
+                model.togglePanel()
+                precondition(model.surface == .messages && usage.profiles == nil && panel.isVisible)
+                model.showUsage()
+                try await until("reopen usage") { usage.updatedAt != nil }
                 // Transfer focus to a known window before reopening. Ordering out the only
                 // key panel can asynchronously deactivate the app during the next send.
                 let other = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 60),
                     styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
                 other.makeKeyAndOrderFront(nil)
                 try await until("close usage and panel") { !panel.isVisible && other.isKeyWindow }
-                precondition(usage.mode == .closed && usage.profiles == nil)
+                precondition(model.surface != .usage && usage.profiles == nil)
                 // Direct transport failures need no key window. Open it separately for real keyboard input.
                 model.chat.draft = "   "
                 precondition(!model.chat.canSend)
@@ -378,8 +402,8 @@ private final class CompanionTestApplication: NSApplication {
                 model.chat.send()
                 try await until { !model.chat.sending }
                 precondition(model.chat.error == .unconfirmed && model.chat.draft == "  你好 / hello ")
-                model.togglePanel()
-                precondition(usage.mode == .closed && usage.profiles == nil)
+                model.toggleComposer()
+                precondition(model.surface != .usage && usage.profiles == nil)
                 try await focusComposer(panel, draft: model.chat.draft)
                 pressReturn(panel)
                 try await until("retry confirmed and editor ready for a follow-up") {
@@ -395,7 +419,7 @@ private final class CompanionTestApplication: NSApplication {
                 other.makeKeyAndOrderFront(nil)
                 try await until("dismiss on blur") { !panel.isVisible && other.isKeyWindow }
                 // Hold the server response until the panel really lost focus.
-                model.togglePanel()
+                model.toggleComposer()
                 try await focusComposer(panel, draft: "")
                 try await typeAndSend("switch away", in: panel, chat: model.chat)
                 try await until("send pending") { model.chat.sending }
@@ -485,7 +509,7 @@ private final class CompanionTestApplication: NSApplication {
                 print("native companion transport passed (\(DesktopLanguage.languageTag))")
                 exit(0)
             } catch {
-                let state = "visible=\(panel.isVisible) key=\(panel.isKeyWindow) editor=\(panel.firstResponder is NSTextView) sending=\(model.chat.sending) usage=\(model.usage.mode) connection=\(model.connection)"
+                let state = "visible=\(panel.isVisible) key=\(panel.isKeyWindow) editor=\(panel.firstResponder is NSTextView) sending=\(model.chat.sending) surface=\(String(describing: model.surface)) connection=\(model.connection)"
                 FileHandle.standardError.write(Data("native companion transport failed (\(DesktopLanguage.languageTag)) \(error) \(state)\n".utf8))
                 model.close()
                 exit(1)
@@ -495,9 +519,16 @@ private final class CompanionTestApplication: NSApplication {
     }
 
     // Hit the label under the pet name, independent of desktop position and display scale.
-    @MainActor static func pressMainShortcut(_ panel: NSWindow) {
+    @MainActor static func findSprite(in view: NSView) -> CompanionSpriteView? {
+        if let sprite = view as? CompanionSpriteView { return sprite }
+        for child in view.subviews {
+            if let result = findSprite(in: child) { return result }
+        }
+        return nil
+    }
+
+    @MainActor static func press(_ panel: NSWindow, at point: NSPoint) {
         panel.displayIfNeeded()
-        let point = NSPoint(x: 80, y: panel.frame.height - 46)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             panel.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,

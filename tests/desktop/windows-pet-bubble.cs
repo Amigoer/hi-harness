@@ -32,6 +32,16 @@ Check(silent.Receive(Snapshot(local[0], local[1])).Count == 0);
 var later = new { key = "new", kind = "result", requiresAction = false, createdAt = time.AddSeconds(1) };
 Check(silent.Receive(Snapshot(local[0], local[1], later)).Single().GetProperty("key").GetString() == "new");
 
+var stack = new HashSet<string> { "old", "short", "new", "read" };
+var liveStack = Snapshot(old, later, local[0], items[2], new {
+    key = "unrelated", requiresAction = true, createdAt = time
+});
+string[] VisibleKeys(HashSet<string>? keys) => PetBubble.VisibleItems(liveStack, keys, i => PetSnapshot.IsResultRead(i))
+    .Select(i => i.GetProperty("key").GetString()!).ToArray();
+Check(VisibleKeys(stack).SequenceEqual(new[] { "new", "short", "old" }));
+Check(VisibleKeys(null).SequenceEqual(new[] { "unrelated", "new", "short", "old" }));
+Check(!PetBubble.VisibleItems(Snapshot(items[2]), stack, i => PetSnapshot.IsResultRead(i)).Any());
+
 var reply = JsonSerializer.SerializeToElement(new {
     kind = "result", summary = "Line 1\nLine 2",
     presentation = new { source = "side", conversationTitle = "  检查链接\n可访问性  " }
@@ -43,6 +53,7 @@ Check(PetBubble.ReplyDetails(local.Last(), true, "private", "Approval") == ("", 
 var main = JsonSerializer.SerializeToElement(new { kind = "result", summary = "   ", presentation = new { source = "main" } });
 Check(PetBubble.ReplyDetails(main, true, null, "Reply ready") == ("", ""));
 Check(PetBubble.ReplyDetails(main, true, "New text", "Reply ready") == ("", "New text"));
+Check(PetBubble.ReplyDetails(main, true, "[PR #527](https://example.com/pull/527) 还有两项", "Main Chat") == ("", "PR #527 还有两项"));
 Check(PetBubble.ReplyDetails(main, false, "private", "Reply ready") == ("", ""));
 var legacy = JsonSerializer.SerializeToElement(new { kind = "result", summary = "主聊原文" });
 Check(PetBubble.ReplyDetails(legacy, true, null, "主聊") == ("", "主聊原文"));

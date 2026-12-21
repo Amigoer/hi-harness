@@ -55,7 +55,14 @@ private final class CompanionSpeechPanel: NSPanel {
             didMove()
         }
     }
-    @Published var items: [CompanionItem] = [] { didSet { updateStatusItem(); onUnreadChanged?(); loadApprovalContexts() } }
+    @Published var items: [CompanionItem] = [] {
+        didSet {
+            updateStatusItem()
+            onUnreadChanged?()
+            if case .stack = surface, panelItems.isEmpty { dismissPanel() }
+            else { loadApprovalContexts() }
+        }
+    }
     @Published private(set) var confirmationContexts: [String: String] = [:]
     @Published private(set) var confirming: String?
     @Published private(set) var confirmationFailures = Set<String>()
@@ -104,6 +111,20 @@ private final class CompanionSpeechPanel: NSPanel {
     private var budgetCheck: Task<Void, Never>?
     private var readTask: Task<Void, Never>?
     private var panel: NSPanel?
+    enum Surface: Equatable {
+        case composer, messages, stack(Set<String>), usage
+    }
+    @Published private(set) var surface: Surface?
+    var showingMessages: Bool {
+        switch surface {
+        case .messages, .stack: return true
+        default: return false
+        }
+    }
+    var panelItems: [CompanionItem] {
+        guard case let .stack(keys) = surface else { return items }
+        return items.filter { keys.contains($0.key) }
+    }
     var panelIsKey: Bool { panel?.isVisible == true && panel?.isKeyWindow == true }
     private var panelClickMonitors: [Any] = []
     private var pet: NSPanel?
@@ -320,7 +341,7 @@ private final class CompanionSpeechPanel: NSPanel {
         allItems = []
         items = []
         runningCount = 0; queuedCount = 0; activeWork = []
-        usage.dismiss()
+        dismissPanel()
     }
 
     private func receiveAttention(_ event: CompanionAttention.Event) {
@@ -329,6 +350,7 @@ private final class CompanionSpeechPanel: NSPanel {
             signedOut()
         case .disconnected:
             connection = "offline"
+            refreshWorkBubble()
             ledger.disconnected()
             delivery?.interrupt()
             clearApprovalContexts()
@@ -339,6 +361,7 @@ private final class CompanionSpeechPanel: NSPanel {
             runningCount = snapshot.runningCount
             queuedCount = snapshot.queuedCount
             activeWork = snapshot.activeWork ?? []
+            refreshWorkBubble()
             let keys = Set(snapshot.items.map(\.key))
             confirmationFailures.formIntersection(keys)
             submittedApprovals.formIntersection(keys)
@@ -395,13 +418,13 @@ private final class CompanionSpeechPanel: NSPanel {
         if destinations.count == 1, let item = destinations.first {
             open(item)
         } else {
-            if panel?.isVisible != true { togglePanel() }
+            showPanel(.messages)
             noticeExpired = destinations.isEmpty
         }
     }
     func viewingDidChange() {
         if isForeground?() == true {
-            dismissSpeech()
+            if speech != nil { dismissSpeech() }
             delivery?.interrupt()
         }
         for item in allItems where isViewing?(item) == true { ledger.markSeen(item.key) }
@@ -588,9 +611,9 @@ private final class CompanionSpeechPanel: NSPanel {
 
     // Only the open panel needs details. Keep them out of the ledger and notification previews.
     private func loadApprovalContexts() {
-        guard panel?.isVisible == true, !preview, let accounts else { return }
+        guard showingMessages, panel?.isVisible == true, !preview, let accounts else { return }
         guard connection == "connected" else { clearApprovalContexts(); return }
-        let pending = items.filter { $0.approvalPath != nil }
+        let pending = panelItems.filter { $0.approvalPath != nil }
         if let approvalItems, approvalIdentity == accounts.identity.revision,
            pending.elementsEqual(approvalItems, by: { $0.matchesApproval($1) }) { return }
         clearApprovalContexts()
@@ -658,13 +681,32 @@ private final class CompanionSpeechPanel: NSPanel {
         }
     }
 
+    func toggleComposer() {
+        if surface == .composer { dismissPanel() } else { showPanel(.composer) }
+    }
     @objc func togglePanel() {
-        guard !isClosed else { return }
-        dismissSpeech()
+        if surface == .messages { dismissPanel() } else { showPanel(.messages) }
+    }
+    func showUsage() { showPanel(.usage) }
+
+    private func showPanel(_ next: Surface) {
+        guard !isClosed, pet != nil else { return }
+        if next != .composer { dismissSpeech() }
         noticeExpired = false
-        if panel?.isVisible == true { dismissPanel(); return }
+        if surface != next {
+            if surface == .usage { usage.dismiss() }
+            clearApprovalContexts()
+            surface = next
+            if next == .usage { usage.load() }
+            if next == .composer { refreshWorkBubble() }
+        }
+        if let panel, panel.isVisible {
+            sizePanel(panel.frame.size)
+            loadApprovalContexts()
+            return
+        }
         if panel == nil {
-            let panel = CompanionPanel(contentRect: NSRect(x: 0, y: 0, width: 352, height: 380), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            let panel = CompanionPanel(contentRect: NSRect(origin: .zero, size: CompanionPanelView.composerSize), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panel.title = DesktopLanguage.text("hi harness 桌宠消息", "hi harness pet messages")
             panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true
             panel.level = .floating; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -678,27 +720,35 @@ private final class CompanionSpeechPanel: NSPanel {
                 }
             })
         }
-        guard let pet, let panel else { return }
-        // Focus belongs to this presentation. The chat owns its draft across presentations.
-        panel.contentView = NSHostingView(rootView: CompanionPanelView(model: self).focusEffectDisabled())
-        let target = NSPoint(x: pet.frame.maxX - panel.frame.width - 10, y: pet.frame.maxY + 8)
-        panel.setFrameOrigin(clamped(target, size: panel.frame.size)); panel.makeKeyAndOrderFront(nil)
+        guard pet != nil, let panel else { return }
+        // The native window follows the visible controls so empty space never intercepts clicks.
+        let host = NSHostingView(rootView: CompanionPanelView(model: self).focusEffectDisabled())
+        host.sizingOptions = []
+        panel.contentView = host
+        sizePanel(host.fittingSize)
+        panel.makeKeyAndOrderFront(nil)
         loadApprovalContexts()
         // Outside-click monitors bypass NSWindow's own mouse-event filtering.
         guard !panel.ignoresMouseEvents else { return }
         let mouseDown: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         if let monitor = NSEvent.addLocalMonitorForEvents(matching: mouseDown, handler: { [weak self] event in
-            if let self, event.window !== self.panel, event.window !== self.pet { self.dismissUsageOrPanel() }
+            if let self, event.window !== self.panel, event.window !== self.pet, event.window !== self.speechPanel { self.dismissPanel() }
             return event
         }) { panelClickMonitors.append(monitor) }
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mouseDown, handler: { [weak self] _ in
-            self?.dismissUsageOrPanel()
+            self?.dismissPanel()
         }) { panelClickMonitors.append(monitor) }
     }
-    func dismissUsageOrPanel() {
-        if usage.mode != .closed { usage.dismiss() } else { dismissPanel() }
+    func sizePanel(_ size: NSSize) {
+        guard let surface, let panel, let pet, let screen = pet.screen ?? NSScreen.main else { return }
+        let occupied = speechPanel.flatMap { $0.isVisible ? $0.frame : nil }
+        let target = CompanionPanelView.frame(near: pet.frame, size: size, in: screen.visibleFrame,
+            above: surface != .composer, avoiding: occupied)
+        if panel.frame != target { panel.setFrame(target, display: true, animate: false) }
     }
     func dismissPanel() {
+        surface = nil
+        if speech == nil { speechPanel?.orderOut(nil) }
         usage.dismiss()
         clearApprovalContexts()
         for monitor in panelClickMonitors { NSEvent.removeMonitor(monitor) }
@@ -746,17 +796,37 @@ private final class CompanionSpeechPanel: NSPanel {
     private func didMove() {
         guard let pet else { return }
         defaults.set(NSStringFromPoint(pet.frame.origin), forKey: "companion.position")
-        if speech != nil { positionSpeech() }
+        if speechPanel?.isVisible == true { positionSpeech() }
+        if let panel, panel.isVisible { sizePanel(panel.frame.size) }
         onPetFrameChanged?()
     }
     @discardableResult func showSpeech(_ candidates: [CompanionItem]) -> Bool {
         guard !candidates.isEmpty, !isMuted, isForeground?() != true, pet?.isVisible == true, panel?.isVisible != true,
               let next = CompanionSpeech((speech?.items ?? []) + candidates) else { return false }
         speech = next
+        revealBubble()
+        speechHover(speechPanel?.frame.contains(NSEvent.mouseLocation) == true)
+        return true
+    }
+
+    // The status above the editor is a view of current work, not a notification.
+    var composingWork: CompanionWork? {
+        guard surface == .composer, petVisible, connection == "connected", !isMuted else { return nil }
+        return activeWork.last
+    }
+    private func refreshWorkBubble() {
+        guard surface == .composer, speech == nil else { return }
+        guard composingWork != nil else { speechPanel?.orderOut(nil); return }
+        if speechPanel?.isVisible != true {
+            revealBubble()
+            if let panel, panel.isVisible { sizePanel(panel.frame.size) }
+        }
+    }
+    private func revealBubble() {
         if speechPanel == nil {
             let bubble = CompanionSpeechPanel(contentRect: NSRect(origin: .zero, size: CompanionSpeechView.size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             bubble.title = DesktopLanguage.text("hi harness 桌宠提醒", "hi harness pet reminder")
-            bubble.isOpaque = false; bubble.backgroundColor = .clear; bubble.hasShadow = false
+            bubble.isOpaque = false; bubble.backgroundColor = .clear; bubble.hasShadow = true
             bubble.level = .floating; bubble.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             bubble.hidesOnDeactivate = false
             let content = NSHostingView(rootView: CompanionSpeechView(model: self).focusEffectDisabled())
@@ -766,11 +836,9 @@ private final class CompanionSpeechPanel: NSPanel {
             speechPanel = bubble
         }
         positionSpeech(); speechPanel?.orderFrontRegardless()
-        speechHover(speechPanel?.frame.contains(NSEvent.mouseLocation) == true)
-        return true
     }
     private func positionSpeech() {
-        guard let pet, let bubble = speechPanel, speech != nil else { return }
+        guard let pet, let bubble = speechPanel else { return }
         let screen = pet.screen ?? NSScreen.main ?? NSScreen.screens[0]
         let target = CompanionSpeechView.frame(near: pet.frame, in: screen.visibleFrame)
         if bubble.frame != target { bubble.setFrame(target, display: true, animate: false) }
@@ -788,8 +856,13 @@ private final class CompanionSpeechPanel: NSPanel {
     }
     func openSpeech() {
         guard let speech else { return }
-        if preview { togglePanel(); return }
-        openNotices(speech.items.map(\.key))
+        if speech.items.count > 1 {
+            // Expand only these messages. Follow live state for reads and approval changes.
+            let keys = Set(speech.items.map(\.key))
+            guard items.contains(where: { keys.contains($0.key) }) else { dismissSpeech(); return }
+            showPanel(.stack(keys))
+        } else if preview { togglePanel() }
+        else { openNotice(speech.lead.key) }
     }
     func setPreview(_ scene: String) {
         dismissSpeech()
