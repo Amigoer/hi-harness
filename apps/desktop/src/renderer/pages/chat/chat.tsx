@@ -901,6 +901,8 @@ export function ChatView({
   renderRuntimeSettings,
   modelSettingsRevision,
   attention,
+  companionDeliveryId,
+  readsPaused,
   onAttentionHandled,
   onStartupReadyChange,
   onLaunchContentReadyChange,
@@ -945,6 +947,8 @@ export function ChatView({
   renderRuntimeSettings?(selection: RuntimeSelection): ReactNode;
   modelSettingsRevision: number;
   attention?: AttentionNavigation | undefined;
+  companionDeliveryId?: string | undefined;
+  readsPaused?: boolean;
   onAttentionHandled?(target: AttentionNavigation): void;
   onStartupReadyChange?(ready: boolean): void;
   onLaunchContentReadyChange?(ready: boolean): void;
@@ -1621,7 +1625,8 @@ export function ChatView({
     (item) => item.conversationId === chat?.conversationId,
   );
   const persistedMessageIds = new Set(chat?.messages.map((message) => message.id));
-  const readMessage = useVisibleReceipts(scopeKey, !hidden && !attention, {
+  const reading = !hidden && !attention && !readsPaused;
+  const readMessage = useVisibleReceipts(scopeKey, reading, {
     kind: 'speak',
     conversationId: chat?.conversationId,
   });
@@ -2735,11 +2740,12 @@ export function ChatView({
 
   useEffect(() => {
     const native = companionContextBridge();
-    if (!native || hidden || attention || !chat?.conversationId) return;
+    if (!native || !reading || !chat?.conversationId) return;
     const send = (conversationId: string | null) => {
       void native
         .postMessage({
           method: 'companionContext',
+          deliveryId: companionDeliveryId,
           identity: desktopIdentity(),
           conversationId,
         })
@@ -2752,7 +2758,7 @@ export function ChatView({
       document.removeEventListener('visibilitychange', update);
       send(null);
     };
-  }, [hidden, chat?.conversationId, attention]);
+  }, [reading, chat?.conversationId, companionDeliveryId]);
   const showWelcome =
     !openingMessage &&
     !openingItem &&

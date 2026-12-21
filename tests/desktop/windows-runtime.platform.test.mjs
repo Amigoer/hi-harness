@@ -89,16 +89,14 @@ test(
 );
 
 test(
-  'Windows pet routes captured clicks to the visible sibling popup button',
+  'Windows pet routes captured clicks and expands the popup within the work area',
   { skip: process.platform !== 'win32' },
   async (t) => {
     const dir = await mkdtemp(join(tmpdir(), 'hh-windows-pet-popup-'));
     t.after(() => rm(dir, { recursive: true, force: true }));
     await copyFile('tests/desktop/windows-pet-popup.cs', join(dir, 'Program.cs'));
-    await copyFile(
-      'apps/desktop/native-windows/HH.Desktop.Windows/PetPopupPress.cs',
-      join(dir, 'PetPopupPress.cs'),
-    );
+    for (const file of ['PetPopupPress.cs', 'PetPresentation.cs', 'PetPopupLayout.cs'])
+      await copyFile('apps/desktop/native-windows/HH.Desktop.Windows/' + file, join(dir, file));
     const project = join(dir, 'Check.csproj');
     await writeFile(
       project,
@@ -106,6 +104,7 @@ test(
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
     <OutputType>Exe</OutputType>
     <Nullable>enable</Nullable>
   </PropertyGroup>
@@ -147,7 +146,7 @@ for (const [feature, description] of [
         join(dir, 'PetSnapshot.cs'),
       );
     if (feature === 'Outputs')
-      for (const source of ['PetAttention.cs', 'PetChat.cs'])
+      for (const source of ['PetAttention.cs', 'PetChat.cs', 'PetConversationContext.cs'])
         await copyFile(
           'apps/desktop/native-windows/HH.Desktop.Windows/' + source,
           join(dir, source),

@@ -117,26 +117,22 @@ struct CompanionUsageOverlay: View {
             } else if profiles.isEmpty {
                 Text(unavailable).foregroundStyle(.secondary)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 7) {
-                        ForEach(profiles.filter { filter == nil || $0.kind == filter }) { profile in
-                            Divider()
-                            HStack {
-                                Text(CompanionQuota.runtimeName(profile.kind)).font(.system(size: 13, weight: .semibold))
-                                if profiles.filter({ $0.kind == profile.kind }).count > 1 {
-                                    Text(profile.profileId).lineLimit(1).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if profile.limits.isEmpty { Text(unavailable).foregroundStyle(.secondary) }
+                VStack(alignment: .leading, spacing: 7) {
+                    ForEach(profiles.filter { filter == nil || $0.kind == filter }) { profile in
+                        Divider()
+                        HStack {
+                            Text(CompanionQuota.runtimeName(profile.kind)).font(.system(size: 13, weight: .semibold))
+                            if profiles.filter({ $0.kind == profile.kind }).count > 1 {
+                                Text(profile.profileId).lineLimit(1).foregroundStyle(.secondary)
                             }
-                            ForEach(profile.limits.indices, id: \.self) { index in
-                                row(profile.limits[index], at: now)
-                            }
+                            Spacer()
+                            if profile.limits.isEmpty { Text(unavailable).foregroundStyle(.secondary) }
+                        }
+                        ForEach(profile.limits.indices, id: \.self) { index in
+                            row(profile.limits[index], at: now)
                         }
                     }
                 }
-                .frame(maxHeight: 202)
-                .scrollBounceBehavior(.basedOnSize)
             }
             if let time = usage.updatedAt {
                 Divider()

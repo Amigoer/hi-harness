@@ -36,7 +36,6 @@ internal sealed partial class CompanionWindow
     {
         bubble.PlacementTarget = anchor;
         bubble.Placement = PlacementMode.Custom;
-        bubble.CustomPopupPlacementCallback = (size, target, _) => PositionPopup(size, target, true);
         bubbleIcon.HorizontalAlignment = HorizontalAlignment.Center;
         bubbleBadge.Child = bubbleIcon;
         bubbleBadge.Margin = new Thickness(0, 1, 6, 0);
@@ -64,9 +63,7 @@ internal sealed partial class CompanionWindow
             UpdateBubbleTimeout();
             if (timeout.IsEnabled) CloseReminder();
         };
-        bubble.Opened += (_, _) => { Reposition(panel); UpdateBubbleTimeout(); };
-        bubble.Closed += (_, _) => Reposition(panel);
-        LocationChanged += (_, _) => { Reposition(bubble); Reposition(panel); };
+        bubble.Opened += (_, _) => UpdateBubbleTimeout();
     }
 
     // A captured mouse never enters the sibling popup in WPF's input tree.
@@ -132,7 +129,7 @@ internal sealed partial class CompanionWindow
         if (!CanRemind && reminders.Count > 0) ClearReminders();
         if (reminders.Count > 0) {
             RenderBubble();
-            bubble.IsOpen = true;
+            layout.ShowBubble();
             if (added) {
                 bubblePress.Cancel();
                 timeout.Stop();
@@ -153,7 +150,7 @@ internal sealed partial class CompanionWindow
         workStatus.Text = main.PetText("pet.work");
         workTitle.Visibility = workStatus.Visibility = Visibility.Visible;
         bubbleText.Visibility = bubbleBadge.Visibility = bubbleStack.Visibility = closeBubble.Visibility = Visibility.Collapsed;
-        bubble.IsOpen = true;
+        layout.ShowBubble();
     }
 
     private void RenderBubble()

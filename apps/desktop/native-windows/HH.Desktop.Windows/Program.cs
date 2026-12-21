@@ -376,7 +376,6 @@ internal sealed class DesktopWindow : Window
 
     private WindowsLink? pendingLink;
     private PetPage? pendingPage;
-    private string? pendingAttention;
     private bool petPageReady;
     internal void QueueLink(WindowsLink link)
     {
@@ -384,24 +383,35 @@ internal sealed class DesktopWindow : Window
         pendingLink = chat ? null : link;
         OpenPetPage(chat ? PetPage.MainChat : PetPage.Settings);
     }
-    internal void OpenPetPage(PetPage page)
+    internal void OpenPetPage(PetPage page, Action? placeWindow = null)
     {
-        pendingAttention = null;
+        if (page == PetPage.MainChat && Pets?.Identity is { } identity) {
+            OpenPetAttention(null, identity, placeWindow);
+            return;
+        }
+        companionContext.OpenPage();
+        notifications?.ClearContext();
         pendingPage = page;
-        if (IsLoaded) RestoreWindow();
         DispatchPetPage();
+        placeWindow?.Invoke();
+        if (IsLoaded) RestoreWindow();
     }
-    internal void OpenPetAttention(JsonElement item, string identity)
+
+    internal void OpenPetAttention(JsonElement? item, string identity, Action? placeWindow = null)
     {
-        string? Field(string name) => item.TryGetProperty(name, out var value) ? value.GetString() : null;
-        pendingAttention = JsonSerializer.Serialize(new { petAttention = new {
-            identity, kind = Field("kind"), conversationId = Field("conversationId"),
+        string? Field(string name) => item is { } target && target.TryGetProperty(name, out var value) ? value.GetString() : null;
+        // Even moving a minimized window between screens can activate it.
+        companionContext.QueueNavigation(identity, deliveryId => JsonSerializer.Serialize(new { petAttention = new {
+            identity, deliveryId, kind = Field("kind"), conversationId = Field("conversationId"),
             conversationPurpose = Field("conversationPurpose"), goalId = Field("goalId"),
             runId = Field("runId"), messageId = Field("messageId"), approvalId = Field("approvalId")
-        } });
-        pendingPage = PetPage.MainChat;
-        if (IsLoaded) RestoreWindow();
+        } }));
+        notifications?.ClearContext();
+        pendingPage = null;
+        // Queue the renderer's read suspension before any focus events.
         DispatchPetPage();
+        placeWindow?.Invoke();
+        if (IsLoaded) RestoreWindow();
     }
     internal void OnLaunchContentReady()
     {
@@ -424,10 +434,12 @@ internal sealed class DesktopWindow : Window
     }
     private void DispatchPetPage()
     {
-        if (!petPageReady || pendingPage == null || PetCore == null) return;
-        PetCore.PostWebMessageAsJson(pendingAttention ??
+        if (!petPageReady || PetCore == null) return;
+        var message = companionContext.QueuedMessage;
+        if (message == null && pendingPage == null) return;
+        PetCore.PostWebMessageAsJson(message ??
             (pendingPage == PetPage.MainChat ? "{\"petOpenMain\":true}" : "{\"petOpen\":true}"));
-        pendingAttention = null;
+        companionContext.DidDispatch();
         pendingPage = null;
     }
     internal string? TakeLink()
@@ -446,25 +458,26 @@ internal sealed class DesktopWindow : Window
     }
     private void ClearHiddenDraft(bool disconnected)
     {
-        hiddenDraft = null; pendingLink = null; pendingPage = null; pendingAttention = null;
-        ClearCompanionConversation();
+        hiddenDraft = null; pendingLink = null; pendingPage = null;
+        companionContext.ClearUnless(null);
     }
 
-    private string? companionIdentity, companionConversation;
-    internal void ClearCompanionConversation() => companionIdentity = companionConversation = null;
-    internal void ClearCompanionConversationUnless(string? identity)
+    private readonly PetConversationContext companionContext = new();
+
+    internal void ClearCompanionConversation() => companionContext.DocumentChanged();
+
+    internal void ClearCompanionConversationUnless(string? identity) => companionContext.ClearUnless(identity);
+
+    internal bool SetCompanionConversation(string? identity, string? conversation, string? deliveryId)
     {
-        if (companionIdentity != identity) ClearCompanionConversation();
-    }
-    internal void SetCompanionConversation(string? identity, string? conversation)
-    {
-        companionIdentity = identity;
-        companionConversation = conversation is { Length: > 0 and <= 160 } ? conversation : null;
+        // The outgoing document can still post a pagehide report after
+        // NavigationStarting has invalidated its delivery token.
+        if (!petPageReady || !companionContext.Report(identity, conversation, deliveryId)) return false;
         Pets?.RefreshViewedConversation();
+        return true;
     }
-    internal string? ViewedCompanionConversation =>
-        IsMainForeground && companionIdentity != null && companionIdentity == Pets?.Identity
-            ? companionConversation : null;
+
+    internal string? ViewedCompanionConversation => companionContext.Viewed(Pets?.Identity, IsMainForeground);
 
     internal bool PetVisible => pet?.IsVisible == true;
     internal void NotificationConnectionChanged(bool disconnected) => notifications?.Reset(disconnected);

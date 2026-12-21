@@ -99,6 +99,43 @@ enum CollectorApp {
         let corner = CompanionSpeechView.frame(near: centered, in: compact)
         precondition(compact.contains(corner) && corner.intersection(centered).size == NSSize(width: 156, height: 40))
 
+        // An incoming reminder must leave the full stack and its close button
+        // accessible even when only a diagonal placement fits the work area.
+        for origin in [NSPoint.zero, NSPoint(x: -900, y: -80)] {
+            let work = NSRect(origin: origin, size: NSSize(width: 900, height: 600))
+            for left in [384, 388] {
+                let pet = NSRect(x: work.minX + CGFloat(left), y: work.minY + 180, width: 128, height: 140)
+                let bubble = CompanionSpeechView.frame(near: pet, in: work)
+                let size = NSSize(width: 330, height: 272)
+                let stack = CompanionPanelView.frame(near: pet, size: size, in: work, above: true, avoiding: bubble)
+                precondition(work.contains(stack) && stack.size == size)
+                precondition(!stack.intersects(bubble) && !stack.intersects(pet))
+            }
+        }
+
+        let narrow = NSRect(x: -800, y: -520, width: 800, height: 520)
+        let anchor = NSRect(x: -531, y: -406, width: 128, height: 140)
+        let incoming = CompanionSpeechView.frame(near: anchor, in: narrow)
+        let cap = CompanionPanelView.listHeightLimit(near: anchor, in: narrow, avoiding: incoming)
+        precondition(cap >= 44 && cap < 272)
+        let list = CompanionPanelView.frame(near: anchor, size: NSSize(width: 330, height: cap),
+            in: narrow, above: true, avoiding: incoming)
+        precondition(narrow.contains(list) && !list.intersects(incoming))
+        precondition(CompanionPanelView.listHeightLimit(near: anchor, in: narrow, avoiding: nil) == 272)
+
+        // The same scroll viewport is used for long message groups and usage.
+        for pet in [NSRect(x: -528, y: -490, width: 256, height: 280),
+                    NSRect(x: -464, y: -406, width: 128, height: 140)] {
+            let alert = CompanionSpeechView.frame(near: pet, in: narrow)
+            let limit = CompanionPanelView.listHeightLimit(near: pet, in: narrow, avoiding: alert)
+            precondition(limit >= 116 && limit < 272)
+            for height in [44, limit, 272, 288] {
+                let panel = CompanionPanelView.frame(near: pet, size: NSSize(width: 330, height: min(height, limit)),
+                    in: narrow, above: true, avoiding: alert)
+                precondition(narrow.contains(panel) && !panel.intersects(alert) && !panel.intersects(pet))
+            }
+        }
+
         // The second display can be on either side and have a different Dock inset.
         for screen in [NSRect(x: -1440, y: 25, width: 1440, height: 800),
                        NSRect(x: 0, y: -90, width: 1280, height: 720)] {

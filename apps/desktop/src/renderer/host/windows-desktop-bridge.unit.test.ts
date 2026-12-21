@@ -25,6 +25,7 @@ test('Windows calls correlate out-of-order replies and discard replies after ide
     kind: 'result',
     conversationId: 'chat',
     messageId: 'reply',
+    deliveryId: 'navigation-2',
   };
   const opened: unknown[] = [];
   page.addEventListener('hh-open-attention', (event) => opened.push((event as CustomEvent).detail));
@@ -40,7 +41,12 @@ test('Windows calls correlate out-of-order replies and discard replies after ide
   const cancelled = windowsRequest('chooseProjectDirectory');
   host.dispatchEvent(new MessageEvent('message', { data: { id: calls[2]!.id, value: null } }));
   assert.equal(await cancelled, null);
-  const context = { method: 'companionContext', identity: 'current', conversationId: 'chat' };
+  const context = {
+    method: 'companionContext',
+    identity: 'current',
+    conversationId: 'chat',
+    deliveryId: attention.deliveryId,
+  };
   const reported = companionContextBridge()!.postMessage(context);
   assert.equal(calls[3]!.action, 'companionContext');
   assert.deepEqual(JSON.parse((calls[3] as { value?: string }).value!), context);

@@ -132,6 +132,10 @@ Click the pencil or the pet to open the input bar. While a task is running, chec
 
 Let two replies arrive while an unrelated request is pending. Click the folded preview. Only the two replies should expand, newest first. Check that the unread count stays the same until you read a message. Click a reply to open its conversation.
 
+On a small display, enlarge the pet and expand a long group of replies near the bottom edge. When another reply arrives, check that you can scroll the list and close the new bubble without moving the pet. Repeat this with the usage list open.
+
+On Windows, leave chat A in the background with an unread reply and a pending approval. Open chat B from the pet. Delay the lookup for B, let it fail, then retry. Only B should be marked as read after it opens. Both items in A should stay unread.
+
 With the main window in the background, check that a single Main Chat reply shows just the excerpt in the bubble. Side chats and goals show their title above the excerpt. Both layouts use up to two lines. Turn off reply details in the pet menu and check that both the title and excerpt disappear. On macOS, verify that the system notification preview setting is unchanged. Dismiss a bubble without reading the message, then open the conversation from a new bubble.
 
 On macOS, the reply details switch stays disabled until the account preferences load. On Windows, hide and reopen the pet during a send. Check that the new panel reflects the receipt and keeps an unconfirmed draft. Also test a standalone Windows client with only a service URL and token. Changing notification sources should preserve the draft. On both macOS and Windows, interrupt the connection and reconnect. A reply received during the outage should appear in the list without a bubble. The next new reply should trigger one bubble.

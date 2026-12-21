@@ -23,6 +23,7 @@ import { OnboardingGate, OnboardingCard } from '../pages/onboarding/onboarding.j
 import { onboardingKey, readOnboarding } from '../pages/onboarding/onboarding-state.js';
 import { DeveloperTools } from '../pages/diagnostics/developer-tools.js';
 import { updateUnread, type Unread } from './unread.js';
+import { useCompanionNavigation } from './use-companion-navigation.js';
 import { useLaunchContent } from './launch-content.js';
 import { Sidechats } from '../pages/chat/sidechats.js';
 import { NewSidechatPage } from '../pages/chat/new-sidechat-page.js';
@@ -1381,14 +1382,28 @@ function PersonalAgentApp({
   const navigationGuard = useRef(createNavigationIntentGuard());
   const navigateChatTarget = (target: ChatTarget) => {
     navigationGuard.current.advance();
-    setChatTarget(target);
+    finishNavigation('conversation');
+    setAttention(undefined);
+    setAttentionOpenError('');
+    setChatTarget((current) => {
+      // Selecting the current chat confirms the navigation without reloading its draft.
+      if (current.kind === 'goal' && target.kind === 'goal' && current.goalId === target.goalId)
+        return current;
+      if (
+        current.kind === 'history' &&
+        target.kind === 'history' &&
+        current.snapshot.conversationId === target.snapshot.conversationId
+      )
+        return current;
+      return target;
+    });
   };
   useEffect(() => {
     const onOpenSidechat = (event: Event) => {
       const snapshot = (event as CustomEvent<ChatSnapshot>).detail;
       if (!snapshot) return;
       navigateChatTarget({ kind: 'history', snapshot });
-      setPage('chat');
+      show('chat');
     };
     window.addEventListener('hh-open-sidechat', onOpenSidechat);
     return () => window.removeEventListener('hh-open-sidechat', onOpenSidechat);
@@ -1400,8 +1415,6 @@ function PersonalAgentApp({
     (settingsPage === 'models' && !configuringGoalModel);
 
   const [itemsOpened, setItemsOpened] = useState(page === 'todo');
-  const currentChatTarget = useRef(chatTarget);
-  currentChatTarget.current = chatTarget;
   const [searchPaletteOpen, setSearchPaletteOpen] = useState(false);
   useEffect(() => {
     const onShortcut = (event: KeyboardEvent) => {
@@ -1421,29 +1434,18 @@ function PersonalAgentApp({
   }, [scopeKey, selectedId]);
   const [attention, setAttention] = useState<AttentionNavigation>();
   const [attentionOpenError, setAttentionOpenError] = useState('');
-  const attentionVersion = useRef(0);
-  type Delivery = { identity: string; deliveryId: string };
-  const pendingDelivery = useRef<Delivery | undefined>(undefined);
-  const [handledDelivery, setHandledDelivery] = useState<Delivery>();
-  // A navigation can also supersede a pending lookup. Acknowledge only after
-  // React commits the destination (or the terminal error) to this page.
-  function finishNavigation() {
-    attentionVersion.current++;
-    if (pendingDelivery.current) {
-      setHandledDelivery(pendingDelivery.current);
-      pendingDelivery.current = undefined;
-    }
-  }
-  useEffect(() => {
-    if (!handledDelivery || handledDelivery.identity !== desktopIdentity()) return;
-    void desktopBridge()
-      ?.postMessage({ method: 'companionNavigationHandled', ...handledDelivery })
-      .catch(() => {});
-  }, [handledDelivery]);
+  const [petPageReady, setPetPageReady] = useState(() => !windowsHost());
+  const { beginNavigation, finishNavigation, readsPaused, companionDeliveryId } =
+    useCompanionNavigation();
   const clearAttention = useCallback((target: AttentionNavigation) => {
     setAttention((current) => (current === target ? undefined : current));
   }, []);
-  const attentionProps = { attention, onAttentionHandled: clearAttention };
+  const attentionProps = {
+    attention,
+    onAttentionHandled: clearAttention,
+    companionDeliveryId,
+    readsPaused: !petPageReady || readsPaused || Boolean(settingsPage && windowsHost()),
+  };
   const chatGoalId = chatTarget.kind === 'goal' ? chatTarget.goalId : '';
   const [extraGoals, setExtraGoals] = useState<readonly GoalSummary[]>([]);
   const missingGoals = useMemo(
@@ -1520,13 +1522,15 @@ function PersonalAgentApp({
   ]);
 
   function show(next: Page) {
-    if (next !== 'chat') navigationGuard.current.advance();
+    if (next !== 'chat') {
+      navigationGuard.current.advance();
+      finishNavigation('other');
+      setAttention(undefined);
+      setAttentionOpenError('');
+    }
     if (!chatsPinned && sessionDrawerRef.current?.contains(document.activeElement)) {
       sessionToggleRef.current?.focus();
     }
-    finishNavigation();
-    setAttention(undefined);
-    setAttentionOpenError('');
     setSettingsPage(null);
     setPage(next);
     if (next === 'todo') setItemsOpened(true);
@@ -1544,8 +1548,9 @@ function PersonalAgentApp({
       return;
     }
     if (isSettingsPage(next)) {
-      finishNavigation();
-      setAttention(undefined);
+      navigationGuard.current.advance();
+      finishNavigation('other');
+      if (!windowsHost()) setAttention(undefined);
       setAttentionOpenError('');
       if (next === 'runtime' || (next === 'models' && !configuringGoalModel))
         setMainChatOpened(true);
@@ -1815,17 +1820,20 @@ function PersonalAgentApp({
         >
       ).detail;
       if (target?.identity !== desktopIdentity()) return;
-      if (target.deliveryId)
-        pendingDelivery.current = { identity: target.identity, deliveryId: target.deliveryId };
-      const version = ++attentionVersion.current;
+      navigationGuard.current.advance();
+      const current = beginNavigation(target);
       setAttentionOpenError('');
-      const current = () =>
-        version === attentionVersion.current && target.identity === desktopIdentity();
       const failed = (error: unknown, message: string) => {
         if (!current()) return;
         setAttentionOpenError(message);
-        if (error instanceof Error && ['not_found', 'gateway_http_404'].includes(error.message))
-          finishNavigation();
+        // A terminal error acknowledges a macOS delivery, but never confirms
+        // the old conversation as the destination of a Windows navigation.
+        if (
+          native &&
+          error instanceof Error &&
+          ['not_found', 'gateway_http_404'].includes(error.message)
+        )
+          finishNavigation('other');
       };
       const focus = () => {
         if (target.kind && target.conversationId)
@@ -1836,18 +1844,11 @@ function PersonalAgentApp({
           .get(target.conversationId)
           .then((snapshot) => {
             if (!current()) return;
-            const active = currentChatTarget.current;
             if (snapshot.purpose === 'history') {
-              if (
-                active.kind !== 'history' ||
-                active.snapshot.conversationId !== snapshot.conversationId
-              )
-                navigateChatTarget({ kind: 'history', snapshot });
+              navigateChatTarget({ kind: 'history', snapshot });
               show('chat');
             } else if (snapshot.goalId) {
-              if (active.kind === 'goal' && active.goalId === snapshot.goalId) show('chat');
-              else
-                openGoalChat({ goalId: snapshot.goalId, title: snapshot.title ?? snapshot.goalId });
+              openGoalChat({ goalId: snapshot.goalId, title: snapshot.title ?? snapshot.goalId });
             } else {
               navigate('chat');
             }
@@ -1863,12 +1864,7 @@ function PersonalAgentApp({
           .get(target.conversationId)
           .then((snapshot) => {
             if (!current()) return;
-            const active = currentChatTarget.current;
-            if (
-              active.kind !== 'history' ||
-              active.snapshot.conversationId !== snapshot.conversationId
-            )
-              navigateChatTarget({ kind: 'history', snapshot });
+            navigateChatTarget({ kind: 'history', snapshot });
             show('chat');
             focus();
           })
@@ -1878,9 +1874,7 @@ function PersonalAgentApp({
           .goal(target.goalId)
           .then((goal) => {
             if (!current()) return;
-            const active = currentChatTarget.current;
-            if (active.kind === 'goal' && active.goalId === goal.goalId) show('chat');
-            else openGoalChat(goal);
+            openGoalChat(goal);
             focus();
           })
           .catch((error) => failed(error, t('settings.App.couldNotOpenTheGoal')));
@@ -1892,13 +1886,17 @@ function PersonalAgentApp({
     const openPets = () => navigate('pets');
     window.addEventListener('hh-open-pets', openPets);
     window.addEventListener('hh-open-attention', open);
-    if (windowsHost()) void windowsRequest('petLinkReady').catch(() => {});
+    // The host dispatches queued navigation before replying. Do not report
+    // the default chat while restoring a window for another destination.
+    if (windowsHost())
+      void windowsRequest('petLinkReady')
+        .then(() => setPetPageReady(true))
+        .catch(() => {});
     window.addEventListener('hh-unread-changed', receiveUnread);
     void native
       ?.postMessage({ method: 'companionReady', identity: desktopIdentity() })
       .catch(() => {});
     return () => {
-      attentionVersion.current++;
       window.removeEventListener('hh-open-pets', openPets);
       window.removeEventListener('hh-open-attention', open);
       window.removeEventListener('hh-pet-open-main', openMain);
@@ -2114,7 +2112,7 @@ function PersonalAgentApp({
             await navigationGuard.current.openLatest(
               () => client.get(conversationId),
               (snapshot) => {
-                setChatTarget({ kind: 'history', snapshot });
+                navigateChatTarget({ kind: 'history', snapshot });
                 show('chat');
               },
             );

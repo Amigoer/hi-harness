@@ -115,6 +115,7 @@ private final class CompanionSpeechPanel: NSPanel {
         case composer, messages, stack(CompanionSpeech), usage
     }
     @Published private(set) var surface: Surface?
+    @Published private(set) var listHeightLimit = CompanionPanelView.maxListHeight
     var showingMessages: Bool {
         switch surface {
         case .messages, .stack: return true
@@ -744,8 +745,14 @@ private final class CompanionSpeechPanel: NSPanel {
     }
     func sizePanel(_ size: NSSize) {
         guard let surface, let panel, let pet, let screen = pet.screen ?? NSScreen.main else { return }
-        let occupied = speechPanel.flatMap { $0.isVisible ? $0.frame : nil }
-        let target = CompanionPanelView.frame(near: pet.frame, size: size, in: screen.visibleFrame,
+        let occupied = speech != nil || composingWork != nil ? speechPanel?.frame : nil
+        var measured = size
+        if surface != .composer {
+            let limit = CompanionPanelView.listHeightLimit(near: pet.frame, in: screen.visibleFrame, avoiding: occupied)
+            if listHeightLimit != limit { listHeightLimit = limit }
+            measured.height = min(size.height, limit)
+        }
+        let target = CompanionPanelView.frame(near: pet.frame, size: measured, in: screen.visibleFrame,
             above: surface != .composer, avoiding: occupied)
         if panel.frame != target { panel.setFrame(target, display: true, animate: false) }
     }
@@ -822,8 +829,11 @@ private final class CompanionSpeechPanel: NSPanel {
     private func refreshBubble() {
         let visible = speech != nil || composingWork != nil
         guard visible != (speechPanel?.isVisible == true) else { return }
-        if visible { revealBubble() } else { speechPanel?.orderOut(nil) }
-        if let panel, panel.isVisible { sizePanel(panel.frame.size) }
+        if visible { revealBubble() }
+        else {
+            speechPanel?.orderOut(nil)
+            if let panel, panel.isVisible { sizePanel(panel.frame.size) }
+        }
     }
     private func revealBubble() {
         if speechPanel == nil {
@@ -838,7 +848,9 @@ private final class CompanionSpeechPanel: NSPanel {
             bubble.contentView = content
             speechPanel = bubble
         }
-        positionSpeech(); speechPanel?.orderFrontRegardless()
+        positionSpeech()
+        if let panel, panel.isVisible { sizePanel(panel.frame.size) }
+        speechPanel?.orderFrontRegardless()
     }
     private func positionSpeech() {
         guard let pet, let bubble = speechPanel else { return }

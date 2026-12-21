@@ -35,8 +35,8 @@ internal sealed partial class CompanionWindow
         heading.Children.Add(filter);
         heading.Children.Add(usageTitle);
         body.Children.Add(heading);
-        body.Children.Add(new ScrollViewer { Content = balances, MaxHeight = 202,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        // The shared viewport scrolls the whole card, including the header and timestamp.
+        body.Children.Add(balances);
         updated.Margin = new Thickness(0, 8, 0, 0);
         body.Children.Add(updated);
         usage.Child = body;

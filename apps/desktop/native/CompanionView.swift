@@ -420,6 +420,27 @@ struct CompanionPanelView: View {
     @ObservedObject var model: DesktopCompanion
     @State private var contentHeight: CGFloat = 0
     static let composerSize = NSSize(width: 330, height: 40)
+    static let maxListHeight: CGFloat = 272
+
+    // Use the same placements as AppKit. A shorter viewport can fit above
+    // both windows even when the full list would have to cover the pet.
+    static func listHeightLimit(near pet: NSRect, in screen: NSRect, avoiding bubble: NSRect?) -> CGFloat {
+        func fits(_ height: CGFloat, avoidingPet: Bool) -> Bool {
+            let size = NSSize(width: composerSize.width, height: height)
+            let rect = frame(near: pet, size: size, in: screen, above: true, avoiding: bubble)
+            return rect.height == height && bubble?.intersects(rect) != true && (!avoidingPet || !pet.intersects(rect))
+        }
+        if fits(maxListHeight, avoidingPet: true) { return maxListHeight }
+        var low: CGFloat = 44, high = maxListHeight
+        let avoidPet = fits(low, avoidingPet: true)
+        // A giant pet may leave no usable row. Keep the reminder accessible.
+        while low < high {
+            let height = ceil((low + high) / 2)
+            if fits(height, avoidingPet: avoidPet) { low = height }
+            else { high = height - 1 }
+        }
+        return low == maxListHeight ? low : max(44, low - 4)
+    }
 
     static func frame(near pet: NSRect, size: NSSize, in screen: NSRect,
                       above preferAbove: Bool = false, avoiding occupied: NSRect? = nil) -> NSRect {
@@ -441,8 +462,26 @@ struct CompanionPanelView: View {
             let rect = NSRect(origin: point, size: NSSize(width: width, height: height))
             if safe.contains(rect), !rect.intersects(pet), occupied?.intersects(rect) != true { return rect }
         }
-        return NSRect(x: pet.midX < safe.midX ? safe.maxX - width : safe.minX,
-                      y: pet.midY < safe.midY ? safe.maxY - height : safe.minY, width: width, height: height)
+        // A free rectangle can slide to the screen edge or the next obstacle.
+        // If none fits, protect the reminder and its close button first.
+        func overlap(_ frame: NSRect, _ other: NSRect) -> CGFloat {
+            let hit = frame.intersection(other)
+            return hit.width * hit.height
+        }
+        func cost(_ frame: NSRect) -> (CGFloat, CGFloat) {
+            (occupied.map { overlap(frame, $0) } ?? 0, overlap(frame, pet))
+        }
+        var best = NSRect(x: safe.minX, y: safe.minY, width: width, height: height)
+        let obstacles = [pet, occupied].compactMap { $0 }
+        let xs = [safe.minX, safe.maxX - width] + obstacles.map { $0.maxX }
+        let ys = [safe.minY, safe.maxY - height] + obstacles.map { $0.maxY }
+        for left in xs where left <= safe.maxX - width && left >= safe.minX {
+            for bottom in ys where bottom <= safe.maxY - height && bottom >= safe.minY {
+                let candidate = NSRect(x: left, y: bottom, width: width, height: height)
+                if cost(candidate) < cost(best) { best = candidate }
+            }
+        }
+        return best
     }
 
     var body: some View {
@@ -450,17 +489,23 @@ struct CompanionPanelView: View {
             switch model.surface {
             case .composer:
                 CompanionComposer(chat: model.chat, model: model)
-            case .usage:
-                CompanionUsageOverlay(usage: model.usage)
-            case .messages, .stack:
-                messages
+            case .usage, .messages, .stack:
+                ScrollView {
+                    VStack(spacing: 6) {
+                        if model.surface == .usage { CompanionUsageOverlay(usage: model.usage) }
+                        else { messages }
+                        if model.preview {
+                            Text(DesktopLanguage.text("仅预览外观 · 示例事项", "Preview · Sample tasks"))
+                                .font(.system(size: 10)).foregroundStyle(companionMuted)
+                                .padding(.horizontal, 10).padding(.vertical, 4).background(.regularMaterial, in: Capsule())
+                        }
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: min(max(44, contentHeight), model.listHeightLimit))
             case nil:
                 EmptyView()
-            }
-            if model.preview {
-                Text(DesktopLanguage.text("仅预览外观 · 示例事项", "Preview · Sample tasks"))
-                    .font(.system(size: 10)).foregroundStyle(companionMuted)
-                    .padding(.horizontal, 10).padding(.vertical, 4).background(.regularMaterial, in: Capsule())
             }
         }
         .frame(width: Self.composerSize.width)
@@ -471,77 +516,72 @@ struct CompanionPanelView: View {
     }
 
     private var messages: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
-                let rows = model.panelItems
-                if model.surface == .messages && !model.notificationError.isEmpty {
-                    Text(model.notificationError).font(.system(size: 11)).foregroundStyle(Color.brown)
-                        .padding(8).background(.white, in: RoundedRectangle(cornerRadius: 10))
-                }
-                if model.noticeExpired {
-                    Text(DesktopLanguage.text("这条提醒已处理或已失效。", "This reminder was handled or has expired."))
-                        .font(.system(size: 12)).foregroundStyle(companionMuted)
-                        .padding(12).frame(maxWidth: .infinity).background(.white, in: Capsule())
-                }
-                if !model.noticeExpired && rows.isEmpty && (model.runningCount == 0 || model.connection != "connected") {
-                    VStack(spacing: 12) {
-                        Image(systemName: model.connection == "offline" ? "wifi.slash" : model.runningCount > 0 ? "ellipsis" : "leaf")
-                            .font(.system(size: 24, weight: .ultraLight)).foregroundStyle(companionBlue.opacity(0.65))
-                        Text(model.connection == "offline" ? DesktopLanguage.text("正在尝试重新连接", "Reconnecting…") : model.connection == "signed-out" ? DesktopLanguage.text("打开主聊，登录你的账号", "Open Main Chat and sign in") : model.runningCount > 0 ? DesktopLanguage.text("正在处理 \(model.runningCount) 项工作", "Working on \(model.runningCount) tasks") : DesktopLanguage.text("此刻，没有需要操心的事", "Nothing needs your attention right now."))
-                            .font(.system(size: 12)).foregroundStyle(companionInk)
-                        if model.connection == "offline" {
-                            Text(DesktopLanguage.text("已接纳工作的结果，请在恢复连接后核对。", "Check results for accepted work after reconnecting."))
-                                .font(.system(size: 10)).foregroundStyle(companionMuted).multilineTextAlignment(.center)
-                        } else if model.queuedCount > 0 {
-                            Text(DesktopLanguage.text("还有 \(model.queuedCount) 项等待处理", "Queued tasks: \(model.queuedCount)"))
-                                .font(.system(size: 10)).foregroundStyle(companionMuted)
-                        }
-                    }
-                    .frame(maxWidth: .infinity).padding(14)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 18))
-                } else {
-                    ForEach(rows.filter(\.requiresAction)) { item in
-                        CompanionActionRow(item: item, model: model)
-                    }
-                    ForEach(rows.filter { !$0.requiresAction }.reversed().sorted { $0.timestamp > $1.timestamp }) { item in
-                        CompanionResultRow(item: item) { model.open(item) }
+        VStack(alignment: .leading, spacing: 8) {
+            let rows = model.panelItems
+            if model.surface == .messages && !model.notificationError.isEmpty {
+                Text(model.notificationError).font(.system(size: 11)).foregroundStyle(Color.brown)
+                    .padding(8).background(.white, in: RoundedRectangle(cornerRadius: 10))
+            }
+            if model.noticeExpired {
+                Text(DesktopLanguage.text("这条提醒已处理或已失效。", "This reminder was handled or has expired."))
+                    .font(.system(size: 12)).foregroundStyle(companionMuted)
+                    .padding(12).frame(maxWidth: .infinity).background(.white, in: Capsule())
+            }
+            if !model.noticeExpired && rows.isEmpty && (model.runningCount == 0 || model.connection != "connected") {
+                VStack(spacing: 12) {
+                    Image(systemName: model.connection == "offline" ? "wifi.slash" : model.runningCount > 0 ? "ellipsis" : "leaf")
+                        .font(.system(size: 24, weight: .ultraLight)).foregroundStyle(companionBlue.opacity(0.65))
+                    Text(model.connection == "offline" ? DesktopLanguage.text("正在尝试重新连接", "Reconnecting…") : model.connection == "signed-out" ? DesktopLanguage.text("打开主聊，登录你的账号", "Open Main Chat and sign in") : model.runningCount > 0 ? DesktopLanguage.text("正在处理 \(model.runningCount) 项工作", "Working on \(model.runningCount) tasks") : DesktopLanguage.text("此刻，没有需要操心的事", "Nothing needs your attention right now."))
+                        .font(.system(size: 12)).foregroundStyle(companionInk)
+                    if model.connection == "offline" {
+                        Text(DesktopLanguage.text("已接纳工作的结果，请在恢复连接后核对。", "Check results for accepted work after reconnecting."))
+                            .font(.system(size: 10)).foregroundStyle(companionMuted).multilineTextAlignment(.center)
+                    } else if model.queuedCount > 0 {
+                        Text(DesktopLanguage.text("还有 \(model.queuedCount) 项等待处理", "Queued tasks: \(model.queuedCount)"))
+                            .font(.system(size: 10)).foregroundStyle(companionMuted)
                     }
                 }
-                if model.surface == .messages, model.connection == "connected", model.runningCount > 0 {
-                    VStack(alignment: .leading, spacing: 12) {
-                        sectionLabel(DesktopLanguage.text("正在处理", "Working"), count: model.runningCount)
-                        ForEach(model.activeWork) { work in
-                            HStack(spacing: 8) {
-                                if work.goalId != nil {
-                                    CompanionGoalIcon().stroke(companionInk, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-                                        .frame(width: 18, height: 18).padding(4)
-                                        .background(companionInk.opacity(0.05), in: Circle())
-                                } else {
-                                    Image(systemName: "bubble.left").frame(width: 26, height: 26)
-                                }
-                                Text(work.goalId == nil ? DesktopLanguage.text("主聊", "Main Chat") : "Goal · \(work.title)")
-                                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                            }.font(.system(size: 12, weight: .medium)).foregroundStyle(companionInk)
-                        }
-                        if model.queuedCount > 0 {
-                            Text(DesktopLanguage.text("还有 \(model.queuedCount) 项等待处理", "Queued tasks: \(model.queuedCount)")).font(.system(size: 10)).foregroundStyle(companionMuted)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(15)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 18))
+                .frame(maxWidth: .infinity).padding(14)
+                .background(.white, in: RoundedRectangle(cornerRadius: 18))
+            } else {
+                ForEach(rows.filter(\.requiresAction)) { item in
+                    CompanionActionRow(item: item, model: model)
                 }
-                if model.surface == .messages && model.resultCount > 0 {
-                    Button(DesktopLanguage.text("标为已读", "Mark as read")) { model.markResultsRead() }
-                        .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(companionInk)
-                        .padding(.horizontal, 12).padding(.vertical, 6).background(.white, in: Capsule())
-                        .frame(maxWidth: .infinity, alignment: .trailing)
+                ForEach(rows.filter { !$0.requiresAction }.reversed().sorted { $0.timestamp > $1.timestamp }) { item in
+                    CompanionResultRow(item: item) { model.open(item) }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+            if model.surface == .messages, model.connection == "connected", model.runningCount > 0 {
+                VStack(alignment: .leading, spacing: 12) {
+                    sectionLabel(DesktopLanguage.text("正在处理", "Working"), count: model.runningCount)
+                    ForEach(model.activeWork) { work in
+                        HStack(spacing: 8) {
+                            if work.goalId != nil {
+                                CompanionGoalIcon().stroke(companionInk, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                                    .frame(width: 18, height: 18).padding(4)
+                                    .background(companionInk.opacity(0.05), in: Circle())
+                            } else {
+                                Image(systemName: "bubble.left").frame(width: 26, height: 26)
+                            }
+                            Text(work.goalId == nil ? DesktopLanguage.text("主聊", "Main Chat") : "Goal · \(work.title)")
+                                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        }.font(.system(size: 12, weight: .medium)).foregroundStyle(companionInk)
+                    }
+                    if model.queuedCount > 0 {
+                        Text(DesktopLanguage.text("还有 \(model.queuedCount) 项等待处理", "Queued tasks: \(model.queuedCount)")).font(.system(size: 10)).foregroundStyle(companionMuted)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(15)
+                .background(.white, in: RoundedRectangle(cornerRadius: 18))
+            }
+            if model.surface == .messages && model.resultCount > 0 {
+                Button(DesktopLanguage.text("标为已读", "Mark as read")) { model.markResultsRead() }
+                    .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(companionInk)
+                    .padding(.horizontal, 12).padding(.vertical, 6).background(.white, in: Capsule())
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(height: min(max(44, contentHeight), 272))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
     private func sectionLabel(_ title: String, count: Int) -> some View {
         HStack(spacing: 6) {

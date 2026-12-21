@@ -415,11 +415,61 @@ using var readScope = new CancellationTokenSource();
 PetAttention readFeed = null!;
 readFeed = new PetAttention(ToastRequest, Toast, () => viewing == null,
     _ => readFeed.MarkViewed(viewing, Mark), readScope.Token, UnexpectedSessionCheck);
-currentFrame = Frame(Offer("goal", 1, silent: true, chat: "goal"), Offer("other", 1, silent: true, chat: "other"));
+// Settings may replace a queued chat before a recycled WebView is ready.
+// The new page can then report manual selections without the unsent token.
+var context = new PetConversationContext();
+context.QueueNavigation("user", id => id);
+var unsent = context.QueuedMessage;
+context.DocumentChanged();
+context.ClearUnless("user");
+Check(unsent != null && context.QueuedMessage == unsent && !context.Report("user", "previous", null));
+context.OpenPage();
+Check(context.QueuedMessage == null && !context.Report("user", "stale", unsent));
+Check(context.Report("user", "manual", null) && context.Viewed("user", true) == "manual");
+context.QueueNavigation("user", id => id);
+context.ClearUnless("other");
+Check(context.QueuedMessage == null && context.Viewed("user", true) == null);
+
+// The previous chat has both an unread reply and an approval. Its visibility
+// events must not resume reads after dispatch, even if settings open next.
+Check(context.Report("user", "other", null));
+Check(context.Viewed("user", false) == null && context.Viewed("user", true) == "other");
+currentFrame = Frame(Offer("goal", 1, silent: true, chat: "goal"), Offer("other", 1, silent: true, chat: "other"),
+    new { key = "previous-approval", kind = "approval", conversationId = "other", title = "Check", summary = "Check",
+        createdAt = "2026-12-01T00:00:00Z", requiresAction = true, systemNotification = false });
 await readFeed.Refresh();
-// A pending or failed navigation has no confirmed destination.
-Check(!readFeed.MarkViewed(null, Mark) && !readFeed.MarkViewed("previous-chat", Mark) && localReads.Count == 0);
-Check(readFeed.MarkViewed("goal", Mark) && !readFeed.MarkViewed("goal", Mark));
+bool Activate() => readFeed.MarkViewed(context.Viewed("user", true), Mark);
+// Directly opening settings activates the window before the overlay mounts.
+// The previously visible chat has an unread reply and an approval.
+context.OpenPage();
+Check(!Activate() && localReads.Count == 0);
+Check(context.Report("user", "other", null));
+context.QueueNavigation("user", id => id);
+var firstClick = context.QueuedMessage;
+context.DidDispatch();
+context.OpenPage();
+Check(!Activate() && !context.Report("user", "other", null));
+context.ClearUnless("user");
+Check(!Activate() && localReads.Count == 0);
+// Failed lookups cannot acknowledge a different click, even for the same destination.
+context.QueueNavigation("user", id => id);
+var retry = context.QueuedMessage;
+context.DidDispatch();
+Check(!context.Report("user", "goal", firstClick));
+Check(!context.Report("another-user", "goal", retry) && !Activate());
+Check(context.Report("user", "goal", retry));
+Check(context.Viewed("user", false) == null && context.Viewed("another-user", true) == null);
+Check(Activate() && !Activate() && localReads.SetEquals(new[] { "goal" }));
+Check(!context.Report("user", null, firstClick) && context.Viewed("user", true) == "goal");
+context.OpenPage();
+Check(context.Viewed("user", true) == null && !context.Report("user", "other", firstClick));
+Check(context.Report("user", "goal", retry) && context.Viewed("user", true) == "goal");
+Check(context.Report("user", null, retry) && !Activate());
+context.DocumentChanged();
+Check(!context.Report("user", "goal", retry));
+Check(context.Report("another-user", "other", null) && !Activate());
+context.ClearUnless(null);
+Check(context.Viewed("another-user", true) == null);
 viewing = "chat";
 currentFrame = Frame(Offer("main", 1, silent: true), Offer("other", 1, silent: true, chat: "other"),
     new { key = "approval", kind = "approval", conversationId = "chat", title = "Check", summary = "Check",

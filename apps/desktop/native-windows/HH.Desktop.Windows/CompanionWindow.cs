@@ -46,8 +46,9 @@ internal sealed partial class CompanionWindow : Window
     };
     private readonly Border actions;
     private readonly TextBlock unread = PanelText("", 9, FontWeights.Bold, Brushes.White);
-    private readonly ScrollViewer messages = new() {
-        MaxHeight = 272, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+    private readonly PetPopupLayout layout;
+    private readonly ScrollViewer panelList = new() {
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
     };
     private readonly StackPanel input;
@@ -124,8 +125,8 @@ internal sealed partial class CompanionWindow : Window
         SetupBubble(grid);
         panel.PlacementTarget = grid;
         input = BuildComposer();
-        panel.CustomPopupPlacementCallback = (size, target, _) => PositionPopup(size, target, false);
         panel.Child = BuildPanel();
+        layout = new PetPopupLayout(this, panel, bubble, panelList, () => surface);
         MouseEnter += (_, e) => {
             hoverExit.Stop();
             pointerInside = true;
@@ -284,30 +285,6 @@ internal sealed partial class CompanionWindow : Window
         };
     }
 
-    private CustomPopupPlacement[] PositionPopup(Size size, Size target, bool isBubble)
-    {
-        var origin = panel.PlacementTarget.PointToScreen(new Point());
-        var pet = new System.Drawing.Rectangle((int)origin.X, (int)origin.Y, (int)target.Width, (int)target.Height);
-        System.Drawing.Rectangle? occupied = null;
-        if (!isBubble && bubble.IsOpen && bubble.Child.IsVisible) {
-            var top = bubble.Child.PointToScreen(new Point());
-            var bottom = bubble.Child.PointToScreen(new Point(bubble.Child.RenderSize.Width, bubble.Child.RenderSize.Height));
-            occupied = System.Drawing.Rectangle.FromLTRB((int)top.X, (int)top.Y, (int)bottom.X, (int)bottom.Y);
-        }
-        var frame = PetPresentation.Place(Forms.Screen.FromHandle(handle).WorkingArea, pet,
-            new((int)Math.Ceiling(size.Width), (int)Math.Ceiling(size.Height)),
-            !isBubble && surface == PetSurface.Composer, occupied);
-        return [new CustomPopupPlacement(new Point(frame.X - origin.X, frame.Y - origin.Y), PopupPrimaryAxis.None)];
-    }
-
-    private static void Reposition(Popup popup)
-    {
-        if (!popup.IsOpen) return;
-        // WPF caches the placement until the popup itself changes.
-        popup.HorizontalOffset += 1;
-        popup.HorizontalOffset -= 1;
-    }
-
     private void ShowComposer()
     {
         RefreshComposer(appearance?.Name(main.PetLanguage) ?? main.PetText("pet.title"));
@@ -323,29 +300,28 @@ internal sealed partial class CompanionWindow : Window
         expanded = group;
         HideUsage();
         var listing = next is PetSurface.Inbox or PetSurface.Stack;
-        messages.Visibility = listing ? Visibility.Visible : Visibility.Collapsed;
+        panelList.Content = next == PetSurface.Usage ? usage : rows;
+        panelList.Visibility = next == PetSurface.Composer ? Visibility.Collapsed : Visibility.Visible;
         input.Visibility = next == PetSurface.Composer ? Visibility.Visible : Visibility.Collapsed;
         if (listing) {
             DismissBubble();
             RenderPanel();
-            messages.ScrollToTop();
         } else {
             ClearPanel();
             RefreshBubble();
         }
         if (next == PetSurface.Usage) _ = ShowUsage();
-        if (panel.IsOpen) Reposition(panel);
-        else panel.IsOpen = true;
+        if (next != PetSurface.Composer) panelList.ScrollToTop();
+        layout.ShowPanel();
         if (next == PetSurface.Composer && draft.IsEnabled) { Activate(); draft.Focus(); }
         else panel.Child.Focus();
     }
 
     private Border BuildPanel()
     {
-        messages.Content = rows;
         var card = new Border {
-            Width = 330, Focusable = true, FocusVisualStyle = null,
-            Child = new Grid { Children = { messages, input, usage } }
+            Width = PetPopupLayout.PanelWidth, Focusable = true, FocusVisualStyle = null,
+            Child = new Grid { Children = { panelList, input } }
         };
         card.PreviewKeyDown += (_, e) => {
             if (e.Key != Key.Escape) return;
@@ -681,6 +657,20 @@ internal sealed partial class CompanionWindow : Window
 
     private void OpenMainWindow(PetPage page, JsonElement? item = null, string? identity = null)
     {
+        if (item is { } target && identity != null) main.OpenPetAttention(target, identity, PlaceMainWindow);
+        else main.OpenPetPage(page, PlaceMainWindow);
+        if (!main.IsActive)
+        {
+            // A non-activating pet can receive the click while another app owns the foreground.
+            // Raise the restored window for this click without leaving it permanently on top.
+            main.Topmost = true;
+            main.Topmost = false;
+            main.Activate();
+        }
+    }
+
+    private void PlaceMainWindow()
+    {
         var screen = Forms.Screen.FromHandle(handle);
         var mainHandle = new WindowInteropHelper(main).Handle;
         if (Forms.Screen.FromHandle(mainHandle).DeviceName != screen.DeviceName)
@@ -695,16 +685,6 @@ internal sealed partial class CompanionWindow : Window
                 SetWindowPos(mainHandle, IntPtr.Zero, x, y, 0, 0, 0x15);
             }
             if (maximized) main.WindowState = WindowState.Maximized;
-        }
-        if (item is { } target && identity != null) main.OpenPetAttention(target, identity);
-        else main.OpenPetPage(page);
-        if (!main.IsActive)
-        {
-            // A non-activating pet can receive the click while another app owns the foreground.
-            // Raise the restored window for this click without leaving it permanently on top.
-            main.Topmost = true;
-            main.Topmost = false;
-            main.Activate();
         }
     }
 
