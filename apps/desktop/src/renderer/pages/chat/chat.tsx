@@ -1,3 +1,6 @@
+import { UiTooltip } from '../../ui/ui-tooltip.js';
+import type { NavigationIntentGuard } from './conversation-search.js';
+import { ForkIcon, useSidechatFork } from './sidechat-fork.js';
 import { SpeechInput } from './speech-input.js';
 import { selectRuntimeModel } from '@hi-harness/contracts/model';
 import type { MessageKey } from '../../i18n/locale-messages.js';
@@ -30,12 +33,7 @@ import { GoalStatusChip } from '../goals/goal-status-chip.js';
 import { Chip } from '@heroui/react/chip';
 import './attachments.css';
 import { RunProgressBubble } from './run-progress-bubble.js';
-import {
-  ExternalSessionDetails,
-  ManagedSidechatRunSummary,
-  SidechatDrilldownLinks,
-  readExternalCodexDetail,
-} from './external-session-details.js';
+import { ManagedSidechatRunSummary, SidechatDrilldownLinks } from './sidechat-run-summary.js';
 import { projectMonogram, projectTone } from './project-picker.js';
 import { runtimeIcons } from '../harnesses/harness-settings.js';
 import { currentRunProgress, progressLabel, runToolLabel } from './run-progress.js';
@@ -884,6 +882,8 @@ export function ChatView({
   onDraftChange,
   goal,
   onOpenGoal,
+  onOpenSidechat,
+  navigationGuard,
   goalState,
   initialChat,
   openingMessage,
@@ -919,6 +919,8 @@ export function ChatView({
   harnessRevision: number;
   goal?: { goalId: string; title: string };
   onOpenGoal?(): void;
+  onOpenSidechat?(snapshot: ChatSnapshot): void;
+  navigationGuard?: NavigationIntentGuard;
   goalState?: GoalSummary['state'];
   initialChat?: ChatSnapshot;
   composerDrafts?: ConversationDrafts;
@@ -993,7 +995,6 @@ export function ChatView({
     errorText(error) ||
     (showRuntimeErrorInChat && runtimeFailure !== missingAssistant ? runtimeError : '');
   const historyKind = chat?.purpose === 'history' ? chat.kind : undefined;
-  const externalDetail = historyKind ? readExternalCodexDetail(chat?.extensions) : undefined;
   const permissions = chat?.kind === 'antigravity' ? antigravityPermissionLabels : permissionLabels;
   const runHistoryList = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -1558,7 +1559,13 @@ export function ChatView({
           : historyPage,
       onSnapshot(next) {
         if (current() && !selectionPending.current) {
-          if (next.purpose === 'history' && chatRef.current?.title !== next.title)
+          if (
+            next.purpose === 'history' &&
+            (chatRef.current?.title !== next.title ||
+              (!chatRef.current?.nativeSessionId && next.nativeSessionId) ||
+              (chatRef.current?.status !== next.status &&
+                ['failed', 'cancelled', 'unknown_outcome', 'succeeded'].includes(next.status)))
+          )
             window.dispatchEvent(new Event('hh-sidechats-changed'));
           const profileChanged = chatRef.current?.profileId !== next.profileId;
           const previousModel = chatRef.current?.model;
@@ -1859,7 +1866,7 @@ export function ChatView({
       void client
         .sidechats()
         .then((ws) => {
-          if (active) setMainSidechatIndex(ws.sessions.filter((s) => !s.archived));
+          if (active) setMainSidechatIndex(ws.sessions.filter((s) => !s.archived && !s.external));
         })
         .catch(() => {});
     };
@@ -1913,6 +1920,7 @@ export function ChatView({
       }
     }
   }
+  const fork = useSidechatFork(client, onOpenSidechat, scopeKey, navigationGuard);
   const sidechatRunRows = new Map<string, ChatSnapshot['messages'][number]>();
   if (historyKind) {
     const runIds = new Set(chat?.runs?.map((run) => run.runId));
@@ -3251,6 +3259,7 @@ export function ChatView({
           />,
           modelSettingsContainer,
         )}
+      {fork.feedback}
       <div className="chat-header-controls" ref={chatHeader}>
         {historyKind && (
           <div className="sidechat-current-heading">
@@ -3258,7 +3267,7 @@ export function ChatView({
               const currentSummary = mainSidechatIndex.find(
                 (s) => s.conversationId === chat?.conversationId,
               );
-              const projectName = externalDetail?.repo ?? currentSummary?.repo;
+              const projectName = currentSummary?.repo;
               const headerIcon =
                 historyKind && Object.hasOwn(runtimeIcons, historyKind)
                   ? runtimeIcons[historyKind as keyof typeof runtimeIcons]
@@ -3291,10 +3300,9 @@ export function ChatView({
                     {headerIcon && (
                       <img className="sidechat-header-runtime-icon" src={headerIcon} alt="" />
                     )}
-                    {externalDetail?.sourceLabel ??
-                      (Object.hasOwn(harnessLabels, historyKind)
-                        ? harnessLabels[historyKind as keyof typeof harnessLabels]
-                        : historyKind)}
+                    {Object.hasOwn(harnessLabels, historyKind)
+                      ? harnessLabels[historyKind as keyof typeof harnessLabels]
+                      : historyKind}
                   </span>
                 </>
               );
@@ -3448,6 +3456,28 @@ export function ChatView({
                     message={message}
                     agentName={agentName}
                     enabled={quoteEnabled}
+                    extraAction={
+                      message.canFork &&
+                      selectedProfile?.availability !== 'unavailable' &&
+                      selectedProfile?.capabilities?.actions?.forkConversation?.available !==
+                        false &&
+                      onOpenSidechat &&
+                      chat && (
+                        <button
+                          type="button"
+                          className="quote-icon-button"
+                          disabled={fork.busy}
+                          aria-label={t('desktop.chat.fork')}
+                          aria-description={t('desktop.chat.forkDescription')}
+                          onClick={() => void fork.create(chat.conversationId, message.id)}
+                        >
+                          <ForkIcon />
+                          <UiTooltip className="hh-inline-tooltip" aria-hidden="true">
+                            {t('desktop.chat.fork')}
+                          </UiTooltip>
+                        </button>
+                      )
+                    }
                     footer={
                       message.role === 'assistant' ? (
                         <>
@@ -3517,6 +3547,18 @@ export function ChatView({
                         ))}
                   </QuotableMessage>
                 </div>
+              )}
+              {message.forkedFromConversationId && onOpenSidechat && (
+                <button
+                  type="button"
+                  className="sidechat-fork-origin"
+                  data-ui-tooltip={t('desktop.chat.openParent')}
+                  disabled={fork.busy}
+                  onClick={() => void fork.openParent(message.forkedFromConversationId!)}
+                >
+                  <ForkIcon />
+                  {t('desktop.chat.forkOrigin')}
+                </button>
               )}
               {message.role === 'user' && queryHints(message.id)}
               {message.userInputReply && (
@@ -3623,9 +3665,6 @@ export function ChatView({
               {t('desktop.chat.viewRunDetails')}
             </button>
           </div>
-        )}
-        {externalDetail && (
-          <ExternalSessionDetails key={chat?.conversationId} detail={externalDetail} />
         )}
         <div hidden={runsOpen}>{recommendations}</div>
       </ChatMessages>
