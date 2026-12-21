@@ -431,6 +431,38 @@ test('a conversation copy outside the 100 recent desktop offers stays managed', 
   assert.ok(items.every((item) => item.outputRequestId && item.runId !== origin.runId));
 });
 
+test('unwritten candidates cannot evict a silent conversation copy from the attention window', async (t) => {
+  const f = await fixture(t);
+  await f.service.settings(context, { dailyLimit: 5, cooldownMinutes: 5 });
+  await settled(f.service, (await f.request('first')).requestId);
+  const runId = 'saved';
+  const { requestId } = await f.service.request(
+    context,
+    { ...input('saved'), latestUsefulAt: new Date(+f.state.time + 600_000).toISOString() },
+    { origin: { ...origin, runId }, callId: 'saved' },
+  );
+  const saved = await settled(f.service, requestId);
+  const messageId = saved.deliveries[0].messageId;
+  const projected = projectedSpeech(runId, messageId, f.state.time);
+  for (let i = 0; i < 100; i++) {
+    f.state.time = new Date(+f.state.time + 1);
+    const queued = await f.request('waiting ' + i, 'pending-' + i, {
+      ...origin,
+      runId: 'pending-' + i,
+    });
+    assert.deepEqual((await settled(f.service, queued.requestId)).deliveries, []);
+  }
+  assert.equal(f.state.delivered.length, 2);
+  for (const snapshot of [projected, { items: [] }]) {
+    const { items } = await f.service.attention(context, snapshot);
+    const matches = items.filter((item) => item.messageId === messageId);
+    assert.equal(matches.length, 1);
+    assert.equal(matches[0].key, 'output:' + requestId);
+    assert.deepEqual(matches[0].outputChannels, []);
+    assert.equal(matches[0].systemNotification, false);
+  }
+});
+
 for (const outcome of ['written', 'cancelled', 'expired']) {
   test('cooldown keeps replies unread across restart and ' + outcome, async (t) => {
     const f = await fixture(t);
@@ -621,14 +653,20 @@ for (const { label, timezone, now, endHour, endMinute, expected, claim = false }
       cooldownMinutes: 0,
     });
     let deferred = await settled(f.service, (await f.request()).requestId);
+    const offer = async (service) => (await service.attention(context, { items: [] })).items[0];
+    const first = await offer(f.service);
     if (claim) {
       assert.equal(deferred.status, 'written');
+      assert.ok(first.outputChannels.includes('desktop_notification'));
       await f.service.settings(context, { quietEnabled: true });
       assert.deepEqual(
         await f.service.claim(context, deferred.requestId, 'desktop_notification'),
         {},
       );
       deferred = await f.service.get(context, deferred.requestId);
+      const silent = await offer(f.service);
+      assert.equal(silent.key, first.key);
+      assert.deepEqual(silent.outputChannels, []);
     }
     assert.equal(deferred.status, 'deferred');
     assert.equal(deferred.deferReason, 'quiet_hours');
@@ -645,6 +683,14 @@ for (const { label, timezone, now, endHour, endMinute, expected, claim = false }
     const awake = await settled(restarted, deferred.requestId);
     assert.equal(awake.status, 'written');
     assert.equal(f.state.delivered.length, 1, 'recovery must not duplicate the conversation copy');
+    if (claim) {
+      const retry = await offer(restarted);
+      assert.equal(retry.key, first.key);
+      assert.equal(retry.messageId, first.messageId);
+      assert.notEqual(retry.outputOffer, first.outputOffer);
+      assert.equal((await offer(restarted)).outputOffer, retry.outputOffer);
+      assert.ok(retry.outputChannels.includes('desktop_notification'));
+    }
     assert.ok(
       (await restarted.claim(context, deferred.requestId, 'desktop_notification')).deliveryId,
     );

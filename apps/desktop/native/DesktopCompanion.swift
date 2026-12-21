@@ -801,7 +801,10 @@ extension DesktopCompanion: CompanionDeliveryHost {
     }
 
     func currentDeliveryItem(_ candidate: CompanionItem) -> CompanionItem? {
-        guard let item = allItems.first(where: { $0.key == candidate.key && $0.outputRequestId == candidate.outputRequestId }),
+        guard let item = allItems.first(where: {
+                  $0.key == candidate.key && $0.outputRequestId == candidate.outputRequestId &&
+                  $0.outputOffer == candidate.outputOffer
+              }),
               !ledger.seen.contains(item.key), isViewing?(item) != true,
               item.requiresAction || resultNotificationsEnabled else { return nil }
         return item

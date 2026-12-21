@@ -55,6 +55,7 @@ test(
     let failLookup = true;
     let reconnectItems;
     const connected = Promise.withResolvers();
+    const quiet = Promise.withResolvers();
     let heldRead;
     const revealed = Promise.withResolvers();
     const pendingChat = Promise.withResolvers();
@@ -155,7 +156,13 @@ test(
         return res.end('{}');
       }
       if (req.url === '/fixture/slow') {
+        // A claim crosses into quiet hours. Even if sync coalesces the silent
+        // snapshot, a new offer for the same unread key can be claimed once.
         const fast = managed('fast');
+        reconnectItems = [fast];
+        await invalidate('before-quiet');
+        await quiet.promise;
+        fast.outputOffer = 1;
         reconnectItems = [item('urgent', true), fast, managed('slow')];
         await invalidate('slow');
         await outputs.fast.claim.promise;
@@ -204,6 +211,11 @@ test(
         for await (const chunk of req) body += chunk;
         if (operation === 'claim') {
           assert.deepEqual(JSON.parse(body), { channelId: 'companion_bubble' });
+          if (id === 'fast' && !reconnectItems.find((i) => i.outputRequestId === id)?.outputOffer) {
+            res.end('{}');
+            quiet.resolve();
+            return;
+          }
           output.claim.resolve(res);
           if (id === 'malformed') res.end(JSON.stringify({ deliveryId: id, preview: null }));
           if (id === 'brokenText') res.end(JSON.stringify({ deliveryId: id, preview: '\ud800' }));
@@ -471,7 +483,7 @@ test(
         const path = '/v1/outputs/' + id + '/' + op;
         assert.equal(
           requests.filter((r) => r.path === path && r.agent === 'second').length,
-          1,
+          id === 'fast' && op === 'claim' ? 2 : 1,
           path,
         );
       }

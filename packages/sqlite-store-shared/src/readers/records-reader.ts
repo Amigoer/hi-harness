@@ -893,8 +893,17 @@ export function createSqliteRecordsReader(
           clause = "status='written' AND merged IS NULL AND text=1 ORDER BY created DESC LIMIT 100";
           break;
         case 'pendingText':
-          clause =
-            "outstanding=1 AND status IN ('deferred','reviewing','accepted','unknown_outcome') AND text=1 AND merged IS NULL ORDER BY created DESC LIMIT 100";
+          // Apply the recent window to confirmed conversation copies only. An
+          // arbitrarily long queue of unwritten requests must not consume it.
+          clause = `outstanding=1 AND status IN ('deferred','reviewing','accepted','unknown_outcome')
+            AND text=1 AND merged IS NULL AND EXISTS (
+              SELECT 1 FROM ${table} AS r, json_each(r.value, '$.deliveries') AS d
+              WHERE r.tenant=output_index.tenant AND r.account=output_index.account
+                AND r.agent=output_index.agent AND r.collection='output-requests' AND r.id=output_index.id
+                AND json_extract(d.value, '$.channelId')='conversation'
+                AND json_extract(d.value, '$.state')='written'
+                AND json_extract(d.value, '$.messageId')<>''
+            ) ORDER BY created DESC, id LIMIT 100`;
           break;
         case 'resume':
           clause = 'outstanding=1 AND id>? ORDER BY id LIMIT 100';

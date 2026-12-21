@@ -38,6 +38,25 @@ enum CollectorApp {
         goal.outputChannels = ["companion_bubble"]
         precondition(restored.receive([main, goal]).map(\.key) == [goal.key])
         precondition(restored.receive([main, goal]).isEmpty)
+
+        // Losing channels during a claim is not itself permission to retry.
+        goal.outputChannels = []
+        precondition(restored.receive([goal]).isEmpty)
+        goal.outputChannels = ["companion_bubble"]
+        precondition(restored.receive([goal]).isEmpty)
+        // The server withdrew the first offer for quiet hours. Only unread results
+        // may alert, even if the host restarted during the silent interval.
+        main.outputOffer = 1
+        goal.outputOffer = 1
+        goal.outputChannels = []
+        var resumed = CompanionLedger(seen: Array(restored.seen), attempted: Array(restored.attempted))
+        precondition(resumed.receive([goal]).isEmpty)
+        goal.outputChannels = ["desktop_notification", "companion_bubble"]
+        precondition(resumed.receive([main, goal]).map(\.key) == [goal.key])
+        precondition(resumed.receive([goal]).isEmpty)
+        goal.outputOffer = 2
+        goal.seen = true
+        precondition(resumed.receive([goal]).isEmpty)
     }
 
     private static func checkBubblePreview() {

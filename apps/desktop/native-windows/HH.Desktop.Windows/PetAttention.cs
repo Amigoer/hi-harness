@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
@@ -20,15 +22,37 @@ internal sealed class PetAttention(
     private bool reading;
     private bool needsVerification;
     private bool allowAlerts;
+    private bool allowToasts;
+    private bool needsToastBaseline;
     private int interval;
     private readonly PetOutputs outputs = new();
     internal JsonElement? Snapshot { get; private set; }
+
+    // The foreground conversation and the feed can change in either order.
+    // Neither requires an open pet window.
+    internal bool MarkViewed(string? conversation, Func<IEnumerable<JsonElement>, bool> markRead)
+    {
+        if (scope.IsCancellationRequested || conversation == null || Snapshot is not { } snapshot) return false;
+        return markRead(snapshot.GetProperty("items").EnumerateArray().Where(item =>
+            !item.GetProperty("requiresAction").GetBoolean() &&
+            item.GetProperty("conversationId").GetString() == conversation));
+    }
 
     // Keep the feed and its baseline when muting or entering the foreground.
     internal void InterruptDelivery()
     {
         allowAlerts = false;
         outputs.Interrupt();
+    }
+
+    // Capture offers received between polls while notifications were disabled.
+    // A read already in progress cannot serve as the post-enable baseline.
+    internal Task ToastPreferenceChanged(bool enabled)
+    {
+        allowToasts = false;
+        outputs.InterruptToasts();
+        needsToastBaseline = enabled;
+        return enabled ? Refresh() : Task.CompletedTask;
     }
 
     internal void Disconnect()
@@ -44,6 +68,8 @@ internal sealed class PetAttention(
     {
         if (reading || scope.IsCancellationRequested) return;
         var current = interval;
+        allowToasts = !needsToastBaseline;
+        needsToastBaseline = false;
         JsonElement snapshot;
         // A read started under mute stays silent even if the timer expires mid-request.
         allowAlerts = canNotify();
@@ -85,7 +111,11 @@ internal sealed class PetAttention(
         changed(notify);
         if (current != interval || scope.IsCancellationRequested) return;
         // Release the read lock before claiming. New snapshots can resolve approvals during a slow claim.
-        try { await outputs.Deliver(snapshot, notify, select, request, scope); }
+        try {
+            var delivery = outputs.Deliver(snapshot, notify, select, request, scope, allowToasts);
+            if (needsToastBaseline) await Refresh();
+            await delivery;
+        }
         catch (Exception ex) when (scope.IsCancellationRequested && ex is
             OperationCanceledException or HttpRequestException or IOException) { }
     }

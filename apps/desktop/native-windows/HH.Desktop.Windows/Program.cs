@@ -344,7 +344,7 @@ internal sealed class DesktopWindow : Window
         Activated += (_, _) => {
             // A system toast may be in flight even if the pet window is hidden.
             Pets?.InterruptDelivery();
-            pet?.RefreshViewedConversation();
+            Pets?.RefreshViewedConversation();
         };
         PreviewKeyDown += CloseOnShortcut;
         Loaded += Start;
@@ -460,7 +460,7 @@ internal sealed class DesktopWindow : Window
     {
         companionIdentity = identity;
         companionConversation = conversation is { Length: > 0 and <= 160 } ? conversation : null;
-        pet?.RefreshViewedConversation();
+        Pets?.RefreshViewedConversation();
     }
     internal string? ViewedCompanionConversation =>
         IsMainForeground && companionIdentity != null && companionIdentity == Pets?.Identity

@@ -383,6 +383,7 @@ describe('@hi-harness/sqlite-store-shared', () => {
             ...row.value,
             status: 'deferred',
             origin: { ...row.value.origin, runId: 'run-3' },
+            deliveries: [{ channelId: 'conversation', state: 'written', messageId: 'msg-3' }],
           },
         });
       });

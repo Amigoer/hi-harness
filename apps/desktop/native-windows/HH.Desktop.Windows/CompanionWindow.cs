@@ -644,21 +644,12 @@ internal sealed partial class CompanionWindow : Window
         SetWindowPos(handle, IntPtr.Zero, Math.Clamp(x,area.Left,Math.Max(area.Left,area.Right - (rect.Right-rect.Left))),
             Math.Clamp(y,area.Top,Math.Max(area.Top,area.Bottom - (rect.Bottom-rect.Top))),0,0,0x15);
     }
-    internal void RefreshViewedConversation()
+    private void Update(JsonElement? next, bool notify = false, bool readChanged = false)
     {
-        if (main.IsMainForeground) DismissBubble();
-        if (snapshot != null && main.ViewedCompanionConversation != null) Update(snapshot);
-    }
-    private void Update(JsonElement? next, bool notify = false)
-    {
-        var changed = PetSnapshot.Changed(snapshot, next);
+        var changed = readChanged || PetSnapshot.Changed(snapshot, next);
         snapshot = next;
         if (covered && IsVisible && !Covered()) Restart();
         var items = next?.GetProperty("items");
-        if (items is { } values && main.ViewedCompanionConversation is { } conversation) {
-            changed |= pets.MarkResultsRead(values.EnumerateArray().Where(item =>
-                item.GetProperty("conversationId").GetString() == conversation));
-        }
         UpdateBubble(next, notify);
         if (panel.IsOpen && changed) RenderPanel();
         int count = items?.EnumerateArray().Count(i => i.GetProperty("requiresAction").GetBoolean()) ?? 0;

@@ -79,6 +79,8 @@ internal static class PetSnapshot
             if (item.TryGetProperty("outputRequestId", out var id))
                 Require(PetJson.ReadString(id) is { Length: 64 } value
                     && value.All(char.IsAsciiHexDigitLower));
+            if (item.TryGetProperty("outputOffer", out var offer))
+                Require(offer.ValueKind == JsonValueKind.Number && offer.TryGetInt32(out var number) && number > 0);
             if (item.TryGetProperty("outputChannels", out var channels))
                 Require(channels.ValueKind == JsonValueKind.Array &&
                     channels.EnumerateArray().All(channel => PetJson.ReadString(channel) != null));

@@ -51,6 +51,7 @@ internal sealed class WindowsNotifications : IDisposable
         if (file == null) return;
         if (enabled) File.WriteAllText(file + ".toast", "");
         else File.Delete(file + ".toast");
+        owner.Pets?.ToastPreferenceChanged(enabled);
     }
     private Ledger ledger = Empty();
     private DateTimeOffset since = DateTimeOffset.UtcNow;

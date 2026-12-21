@@ -45,6 +45,10 @@ internal sealed class WindowsPets : IDisposable
         disposed || identity != expected ? Task.FromResult(false) :
             Chat.Send(scope.Token, (path, token, body) => Request(path, expected, token, body));
     internal void InterruptDelivery() => attention?.InterruptDelivery();
+    internal async void ToastPreferenceChanged(bool enabled)
+    {
+        if (attention != null && !disposed) await attention.ToastPreferenceChanged(enabled);
+    }
     internal void SetMuted(bool muted)
     {
         Save(preferences with { MutedUntil = muted ? DateTimeOffset.UtcNow.AddHours(1) : null });
@@ -67,7 +71,7 @@ internal sealed class WindowsPets : IDisposable
     }
     internal event Action? Changed;
     internal event Action<string>? SelectionChanged;
-    internal event Action<JsonElement?, bool>? AttentionChanged;
+    internal event Action<JsonElement?, bool, bool>? AttentionChanged;
     internal event Action? ApprovalChanged;
     internal JsonElement? Attention => attention?.Snapshot;
     private readonly Dictionary<PetApproval, string> decisions = new();
@@ -147,13 +151,19 @@ internal sealed class WindowsPets : IDisposable
         return result;
     }
 
+    internal void RefreshViewedConversation()
+    {
+        if (owner.IsMainForeground) AttentionUpdated();
+    }
+
     private void AttentionUpdated(bool notify = false)
     {
         if (Attention is { } live && decisions.Count > 0) {
             var pending = live.GetProperty("items").EnumerateArray().Select(PetApproval.FromItem).ToHashSet();
             foreach (var key in decisions.Keys.Where(key => !pending.Contains(key)).ToArray()) decisions.Remove(key);
         }
-        AttentionChanged?.Invoke(Attention, notify);
+        var readChanged = attention?.MarkViewed(owner.ViewedCompanionConversation, MarkResultsRead) == true;
+        AttentionChanged?.Invoke(Attention, notify, readChanged);
     }
 
     private PetOutputs.Target? SelectOutput(string expected, JsonElement item)
@@ -255,7 +265,7 @@ internal sealed class WindowsPets : IDisposable
                     if (!PetJson.MatchesSession(current, expected)) Reset(false);
                 });
             Changed?.Invoke();
-            AttentionChanged?.Invoke(Attention, false);
+            AttentionUpdated();
             RefreshAttention();
         }
         if (requested != null && identity != requested) throw new InvalidOperationException("identity_changed");

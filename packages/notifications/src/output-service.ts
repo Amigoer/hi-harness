@@ -41,6 +41,7 @@ interface Record extends OutputResult {
   sourceKey?: string;
   obligationKey?: string;
   notifiedVersion: number;
+  desktopOffer?: number;
   reservedAt?: string;
   /**
    * Conversation activity in the day after a background output was written. Presence and messages
@@ -179,6 +180,7 @@ function result(record: Record): OutputResult {
     fingerprint: _f,
     direct: _d,
     notifiedVersion: _n,
+    desktopOffer: _desktopOffer,
     reservedAt: _r,
 
     lastDeliverableDecision: _last,
@@ -1851,6 +1853,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           requiresAction: false,
           systemNotification: pending,
           outputRequestId: r.requestId,
+          ...(r.desktopOffer !== undefined && { outputOffer: r.desktopOffer }),
           outputChannels: pending
             ? ['companion_bubble', 'desktop_notification']
             : bubble
@@ -1959,6 +1962,9 @@ export function createOutputService(deps: OutputDependencies): OutputService {
               r.deferReason = 'quiet_hours';
               r.nextReviewAt = until;
               r.plannedWakeAt = until;
+              // No claim was granted. A later offer must be distinguishable even if
+              // the client misses the quiet snapshot or loses this response.
+              r.desktopOffer = (r.desktopOffer ?? 0) + 1;
               r.deliveries = r.deliveries.filter((d) => d !== pending);
               delete r.reservedAt;
               r.version++;

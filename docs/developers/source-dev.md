@@ -104,6 +104,8 @@ Switch agents while the app is in the background. The first snapshot should upda
 
 Restart during a notification cooldown. A saved reply should stay unread in Main Chat or its Goal without showing a bubble. Read it before cooldown ends and verify that it stays silent. Leave another reply unread and verify that it alerts once when eligible.
 
+Start quiet hours while a desktop claim is in flight. When quiet hours end, verify that an unread reply alerts once even if the client missed the silent snapshot. On Windows, hide the pet, read the reply in Main Chat, then leave the app in the background. It should stay silent. Turn system notifications off, receive another reply and turn them back on. Only new replies should trigger a notification.
+
 On Windows, return 403 or 409 for notification sync while the session stays valid. Check that both the draft and its retry ID survive. On macOS, return a malformed preview with a valid delivery ID. Verify a `failed` receipt and no bubble. Omit the preview on a separate claim and check that the snapshot summary appears.
 
 Send A and B while a run is active. Return a message ID with an `unknown` steering receipt for each. Retry B successfully, then retry A. Each retry should reuse its own client message ID. Sending A again after confirmation should use a new ID.

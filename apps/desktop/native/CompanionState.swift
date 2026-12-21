@@ -38,6 +38,7 @@ struct CompanionItem: Codable, Identifiable, Equatable {
     var conversationPurpose: String? = nil
     var outputRequestId: String? = nil
     var outputChannels: [String]? = nil
+    var outputOffer: Int? = nil
     var presentation: CompanionPresentation? = nil
     var isMainChat: Bool {
         if let presentation { return presentation.source == "main" }
@@ -73,7 +74,8 @@ struct CompanionItem: Codable, Identifiable, Equatable {
         }
     }
     var id: String { key }
-    var systemKey: String { "system:" + key }
+    // Reading is per message. Only a server-issued replacement offer permits another attempt.
+    var systemKey: String { "system:" + key + (outputOffer.map { ":offer:\($0)" } ?? "") }
     var canDismiss: Bool { kind == "failed" || kind == "unknown" }
     var canShowBubble: Bool {
         (requiresAction ? systemNotification : kind == "result") &&

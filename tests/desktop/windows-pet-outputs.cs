@@ -279,6 +279,159 @@ await deliveries.Deliver(restricted, true, Select, Post, default);
 await deliveries.Deliver(restricted, true, Select, Post, default);
 Check(claims.Count(id => id == "bubble-only") == 1);
 
+// A real offer withdrawn at claim time differs from an unknown receipt. Exercise
+// the same key through a quiet frame, a coalesced re-offer, and a remote read.
+object Offer(string key, int offer, bool silent = false, bool seen = false, string chat = "chat") => new {
+    key, kind = "result", title = "Reply", summary = key, conversationId = chat, seen, requiresAction = false,
+    createdAt = "2026-12-01T00:00:00Z", outputRequestId = Id(key), outputOffer = offer,
+    outputChannels = silent ? Array.Empty<string>() : new[] { "desktop_notification", "companion_bubble" },
+    systemNotification = !silent
+};
+var toastOn = true;
+var localReads = new HashSet<string>();
+var attempts = new List<string>();
+var alerts = new List<string>();
+var accepted = new List<string>();
+var currentFrame = Snapshot();
+Task<JsonElement> ToastRequest(string path, object? body, CancellationToken token) {
+    if (path == "/windows-host/attention") return Task.FromResult(currentFrame);
+    var key = names[path.Split('/')[3]];
+    var data = JsonSerializer.SerializeToElement(body);
+    if (path.EndsWith("/claim")) {
+        Check(data.GetProperty("channelId").GetString() == "desktop_notification");
+        attempts.Add(key);
+        if (key.StartsWith("quiet") && attempts.Count(k => k == key) == 1)
+            return Task.FromResult(JsonSerializer.SerializeToElement(new {}));
+        return Task.FromResult(JsonSerializer.SerializeToElement(new { deliveryId = key }));
+    }
+    Check(path.EndsWith("/receipt") && data.GetProperty("state").GetString() == "accepted");
+    accepted.Add(key);
+    return Task.FromResult(JsonSerializer.SerializeToElement(new {}));
+}
+PetOutputs.Target? Toast(JsonElement item) =>
+    !toastOn || PetSnapshot.IsResultRead(item, localReads.ToArray()) ? null :
+        new("desktop_notification", (result, _) => { alerts.Add(result.GetProperty("key").GetString()!); return true; });
+var hiddenFeed = new PetAttention(ToastRequest, Toast, () => true, _ => { }, default, UnexpectedSessionCheck);
+await hiddenFeed.Refresh();
+// Offer both native channels using the same keys as the later silent snapshot.
+currentFrame = Frame(Offer("quiet", 1), Offer("quiet-skip", 1), Offer("quiet-read", 1));
+await hiddenFeed.Refresh();
+await hiddenFeed.Refresh();
+Check(attempts.Count == 3 && alerts.Count == 0);
+currentFrame = Frame(Offer("quiet", 2, silent: true), Offer("quiet-skip", 1), Offer("quiet-read", 2, silent: true));
+await hiddenFeed.Refresh();
+currentFrame = Frame(Offer("quiet", 2), Offer("quiet-skip", 2), Offer("quiet-read", 2, seen: true));
+await hiddenFeed.Refresh();
+await hiddenFeed.Refresh();
+Check(attempts.Count == 5 && alerts.SequenceEqual(new[] { "quiet", "quiet-skip" }) && accepted.SequenceEqual(alerts));
+
+// A disabled notification consumes a desktop offer without attempting it.
+// Enabling notifications should affect only new offers.
+toastOn = false;
+currentFrame = Frame(Offer("disabled", 1));
+await hiddenFeed.Refresh();
+toastOn = true;
+await hiddenFeed.Refresh();
+currentFrame = Frame(Offer("disabled", 1), Offer("after-enable", 1));
+await hiddenFeed.Refresh();
+Check(!attempts.Contains("disabled") && alerts.Last() == "after-enable");
+
+// Disable, receive a reply and re-enable entirely between timer ticks. The
+// immediate baseline covers only currently offered toasts, not silent replies.
+toastOn = false;
+await hiddenFeed.ToastPreferenceChanged(false);
+currentFrame = Frame(Offer("between-polls", 1), Offer("still-cooling", 1, silent: true));
+toastOn = true;
+await hiddenFeed.ToastPreferenceChanged(true);
+Check(!attempts.Contains("between-polls"));
+currentFrame = Frame(Offer("between-polls", 1), Offer("still-cooling", 1), Offer("new-toast", 1));
+await hiddenFeed.Refresh();
+await hiddenFeed.Refresh();
+Check(!attempts.Contains("between-polls") && attempts.Count == 8);
+Check(alerts.TakeLast(2).SequenceEqual(new[] { "still-cooling", "new-toast" }));
+
+// Toggle during a read and while a claim is outstanding. The stale claim needs
+// a failed receipt, the queued toast must never claim, and bubbles stay live.
+var readingToast = new TaskCompletionSource<JsonElement>();
+var claimingToast = new TaskCompletionSource<JsonElement>();
+var toastStates = new List<string>();
+var toggleClaims = new List<string>();
+Task<JsonElement> ToggleRequest(string path, object? body, CancellationToken token) {
+    if (path == "/windows-host/attention") return readingToast.Task;
+    var key = names[path.Split('/')[3]];
+    if (path.EndsWith("/claim")) {
+        toggleClaims.Add(key);
+        return claimingToast.Task;
+    }
+    toastStates.Add(key + ":" + JsonSerializer.SerializeToElement(body).GetProperty("state").GetString());
+    return Task.FromResult(JsonSerializer.SerializeToElement(new {}));
+}
+var visible = false;
+var toggled = new PetAttention(ToggleRequest, item => visible ? Select(item) : Toast(item),
+    () => true, _ => { }, default, UnexpectedSessionCheck);
+readingToast.SetResult(Snapshot());
+await toggled.Refresh();
+toastOn = false;
+readingToast = new();
+var duringRead = toggled.Refresh();
+toastOn = true;
+await toggled.ToastPreferenceChanged(toastOn);
+var staleRead = readingToast;
+readingToast = new();
+readingToast.SetResult(Frame(Offer("stale", 1), Offer("between", 1)));
+staleRead.SetResult(Frame(Offer("stale", 1)));
+await duringRead;
+Check(toggled.Snapshot!.Value.GetProperty("items").GetArrayLength() == 2);
+await toggled.Refresh();
+Check(toggleClaims.Count == 0);
+foreach (var asBubble in new[] { false, true }) {
+    visible = asBubble;
+    var active = asBubble ? "active-bubble" : "active-toast";
+    readingToast = new();
+    readingToast.SetResult(asBubble ? Frame(Offer(active, 1)) : Frame(Offer(active, 1), Offer("queued-toast", 1)));
+    claimingToast = new();
+    var inFlight = toggled.Refresh();
+    Check(!inFlight.IsCompleted && toggleClaims.Last() == active);
+    toastOn = false;
+    await toggled.ToastPreferenceChanged(toastOn);
+    toastOn = true;
+    await toggled.ToastPreferenceChanged(toastOn);
+    claimingToast.SetResult(JsonSerializer.SerializeToElement(new { deliveryId = active }));
+    await inFlight;
+    await toggled.Refresh();
+}
+Check(toggleClaims.SequenceEqual(new[] { "active-toast", "active-bubble" }));
+Check(toastStates.SequenceEqual(new[] { "active-toast:failed", "active-bubble:accepted" }));
+
+// No companion window exists. A foreground change marks a cached goal; an
+// incoming silent main-chat result is marked while the conversation stays open.
+string? viewing = null;
+bool Mark(IEnumerable<JsonElement> results) {
+    var before = localReads.Count;
+    foreach (var result in results) localReads.Add(result.GetProperty("key").GetString()!);
+    return localReads.Count > before;
+}
+using var readScope = new CancellationTokenSource();
+PetAttention readFeed = null!;
+readFeed = new PetAttention(ToastRequest, Toast, () => viewing == null,
+    _ => readFeed.MarkViewed(viewing, Mark), readScope.Token, UnexpectedSessionCheck);
+currentFrame = Frame(Offer("goal", 1, silent: true, chat: "goal"), Offer("other", 1, silent: true, chat: "other"));
+await readFeed.Refresh();
+Check(!readFeed.MarkViewed(null, Mark) && localReads.Count == 0);
+Check(readFeed.MarkViewed("goal", Mark) && !readFeed.MarkViewed("goal", Mark));
+viewing = "chat";
+currentFrame = Frame(Offer("main", 1, silent: true), Offer("other", 1, silent: true, chat: "other"),
+    new { key = "approval", kind = "approval", conversationId = "chat", title = "Check", summary = "Check",
+        createdAt = "2026-12-01T00:00:00Z", requiresAction = true, systemNotification = false });
+await readFeed.Refresh();
+Check(localReads.SetEquals(new[] { "goal", "main" }));
+viewing = null;
+currentFrame = Frame(Offer("main", 2), Offer("goal", 2, chat: "goal"), Offer("other", 1, chat: "other"));
+await readFeed.Refresh();
+Check(attempts.Count == 9 && alerts.Last() == "other" && accepted.SequenceEqual(alerts));
+readScope.Cancel();
+Check(!readFeed.MarkViewed("other", Mark) && !localReads.Contains("other"));
+
 foreach (var status in new[] { System.Net.HttpStatusCode.Forbidden, System.Net.HttpStatusCode.Conflict,
     System.Net.HttpStatusCode.Unauthorized }) {
     using var scope = new CancellationTokenSource();

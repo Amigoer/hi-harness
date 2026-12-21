@@ -14,24 +14,34 @@ internal sealed class PetOutputs
 {
     internal sealed record Target(string Channel, Func<JsonElement, string?, bool> Present);
 
-    private readonly record struct Output(string Id, string Key);
+    private readonly record struct Output(string Id, string Key, int Offer);
     private static IEnumerable<JsonElement> Managed(JsonElement snapshot) =>
         snapshot.GetProperty("items").EnumerateArray().Where(item => item.TryGetProperty("outputRequestId", out _));
 
     private static Output Identity(JsonElement item) =>
-        new(item.GetProperty("outputRequestId").GetString()!, item.GetProperty("key").GetString()!);
+        new(item.GetProperty("outputRequestId").GetString()!, item.GetProperty("key").GetString()!,
+            item.TryGetProperty("outputOffer", out var offer) ? offer.GetInt32() : 0);
 
     private static bool Offered(JsonElement item, string channel) =>
         item.TryGetProperty("outputChannels", out var channels) &&
         channels.EnumerateArray().Any(c => c.GetString() == channel);
 
-    // Presence alone is not an offer. Remember actual attempts across the empty-channel
-    // snapshot published by a claim, bounded to the current attention window.
+    // Ordinary claim/receipt updates keep the same offer. Only the server can
+    // issue a replacement after deferral, even when sync skips the silent frame.
     private readonly HashSet<Output> evaluated = new();
     private readonly OrderedDictionary<Output, string> pending = new();
     private readonly Dictionary<Output, JsonElement> live = new();
     private bool delivering;
     private int interval;
+    private int toastInterval;
+
+    // A tray preference change must not cancel bubble work or discard unread items.
+    internal void InterruptToasts()
+    {
+        toastInterval++;
+        foreach (var (output, channel) in pending.ToArray())
+            if (channel == "desktop_notification") pending.Remove(output);
+    }
 
     // Stop queued work and settle outstanding claims even if the window becomes eligible again.
     internal void Interrupt()
@@ -42,7 +52,8 @@ internal sealed class PetOutputs
     }
 
     internal async Task Deliver(JsonElement snapshot, bool notify, Func<JsonElement, Target?> select,
-        Func<string, object, CancellationToken, Task<JsonElement>> post, CancellationToken token)
+        Func<string, object, CancellationToken, Task<JsonElement>> post, CancellationToken token,
+        bool notifyToasts = true)
     {
         var present = new HashSet<Output>();
         live.Clear();
@@ -61,10 +72,16 @@ internal sealed class PetOutputs
                 evaluated.Add(output);
                 continue;
             }
-            if (select(item) is { } target && Offered(item, target.Channel)) {
-                evaluated.Add(output);
-                pending[output] = target.Channel;
+            var target = select(item);
+            // An unavailable system notification is a silent decision. A bubble-only
+            // offer can still be evaluated when the hidden pet becomes visible.
+            if (target == null || (!notifyToasts && target.Channel == "desktop_notification")) {
+                if (Offered(item, "desktop_notification")) evaluated.Add(output);
+                continue;
             }
+            if (!Offered(item, target.Channel)) continue;
+            evaluated.Add(output);
+            pending[output] = target.Channel;
         }
         evaluated.IntersectWith(present);
         if (!notify) {
@@ -97,6 +114,7 @@ internal sealed class PetOutputs
         Func<string, object, CancellationToken, Task<JsonElement>> post, CancellationToken token)
     {
         var current = interval;
+        var currentToast = toastInterval;
         var route = "/windows-host/outputs/" + output.Id;
         using var claimTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         claimTimeout.CancelAfter(TimeSpan.FromSeconds(30));
@@ -109,7 +127,8 @@ internal sealed class PetOutputs
         var preview = hasPreview ? PetJson.ReadString(text) : null;
         string state;
         try {
-            state = current == interval && (!hasPreview || preview != null) &&
+            state = current == interval && (target.Channel != "desktop_notification" || currentToast == toastInterval) &&
+                (!hasPreview || preview != null) &&
                 live.TryGetValue(output, out var item) && target.Present(item, preview)
                 ? "accepted" : "failed";
         } catch (Exception ex) {
