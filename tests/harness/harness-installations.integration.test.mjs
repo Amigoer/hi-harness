@@ -94,6 +94,8 @@ test('dsh install reuses a verified prerelease and shares its probe across concu
 
   const manager = createHarnessInstallations(dir, dir);
   const expected = { command, args: [script], version: '0.2.1-rc.1' };
+  assert.equal(await manager.hasEntry('dsh'), true);
+  await assert.rejects(stat(trace), { code: 'ENOENT' });
   assert.deepEqual(await manager.discover('dsh', true), expected);
   await writeFile(trace, '');
   const first = manager.install('dsh');

@@ -654,12 +654,6 @@ async function startWithProvider(
         sameToken(account.token, credential),
     );
   };
-  const authenticateAccount = async (
-    token: string,
-  ): Promise<{ account: AccountRequestContext; providerId?: string }> => {
-    const { account, providerId } = await authenticateAccountDetailed(token);
-    return { account, ...(providerId ? { providerId } : {}) };
-  };
   const defaultSkillSync = dependencies.syncDefaultSkills;
   const defaultSkillSyncReadyAfter = new Map<string, number>();
   const defaultSkillSyncStop = new AbortController();
@@ -690,11 +684,17 @@ async function startWithProvider(
       })
       .finally(() => defaultSkillSyncReadyAfter.set(key, nextRefresh));
   }
+  // Keep the authenticated session kind on the request, never in the wire identity.
+  const historySession = Symbol('historySession');
   const authenticateResolved = async (
-    account: AccountRequestContext,
-    providerId: string | undefined,
+    {
+      account,
+      providerId,
+      authKind,
+      device,
+    }: Awaited<ReturnType<typeof authenticateAccountDetailed>>,
     agentId?: string,
-  ): Promise<RequestContext> => {
+  ) => {
     const context = await agents.resolve(account, agentId);
     if (defaultSkillSync && defaultSkillSync.providerId === providerId) {
       try {
@@ -711,22 +711,21 @@ async function startWithProvider(
     await publishNative(context);
     await resumeAgent(context);
     dependencies.monitoring?.identify(context);
-    return context;
+    return { ...context, [historySession]: device?.grantSource ?? authKind };
   };
   const authenticate = async (token: string, agentId?: string): Promise<RequestContext> => {
-    const { account, providerId } = await authenticateAccount(token);
-    return authenticateResolved(account, providerId, agentId);
+    return authenticateResolved(await authenticateAccountDetailed(token), agentId);
   };
   // Direct-access Gateway accepts ONLY active device-bound sessions on both HTTP and WSS.
   const directAuthenticate = async (
     session: AuthenticatedSession,
     agentId?: string,
   ): Promise<RequestContext> => {
-    const { account, providerId, authKind } = await verifyAccountSession(session);
-    if (authKind !== 'device_session') {
+    const identity = await verifyAccountSession(session);
+    if (identity.authKind !== 'device_session') {
       throw new ApplicationError('unauthenticated', 'Device session required');
     }
-    return authenticateResolved(account, providerId, agentId);
+    return authenticateResolved(identity, agentId);
   };
   const authorizeLocal = async (context: RequestContext): Promise<void> => {
     if (
@@ -2774,20 +2773,40 @@ async function startWithProvider(
       },
     });
     let stopping: Promise<void> | undefined;
-    // Only the local desktop owner may use the OS user's OpenCode credentials and history.
-    // Re-evaluate the owner on restore so changing the Gateway configuration cannot grant access.
-    async function useHostOpenCode(scope: DataScope) {
-      if (!privateGatewayLocal || dependencies.authenticate || config.accounts.length !== 1)
+    // Direct and Hub are separate listeners. Only a private, single-owner base Gateway
+    // can authorize use of the service host's files.
+    const hostOwner =
+      privateGatewayLocal &&
+      !dependencies.authenticate &&
+      config.accounts.length === 1 &&
+      config.accounts[0]?.manageHarnesses === true
+        ? config.accounts[0]
+        : undefined;
+    // Keep use of OpenCode credentials restricted to the configured local identity.
+    async function canUseHostHistory(scope: DataScope) {
+      if (!hostOwner || hostOwner.tenantId !== scope.tenantId) return false;
+      return (await activeLocalAccount(hostOwner)).accountId === scope.accountId;
+    }
+    async function canReferenceHostFiles(request: RequestContext) {
+      const { scope, principalId } = request;
+      if (!hostOwner || principalId !== scope.accountId || request.delegationRef) return false;
+      const session = historySession in request ? request[historySession] : undefined;
+      if (session === 'local_static') return canUseHostHistory(scope);
+      if (session !== 'account_session' && session !== 'pairing') return false;
+      // A credential-backed guest transfer keeps the original ID and rotates the next guest.
+      if (scope.tenantId === hostOwner.tenantId && scope.accountId === hostOwner.accountId)
+        return true;
+      // Independent sign-up alone is not proof of ownership. Require a pairing approved
+      // on this host, and never supersede a guest space already claimed by another account.
+      if (
+        !configuredGuest ||
+        (await storage.accounts.currentGuestId(hostOwner.tenantId)) !== hostOwner.accountId
+      )
         return false;
-      const account = await activeLocalAccount(config.accounts[0]!);
-      return (
-        account.manageHarnesses === true &&
-        account.tenantId === scope.tenantId &&
-        account.accountId === scope.accountId
-      );
+      return (await remoteAccessManager?.isPairedOwner(request)) ?? false;
     }
     const localRuntimes: RuntimeServiceHandle['localRuntimes'] = nativeRuntime && {
-      useHostOpenCode,
+      useHostOpenCode: canUseHostHistory,
       async connection(scope: DataScope) {
         const context = await agents.resolve(
           { scope, principalId: scope.accountId, requestId: randomUUID(), traceId: randomUUID() },
@@ -2923,7 +2942,10 @@ async function startWithProvider(
                 'forbidden',
                 'Only the account owner can inspect its native login',
               );
-            return dependencies.openCodeSetup!(context.scope, await useHostOpenCode(context.scope));
+            return dependencies.openCodeSetup!(
+              context.scope,
+              await canUseHostHistory(context.scope),
+            );
           },
         }),
         setupStatus: (kind, canManage) =>
@@ -3002,7 +3024,10 @@ async function startWithProvider(
                     sessionReferences: createSessionReferenceService({
                       root: join(config.storage.dataRoot, 'session-references'),
                       providers: async (request) => [
-                        ...nativeRuntime!.referenceProviders(request),
+                        ...nativeRuntime!.referenceProviders(
+                          request,
+                          await canReferenceHostFiles(request),
+                        ),
                         ...((await dependencies.referenceSources?.(request, ingestion?.channels)) ??
                           []),
                       ],

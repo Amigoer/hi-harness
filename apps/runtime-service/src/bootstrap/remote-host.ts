@@ -327,6 +327,16 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
   return {
     host,
     forget,
+    async isPairedOwner(owner: AccountRequestContext) {
+      // Pairing requires both an account and the local host credential. Shared hosts
+      // cannot infer a single owner from bindings for different accounts.
+      const paired = [...bindings.values()];
+      if (!paired.every((binding) => sameOwner(binding, owner))) return false;
+      for (const binding of paired) {
+        if (await activeBinding(binding)) return true;
+      }
+      return false;
+    },
     invite(owner: RequestContext, input: Parameters<typeof host.createPairInvite>[0]) {
       return serialize(async () => {
         if (stopped) denied();

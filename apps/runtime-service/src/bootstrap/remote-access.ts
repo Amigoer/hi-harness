@@ -185,6 +185,11 @@ export async function createRemoteAccessManager(
       throw new ApplicationError('unavailable', 'Encrypted transport is inactive');
     return builtin;
   }
+  async function existingHost() {
+    if (!builtin && !starting && !(await isLocalRegularFile(join(directory, 'host.json'))))
+      return undefined;
+    return ensureHost();
+  }
   const management: NonNullable<GatewayDependencies['encryptedDevices']> = {
     get hubEnabled() {
       return enabled;
@@ -235,9 +240,7 @@ export async function createRemoteAccessManager(
       };
     },
     async profiles(owner) {
-      if (!builtin && !starting && !(await isLocalRegularFile(join(directory, 'host.json'))))
-        return new Map();
-      return (await ensureHost()).profiles(owner);
+      return (await existingHost())?.profiles(owner) ?? new Map();
     },
     async rename(owner, id, alias) {
       return (await ensureHost()).rename(owner, id, alias);
@@ -247,6 +250,9 @@ export async function createRemoteAccessManager(
     startIfEnabled,
     management,
     encryptedDirect,
+    async isPairedOwner(owner: AccountRequestContext) {
+      return (await existingHost())?.isPairedOwner(owner) ?? false;
+    },
     getStatus: () => ({
       enabled: !!agent,
       state,

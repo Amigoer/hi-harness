@@ -6,8 +6,8 @@ import { createServer } from 'node:http';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { directChannel } from '../support/direct-channel.mjs';
 import { desktopAccounts } from '../../apps/desktop/dev/accounts.mjs';
@@ -25,6 +25,39 @@ import {
 } from '../../packages/secure-transport/dist/index.js';
 
 const secret = () => randomBytes(32).toString('hex');
+
+const referenceIds = ['claude-code:claude-code', 'antigravity:antigravity', 'gemini:gemini'];
+
+async function writeOwnerHistory(t, dir, app) {
+  for (const key of ['CLAUDE_CONFIG_DIR', 'GEMINI_CLI_HOME']) {
+    const previous = process.env[key];
+    process.env[key] = dir;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  async function log(path, ...rows) {
+    const file = join(dir, path);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+  }
+  await log('projects/example/history.jsonl', {
+    type: 'user',
+    message: { content: 'Owner question' },
+  });
+  await log(join(app, 'brain/history/.system_generated/logs/transcript_full.jsonl'), {
+    type: 'USER_INPUT',
+    source: 'USER_EXPLICIT',
+    status: 'DONE',
+    content: 'Owner question',
+  });
+  await log(
+    '.gemini/tmp/work/chats/session-example.jsonl',
+    { sessionId: 'history' },
+    { type: 'user', id: 'u', content: 'Owner question' },
+  );
+}
 
 async function fixture(t, direct, legacy = undefined) {
   const dir = await mkdtemp(join(tmpdir(), 'hh-connectors-'));
@@ -78,6 +111,7 @@ async function fixture(t, direct, legacy = undefined) {
   if (!direct) relay = await startHubRelayServer({ host: '127.0.0.1', port: 0 });
   // Register the same chat routes Mobile uses. Debug execution only serves the core conversation API.
   const runtimeConfigPath = join(dir, 'profiles.json');
+  if (!legacy) await writeOwnerHistory(t, dir, direct ? 'antigravity-cli' : 'antigravity');
   await writeFile(
     runtimeConfigPath,
     JSON.stringify({
@@ -91,6 +125,19 @@ async function fixture(t, direct, legacy = undefined) {
             resolve('packages/harness-driver-claude-code/tests/fixtures/mock-claude.mjs'),
           ],
         },
+        {
+          profileId: 'antigravity',
+          kind: 'antigravity',
+          cwd: dir,
+          commandArgs: ['--gemini-dir', dir],
+        },
+        {
+          profileId: 'isolated',
+          kind: 'antigravity',
+          cwd: dir,
+          commandArgs: ['--gemini-dir', dir, '--app-data-dir', 'empty'],
+        },
+        { profileId: 'gemini', kind: 'gemini', cwd: dir },
       ],
     }),
   );
@@ -115,7 +162,12 @@ async function fixture(t, direct, legacy = undefined) {
       },
       storage: { dataRoot: dir },
       accounts: [
-        { tenantId: 'local', accountId: 'local-user', token: host, manageHarnesses: true },
+        {
+          tenantId: direct ? 'desktop-test' : 'local',
+          accountId: 'local-user',
+          token: host,
+          manageHarnesses: true,
+        },
       ],
       agent: { config: { workspaceRoot: join(dir, 'agents') } },
       pluginCatalog: catalog,
@@ -178,10 +230,10 @@ async function fixture(t, direct, legacy = undefined) {
       assert.equal(service.hubAccess.getStatus().connected, true);
     }
   }
-  async function register(name, transferGuest) {
+  async function register(name, transferGuest, password = secret()) {
     await request('/hh-account/register', {
       username: name + '@example.com',
-      password: secret(),
+      password,
       ...(transferGuest ? { transferGuest } : {}),
     });
     return (await session()).account;
@@ -225,6 +277,9 @@ async function fixture(t, direct, legacy = undefined) {
     api,
     invite,
     register,
+    get url() {
+      return service.url;
+    },
     connect,
     start,
     missingCredential,
@@ -252,6 +307,7 @@ for (const direct of [false, true]) {
       label + ' through desktop proxy, ' + (upgrade ? 'retained guest data' : 'independent email'),
       { timeout: 45000 },
       async (t) => {
+        const runtime = await fixture(t, direct);
         const {
           guest,
           getMain,
@@ -262,13 +318,20 @@ for (const direct of [false, true]) {
           connect,
           start,
           missingCredential,
-        } = await fixture(t, direct);
+        } = runtime;
         const initial = await getMain();
         await connect();
         await api('devices/pairing', { transport: direct ? 'direct-e2ee' : 'hub' }, 403);
         assert.deepEqual((await api('devices')).items, []);
-        const owner = await register('owner', upgrade ? guest.account.accountId : undefined);
+        const password = secret();
+        const owner = await register(
+          'owner',
+          upgrade ? guest.account.accountId : undefined,
+          password,
+        );
         assert.equal(owner.accountId === guest.account.accountId, upgrade);
+        const desktopSources = async () => (await api('chat/references')).map((s) => s.id);
+        assert.deepEqual(await desktopSources(), upgrade ? referenceIds : []);
         const main = await getMain();
         if (upgrade) assert.equal(initial.conversationId, main.conversationId);
         await connect();
@@ -320,6 +383,18 @@ for (const direct of [false, true]) {
         assert.ok(agents.items.length);
         assert.equal((await phone.gateway.main()).conversationId, main.conversationId);
         const chat = createChatClient(phone, { includeEvents: true });
+        assert.deepEqual(await desktopSources(), referenceIds);
+        assert.deepEqual(
+          (await chat.referenceSources()).map((s) => s.id),
+          referenceIds,
+        );
+        for (const sourceId of referenceIds) {
+          const input = { sourceId, id: 'history' };
+          const page = await chat.referenceSessions({ sourceId });
+          assert.equal(page.items[0].title, 'Owner question');
+          assert.equal((await api('chat/references/list', { sourceId })).items[0].id, input.id);
+          assert.match((await chat.prepareReference(input)).contextText, /Owner question/);
+        }
         const info = await chat.mainConversation();
         assert.equal(info.conversationId, main.conversationId);
         assert.equal(
@@ -361,6 +436,11 @@ for (const direct of [false, true]) {
         const restart = saveIdentity();
         const other = await register('other');
         assert.notEqual(other.accountId, owner.accountId);
+        assert.deepEqual(await desktopSources(), []);
+        for (const sourceId of referenceIds) {
+          await api('chat/references/list', { sourceId }, 404);
+          await api('chat/references/prepare', { sourceId, id: 'history' }, 404);
+        }
         assert.deepEqual((await api('devices')).items, []);
         assert.equal(
           (await api('devices/' + grant.deviceId + '/rename', { alias: 'unauthorized' })).device,
@@ -368,6 +448,16 @@ for (const direct of [false, true]) {
         );
         assert.equal((await first.chat.request('/v1/me')).accountId, owner.accountId);
         assert.equal((await api('devices/' + grant.deviceId + '/revoke', {})).revoked, false);
+        const secondPair = await pairEncryptedMobileDevice((await ticket()).pairingUri, {
+          ...policy,
+          deviceName: 'Other account',
+        });
+        const secondPhone = await createMobileEncryptedTransport({ ...secondPair, ...policy }, {});
+        t.after(() => secondPhone.close());
+        assert.deepEqual(await createChatClient(secondPhone).referenceSources(), []);
+        assert.deepEqual(await desktopSources(), []);
+        const [otherGrant] = (await api('devices')).items;
+        assert.equal((await api('devices/' + otherGrant.deviceId + '/revoke', {})).revoked, true);
         assert.equal((await restart()).account.accountId, owner.accountId);
         await connect();
         const restored = parseHubPairingUri((await ticket()).pairingUri, policy);
@@ -377,6 +467,10 @@ for (const direct of [false, true]) {
         const address = restored.directUrl ?? restored.relayUrl;
         const sec = await open(address);
         assert.equal((await sec.chat.request('/v1/auth/session')).device.deviceId, grant.deviceId);
+        assert.deepEqual(
+          (await sec.chat.request('/v1/chat/references')).map((s) => s.id),
+          referenceIds,
+        );
         const ready = Promise.withResolvers(),
           closed = Promise.withResolvers();
         sec.sync(undefined, { message: ready.resolve, error: ready.reject, close: closed.resolve });
@@ -384,6 +478,7 @@ for (const direct of [false, true]) {
         await missingCredential();
         assert.equal((await api('devices/' + grant.deviceId + '/revoke', {})).revoked, true);
         await closed.promise;
+        assert.deepEqual(await desktopSources(), upgrade ? referenceIds : []);
         assert.deepEqual((await api('devices')).items, []);
         await assert.rejects(
           sec.chat.request('/v1/client/device-profile', 'POST', { deviceName: 'revoked' }),
@@ -428,6 +523,24 @@ for (const direct of [false, true]) {
           renewed.chat.request('/v1/devices/pairing', 'POST', { transport: 'hub' }),
           { status: 404 },
         );
+        // A password-only device does not inherit another device's pairing.
+        const login = await fetch(runtime.url + '/v1/devices/login', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            username: 'owner@example.com',
+            password,
+            deviceName: 'Unpaired',
+            platform: 'ios',
+          }),
+        });
+        assert.equal(login.status, 200);
+        const { token } = await login.json();
+        const sources = await fetch(runtime.url + '/v1/chat/references', {
+          headers: { authorization: 'Bearer ' + token },
+        });
+        assert.equal(sources.status, 200);
+        assert.deepEqual(await sources.json(), []);
       },
     );
 }
