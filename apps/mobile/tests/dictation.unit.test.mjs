@@ -380,6 +380,19 @@ async function verifyDictation(t, platform) {
   const quickTap = id;
   await act(async () => hold.onResponderRelease(finger(790, 201, 1100)));
   assert.ok(calls.some(([kind, token]) => kind === 'cancel' && token === quickTap));
+  // The recognizer can replace a spoken number in place before release.
+  await begin();
+  for (const partial of ['五', '五三', '530']) {
+    await event('partial', partial);
+    assert.ok(displayed.has(partial));
+  }
+  assert.equal(changes.at(-1), 'Hello world');
+  await act(async () => hold.onResponderRelease(finger(790)));
+  await event('final', '530');
+  assert.equal(changes.at(-1), '530');
+  assert.deepEqual(sends, ['Hello world']);
+  await event('ready');
+  await render('', 'main', { pendingAttachments: [] });
   await begin();
   await event('partial', 'Another message');
   await act(async () => hold.onResponderRelease(finger(790)));
@@ -443,6 +456,6 @@ async function verifyDictation(t, platform) {
   }
   await render('Covered', null);
   assert.equal(actions.has('chat.dictate'), false);
-  assert.deepEqual(changes, [draft, more, 'Hello world', 'Another message']);
+  assert.deepEqual(changes, [draft, more, 'Hello world', '530', 'Another message']);
   assert.deepEqual(sends, ['Hello world', 'steer']);
 }
