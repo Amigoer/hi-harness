@@ -3,11 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 
-function loadSearchModule() {
-  const source = readFileSync(
-    new URL('../src/renderer/pages/chat/conversation-search.ts', import.meta.url),
-    'utf8',
-  );
+function loadRendererModule(path, require) {
+  const source = readFileSync(new URL('../src/renderer/' + path, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
@@ -15,9 +12,11 @@ function loadSearchModule() {
     },
   });
   const mod = { exports: {} };
-  new Function('exports', 'module', outputText)(mod.exports, mod);
+  new Function('exports', 'module', 'require', outputText)(mod.exports, mod, require);
   return mod.exports;
 }
+
+const loadSearchModule = () => loadRendererModule('pages/chat/conversation-search.ts');
 
 const {
   cleanSearchSnippet,
@@ -67,7 +66,9 @@ test('fuseHybridConversationHits merges local title, BM25 recent messages, and v
     ],
   };
 
+  ctx.sidechats.push({ ...ctx.sidechats[0], conversationId: 'legacy', external: true });
   const local = buildLocalConversationHits('启动', ctx);
+  assert.ok(!local.some((hit) => hit.conversationId === 'legacy'));
   const recent = [
     {
       conversation: { sourceKind: 'agent-main', connectionId: 'main', conversationId: 'sc-1' },
@@ -104,7 +105,12 @@ test('fuseHybridConversationHits merges local title, BM25 recent messages, and v
     },
   ];
 
+  recent.push({
+    ...recent[0],
+    conversation: { ...recent[0].conversation, conversationId: 'legacy' },
+  });
   const fused = fuseHybridConversationHits(local, recent, memory, ctx);
+  assert.ok(!fused.some((hit) => hit.conversationId === 'legacy'));
   assert.equal(fused[0].conversationId, 'sc-1');
   assert.ok(fused[0].matchKinds.includes('title'));
   assert.ok(fused[0].matchKinds.includes('keyword'));
@@ -345,6 +351,11 @@ test('ConversationSearchPalette pressing Enter after changing query A to B ignor
     if (id === 'react-dom') return { createPortal: (node) => node };
     if (id.endsWith('locale.js')) return { t: (k) => k, useDesktopLanguage: () => 'en-US' };
     if (id.endsWith('conversation-search.js')) return searchModule;
+    if (id.endsWith('use-backdrop-dismiss.js'))
+      return loadRendererModule('ui/use-backdrop-dismiss.ts', (name) => {
+        assert.equal(name, 'react');
+        return hooks;
+      });
     if (id.endsWith('chat-timeline.js')) return { sidechatDisplayTitle: (s) => s.title || '' };
     if (id.endsWith('harness-settings.js')) return { runtimeIcons: {} };
     if (id.endsWith('chat-client.js'))

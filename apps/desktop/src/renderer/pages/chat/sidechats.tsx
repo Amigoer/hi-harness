@@ -195,7 +195,6 @@ export function Sidechats({
   const [workingOpen, setWorkingOpen] = useState(true);
   const [settledOpen, setSettledOpen] = useState(true);
   const [settledLimit, setSettledLimit] = useState(15);
-  const [externalOpen, setExternalOpen] = useState(false);
   const [inbox, setInbox] = useState(new Map<string, InboxEntry>());
   const selected = useRef(selectedId);
 
@@ -256,12 +255,7 @@ export function Sidechats({
   }
 
   function isSessionSettled(session: SidechatSummary): boolean {
-    if (
-      session.archived ||
-      session.external ||
-      session.status === 'running' ||
-      session.status === 'attention'
-    )
+    if (session.archived || session.status === 'running' || session.status === 'attention')
       return false;
     const override = settledOverrides[session.conversationId];
     if (override !== undefined) return override;
@@ -672,7 +666,10 @@ export function Sidechats({
   const needle = query.trim().toLocaleLowerCase();
   const matches = (title: string) =>
     sidechatDisplayTitle(title).toLocaleLowerCase().includes(needle);
-  const sessions = workspace?.sessions.filter((session) => session.archived === showArchived) ?? [];
+  const sessions =
+    workspace?.sessions.filter(
+      (session) => !session.external && session.archived === showArchived,
+    ) ?? [];
   const folders = workspace?.folders ?? [];
   const listEmpty =
     !sessions.some((session) => matches(session.title)) &&
@@ -800,7 +797,6 @@ export function Sidechats({
   const activeItems: SidechatSummary[] = [];
   const workingItems: SidechatSummary[] = [];
   const settledItems: SidechatSummary[] = [];
-  const externalItems: SidechatSummary[] = [];
   const returnAt = (session: SidechatSummary) =>
     inbox.get(session.conversationId)?.inboxReturnAt ?? 0;
   const sessionStatusKind = (session: SidechatSummary) => {
@@ -863,7 +859,6 @@ export function Sidechats({
     if (!matches(session.title)) continue;
     const settled = !showArchived && isSessionSettled(session);
     if (showArchived) activeItems.push(session);
-    else if (session.external) externalItems.push(session);
     else if (session.status === 'running') workingItems.push(session);
     else if (settled) settledItems.push(session);
     else activeItems.push(session);
@@ -913,14 +908,14 @@ export function Sidechats({
 
       return (
         <div
-          className={`sidechat-row sidechat-t3-card${hasCodeMeta ? ' is-rich' : ' is-compact'}${session.external ? ' is-external' : ''}${settled ? ' is-settled' : ''}`}
+          className={`sidechat-row sidechat-t3-card${hasCodeMeta ? ' is-rich' : ' is-compact'}${settled ? ' is-settled' : ''}`}
           data-status={statusKind}
           key={session.conversationId}
         >
           <button
             type="button"
             className="sidechat-open"
-            draggable={canDrag && !session.external}
+            draggable={canDrag}
             data-dragging={
               (dragged?.kind === 'session' && dragged.id === session.conversationId) || undefined
             }
@@ -937,7 +932,7 @@ export function Sidechats({
             }
             disabled={opening}
             onContextMenu={(event) => {
-              if (session.external || !canDrag) return;
+              if (!canDrag) return;
               event.preventDefault();
               const anchor = event.currentTarget;
               const rect = anchor.getBoundingClientRect();
@@ -949,7 +944,6 @@ export function Sidechats({
             }}
             onKeyDown={(event) => {
               if (
-                session.external ||
                 !canDrag ||
                 !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
               )
@@ -1035,43 +1029,41 @@ export function Sidechats({
               </span>
             )}
           </button>
-          {!session.external && (
-            <div className="sidechat-row-actions-group">
-              {!settled &&
-                !session.archived &&
-                session.status !== 'running' &&
-                session.status !== 'attention' && (
-                  <button
-                    type="button"
-                    className="icon-button sidechat-row-settle"
-                    aria-label={t('desktop.sidechats.settle')}
-                    data-ui-tooltip={t('desktop.sidechats.settle')}
-                    onClick={() => settleSession(session)}
-                  >
-                    <Icon name="check" />
-                  </button>
-                )}
-              <button
-                type="button"
-                className="icon-button sidechat-row-actions"
-                aria-label={t('desktop.sidechats.manageSession', {
-                  title: sidechatDisplayTitle(session.title),
-                })}
-                disabled={!canDrag}
-                onClick={(event) =>
-                  setEdit({ kind: 'session', session, anchor: event.currentTarget })
-                }
-              >
-                <Icon name="more" />
-              </button>
-            </div>
-          )}
+          <div className="sidechat-row-actions-group">
+            {!settled &&
+              !session.archived &&
+              session.status !== 'running' &&
+              session.status !== 'attention' && (
+                <button
+                  type="button"
+                  className="icon-button sidechat-row-settle"
+                  aria-label={t('desktop.sidechats.settle')}
+                  data-ui-tooltip={t('desktop.sidechats.settle')}
+                  onClick={() => settleSession(session)}
+                >
+                  <Icon name="check" />
+                </button>
+              )}
+            <button
+              type="button"
+              className="icon-button sidechat-row-actions"
+              aria-label={t('desktop.sidechats.manageSession', {
+                title: sidechatDisplayTitle(session.title),
+              })}
+              disabled={!canDrag}
+              onClick={(event) =>
+                setEdit({ kind: 'session', session, anchor: event.currentTarget })
+              }
+            >
+              <Icon name="more" />
+            </button>
+          </div>
         </div>
       );
     });
 
   function section(
-    kind: 'working' | 'settled' | 'externalCli',
+    kind: 'working' | 'settled',
     items: SidechatSummary[],
     open: boolean,
     setOpen: (value: boolean) => void,
@@ -1246,7 +1238,7 @@ export function Sidechats({
             tone="danger"
             timeout={0}
             action={{
-              children: t('first.retry'),
+              children: t('desktop.sidechats.refreshList'),
               onPress: () => void refresh(),
             }}
           >
@@ -1279,7 +1271,6 @@ export function Sidechats({
               >
                 {section('working', workingItems, workingOpen, setWorkingOpen)}
                 {section('settled', settledItems, settledOpen, setSettledOpen)}
-                {section('externalCli', externalItems, externalOpen, setExternalOpen)}
               </div>
             )}
             {settleToast && (

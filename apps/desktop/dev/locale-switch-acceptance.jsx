@@ -865,7 +865,7 @@ async function verify() {
       return;
     }
     if (mode === 'confirmation') {
-      await verifyToast(failConfirmation, /Couldn’t confirm submission/, /未确认提交结果/);
+      await verifyToast(failConfirmation, /Your reply is still here/, /答复已保留/);
       assert(
         item('dialog[open] button', '重试同一答复'),
         'Dismissing a toast changed the retry action',

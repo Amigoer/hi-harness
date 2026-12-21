@@ -102,6 +102,7 @@ private final class CompanionSpeechPanel: NSPanel {
     private var sessionTask: Task<Void, Never>?
     private var budgetTask: Task<Void, Never>?
     private var budgetCheck: Task<Void, Never>?
+    private var readTask: Task<Void, Never>?
     private var panel: NSPanel?
     var panelIsKey: Bool { panel?.isVisible == true && panel?.isKeyWindow == true }
     private var panelClickMonitors: [Any] = []
@@ -245,6 +246,7 @@ private final class CompanionSpeechPanel: NSPanel {
         delivery?.close(); delivery = nil
         budgetTask?.cancel(); budgetTask = nil
         budgetCheck?.cancel(); budgetCheck = nil
+        readTask?.cancel(); readTask = nil
         chat.reset()
         resetApprovals()
     }
@@ -407,7 +409,24 @@ private final class CompanionSpeechPanel: NSPanel {
         if !preview { clearResolvedNotifications() }
     }
     func markResultsRead() {
-        for item in items where !item.requiresAction { ledger.markSeen(item.key) }
+        let results = items.filter { !$0.requiresAction }
+        for item in results { ledger.markSeen(item.key) }
+        if !preview, let accounts, !results.isEmpty {
+            let groups = Dictionary(grouping: results, by: \.conversationId)
+            let previous = readTask, current = generation
+            readTask = Task { [weak self] in
+                await previous?.value
+                for (conversationId, group) in groups {
+                    let ids = group.compactMap(\.messageId)
+                    for offset in stride(from: 0, to: ids.count, by: 100) {
+                        guard self?.generation == current, !Task.isCancelled else { return }
+                        let body: [String: Any] = ["conversationId": conversationId, "messageIds": Array(ids.dropFirst(offset).prefix(100))]
+                        // Local state remains usable while disconnected. Visible rows resend receipts.
+                        _ = try? await accounts.request("/v1/notifications/read", post: true, body: body, timeout: 8)
+                    }
+                }
+            }
+        }
         items = ledger.visible(allItems); saveLedger(); if !preview { clearResolvedNotifications() }
     }
     func dismissReminder(_ item: CompanionItem) {

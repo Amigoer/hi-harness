@@ -1,3 +1,5 @@
+import { useVisibleReceipts } from '../../host/use-visible-receipts.js';
+import { useBackdropDismiss } from '../../ui/use-backdrop-dismiss.js';
 import { UiTooltip } from '../../ui/ui-tooltip.js';
 import type { NavigationIntentGuard } from './conversation-search.js';
 import { ForkIcon, useSidechatFork } from './sidechat-fork.js';
@@ -33,18 +35,13 @@ import { GoalStatusChip } from '../goals/goal-status-chip.js';
 import { Chip } from '@heroui/react/chip';
 import './attachments.css';
 import { RunProgressBubble } from './run-progress-bubble.js';
-import {
-  ExternalSessionDetails,
-  ManagedSidechatRunSummary,
-  SidechatDrilldownLinks,
-  readExternalCodexDetail,
-} from './external-session-details.js';
+import { ManagedSidechatRunSummary, SidechatDrilldownLinks } from './sidechat-run-summary.js';
 import { projectMonogram, projectTone } from './project-picker.js';
 import { runtimeIcons } from '../harnesses/harness-settings.js';
 import { currentRunProgress, progressLabel, runToolLabel } from './run-progress.js';
 import { toolFailure, runToolNotice } from '../diagnostics/tool-diagnostics.js';
+import { attachmentImage, ChatImage } from './chat-image.js';
 import {
-  ChatImage,
   attachmentMarkdown,
   chooseChatFiles,
   attachmentRequest,
@@ -264,7 +261,7 @@ type SubmittedMessage = {
   conversationId: string;
   clientMessageId: string;
   message: ChatMessage;
-  status?: string | { pluginProgress: MessageKey };
+  status?: MessageKey | { pluginProgress: MessageKey } | { pluginError: MessageKey };
 };
 const active = (
   chat?: ChatSnapshot,
@@ -296,7 +293,7 @@ const runStatus: Record<ConversationRunStatus, { text: MessageKey; tone: string 
     tone: 'grey',
   },
   unknown_outcome: {
-    text: 'desktop.chat.unconfirmed',
+    text: 'desktop.chat.incompleteOutcome',
     tone: 'grey',
   },
 };
@@ -541,6 +538,7 @@ export function RunModal({
   const settings = useContext(SettingsDetailContext);
   const displayText = hideSidechatSystemText ? stripSidechatSystemText : (text: string) => text;
   const dialog = useRef<HTMLDialogElement>(null);
+  const backdrop = useBackdropDismiss(onClose);
   const st = runStatus[run.status];
   const active = ['starting', 'running', 'awaiting_approval'].includes(run.status);
   const steps = buildSteps(run).map((step) => ({
@@ -803,9 +801,7 @@ export function RunModal({
         event.stopPropagation();
         onClose();
       }}
-      onClick={(event) => {
-        if (event.target === dialog.current) onClose();
-      }}
+      {...backdrop}
     >
       {content}
     </dialog>
@@ -1000,7 +996,6 @@ export function ChatView({
     errorText(error) ||
     (showRuntimeErrorInChat && runtimeFailure !== missingAssistant ? runtimeError : '');
   const historyKind = chat?.purpose === 'history' ? chat.kind : undefined;
-  const externalDetail = historyKind ? readExternalCodexDetail(chat?.extensions) : undefined;
   const permissions = chat?.kind === 'antigravity' ? antigravityPermissionLabels : permissionLabels;
   const runHistoryList = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -1626,6 +1621,10 @@ export function ChatView({
     (item) => item.conversationId === chat?.conversationId,
   );
   const persistedMessageIds = new Set(chat?.messages.map((message) => message.id));
+  const readMessage = useVisibleReceipts(scopeKey, !hidden && !attention, {
+    kind: 'speak',
+    conversationId: chat?.conversationId,
+  });
   const displayMessages = useMemo(() => {
     const messages = chat?.messages ?? [];
     const extra = submittedMessages.filter(
@@ -1872,7 +1871,7 @@ export function ChatView({
       void client
         .sidechats()
         .then((ws) => {
-          if (active) setMainSidechatIndex(ws.sessions.filter((s) => !s.archived));
+          if (active) setMainSidechatIndex(ws.sessions.filter((s) => !s.archived && !s.external));
         })
         .catch(() => {});
     };
@@ -2214,7 +2213,9 @@ export function ChatView({
                   ? 'plugins.working'
                   : 'plugins.installing',
           }
-        : t(active(chat) ? 'desktop.chat.appending' : 'desktop.chat.sending');
+        : active(chat)
+          ? 'desktop.chat.appending'
+          : 'desktop.chat.sending';
       setSubmittedMessages((previous) => [
         ...previous.filter((item) => item.clientMessageId !== submittedId),
         { conversationId, clientMessageId: submittedId, message: localMessage, status },
@@ -2259,27 +2260,27 @@ export function ChatView({
     } catch (cause) {
       if (mounted.current && version === viewVersion.current) {
         const code = cause instanceof Error ? cause.message : '';
-        const detail = Object.hasOwn(deliveryErrors, code) ? t(deliveryErrors[code]!) : undefined;
+        const failure = Object.hasOwn(deliveryErrors, code)
+          ? deliveryErrors[code]!
+          : packageCommand
+            ? 'desktop.chat.pluginCommandError'
+            : 'desktop.chat.deliveryUnconfirmed';
         if (!shownId) {
           if (pendingInput.current !== submission) return;
           pendingInput.current = undefined;
           if (clientMessageId && requestRef.current?.submitId === clientMessageId)
             invalidatePendingSubmit();
           if (readDraft() !== composer) return;
+          setError({ key: failure });
         } else {
           setSubmittedMessages((previous) =>
             previous.map((item) =>
               item.clientMessageId === shownId
-                ? { ...item, status: detail ?? t('desktop.chat.deliveryUnconfirmed') }
+                ? { ...item, status: packageCommand ? { pluginError: failure } : failure }
                 : item,
             ),
           );
         }
-        setError(
-          shownId
-            ? (detail ?? t('desktop.chat.deliveryUnconfirmedNoRetry'))
-            : t('desktop.chat.failed'),
-        );
         subscription.current?.refresh();
       }
     } finally {
@@ -3273,7 +3274,7 @@ export function ChatView({
               const currentSummary = mainSidechatIndex.find(
                 (s) => s.conversationId === chat?.conversationId,
               );
-              const projectName = externalDetail?.repo ?? currentSummary?.repo;
+              const projectName = currentSummary?.repo;
               const headerIcon =
                 historyKind && Object.hasOwn(runtimeIcons, historyKind)
                   ? runtimeIcons[historyKind as keyof typeof runtimeIcons]
@@ -3306,10 +3307,9 @@ export function ChatView({
                     {headerIcon && (
                       <img className="sidechat-header-runtime-icon" src={headerIcon} alt="" />
                     )}
-                    {externalDetail?.sourceLabel ??
-                      (Object.hasOwn(harnessLabels, historyKind)
-                        ? harnessLabels[historyKind as keyof typeof harnessLabels]
-                        : historyKind)}
+                    {Object.hasOwn(harnessLabels, historyKind)
+                      ? harnessLabels[historyKind as keyof typeof harnessLabels]
+                      : historyKind}
                   </span>
                 </>
               );
@@ -3388,11 +3388,16 @@ export function ChatView({
           );
           const isLocal = Boolean(submitted && !persistedMessageIds.has(message.id));
           // The command can sync to chat before the plugin operation finishes.
+          const status = submitted?.status;
           const sendingStatus =
-            typeof submitted?.status === 'object' ? (
-              <LoadingLabel>{t(submitted.status.pluginProgress)}</LoadingLabel>
-            ) : isLocal || message.steering?.receipt.status === 'unknown' ? (
-              submitted?.status
+            typeof status === 'object' ? (
+              'pluginProgress' in status ? (
+                <LoadingLabel>{t(status.pluginProgress)}</LoadingLabel>
+              ) : (
+                t(status.pluginError)
+              )
+            ) : isLocal && status ? (
+              t(status)
             ) : undefined;
           const quoteEnabled =
             Boolean(chat && canQuoteMessage(message, chat)) &&
@@ -3428,6 +3433,7 @@ export function ChatView({
               key={message.clientMessageId ? 'submitted:' + message.clientMessageId : message.id}
               className={'message-group ' + message.role}
               data-chat-turn={turnIds.has(message.id) ? message.id : undefined}
+              ref={message.role === 'assistant' ? readMessage : undefined}
               data-chat-message={message.id}
               tabIndex={-1}
             >
@@ -3517,6 +3523,15 @@ export function ChatView({
                       <MessageMarkdown
                         text={message.text}
                         conversationId={chat?.fileRoots?.length ? chat.conversationId : undefined}
+                        imageSource={
+                          chat && message.inlineFileImages?.length
+                            ? {
+                                conversationId: chat.conversationId,
+                                messageId: message.id,
+                                images: message.inlineFileImages,
+                              }
+                            : undefined
+                        }
                         assistantMessage
                       />
                     ) : message.cardResponse ? (
@@ -3673,9 +3688,6 @@ export function ChatView({
             </button>
           </div>
         )}
-        {externalDetail && (
-          <ExternalSessionDetails key={chat?.conversationId} detail={externalDetail} />
-        )}
         <div hidden={runsOpen}>{recommendations}</div>
       </ChatMessages>
       <div className="composer-area composer-dock" ref={chatFooter}>
@@ -3762,13 +3774,6 @@ export function ChatView({
             refresh={() => subscription.current?.refresh()}
           />
         ))}
-        {draft && active(chat) && (
-          <p className="connection-hint">
-            {chat.status === 'starting'
-              ? t('desktop.chat.steerPreparing')
-              : t('desktop.chat.steerRunning')}
-          </p>
-        )}
         {composerAccessory}
         <div className="chat-composer-actions" ref={setComposerActions} />
         {runtimeFailure === missingAssistant && !editingRuntime && !error && !hidden && (
@@ -3822,7 +3827,7 @@ export function ChatView({
                 {attachments.map((file) => (
                   <span className="attachment-draft" key={file.path}>
                     {file.kind === 'image' ? (
-                      <ChatImage path={file.path} name={file.name} />
+                      <ChatImage image={attachmentImage(file)} name={file.name} />
                     ) : (
                       <span>{file.name}</span>
                     )}

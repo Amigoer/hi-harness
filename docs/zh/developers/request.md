@@ -26,15 +26,21 @@
 
 ## 读取助手回复中的本地图片
 
-助手可以在两段正文之间插入 `![架构图](<architecture diagram.png>)`。Runtime 保存原始 Markdown，移动端和 Web 收到形如 `/v1/chat/conversations/c1/messages/m1/inline-images/0` 的引用。桌面端保留现有的本地图片展示方式。正文插图不会自动创建附件或产物。
+助手可以在两段正文之间插入 `![架构图](<architecture diagram.png>)`。Runtime 保存原始 Markdown，移动端和 Web 收到形如 `/v1/chat/conversations/c1/messages/m1/inline-images/0` 的引用。正文插图不会自动创建附件或产物。
+
+桌面端保留原始 Markdown。对于助手回复中的 `![架构图](file:///work/diagram.png)` 或 `![架构图](/work/diagram.png)`，Gateway 在 `inlineFileImages` 中返回图片目标和原始序号。桌面端按会话 ID、消息 ID 和序号请求图片。手机上传的图片、桌面附件及草稿都通过 `/v1/chat/attachments/{attachmentId}/content` 读取。本地附件链接和对应 ID 同时存在时，图片只显示一次。两个接口都要求身份认证。预览直接复用已加载的图片，无需按路径打开文件。
 
 使用 Client SDK 的 `splitChatInlineImages` 解析正文，传入会话和消息 ID。图片进入可见区域后，把解析得到的路径和已认证的二进制传输方法交给 `readChatInlineImage`。Gateway 每次读取时根据原始回复和从零开始的图片序号定位文件，检查账号、会话和文件访问范围。客户端不能指定文件系统路径。支持不超过 10 MiB 的 PNG、JPEG、GIF 和 WebP。原文件移动或删除后，重新打开对话时图片可能无法显示。
+
+读取旁聊副本或分支中继承的回复时，请传入新旁聊的会话 ID 和消息 ID。Runtime 根据原回复的工作目录和原生会话查找图片。创建分支不会复制图片文件。
 
 ## 跟踪主聊派发的旁聊任务
 
 主聊可调用 `sidechat_dispatch`，例如传入 `{"harness":"codex","title":"检查构建","prompt":"运行发布检查。"}`。Runtime 保存标题并将指令入队后，返回 `conversationId`、`title`、`harness` 和 `status`。如果未配置指定的执行器，Runtime 会选用第一个支持旁聊的配置。对比 `requestedHarness` 和 `harness` 即可确认实际使用的执行器。
 
 在 `GET /v1/chat/sidechats` 中按 `conversationId` 查找该任务。由 hi harness 创建的旁聊带有 `sidechatOrigin: "hh"`、执行器类型 `runtimeKind` 和显示名称 `sourceLabel`。从入队到执行中，状态为 `running`。等待审批、失败或结果未知时为 `attention`。成功后 24 小时内为 `review`，之后为 `done`。取消的任务和空闲草稿也显示为 `done`。打开回到列表顶部的旁聊会清除侧栏提示，Runtime 状态保持不变。
+
+旁聊列表不展示 hi harness 之外的原生 Codex 会话。打开列表时不会扫描 Codex 历史目录。
 
 ## 创建并标识目标
 

@@ -2,6 +2,7 @@ import { testDirectory } from '../support/test-directory.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
@@ -11,7 +12,11 @@ import {
 } from '../../packages/conversations/dist/index.js';
 import { startGateway } from '../../packages/gateway/dist/index.js';
 import { createApplicationHandler } from '../../packages/gateway/dist/routes.js';
-import { createChatClient, createGatewayClient } from '../../packages/client-sdk/dist/index.js';
+import {
+  chatInlineImagePath,
+  createChatClient,
+  createGatewayClient,
+} from '../../packages/client-sdk/dist/index.js';
 import { ApplicationError, ChannelError } from '../../packages/contracts/dist/index.js';
 import { compileConversationContext } from '../../packages/context/dist/index.js';
 import { createHarnessRuntime } from '../../packages/execution/dist/index.js';
@@ -44,6 +49,7 @@ async function eventually(check, timeoutMs = 5000) {
   throw new Error('integration condition timed out');
 }
 function fakeRuntimes({
+  answer = 'answer',
   approvals = false,
   beforeSession,
   unknown = false,
@@ -116,7 +122,7 @@ function fakeRuntimes({
       }
       yield event({ type: 'tool_completed', callId: 'tool', name: 'goals_list', failed: false });
       yield event({ type: 'text', text: 'checking', mode: 'replace', itemId: 'progress' });
-      yield event({ type: 'text', text: 'answer', mode: 'replace', itemId: 'answer' });
+      yield event({ type: 'text', text: answer, mode: 'replace', itemId: 'answer' });
       yield event({
         type: 'terminal',
         state:
@@ -249,7 +255,7 @@ test('inline images are bound to the visible assistant message and its original 
     {
       conversationId,
       clientMessageId: 'test-images',
-      text: '![request](diagram.png)',
+      text: '![request](file:///workspace/diagram.png)',
     },
     'receipt',
   );
@@ -265,6 +271,9 @@ test('inline images are bound to the visible assistant message and its original 
   );
   await mkdir(workspace);
   await writeFile(join(workspace, 'diagram.png'), png);
+  const file = join(workspace, '图 A.png');
+  await writeFile(file, png);
+  const localURL = pathToFileURL(file).href;
   await writeFile(join(workspace, 'invalid.png'), 'invalid');
   await writeFile(join(dataRoot, 'outside.png'), png);
   await symlink(
@@ -278,13 +287,18 @@ test('inline images are bound to the visible assistant message and its original 
   }
   const original = [
     '![diagram](diagram.png)',
-    '![generated](<' + generated + '>)',
-    '![other thread](<' + foreign + '>)',
+    '![generated](<' + generated.replaceAll('\\', '/') + '>)',
+    '![other thread](<' + foreign.replaceAll('\\', '/') + '>)',
     '![outside](../outside.png)',
     '![invalid](invalid.png)',
     '![link](linked/outside.png)',
     'diagram.png',
     '`![example](diagram.png)`',
+    '![File](' + localURL + ')',
+    '[Location](' + localURL + ')',
+    '![outside](' + pathToFileURL(join(dataRoot, 'outside.png')).href + ')',
+    '![network](file://other/share.png)',
+    '![invalid](file:///work/%xx.png)',
   ].join('\n\n');
   const { messageId } = await bundle.conversations.appendExternalMessage(owner, {
     conversationId,
@@ -305,7 +319,39 @@ test('inline images are bound to the visible assistant message and its original 
   const read = (index) => images.read(owner, conversationId, messageId, index);
   assert.deepEqual(await read(0), { mimeType: 'image/png', bytes: png });
   assert.deepEqual(await read(1), { mimeType: 'image/png', bytes: png });
-  for (const index of [2, 3, 4, 5, 6]) await assert.rejects(read(index), { code: 'not_found' });
+  for (const index of [2, 3, 4, 5, 7, 8, 9, 10])
+    await assert.rejects(read(index), { code: 'not_found' });
+  const gateway = await startGateway(
+    { host: '127.0.0.1', port: 0 },
+    { conversations: bundle.chat, chatInlineImages: images, authenticate: async () => owner },
+  );
+  t.after(() => gateway.close());
+  const get = (path) => fetch(gateway.url + path, { headers: { authorization: 'Bearer test' } });
+  const history = await get('/v1/chat/conversations/' + conversationId);
+  assert.equal(history.status, 200);
+  const { messages } = await history.json();
+  const reply = messages.find((message) => message.id === messageId);
+  assert.equal(reply.text, original);
+  assert.deepEqual(reply.inlineFileImages, [
+    { url: generated.replaceAll('\\', '/'), index: 1 },
+    { url: foreign.replaceAll('\\', '/'), index: 2 },
+    { url: localURL, index: 6 },
+    { url: pathToFileURL(join(dataRoot, 'outside.png')).href, index: 7 },
+  ]);
+  assert.equal(
+    messages.find((message) => message.id === user.messageId).inlineFileImages,
+    undefined,
+  );
+  const preview = await get(
+    chatInlineImagePath(conversationId, messageId, reply.inlineFileImages[2].index),
+  );
+  assert.equal(preview.status, 200);
+  assert.equal(preview.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await preview.arrayBuffer()), png);
+  const outside = await get(
+    chatInlineImagePath(conversationId, messageId, reply.inlineFileImages[3].index),
+  );
+  assert.equal(outside.status, 404);
   await assert.rejects(read(-1), { code: 'invalid_request' });
   await assert.rejects(images.read(owner, conversationId, user.messageId, 0), {
     code: 'not_found',
@@ -412,51 +458,6 @@ test('Codex selection without a default model returns the snapshot and does not 
   assert.equal(selected.model, undefined);
   assert.equal(runtimes.sessions.length, 0);
   assert.equal((await bundle.conversations.main(owner)).runtimeProfileId, 'codex');
-});
-
-test('external CLI history excludes managed workers and rechecks profile access on cached reads', async (t) => {
-  const dataRoot = await directory(t);
-  const home = join(dataRoot, 'external');
-  const folder = join(home, 'sessions', '2026');
-  await mkdir(folder, { recursive: true });
-  for (const originator of ['codex-cli', 'hh-sidechat']) {
-    const records = [
-      { type: 'session_meta', payload: { id: originator, originator, cwd: '/demo' } },
-      {
-        type: 'response_item',
-        payload: { type: 'message', role: 'user', content: 'Check the release' },
-      },
-    ];
-    await writeFile(
-      join(folder, originator + '.jsonl'),
-      records.map((r) => JSON.stringify(r)).join('\n'),
-    );
-  }
-  const storage = await openSqliteStorage({ dataRoot });
-  const runtimes = fakeRuntimes();
-  const bundle = createRuntimeConversationService({
-    storage,
-    runtimes,
-    runtimeProfileId: 'codex',
-    externalCodex: { profileId: 'codex', home },
-  });
-  t.after(async () => {
-    await bundle.close();
-    await storage.close();
-  });
-  const { chat } = bundle;
-  const { sessions } = await chat.sidechats(owner);
-  assert.equal(sessions.length, 1);
-  const [row] = sessions;
-  assert.equal(row.title, 'Check the release');
-  assert.equal(row.sidechatOrigin, 'external');
-  const snapshot = await chat.get(owner, row.conversationId);
-  assert.equal(snapshot.canSend, false);
-  assert.equal(snapshot.extensions.externalCodex.sourceLabel, 'Codex CLI');
-
-  runtimes.sidechatSources = () => [];
-  assert.deepEqual((await chat.sidechats(owner)).sessions, []);
-  assert.equal(await chat.get(owner, row.conversationId), null);
 });
 
 for (const [outcome, expected] of [
@@ -1310,6 +1311,9 @@ async function titleFixture(t, { runtimes = fakeRuntimes(), sessionModel, ...opt
     get chat() {
       return bundle.chat;
     },
+    get chatImageSource() {
+      return bundle.chatImageSource;
+    },
     get conversations() {
       return bundle.conversations;
     },
@@ -1385,6 +1389,61 @@ test('forking a finished reply skips later queued inputs and cannot cross accoun
   assert.equal(fork.runs.length, 0);
   assert.equal(forks, 2);
   assert.deepEqual((await chat.get(owner, conversationId)).messages, source.messages);
+});
+
+test('inherited inline images stay bound to the original reply across forks and restarts', async (t) => {
+  const image = '![chart](chart.png)';
+  const runtimes = fakeRuntimes({ answer: image });
+  runtimes.sidechatForkCapabilities = () => ({ whole: true, throughTurn: true });
+  runtimes.forkSidechat = async (_context, _session, _turn, beforeDispatch) => {
+    await beforeDispatch();
+    return randomUUID();
+  };
+  const workspace = await directory(t);
+  const side = await titleFixture(t, {
+    runtimes,
+    context: {
+      async compile(context, input) {
+        return { ...(await compileConversationContext(context, input)), artifactRoot: workspace };
+      },
+    },
+  });
+  await side.finishTurn('Show me a chart');
+  const source = await side.chat.get(owner, side.conversationId);
+  const original = await side.chatImageSource(
+    owner,
+    source.conversationId,
+    source.messages.at(-1).id,
+  );
+  assert.equal(original.text, image);
+  assert.equal(original.root, workspace);
+  const copy = await side.chat.forkSidechat(owner, {
+    action: 'fork',
+    conversationId: source.conversationId,
+    requestId: randomUUID(),
+  });
+  const nested = await side.chat.forkSidechat(owner, {
+    action: 'fork',
+    conversationId: copy.conversationId,
+    messageId: copy.messages.at(-1).id,
+    requestId: randomUUID(),
+  });
+  await side.restart();
+  for (const branch of [copy, nested]) {
+    const { conversationId, messages } = branch;
+    const replyId = messages.at(-1).id;
+    assert.notEqual(branch.nativeSessionId, original.session.nativeSessionId);
+    assert.deepEqual(await side.chatImageSource(owner, conversationId, replyId), original);
+    assert.equal(await side.chatImageSource(owner, conversationId, messages[0].id), null);
+    assert.equal(
+      await side.chatImageSource({ ...owner, principalId: 'bob' }, conversationId, replyId),
+      null,
+    );
+    await assert.rejects(
+      side.chatImageSource({ ...owner, delegationRef: 'other' }, conversationId, replyId),
+      { code: 'forbidden' },
+    );
+  }
 });
 
 test('a fork with an unknown native outcome is not dispatched again after restart', async (t) => {

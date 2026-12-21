@@ -1,4 +1,7 @@
 import { useResultToast } from '../../../ui/result-toast.js';
+import { chatInlineImagePath } from '@hi-harness/client-sdk';
+import type { ChatMessage } from '@hi-harness/contracts';
+import type { ImageSource } from '../../../host/chat-client.js';
 import { desktopBridge, installedWindows, windowsRequest } from '../../../host/desktop-bridge.js';
 import { t } from '../../../i18n/locale.js';
 import Markdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown';
@@ -10,7 +13,7 @@ import remarkMath from 'remark-math';
 import type {} from 'remark-parse';
 import type { Plugin } from 'unified';
 import type { Nodes, Root } from 'mdast';
-import { ChatImage } from '../attachments.js';
+import { attachmentImage, ChatImage } from '../chat-image.js';
 import { Icon } from '../../../ui/components.js';
 
 declare global {
@@ -23,6 +26,25 @@ const windowsDrivePath = /^[A-Za-z]:\//;
 const localPetImport = /^hiharness:\/\/pets\/import\?path=[^&#]+$/;
 
 const MarkdownLink = createContext(false);
+const InlineImages = createContext<ReadonlyMap<string, ImageSource> | undefined>(undefined);
+
+function imageTarget(url: string) {
+  try {
+    const target = decodeURIComponent(/^file:\/\//i.test(url) ? new URL(url).href : url);
+    return /[\x00-\x1f\x7f]/.test(target) ||
+      target.startsWith('//') ||
+      target.startsWith('/v1/chat/')
+      ? ''
+      : target;
+  } catch {
+    return '';
+  }
+}
+
+function documentImage(path: string): ImageSource | undefined {
+  if (!path.startsWith('/') && !windowsDrivePath.test(path)) return;
+  return path.includes('/.hh-attachments/') ? attachmentImage({ path }) : { filePath: path };
+}
 
 function htmlOptions(preview: boolean): NonNullable<Options['remarkRehypeOptions']> {
   return {
@@ -135,7 +157,7 @@ export const MessagePreview = memo(function MessagePreview({ text }: { text: str
   );
 });
 
-function FileReference({
+export function FileReference({
   path,
   children,
   conversationId,
@@ -224,7 +246,6 @@ function observeTableWidth(viewport: HTMLDivElement | null) {
 
 function componentsFor(
   conversationId: string | undefined,
-  assistantMessage: boolean,
   chatPetImport: boolean,
   footnotePrefix: string,
   renderImage?: (src: string, alt: string) => ReactNode,
@@ -305,24 +326,14 @@ function componentsFor(
     },
     img: function MarkdownImage({ src, alt }) {
       const linked = useContext(MarkdownLink);
+      const images = useContext(InlineImages);
       if (renderImage) return <>{renderImage(src ?? '', alt ?? '')}</>;
-      if (src && ((src.startsWith('/') && !src.startsWith('//')) || windowsDrivePath.test(src))) {
-        try {
-          return (
-            <ChatImage
-              key={src}
-              linked={linked}
-              path={decodeURIComponent(src)}
-              name={alt || t('desktop.markdown.image')}
-              conversationId={conversationId}
-              messageImage={assistantMessage}
-            />
-          );
-        } catch {
-          return <>{alt}</>;
-        }
-      }
-      return <>{alt}</>;
+      const image = images ? images.get(src ?? '') : documentImage(imageTarget(src ?? ''));
+      return image ? (
+        <ChatImage linked={linked} image={image} name={alt || t('desktop.markdown.image')} />
+      ) : (
+        <>{alt}</>
+      );
     },
     table: ({ children }) => (
       <div className="markdown-table" ref={observeTableWidth}>
@@ -336,11 +347,19 @@ function componentsFor(
 export const MessageMarkdown = memo(function MessageMarkdown({
   text,
   conversationId,
+  imageSource,
   assistantMessage = false,
   renderImage,
 }: {
   text: string;
   conversationId?: string | undefined;
+  imageSource?:
+    | {
+        conversationId: string;
+        messageId: string;
+        images: NonNullable<ChatMessage['inlineFileImages']>;
+      }
+    | undefined;
   assistantMessage?: boolean;
   renderImage?: ((src: string, alt: string) => ReactNode) | undefined;
 }) {
@@ -351,56 +370,52 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   if (hasMath) plugins.push([normalizeMath, text]);
   if (text.includes('[^')) plugins.push(numberFootnoteIdentifiers);
   const footnotePrefix = useId() + '-';
+  const images = assistantMessage ? new Map<string, ImageSource>() : undefined;
+  if (images && imageSource) {
+    for (const { url, index } of imageSource.images) {
+      const target = imageTarget(url);
+      if (target)
+        images.set(target, {
+          route: chatInlineImagePath(imageSource.conversationId, imageSource.messageId, index),
+          ...((target.startsWith('/') || windowsDrivePath.test(target)) && { filePath: target }),
+        });
+    }
+  }
   // A new renderer is a new React component type and would remount images on every refresh.
   const components = useMemo(
-    () =>
-      componentsFor(conversationId, assistantMessage, chatPetImport, footnotePrefix, renderImage),
-    [conversationId, assistantMessage, chatPetImport, footnotePrefix, renderImage],
+    () => componentsFor(conversationId, chatPetImport, footnotePrefix, renderImage),
+    [conversationId, chatPetImport, footnotePrefix, renderImage],
   );
   return (
-    <div className="message-markdown">
-      <Markdown
-        remarkPlugins={plugins}
-        rehypePlugins={hasMath ? [[rehypeKatex, { strict: false, trust: false, maxSize: 20 }]] : []}
-        remarkRehypeOptions={{
-          ...messageOptions,
-          clobberPrefix: footnotePrefix,
-          footnoteLabel: t('desktop.markdown.footnotes'),
-          footnoteBackLabel: (index, occurrence) =>
-            t('desktop.markdown.backToFootnote', {
-              reference: occurrence > 1 ? index + 1 + '-' + occurrence : index + 1,
-            }),
-        }}
-        urlTransform={(url, key) =>
-          (chatPetImport && key === 'href' && localPetImport.test(url)) ||
-          windowsDrivePath.test(url)
-            ? url
-            : defaultUrlTransform(url)
-        }
-        components={components}
-      >
-        {text}
-      </Markdown>
-    </div>
+    <InlineImages.Provider value={images}>
+      <div className="message-markdown">
+        <Markdown
+          remarkPlugins={plugins}
+          rehypePlugins={
+            hasMath ? [[rehypeKatex, { strict: false, trust: false, maxSize: 20 }]] : []
+          }
+          remarkRehypeOptions={{
+            ...messageOptions,
+            clobberPrefix: footnotePrefix,
+            footnoteLabel: t('desktop.markdown.footnotes'),
+            footnoteBackLabel: (index, occurrence) =>
+              t('desktop.markdown.backToFootnote', {
+                reference: occurrence > 1 ? index + 1 + '-' + occurrence : index + 1,
+              }),
+          }}
+          urlTransform={(url, key) => {
+            // Only the custom image component consumes this key. Prose cannot supply a read route.
+            if (key === 'src' && images) return imageTarget(url);
+            return (chatPetImport && key === 'href' && localPetImport.test(url)) ||
+              windowsDrivePath.test(url)
+              ? url
+              : defaultUrlTransform(url);
+          }}
+          components={components}
+        >
+          {text}
+        </Markdown>
+      </div>
+    </InlineImages.Provider>
   );
 });
-
-// Only attachment lines produced by the composer are Markdown in user messages.
-// Preserve all other text, including literal formatting and quoted instructions.
-export function UserMessage({ text }: { text: string }) {
-  const lines = text.split(/(\n)/);
-  return (
-    <>
-      {lines.map((line, index) => {
-        const match = /^(!?)\[((?:\\.|[^\]\\])*)\]\(<((?:\/|[A-Za-z]:\/)[^>\r\n]+)>\)$/.exec(line);
-        if (!match || !match[3]!.includes('/.hh-attachments/')) return line;
-        // Stored attachment labels escape only brackets and backslashes. Render their literal name.
-        const name = match[2]!.replace(/\\([\[\]\\])/g, '$1');
-        const label = name.replace(/[!-/:-@\[-`{-~]/g, '\\$&');
-        return (
-          <MessageMarkdown key={index} text={match[1] + '[' + label + '](<' + match[3] + '>)'} />
-        );
-      })}
-    </>
-  );
-}

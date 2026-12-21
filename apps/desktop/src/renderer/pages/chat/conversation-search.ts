@@ -6,7 +6,7 @@ import type {
   SidechatSummary,
 } from '@hi-harness/contracts';
 
-export type SearchScope = 'all' | 'sidechat' | 'goal' | 'main' | 'external';
+export type SearchScope = 'all' | 'sidechat' | 'goal' | 'main';
 export type SearchMatchKind = 'title' | 'keyword' | 'vector';
 
 export interface ConversationSearchResult {
@@ -111,7 +111,7 @@ export function buildLocalConversationHits(
   }
 
   for (const session of ctx.sidechats) {
-    if (session.archived) continue;
+    if (session.external || session.archived) continue;
     const projectName =
       session.repo?.trim() ||
       (session.folderId ? ctx.folderNames?.get(session.folderId) : undefined);
@@ -130,7 +130,7 @@ export function buildLocalConversationHits(
         conversationId: session.conversationId,
         title: session.title,
         snippet: snippet || undefined,
-        scope: session.external ? 'external' : 'sidechat',
+        scope: 'sidechat',
         runtimeKind: session.runtimeKind,
         tag: projectName ?? session.sourceLabel ?? session.runtimeKind,
         updatedAt: session.updatedAt ?? session.createdAt,
@@ -201,7 +201,7 @@ export function fuseHybridConversationHits(
       };
     }
     const sidechat = sidechatById.get(conversationId);
-    if (sidechat) {
+    if (sidechat && !sidechat.external) {
       const projectName =
         sidechat.repo?.trim() ||
         (sidechat.folderId ? ctx.folderNames?.get(sidechat.folderId) : undefined);
@@ -211,7 +211,7 @@ export function fuseHybridConversationHits(
         conversationId: sidechat.conversationId,
         title: sidechat.title,
         snippet,
-        scope: sidechat.external ? 'external' : 'sidechat',
+        scope: 'sidechat',
         runtimeKind: sidechat.runtimeKind,
         tag: projectName ?? sidechat.sourceLabel ?? sidechat.runtimeKind,
         updatedAt: occurredAt ?? sidechat.updatedAt ?? sidechat.createdAt,

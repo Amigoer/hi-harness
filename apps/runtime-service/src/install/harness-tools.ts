@@ -895,15 +895,9 @@ export function createHarnessInstallations(
       findingCodex = undefined;
     }));
   }
-  async function find(
-    kind: InstallKind,
-    versionOnly = false,
-    signal?: AbortSignal,
-    transport?: 'http' | 'acp',
-  ): Promise<Found | undefined> {
+  async function* installedEntries(kind: InstallKind, signal?: AbortSignal) {
     if (!selectedHarnesses().includes(kind) || signal?.aborted) return;
     const seen = new Set<string>();
-    let unsupported: Found | undefined;
     for await (const entry of candidates(kind, signal)) {
       if (signal?.aborted) return;
       const key = JSON.stringify(entry);
@@ -919,6 +913,17 @@ export function createHarnessInstallations(
       )
         continue;
       if (signal?.aborted) return;
+      yield entry;
+    }
+  }
+  async function find(
+    kind: InstallKind,
+    versionOnly = false,
+    signal?: AbortSignal,
+    transport?: 'http' | 'acp',
+  ): Promise<Found | undefined> {
+    let unsupported: Found | undefined;
+    for await (const entry of installedEntries(kind, signal)) {
       const result = await cachedProbe(kind, entry, versionOnly, signal);
       if (signal?.aborted) return;
       if (result) {
@@ -1111,6 +1116,11 @@ export function createHarnessInstallations(
       return entries;
     },
     discover,
+    // Source pickers only need a candidate. Probing a CLI stays on the execution path.
+    async hasEntry(kind: InstallKind) {
+      for await (const _ of installedEntries(kind)) return true;
+      return false;
+    },
     geminiDataRoot: directory,
     install(kind: InstallKind) {
       let task = pending.get(kind);

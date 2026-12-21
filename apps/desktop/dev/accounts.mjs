@@ -1,5 +1,10 @@
-import { petAssetsMaxBytes, petZipMaxBytes } from '@hi-harness/contracts';
-import { isVisibleDirectoryName } from '@hi-harness/fs';
+import {
+  CHAT_ATTACHMENT_ID_PATTERN,
+  petAssetsMaxBytes,
+  petZipMaxBytes,
+} from '@hi-harness/contracts';
+import { isChatInlineImagePath } from '@hi-harness/contracts/chat-attachment';
+import { isVisibleDirectoryName, sniffSafeImageMimeType } from '@hi-harness/fs';
 import { windowsAttachment } from './windows-attachments.mjs';
 import { createHash } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
@@ -10,6 +15,12 @@ const cookieName = 'hh_desktop_session';
 const loginCookieName = 'hh_desktop_login';
 const revision = (identity) => createHash('sha256').update(JSON.stringify(identity)).digest('hex');
 const error = (code, status = 400) => Object.assign(new Error(code), { status });
+
+function chatImageRequest(method, path) {
+  if (method !== 'GET') return false;
+  const attachment = /^\/v1\/chat\/attachments\/([^/]+)\/content$/.exec(path);
+  return attachment ? CHAT_ATTACHMENT_ID_PATTERN.test(attachment[1]) : isChatInlineImagePath(path);
+}
 
 // Node fetch caps header wait at 5 minutes; CLI download, extraction, and probing can take longer.
 async function postCliInstall(url, options) {
@@ -221,6 +232,12 @@ export function desktopAccounts(
                   : 120_000,
         ),
     });
+    if (response.ok && chatImageRequest(method, path)) {
+      const bytes = Buffer.from(await response.arrayBuffer());
+      const mime = sniffSafeImageMimeType(bytes);
+      if (!mime || response.headers.get('content-type') !== mime) throw error('image_unavailable');
+      return 'data:' + mime + ';base64,' + bytes.toString('base64');
+    }
     const value = await response.json();
     if (!response.ok)
       throw error(
@@ -267,9 +284,7 @@ export function desktopAccounts(
         (installedHost || process.platform === 'win32') &&
         ((request.method === 'POST' &&
           ['/hh-attachments/import', '/hh-attachments/add'].includes(path)) ||
-          (request.method === 'GET' &&
-            (path === '/hh-attachments/image' ||
-              (installedHost && path === '/windows-host/file'))));
+          (installedHost && request.method === 'GET' && path === '/windows-host/file'));
       const nativeIngest =
         installedHost && request.url === '/windows-host/notifications' && request.method === 'POST';
       const nativeAttention =
@@ -677,8 +692,12 @@ export function desktopAccounts(
               target,
             );
           const receiptRoute =
-            request.method === 'POST' &&
-            /^\/v1\/chat\/conversations\/[a-zA-Z0-9_-]+\/messages\?response=receipt$/.test(target);
+            (request.method === 'POST' &&
+              (target === '/v1/notifications/read' || target === '/v1/notifications/items/read')) ||
+            (request.method === 'POST' &&
+              /^\/v1\/chat\/conversations\/[a-zA-Z0-9_-]+\/messages\?response=receipt$/.test(
+                target,
+              ));
           const activityRoute =
             (request.method === 'GET' &&
               /^\/v1\/(?:delivery|events\?limit=50(?:&cursor=[A-Za-z0-9_-]+)?|events\/[a-f0-9]{64}(?:\/request(?:\?batchId=[A-Za-z0-9_-]{1,200})?)?)$/.test(
@@ -743,6 +762,8 @@ export function desktopAccounts(
               target,
             );
           const deviceManagementRoute =
+            (request.method === 'POST' && target === '/v1/devices/push/settings/test') ||
+            (['GET', 'POST'].includes(request.method) && target === '/v1/devices/push/settings') ||
             (request.method === 'GET' &&
               (target === '/v1/direct-access/status' || target === '/v1/devices')) ||
             (request.method === 'POST' &&
@@ -752,7 +773,9 @@ export function desktopAccounts(
                 /^\/v1\/devices\/[a-zA-Z0-9_-]{1,128}\/(?:revoke|rename)$/.test(target)));
           if (
             target !== '/v1/sidechat-title/settings' &&
+            !chatImageRequest(request.method, target) &&
             !browserRoute &&
+            !(request.method === 'POST' && target === '/v1/chat/references/projects') &&
             !receiptRoute &&
             !approvalLookup &&
             !goalDraftRoute &&

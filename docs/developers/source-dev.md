@@ -36,18 +36,22 @@ The mobile app follows the device language by default. It displays Simplified Ch
 
 In the mobile app, open **Privacy Policy** on the sign-in screen to read it offline. After connecting, **Settings → General → About** shows the same policy and the installed app version and build number.
 
-On the desktop that manages the Runtime, sign in to a registered or external account and open **Settings → Multi-device**. Save a service name such as `Home Mac`, or leave it blank to use the computer name. Direct and Hub can run together. Both use this Runtime and the signed-in account.
+On the desktop that manages the Runtime, sign in to a registered or external account and open **Settings → Multi-device**. Click the name at the top to save a service name such as `Home Mac`, or leave it blank to use the computer name. Direct and Hub can run together. Both use this Runtime and the signed-in account.
 
-- **Self-hosted Direct**. Turn on Direct and select a local or public HTTPS address your device can reach. Pair using the QR code for that address. A public endpoint also works over mobile data. The default listener uses port 7443 and a certificate issued by this Runtime’s local root. Mobile verifies the public-key fingerprint in the invitation. For public access, expand the Direct settings and add an HTTPS origin such as `https://runtime.example.com`. Select **Custom certificate** to import a PEM chain and matching unencrypted PEM key. Existing deployment certificates remain available. Browsers require a trusted chain. For a reverse proxy, use TLS passthrough or serve the same trusted certificate and forward HTTPS and WSS to the Direct listener. Never forward the management port.
-- **Hub relay**. Enter the separate relay origin, such as `https://hub.example.com`, and its Host Token. Save, enable Hub, and wait for **Connected** before scanning. A new URL requires its own token. If a Hub URL was previously saved under Direct, remove that line manually and save Direct settings. The desktop excludes the conflicting address from encrypted Direct pairing.
+- **Local network (Direct)**. Turn on Direct, click **Add new device** and select a local or public HTTPS address your device can reach. Pair using the QR code for that address. A public endpoint also works over mobile data. The default listener uses port 7443 and a certificate issued by this Runtime’s local root. Mobile verifies the public-key fingerprint in the invitation. For public access, click **Configure** beside Direct and add an HTTPS origin such as `https://runtime.example.com`. Select **Custom certificate** to import a PEM chain and matching unencrypted PEM key. Existing deployment certificates remain available. Browsers require a trusted chain. For a reverse proxy, use TLS passthrough or serve the same trusted certificate and forward HTTPS and WSS to the Direct listener. Never forward the management port.
+- **Remote relay (Hub)**. Click **Configure** and enter the separate relay origin, such as `https://hub.example.com`, and its Host Token. Click **Save and enable** on first setup. Wait for **Connected**, then choose **Remote (Hub)** in **Add new device**. A new URL requires its own token. If a Hub URL was previously saved under Direct, remove that line manually and save Direct settings. The desktop excludes the conflicting address from encrypted Direct pairing.
 
-Finish pairing before generating another pairing code. Each new pairing code replaces the outstanding invitation for this account. Pairing twice with separate device identities creates separate grants. A single authorized device can also switch between available encrypted routes. Revoke individual grants under **Authorized devices**.
+On macOS, the desktop app asks you to authenticate when adding a device, switching a connection on or off, or opening its settings. Authentication lasts five minutes and ends when the screen locks or sleeps, or when the app quits. You can view, rename and revoke devices without this check.
+
+**Add new device** becomes available when at least one connection is enabled and ready to issue a code. Finish pairing before generating another code. The refresh icon replaces the current code. The trash icon in the pairing dialog revokes and hides it. The × only closes the dialog.
+
+Pairing twice with separate device identities creates separate grants. A single authorized device can also switch between available encrypted routes. Under **Connected devices**, use the pencil to rename a supported device or the trash icon to revoke a grant after confirmation.
 
 On iOS, the app reports the hardware model (for example, `iPhone 16 Pro`) when available. Existing encrypted logins with the generic `iPhone` label update on reconnect. A desktop alias stays visible alongside the model.
 
 The desktop uses the Client SDK device client's `directAccessStatus()`, `updateDirectAccess()`, `updateHubAccess()` and `createPairing()`. The Runtime stores host settings privately. Status and invitations omit the Host Token and private key. The original TLS pairing option remains available for older clients.
 
-With **Automatic self-signed** enabled, select a reachable Direct address and expand **Install self-signed root certificate**. Choose **iOS** or **Android** for instructions. Both tabs share one certificate QR code. It downloads the public root without consuming a pairing code or granting access to your account. Use the **pairing code** inside the hi harness app.
+With **Automatic self-signed** enabled, click **Configure** beside Direct, expand **Install self-signed root certificate**, and select a reachable address. Choose **iOS** or **Android** for instructions. Both tabs share one certificate QR code. It downloads the public root without consuming a pairing code or granting access to your account. Use the **pairing code** inside the hi harness app.
 
 Each Runtime has its own root. Adding a domain, changing a LAN address, or renewing the server certificate requires no new installation while the root stays the same. Hub does not use this root. If a custom certificate matches the hostname and the client trusts its chain, go straight to pairing. For another private CA, contact its administrator.
 
@@ -71,6 +75,34 @@ When you no longer use the Runtime, remove its profile under **Settings → Gene
 1. Use your phone’s camera to scan the certificate QR code and download the `.cer` file from your own Runtime.
 2. Before installing, compare the root certificate’s full **SHA-256 fingerprint** with the desktop display. Stop if they differ or you cannot verify it.
 3. In Settings, search for **Install a certificate**, choose **CA certificate**, and select the downloaded file. Menu names vary by device. Reopen the Direct address in your browser. Other apps may use different trust settings.
+
+### Set up iPhone notifications
+
+The iPhone reports its APNs address to the paired Mac over encrypted Direct or Hub. The Mac uses `https://push.hi-harness.com`. The operator deploys `hi-harness-push-service` behind a TLS proxy. GoRush runs on a private interface and owns the Apple signing key. The optional read-only `/admin` page requires an administrator password. The apps contain no shared sender credential.
+
+1. Enable Push Notifications for `com.hiharness.mobile` and rebuild the app. TestFlight and Ad Hoc use production APNs. Development builds need an isolated Sandbox origin and matching entitlements.
+2. The packaged Mac forwards the service URL and automatic delivery setting to Runtime. For standalone Runtime, set `HH_PUSH_SERVICE_URL` to the HTTPS sender origin and `HH_PUSH_AUTO_DELIVERY=1` for automatic delivery. Without a sender origin, Runtime can store registrations but cannot send.
+3. Pair over encrypted Direct or Hub and allow notifications in iOS. Runtime signs requests with the paired host key. The sender checks the request format, signature, timestamp and rate limits without enrolling phones. Keep APNs tokens separate from login credentials.
+
+### Configure mobile notifications on Mac
+
+The pairing code is unchanged. The phone reports the current APNs address via `POST /v1/devices/push`. The v2 registration carries `provider`, `appId`, `installationId`, `token` and the allowed `kinds`. Runtime restores encrypted registrations on restart. The phone syncs on sign-in, foregrounding, token rotation and preference changes. It retries transient failures a limited number of times and does not poll after success.
+
+On iPhone, **Settings → Notifications** defaults to on for paired devices and all three categories. iOS controls system permission and presentation.
+
+On Mac, open **Settings → Multi-device**. **Mobile notifications** summarizes the current settings. Click **Configure** to turn off, delay or immediately send each type of reminder (proactive reminders, new progress and new to-dos), then click **Save**. All three default to delayed delivery. The main switch cancels queued reminders when turned off and restores your timing and device choices when turned back on.
+
+Under **Connected devices**, review phone preferences and choose which devices receive reminders. An iPhone is selected as soon as it pairs. Delivery requires a push address, whose status is shown separately. Turning a category off or deselecting a phone persists across token changes and restarts. Runtime records the notification first and checks host settings, authorization and read status before submitting. Normal reminders wait 15 seconds by default, configurable to 5, 15, 30 or 60 seconds. Immediate reminders skip the delay. Regular chat stays silent. Runtime groups due reminders for the same category and recipients. Proactive messages must also share a conversation. A phone that just received a successful submission waits 30 seconds. Runtime retries up to twice after a 429 or a confirmed connection failure, rechecking reads and settings. It never retries an uncertain result. After five minutes, unsent reminders stay in the source list only.
+
+An automatic alert carries an opaque reference. On tap, the signed-in iPhone resolves it over its paired connection with `POST /v1/devices/push/resolve`. Runtime restricts lookup to the current scope and target device. Each scope keeps at most 128 mappings for up to seven days. A grouped alert opens the latest unread conversation, progress item or task in the group. The visible conversation suppresses its own foreground alerts. At the next sync, the phone clears delivered groups whose items are all read.
+
+Upgrade the sender and allow signed `POST /v1/push/read` at the proxy before upgrading Runtime. Deploy the updated iOS app for navigation and cleanup. The optional admin page counts accepted submissions and cross-device reads separately. A read can come from any client. Neither metric confirms that iOS displayed a banner.
+
+For automatic alerts, the sender maps `speak`, `progress`, `todo` and the reserved `custom` kind to `PUSH_SPEAK_BODY`, `PUSH_PROGRESS_BODY`, `PUSH_TODO_BODY` and `PUSH_CUSTOM_BODY`. iOS resolves `aps.alert.loc-key` from the main bundle’s English or Simplified Chinese `Localizable.strings`. Install build 1.0.0 (6) or later before updating the sender. Alerts contain no fallback body, substitution arguments or private content. The test button still uses a fixed test message.
+
+Mac displays the latest phone preferences and includes them with automatic reminders. The sender returns HTTP 202 for muted categories and skips GoRush. Click the **Mobile notifications** title 20 times to reveal the test button on each iOS device row, with a countdown after click 10. Testing leaves the host settings unchanged. Limits are one attempt per address every 30 seconds and 30 attempts per host per minute. Search for a trace ID prefix on the protected admin page.
+
+When notifications are disabled on iPhone, the phone removes the push address for that login through the paired connection. Pairing remains active. Enabling notifications registers the current address again. Sign-out and device revocation also stop future sends. Changes take effect after synchronization with the Mac. In-flight alerts can still appear. An expired session requires authentication before reading content.
 
 ## Verify a change
 
