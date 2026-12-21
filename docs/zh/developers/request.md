@@ -38,6 +38,8 @@
 
 在 `GET /v1/chat/sidechats` 中按 `conversationId` 查找该任务。由 hi harness 创建的旁聊带有 `sidechatOrigin: "hh"`、执行器类型 `runtimeKind` 和显示名称 `sourceLabel`。从入队到执行中，状态为 `running`。等待审批、失败或结果未知时为 `attention`。成功后 24 小时内为 `review`，之后为 `done`。取消的任务和空闲草稿也显示为 `done`。打开回到列表顶部的旁聊会清除侧栏提示，Runtime 状态保持不变。
 
+旁聊列表不展示 hi harness 之外的原生 Codex 会话。打开列表时不会扫描 Codex 历史目录。
+
 ## 创建并标识目标
 
 客户端 SDK 的 `followGoal` 调用 `POST /v1/goals`。发送用户定义的目标。网关根据已认证的请求确定账户和助手。

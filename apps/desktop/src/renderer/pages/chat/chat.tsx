@@ -33,12 +33,7 @@ import { GoalStatusChip } from '../goals/goal-status-chip.js';
 import { Chip } from '@heroui/react/chip';
 import './attachments.css';
 import { RunProgressBubble } from './run-progress-bubble.js';
-import {
-  ExternalSessionDetails,
-  ManagedSidechatRunSummary,
-  SidechatDrilldownLinks,
-  readExternalCodexDetail,
-} from './external-session-details.js';
+import { ManagedSidechatRunSummary, SidechatDrilldownLinks } from './sidechat-run-summary.js';
 import { projectMonogram, projectTone } from './project-picker.js';
 import { runtimeIcons } from '../harnesses/harness-settings.js';
 import { currentRunProgress, progressLabel, runToolLabel } from './run-progress.js';
@@ -1000,7 +995,6 @@ export function ChatView({
     errorText(error) ||
     (showRuntimeErrorInChat && runtimeFailure !== missingAssistant ? runtimeError : '');
   const historyKind = chat?.purpose === 'history' ? chat.kind : undefined;
-  const externalDetail = historyKind ? readExternalCodexDetail(chat?.extensions) : undefined;
   const permissions = chat?.kind === 'antigravity' ? antigravityPermissionLabels : permissionLabels;
   const runHistoryList = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -1872,7 +1866,7 @@ export function ChatView({
       void client
         .sidechats()
         .then((ws) => {
-          if (active) setMainSidechatIndex(ws.sessions.filter((s) => !s.archived));
+          if (active) setMainSidechatIndex(ws.sessions.filter((s) => !s.archived && !s.external));
         })
         .catch(() => {});
     };
@@ -3273,7 +3267,7 @@ export function ChatView({
               const currentSummary = mainSidechatIndex.find(
                 (s) => s.conversationId === chat?.conversationId,
               );
-              const projectName = externalDetail?.repo ?? currentSummary?.repo;
+              const projectName = currentSummary?.repo;
               const headerIcon =
                 historyKind && Object.hasOwn(runtimeIcons, historyKind)
                   ? runtimeIcons[historyKind as keyof typeof runtimeIcons]
@@ -3306,10 +3300,9 @@ export function ChatView({
                     {headerIcon && (
                       <img className="sidechat-header-runtime-icon" src={headerIcon} alt="" />
                     )}
-                    {externalDetail?.sourceLabel ??
-                      (Object.hasOwn(harnessLabels, historyKind)
-                        ? harnessLabels[historyKind as keyof typeof harnessLabels]
-                        : historyKind)}
+                    {Object.hasOwn(harnessLabels, historyKind)
+                      ? harnessLabels[historyKind as keyof typeof harnessLabels]
+                      : historyKind}
                   </span>
                 </>
               );
@@ -3672,9 +3665,6 @@ export function ChatView({
               {t('desktop.chat.viewRunDetails')}
             </button>
           </div>
-        )}
-        {externalDetail && (
-          <ExternalSessionDetails key={chat?.conversationId} detail={externalDetail} />
         )}
         <div hidden={runsOpen}>{recommendations}</div>
       </ChatMessages>
