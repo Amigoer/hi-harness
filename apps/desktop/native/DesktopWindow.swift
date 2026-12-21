@@ -106,6 +106,10 @@ private final class DesktopTitlebarDragView: NSView {
     var storageDirectory: URL?
     var onStorageInstances: (([String: Any], @escaping () -> Bool) async throws -> [String: Any])?
     private let speechCapture = DesktopSpeechCapture()
+    private lazy var deviceAccess = DesktopDeviceAccess { [weak self] in
+        guard let self, let web = self.webView, self.location.allows(web.url) else { return }
+        web.evaluateJavaScript("window.dispatchEvent(new Event('hh-device-access-locked'))", completionHandler: nil)
+    }
     private var speechCaptureGeneration = 0
     private func cancelSpeechCapture() {
         speechCaptureGeneration += 1
@@ -636,9 +640,9 @@ private final class DesktopTitlebarDragView: NSView {
     func notifyLanguageRestartFailed() {
         webView?.evaluateJavaScript("window.dispatchEvent(new Event('hh-language-restart-failed'))", completionHandler: nil)
     }
-    func closeSync() { cancelSpeechCapture(); closeDeveloperTools(); stopPresence(); closeImagePreviews(); pets.close(); companion.close(); sync.close(); cancelAssets() }
+    func closeSync() { deviceAccess.lock(); cancelSpeechCapture(); closeDeveloperTools(); stopPresence(); closeImagePreviews(); pets.close(); companion.close(); sync.close(); cancelAssets() }
     func stopCollector() async { await collector.stop() }
-    func close() { cancelSpeechCapture(); closeDeveloperTools(); stopPresence(); closeImagePreviews(); pets.close(); companion.close(); cancelAssets(); accounts.cancelLogin(); collector.cancel(); sync.close(); window?.close() }
+    func close() { deviceAccess.lock(); cancelSpeechCapture(); closeDeveloperTools(); stopPresence(); closeImagePreviews(); pets.close(); companion.close(); cancelAssets(); accounts.cancelLogin(); collector.cancel(); sync.close(); window?.close() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if egoLite.isInstalling {
@@ -1120,6 +1124,12 @@ private final class DesktopTitlebarDragView: NSView {
             return try await handler(self, action, input["input"] as? [String: Any] ?? [:])
         }
         switch method {
+        case "authorizeDeviceAccess":
+            let revision = identity.revision
+            let authorized = try await deviceAccess.authorize(for: revision, reason: DesktopLanguage.text(
+                "验证身份以添加设备或管理连接通道。", "Authenticate to add a device or manage connection settings."))
+            guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
+            return authorized
         case "speechCaptureStart":
             cancelSpeechCapture()
             let revision = identity.revision, generation = speechCaptureGeneration
@@ -1582,7 +1592,14 @@ private final class DesktopTitlebarDragView: NSView {
                     return status
                 }
             }
+            let protected = verb == "POST" && DesktopDeviceAccess.requiresUnlock(path: path, body: input["body"])
+            if protected && !deviceAccess.isUnlocked(for: identity.revision) {
+                throw BridgeError(code: "device_access_locked")
+            }
             let result = try await request(path, post: verb == "POST", body: input["body"])
+            if protected && !deviceAccess.isUnlocked(for: identity.revision) {
+                throw BridgeError(code: "device_access_locked")
+            }
             if verb == "POST", path.hasPrefix("/v1/agents/"), path.hasSuffix("/name"),
                input["identity"] as? String == identity.revision,
                let renamed = result as? [String: Any],
@@ -1684,6 +1701,7 @@ private final class DesktopTitlebarDragView: NSView {
         let previous = identity.revision
         let result = try await accounts.perform(input)
         if previous != identity.revision {
+            deviceAccess.lock()
             onDiagnosticSessionChanged?(try? identity.current())
             closeDeveloperTools()
             closeImagePreviews()
