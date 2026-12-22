@@ -524,6 +524,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   text,
   conversationId,
   artifactId,
+  runId,
   imageSource,
   assistantMessage = false,
   messageId,
@@ -533,6 +534,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   text: string;
   conversationId?: string | undefined;
   artifactId?: string | undefined;
+  runId?: string | undefined;
   imageSource?:
     | {
         conversationId: string;
@@ -572,14 +574,25 @@ export const MessageMarkdown = memo(function MessageMarkdown({
           ? { conversationId, messageId }
           : conversationId && artifactId
             ? { conversationId, artifactId }
-            : undefined,
+            : conversationId && runId
+              ? { conversationId, runId }
+              : undefined,
         chatPetImport,
         footnotePrefix,
         messageId,
         onPreview,
         renderImage,
       ),
-    [conversationId, artifactId, chatPetImport, footnotePrefix, messageId, onPreview, renderImage],
+    [
+      conversationId,
+      artifactId,
+      runId,
+      chatPetImport,
+      footnotePrefix,
+      messageId,
+      onPreview,
+      renderImage,
+    ],
   );
   return (
     <InlineImages.Provider value={images}>

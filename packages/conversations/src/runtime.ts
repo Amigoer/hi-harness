@@ -1657,7 +1657,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     if (conversation.historySession) return 'native';
     return (await options.runtimes.historyRoute?.(context, profileId, nativeSessionId)) ?? 'native';
   }
-  const nativeImagePages = createNativeImagePages(options.runtimes);
+  const nativeImagePages = createNativeImagePages(options.storage, readHistory);
   async function readHistory(
     context: RequestContext,
     conversationId: string,
@@ -2002,7 +2002,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const session = conversation.historySession;
       // Even a desktop window spanning many pages must retain the provider's
       // actual cursor and page size so a link can be re-read with a single request.
-      let pageNumber = 0;
       const readPage = async (cursor: string | undefined, size: number) => {
         const page = await readHistory(
           context,
@@ -2017,7 +2016,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           page.session.nativeSessionVersion !== session.nativeSessionVersion
         )
           throw new ApplicationError('conflict', 'Native session identity changed');
-        nativeImagePages.remember(context, conversation, page, cursor, size, ++pageNumber);
+        await nativeImagePages.remember(context, conversation, page, cursor, size);
         return page;
       };
       const remote = await readPage(nativePage?.cursor, nativePage?.limit ?? Math.min(limit, 200));
@@ -2518,8 +2517,27 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     messageId: string,
   ) {
     const view = await conversations.get(context, conversationId);
-    if (messageId.startsWith('native:'))
-      return nativeImagePages.read(context, view, messageId.slice('native:'.length));
+    if (!messageId.startsWith('native:')) return storedImageSource(context, view, messageId);
+    const session = view.historySession;
+    if (!session) return null;
+    const kind = profile(context, session.profileId).kind;
+    const id = messageId.slice('native:'.length);
+    const source = await nativeImagePages.read(context, view, id, kind);
+    if (!source) return null;
+    if (source.transcriptConversationId) {
+      const origin = await conversations.get(context, source.transcriptConversationId);
+      const stored = await storedImageSource(context, origin, id);
+      return stored?.text === source.text ? stored : null;
+    }
+    return {
+      text: source.text,
+      conversation: view,
+      session: { kind, profileId: session.profileId, nativeSessionId: session.nativeSessionId },
+      ...(source.root && { root: source.root }),
+    };
+  }
+  function storedImageSource(context: RequestContext, view: ConversationView, messageId: string) {
+    const conversationId = view.conversationId;
     return options.storage.transaction(context, async (tx) => {
       let conversation = view;
       let inherited = false;
@@ -2768,6 +2786,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
   }
   const chat: ChatService = traceServiceObject<ChatService>('conversation.chat', {
     async fileRoot(context, id, source) {
+      if ('runId' in source)
+        return options.storage.transaction(context, async (tx) => {
+          const run = await readRun(tx, context, source.runId);
+          if (run?.detail.run.conversationId !== id) return;
+          await requireSidechatOwner(tx, context, { runId: source.runId });
+          return run.ledger.artifactRoot;
+        });
       if ('artifactId' in source)
         return (await conversations.getArtifactSource(context, id, source.artifactId))?.fileRoot;
       return (await chatImageSource(context, id, source.messageId))?.root;

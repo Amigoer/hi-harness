@@ -64,7 +64,6 @@ test('message web previews isolate the page and keep an original link', () => {
   const html = renderToStaticMarkup(
     <ArtifactPreviewPanel
       conversationId="chat"
-      scopeFiles={false}
       artifact={{ webUrl: 'https://example.com/', title: 'Example' }}
     />,
   );
@@ -112,7 +111,6 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
     root.render(
       <ArtifactPreviewPanel
         conversationId="sidechat"
-        scopeFiles
         artifact={{ messageId: 'native:1', offset: 0, path, title: 'report.md' }}
       />,
     );
@@ -139,7 +137,7 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
     path: '/project/more.md',
   });
   await act(async () => {
-    root.render(<ArtifactPreviewPanel scopeFiles conversationId="sidechat" artifact={artifact} />);
+    root.render(<ArtifactPreviewPanel conversationId="sidechat" artifact={artifact} />);
   });
   await act(async () => {
     document.querySelector<HTMLButtonElement>('[data-file-path="/project/more.md"]')!.click();
@@ -152,6 +150,43 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
     path: '/project/more.md',
   });
 
+  const { MessageMarkdown } = await import('../messages/message-markdown.js');
+  await act(async () =>
+    root.render(
+      <MessageMarkdown text="[File](/project/report.md)" conversationId="sidechat" runId="run-1" />,
+    ),
+  );
+  await act(async () => {
+    document.querySelector<HTMLButtonElement>('[data-file-path]')!.click();
+  });
+  assert.deepEqual(calls.at(-1), {
+    method: 'revealAuthorizedFile',
+    identity: null,
+    conversationId: 'sidechat',
+    runId: 'run-1',
+    path,
+  });
+  const { FileMenuItems } = await import('./file-menu-items.js');
+  const add = (path: string, source: unknown) => calls.push({ path, source });
+  await act(async () =>
+    root.render(
+      <FileMenuItems
+        path={path}
+        conversationId="main"
+        artifactId={artifact.id}
+        onDismiss={() => {}}
+        onError={() => assert.fail()}
+        onAddFile={add}
+      />,
+    ),
+  );
+  await act(async () => {
+    document.querySelectorAll<HTMLButtonElement>('button')[2]!.click();
+  });
+  assert.deepEqual(calls.at(-1), {
+    path,
+    source: { conversationId: 'main', artifactId: artifact.id },
+  });
   const { QuotableMessage } = await import('../messages/message-quote.js');
   const message: ChatMessage = {
     id: 'native:1',
@@ -180,6 +215,7 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
           message={source}
           enabled
           agentName="Assistant"
+          onAddFile={add}
           onQuote={() => assert.fail()}
           onJump={() => assert.fail()}
         >
@@ -202,7 +238,7 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
         attachmentId,
       });
     }
-    for (const [i, method] of ['openLocalFile', 'revealLocalFile'].entries()) {
+    for (const [i, method] of ['openLocalFile', 'revealLocalFile', 'add'].entries()) {
       await act(async () => {
         document.querySelector('[data-file-path]')!.dispatchEvent(
           Object.assign(new window.Event('contextmenu', { bubbles: true }), {
@@ -214,6 +250,10 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
       await act(async () => {
         document.querySelectorAll<HTMLButtonElement>('.message-context-menu button')[i]!.click();
       });
+      if (method === 'add') {
+        assert.deepEqual(calls.at(-1), { path: file, source: scope });
+        continue;
+      }
       assert.deepEqual(calls.at(-1), {
         method,
         identity: null,

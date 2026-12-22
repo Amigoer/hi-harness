@@ -1597,16 +1597,14 @@ export async function routeRuntime(
       const query = url.searchParams;
       const messageId = query.get('messageId');
       const artifactId = query.get('artifactId');
-      if (
-        query.size !== 1 ||
-        !(messageId || artifactId) ||
-        (messageId ?? artifactId)!.length > 4096
-      )
+      const runId = query.get('runId');
+      const source = messageId ?? artifactId ?? runId;
+      if (query.size !== 1 || !source || source.length > 4096)
         throw new ChannelError('invalid_input');
       const root = await conversations.fileRoot?.(
         context,
         id,
-        messageId ? { messageId } : { artifactId: artifactId! },
+        messageId ? { messageId } : artifactId ? { artifactId } : { runId: source },
       );
       send({ roots: root ? [root] : [] });
       return true;

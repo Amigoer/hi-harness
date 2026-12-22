@@ -1,3 +1,5 @@
+import type { ChatFileSource } from '../../../host/native-channels.js';
+import { attachmentIdFromPath } from '@hi-harness/contracts/chat-attachment';
 import { SpeechOutput } from '../speech-output.js';
 import { FeedbackToast } from '../../../ui/result-toast.js';
 import { OverlayPresence } from '../../../ui/overlay-presence.js';
@@ -140,7 +142,7 @@ export function QuotableMessage({
   enabled: boolean;
   onQuote: (quote: MessageQuoteInput) => void;
   onJump: (messageId: string) => void;
-  onAddFile?: ((path: string) => void) | undefined;
+  onAddFile?: ((path: string, source: ChatFileSource) => void) | undefined;
   footer?: ReactNode;
   extraAction?: ReactNode;
   children: ReactNode;
@@ -152,7 +154,7 @@ export function QuotableMessage({
     keyboard: boolean;
     image?: ReturnType<typeof imageActions>;
     file?: string | undefined;
-    attachmentId?: string | undefined;
+    source?: ChatFileSource | undefined;
   }>();
   const [fileError, setFileError] = useState('');
   const contextMenu = useRef<HTMLDivElement>(null);
@@ -251,6 +253,10 @@ export function QuotableMessage({
     const image = imageActions(target);
     const reference = target.closest<HTMLElement>('[data-file-path]')?.dataset;
     const file = reference?.filePath;
+    const attachmentId =
+      message.role === 'user'
+        ? (reference?.attachmentId ?? (image?.path && attachmentIdFromPath(image.path)))
+        : undefined;
     menuOrigin.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setFileError('');
@@ -260,7 +266,11 @@ export function QuotableMessage({
       keyboard,
       image,
       file,
-      attachmentId: message.role === 'user' ? reference?.attachmentId : undefined,
+      source: attachmentId
+        ? { attachmentId }
+        : conversationId && message.role === 'assistant'
+          ? { conversationId, messageId: message.id }
+          : undefined,
     });
   }
   return (
@@ -368,7 +378,7 @@ export function QuotableMessage({
             role="menu"
             style={{ left: menu.x, top: menu.y }}
           >
-            {menu.file && (desktopBridge() || installedWindows()) && (
+            {menu.file && menu.source && (desktopBridge() || installedWindows()) && (
               <>
                 {(
                   [
@@ -383,9 +393,7 @@ export function QuotableMessage({
                     onClick={() => {
                       void attachmentRequest(method, {
                         path: menu.file,
-                        ...(menu.attachmentId
-                          ? { attachmentId: menu.attachmentId }
-                          : conversationId && { conversationId, messageId: message.id }),
+                        ...menu.source,
                       }).catch(() => setFileError(t('desktop.quotes.openFailed')));
                       setMenu(undefined);
                     }}
@@ -396,19 +404,22 @@ export function QuotableMessage({
                 ))}
               </>
             )}
-            {(menu.file || menu.image?.path) && onAddFile && (desktopBridge() || windowsHost()) && (
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  onAddFile((menu.file || menu.image?.path)!);
-                  setMenu(undefined);
-                }}
-              >
-                <Icon name="paperclip" />
-                {t('desktop.quotes.addToChat')}
-              </button>
-            )}
+            {(menu.file || menu.image?.path) &&
+              menu.source &&
+              onAddFile &&
+              (desktopBridge() || windowsHost()) && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onAddFile((menu.file || menu.image?.path)!, menu.source!);
+                    setMenu(undefined);
+                  }}
+                >
+                  <Icon name="paperclip" />
+                  {t('desktop.quotes.addToChat')}
+                </button>
+              )}
             <button
               type="button"
               role="menuitem"

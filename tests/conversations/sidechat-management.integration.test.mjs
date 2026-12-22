@@ -473,7 +473,13 @@ test('link-heavy pages survive narrow reads, appends and eviction by other conve
   calls.length = 0;
   await read(0);
   assert.deepEqual(calls, [{ cursor: '2', limit: 2 }]);
-  // A displaced recent page still falls back to a bounded scan.
+  // Discard all in-memory page hints. The last visible reply on the eighth
+  // page has also moved past the eight-request recovery budget after append.
+  await f.restart();
+  calls.length = 0;
+  await read(0);
+  await read(2);
+  assert.equal(calls.length, 2);
   calls.length = 0;
   await read(1175);
   assert.ok(calls.length <= 8);
@@ -481,6 +487,48 @@ test('link-heavy pages survive narrow reads, appends and eviction by other conve
     await f.bundle.chatImageSource({ ...owner, principalId: 'other' }, id, 'native:0'),
     null,
   );
+});
+
+test('OpenCode preview retries a stale page from the head within the lookup budget', async (t) => {
+  const { WorkspaceError } = await import('../../packages/harness-adapter/dist/index.js');
+  const session = {
+    nativeSessionId: 'ext',
+    nativeSessionVersion: 'ext',
+    title: 'Imported',
+    cwd: '/project',
+  };
+  const calls = [];
+  let stale = false;
+  const f = await fixture(t, {
+    listProfiles: [{ kind: 'opencode', profileId: 'opencode', hostId: 'test' }],
+    async readHistorySession(_context, _profile, _id, cursor) {
+      calls.push(cursor);
+      if (stale && cursor === 'old')
+        throw new WorkspaceError('rejected', 'Invalid or stale OpenCode history cursor');
+      if (!cursor) return { session, messages: [], nextCursor: stale ? 'fresh' : 'old' };
+      return { session, messages: [{ id: 'a', role: 'assistant', text: '[Report](report.md)' }] };
+    },
+  });
+  const { conversationId } = await f.bundle.conversations.bindConversation(owner, {
+    ...session,
+    profileId: 'opencode',
+  });
+  await f.bundle.chat.get(owner, conversationId, 1);
+  stale = true;
+  calls.length = 0;
+  const source = await f.bundle.chatImageSource(owner, conversationId, 'native:a');
+  assert.equal(source.root, session.cwd);
+  assert.deepEqual(calls, ['old', undefined, 'fresh']);
+  calls.length = 0;
+  assert.equal(
+    await f.bundle.chatImageSource(
+      { ...owner, delegationRef: 'other' },
+      conversationId,
+      'native:a',
+    ),
+    null,
+  );
+  assert.equal(calls.length, 0);
 });
 
 test('restoring an unconfigured sidechat commits its native model or the available default without replacing an explicit choice', async (t) => {

@@ -114,7 +114,7 @@ export interface ChatService {
   fileRoot?(
     context: RequestContext,
     conversationId: string,
-    source: { messageId: string } | { artifactId: string },
+    source: { messageId: string } | { artifactId: string } | { runId: string },
   ): Promise<string | undefined>;
   /** 默认只含最近 200 条消息，limit 可加大。 */
   get(

@@ -1048,7 +1048,7 @@ private final class DesktopTitlebarDragView: NSView {
         return URL(fileURLWithPath: path, isDirectory: true)
     }
     private func authorizedFileRoots(_ input: [String: Any]) async throws -> [URL] {
-        let keys = ["messageId", "artifactId"].filter { input[$0] != nil }
+        let keys = ["messageId", "artifactId", "runId"].filter { input[$0] != nil }
         guard keys.count == 1, let key = keys.first, let source = input[key] as? String,
               !source.isEmpty, source.count <= 4096,
               let encoded = source.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
@@ -1063,6 +1063,20 @@ private final class DesktopTitlebarDragView: NSView {
         }
         guard roots.count == values.count else { throw BridgeError(code: "invalid_response") }
         return roots
+    }
+    private func authorizedChatFile(_ url: URL, input: [String: Any]) async throws -> URL {
+        if let id = input["attachmentId"] as? String {
+            let workspace = try await attachmentRoot()
+            guard input["conversationId"] == nil, input["messageId"] == nil, input["artifactId"] == nil, input["runId"] == nil,
+                  let file = DesktopAttachmentFile.resolveAttachment(url, id: id, workspace: workspace)
+            else { throw BridgeError(code: "file_outside_workspace") }
+            return file
+        }
+        let roots = try await authorizedFileRoots(input)
+        guard let file = DesktopAttachmentFile.resolve(url, within: roots) else {
+            throw BridgeError(code: "file_outside_workspace")
+        }
+        return file
     }
     private func importAttachments(_ urls: [URL], root: URL) throws -> [[String: String]] {
         guard urls.count <= 8 else { throw BridgeError(code: "too_many_attachments") }
@@ -1493,7 +1507,9 @@ private final class DesktopTitlebarDragView: NSView {
                 guard let path = input["path"] as? String, path.count <= 8192,
                       path.hasPrefix("/"), !path.hasPrefix("//"),
                       path.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { throw BridgeError(code: "invalid_request") }
-                return try importAttachments([URL(fileURLWithPath: path)], root: root)
+                let source = try await authorizedChatFile(URL(fileURLWithPath: path).standardizedFileURL, input: input)
+                guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
+                return try importAttachments([source], root: root)
             }
             if method == "pasteGif" {
                 guard let data = NSPasteboard.general.data(forType: NSPasteboard.PasteboardType("com.compuserve.gif")) else { return NSNull() }
@@ -1515,31 +1531,23 @@ private final class DesktopTitlebarDragView: NSView {
             let revision = identity.revision
             let url = URL(fileURLWithPath: path).standardizedFileURL
             let local = method == "openLocalFile" || method == "revealLocalFile"
-            let roots: [URL]
-            if method == "readWorkspaceImage" {
-                roots = [try await attachmentRoot()]
-            } else if local, let id = input["attachmentId"] as? String {
-                let workspace = try await attachmentRoot()
-                guard input["conversationId"] == nil, input["messageId"] == nil, input["artifactId"] == nil,
-                      let file = DesktopAttachmentFile.resolveAttachment(url, id: id, workspace: workspace)
-                else { throw BridgeError(code: "file_outside_workspace") }
-                roots = [file.deletingLastPathComponent()]
-            } else if local && input["conversationId"] == nil && input["messageId"] == nil && input["artifactId"] == nil {
-                roots = []
-            } else {
-                roots = try await authorizedFileRoots(input)
-            }
-            guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
             if local || method == "revealAuthorizedFile" {
-                guard let target = roots.isEmpty ? url : DesktopAttachmentFile.resolve(url, within: roots) else {
-                    throw BridgeError(code: "file_outside_workspace")
+                let target: URL
+                if local && ["conversationId", "messageId", "artifactId", "runId", "attachmentId"].allSatisfy({ input[$0] == nil }) {
+                    // Non-chat actions such as revealing a configured extension folder.
+                    target = url
+                } else {
+                    target = try await authorizedChatFile(url, input: input)
                 }
+                guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
                 guard FileManager.default.fileExists(atPath: target.path) else { throw BridgeError(code: "not_found") }
                 if method == "openLocalFile" {
                     guard NSWorkspace.shared.open(target) else { throw BridgeError(code: "open_failed") }
                 } else { NSWorkspace.shared.activateFileViewerSelecting([target]) }
                 return NSNull()
             }
+            let roots = method == "readWorkspaceImage" ? [try await attachmentRoot()] : try await authorizedFileRoots(input)
+            guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
             let data = try DesktopAttachmentFile.read(url, roots: roots)
             if method == "readWorkspaceImage" {
                 return try DesktopAttachmentFile.imageSource(data)

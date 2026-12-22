@@ -1480,6 +1480,13 @@ test('inherited inline images stay bound to the original reply across forks and 
         headers: { authorization: 'Bearer test' },
       },
     );
+  const runId = source.messages.at(-1).runId;
+  assert.ok(runId);
+  assert.deepEqual(await (await roots(source.conversationId, { runId })).json(), {
+    roots: [workspace],
+  });
+  assert.deepEqual(await (await roots(copy.conversationId, { runId })).json(), { roots: [] });
+  assert.equal((await roots(source.conversationId, { runId, artifactId: 'other' })).status, 400);
   for (const branch of [source, copy, nested]) {
     const messageId = branch.messages.at(-1).id;
     const response = await roots(branch.conversationId, { messageId });
@@ -2084,6 +2091,54 @@ async function transcriptFixture(t, runtimes, readReference) {
   return { bundle, profileId };
 }
 
+test('OpenCode previews from Main re-read the saved transcript and original run', async (t) => {
+  const runtimes = fakeRuntimes();
+  runtimes.readHistorySession = async () =>
+    assert.fail('A local transcript cursor must stay local');
+  const { bundle, profileId } = await transcriptFixture(t, runtimes, () => assert.fail());
+  const main = await bundle.chat.main(owner, profileId);
+  await bundle.chat.append(owner, {
+    conversationId: main.conversationId,
+    clientMessageId: randomUUID(),
+    text: 'test',
+  });
+  const snap = await eventually(async () => {
+    const m = await bundle.chat.get(owner, main.conversationId);
+    return m.status === 'succeeded' && m;
+  });
+  const ids = [];
+  for (const key of ['first', 'second']) {
+    const { messageId } = await bundle.conversations.appendExternalMessage(owner, {
+      conversationId: main.conversationId,
+      messageKey: key,
+      sourceRef: 'speak:' + main.conversationId + ':' + snap.runId,
+      text: '[Report](' + key + '.md)',
+    });
+    ids.push(messageId);
+  }
+  const side = await bundle.chat.resumeHistorySession(owner, profileId, {
+    nativeSessionId: snap.nativeSessionId,
+    title: 'Main',
+  });
+  const page = await bundle.chat.get(owner, side.conversationId, 1, {
+    paged: true,
+    source: 'native',
+  });
+  assert.ok(page.nativeWindow.next);
+  await bundle.chat.get(owner, side.conversationId, 1, {
+    paged: true,
+    source: 'native',
+    nativeCursor: page.nativeWindow.next,
+  });
+  for (const id of ids) {
+    const link = side.messages.find((m) => m.id === 'native:' + id);
+    assert.ok(link);
+    const source = await bundle.chatImageSource(owner, side.conversationId, link.id);
+    assert.deepEqual(source, await bundle.chatImageSource(owner, main.conversationId, id));
+    assert.equal(source.text, link.text);
+  }
+});
+
 test('a reference interleaves Main and sidechat messages in the same native session', async (t) => {
   const runtimes = fakeRuntimes();
   const { bundle, profileId } = await transcriptFixture(t, runtimes, () =>
@@ -2193,6 +2248,14 @@ test('an imported session keeps its external history and pages through the saved
   );
   assert.ok(!expanded.hasEarlier);
 
+  messages[1].text = '[Report](report.md)';
+  const visible = await bundle.chat.get(owner, conversationId, 4);
+  assert.ok(visible.messages.some((m) => m.id === 'native:a'));
+  assert.equal(await bundle.chatImageSource(delegated, conversationId, 'native:a'), null);
+  messages[1].nativeRunId = nativeRunId;
+  assert.equal(await bundle.chatImageSource(owner, conversationId, 'native:a'), null);
+  delete messages[1].nativeRunId;
+  messages[1].text = 'Original reply';
   const texts = [];
   let window = { paged: true };
   for (let i = 0; ; i++) {

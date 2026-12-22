@@ -58,7 +58,7 @@ export async function windowsAttachment(
   const attachmentId = url.searchParams.get('attachmentId');
   if (attachmentId !== null) {
     if (
-      url.pathname !== '/windows-host/file' ||
+      !['/windows-host/file', '/hh-attachments/add'].includes(url.pathname) ||
       url.searchParams.has('conversationId') ||
       !CHAT_ATTACHMENT_ID_PATTERN.test(attachmentId)
     )
@@ -66,7 +66,7 @@ export async function windowsAttachment(
     const relative = path.join('.hh-attachments', attachmentId, path.basename(filename));
     if (path.relative(workspace, filename) !== relative || !validName(path.basename(filename)))
       throw invalid();
-    return resolveWorkspaceFile(workspace, relative);
+    roots = [workspace];
   }
   const root = roots.find((candidate) => {
     const relative = path.relative(candidate, filename);

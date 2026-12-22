@@ -198,7 +198,9 @@ test('Windows client bridge forwards Runtime, approval, task and Goal draft requ
       const query = new URL(request.url, 'http://localhost').searchParams;
       const allowed =
         query.size === 1 &&
-        (query.get('messageId') === 'native:a+1' || query.get('artifactId') === 'artifact');
+        (query.get('messageId') === 'native:a+1' ||
+          query.get('artifactId') === 'artifact' ||
+          query.get('runId') === 'run');
       return response.end(JSON.stringify({ roots: allowed ? [project] : [] }));
     }
     if (
@@ -254,11 +256,33 @@ test('Windows client bridge forwards Runtime, approval, task and Goal draft requ
         new URLSearchParams({ path, conversationId: 'side-1', ...source }),
       { headers },
     );
-  for (const source of [{ messageId: 'native:a+1' }, { artifactId: 'artifact' }]) {
+  const add = (path, source) =>
+    fetch(origin + '/hh-attachments/add?' + new URLSearchParams({ path, ...source }), {
+      method: 'POST',
+      headers,
+    });
+  assert.equal((await add(report, { conversationId: 'side-1' })).status, 400);
+  assert.equal((await add(report, {})).status, 400);
+  for (const source of [
+    { messageId: 'native:a+1' },
+    { artifactId: 'artifact' },
+    { runId: 'run' },
+  ]) {
     const original = await fileAction(report, source);
     assert.equal(original.status, 200);
     assert.equal(await readFile(await original.json(), 'utf8'), '# Report');
     assert.equal((await fileAction(outside, source)).status, 400);
+    if (!source.runId) {
+      const scoped = { conversationId: 'side-1', ...source };
+      assert.equal((await add(outside, scoped)).status, 400);
+      const uploaded = await add(report, scoped);
+      assert.equal(uploaded.status, 200);
+      const [file] = await uploaded.json();
+      assert.equal(await readFile(file.path, 'utf8'), '# Report');
+      const attachmentId = file.path.split('/').at(-2);
+      assert.equal((await add(file.path, { attachmentId })).status, 200);
+      assert.equal((await add(outside, { attachmentId })).status, 400);
+    }
   }
   assert.equal((await fileAction(report, { messageId: 'unrecognized' })).status, 400);
   if (process.platform === 'win32') {

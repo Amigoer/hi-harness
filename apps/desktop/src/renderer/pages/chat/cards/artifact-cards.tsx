@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 import type { ArtifactPreview, ChatMessage, ConversationArtifact } from '@hi-harness/contracts';
 import { ArtifactMenu } from './artifact-menu.js';
 import { IconButton, Drawer, Icon } from '../../../ui/components.js';
-import type { FileScope } from '../../../host/native-channels.js';
+import type { FileScope, ChatFileSource } from '../../../host/native-channels.js';
 import { FileReference, MessageMarkdown, type MessageLink } from '../messages/message-markdown.js';
 
 /** Prefer the Run's last reply; until one arrives, keep deliverables with its query. */
@@ -37,10 +37,10 @@ export function ArtifactCards({
   onAddFile,
 }: {
   artifacts: readonly ConversationArtifact[];
-  conversationId?: string | undefined;
+  conversationId: string;
   onOpen(artifact: ConversationArtifact): void;
   onQuote?: (() => void) | undefined;
-  onAddFile?: ((path: string) => void) | undefined;
+  onAddFile?: ((path: string, source: ChatFileSource) => void) | undefined;
 }) {
   const [error, setError] = useState('');
   return (
@@ -178,21 +178,18 @@ export function chatPreviewKey(item: ChatPreview) {
 
 export function ArtifactPreviewPanel({
   conversationId,
-  scopeFiles,
   artifact,
 }: {
   conversationId: string;
-  scopeFiles: boolean;
   artifact: ChatPreview;
 }) {
   const path = 'path' in artifact ? artifact.path : undefined;
   const web = 'webUrl' in artifact;
-  const fileScope =
-    !scopeFiles || web
-      ? undefined
-      : 'id' in artifact
-        ? { conversationId, artifactId: artifact.id }
-        : { conversationId, messageId: artifact.messageId };
+  const fileScope = web
+    ? undefined
+    : 'id' in artifact
+      ? { conversationId, artifactId: artifact.id }
+      : { conversationId, messageId: artifact.messageId };
   const [preview, setPreview] = useState<ArtifactPreview>();
   const [error, setError] = useState('');
   const [expandedImage, setExpandedImage] = useState(false);

@@ -1,3 +1,4 @@
+import type { ChatFileSource } from '../../../host/native-channels.js';
 import { desktopBridge, installedWindows } from '../../../host/desktop-bridge.js';
 import { t } from '../../../i18n/locale.js';
 import { attachmentRequest } from '../attachments.js';
@@ -12,9 +13,9 @@ export function FileMenuItems({
   onError,
 }: {
   path: string;
-  conversationId?: string | undefined;
+  conversationId: string;
   artifactId: string;
-  onAddFile?: ((path: string) => void) | undefined;
+  onAddFile?: ((path: string, source: ChatFileSource) => void) | undefined;
   onDismiss(): void;
   onError(message: string): void;
 }) {
@@ -34,7 +35,8 @@ export function FileMenuItems({
           onClick={() => {
             void attachmentRequest(method, {
               path,
-              ...(conversationId && { conversationId, artifactId }),
+              conversationId,
+              artifactId,
             }).catch(() => onError(t('desktop.files.openFailed')));
             onDismiss();
           }}
@@ -47,7 +49,7 @@ export function FileMenuItems({
           type="button"
           role="menuitem"
           onClick={() => {
-            onAddFile(path);
+            onAddFile(path, { conversationId, artifactId });
             onDismiss();
           }}
         >

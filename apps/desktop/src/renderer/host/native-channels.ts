@@ -6,10 +6,12 @@ export const nativeDesktop = Boolean(desktopBridge());
 export type FileScope = { conversationId: string } & (
   | { messageId: string }
   | { artifactId: string }
+  | { runId: string }
 );
+export type ChatFileSource = FileScope | { attachmentId: string };
 export async function activateFileReference(
   path: string,
-  scope?: FileScope | { attachmentId: string },
+  scope?: ChatFileSource,
 ): Promise<'revealed' | 'copied'> {
   const native = desktopBridge();
   if (native) {

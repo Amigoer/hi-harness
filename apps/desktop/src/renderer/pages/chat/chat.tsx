@@ -40,6 +40,7 @@ import { projectMonogram, projectTone } from './project-picker.js';
 import { runtimeIcons } from '../harnesses/harness-settings.js';
 import { currentRunProgress, progressLabel, runToolLabel } from './run-progress.js';
 import { toolFailure, runToolNotice } from '../diagnostics/tool-diagnostics.js';
+import type { ChatFileSource } from '../../host/native-channels.js';
 import { attachmentImage, ChatImage } from './chat-image.js';
 import {
   attachmentMarkdown,
@@ -739,7 +740,13 @@ export function RunModal({
               )}
             </div>
           )}
-          {step.kind === 'text' && <MessageMarkdown text={displayText(step.text ?? '')} />}
+          {step.kind === 'text' && (
+            <MessageMarkdown
+              text={displayText(step.text ?? '')}
+              conversationId={run.conversationId}
+              runId={run.runId}
+            />
+          )}
           {step.kind === 'tool' && step.call && (
             <>
               <section className="tool-payload">
@@ -775,7 +782,11 @@ export function RunModal({
             <div className="run-step-prose">
               {failureMessage && <p className="runtime-error">{failureMessage}</p>}
               {step.final ? (
-                <MessageMarkdown text={displayText(step.text ?? '')} />
+                <MessageMarkdown
+                  text={displayText(step.text ?? '')}
+                  conversationId={run.conversationId}
+                  runId={run.runId}
+                />
               ) : (
                 <>
                   {!failureMessage && <p className="run-muted">{t(st.text)}</p>}
@@ -1868,7 +1879,6 @@ export function ChatView({
     !hidden && previewSelection && previewSelection.conversationId === conversationId
       ? previewSelection.artifact
       : undefined;
-  const scopeFiles = chat?.purpose === 'history' || Boolean(chat?.fileRoots?.length);
   const artifactOpener = useRef<HTMLElement | null>(null);
   const artifactClose = useRef<HTMLButtonElement>(null);
   const stopRequested = useRef(false);
@@ -2044,16 +2054,13 @@ export function ChatView({
       if (mounted.current) setAttachmentBusy(false);
     }
   }
-  async function addFileFromMessage(path: string) {
+  async function addFileFromMessage(path: string, source: ChatFileSource) {
     if (attachmentBusy || !chat?.canSend || cardInputLocked || sessionRefs.preparing) return;
     const conversation = chat.conversationId;
     invalidatePendingSubmit();
     setAttachmentBusy(true);
     try {
-      const files = await attachmentRequest<Attachment[]>('addFileAttachment', {
-        path,
-        conversationId: conversation,
-      });
+      const files = await attachmentRequest<Attachment[]>('addFileAttachment', { path, ...source });
       if (mounted.current && attachmentConversation.current === conversation) {
         addAttachments(files);
         composerInput.current?.focus();
@@ -3482,7 +3489,7 @@ export function ChatView({
               {message.source?.kind !== 'goal' && (
                 <div className={'bubble ' + message.role}>
                   <QuotableMessage
-                    conversationId={scopeFiles ? conversationId : undefined}
+                    conversationId={conversationId}
                     message={message}
                     agentName={agentName}
                     enabled={quoteEnabled}
@@ -3529,18 +3536,14 @@ export function ChatView({
                       ) : undefined
                     }
                     onQuote={quoteMessage}
-                    onAddFile={
-                      chat?.canSend && !attachmentBusy
-                        ? (path) => void addFileFromMessage(path)
-                        : undefined
-                    }
+                    onAddFile={chat?.canSend && !attachmentBusy ? addFileFromMessage : undefined}
                     onJump={(id) => void jumpToQuotedMessage(id)}
                   >
                     {message.role === 'assistant' ? (
                       <MessageMarkdown
                         key={desktopLanguage()}
                         text={message.text}
-                        conversationId={scopeFiles ? conversationId : undefined}
+                        conversationId={conversationId}
                         imageSource={
                           chat && message.inlineFileImages?.length
                             ? {
@@ -3615,9 +3618,9 @@ export function ChatView({
                   {sendingStatus ?? steeringStatus(message.steering!)}
                 </span>
               )}
-              {artifactRows.has(message.id) && (
+              {conversationId && artifactRows.has(message.id) && (
                 <ArtifactCards
-                  conversationId={scopeFiles ? conversationId : undefined}
+                  conversationId={conversationId}
                   artifacts={artifactRows.get(message.id)!}
                   onOpen={openArtifact}
                   onQuote={
@@ -3625,11 +3628,7 @@ export function ChatView({
                       ? () => quoteMessage({ mode: 'message', messageId: message.id })
                       : undefined
                   }
-                  onAddFile={
-                    chat?.canSend && !attachmentBusy
-                      ? (path) => void addFileFromMessage(path)
-                      : undefined
-                  }
+                  onAddFile={chat?.canSend && !attachmentBusy ? addFileFromMessage : undefined}
                 />
               )}
             </div>
@@ -4103,7 +4102,6 @@ export function ChatView({
           <ArtifactPreviewPanel
             key={chat.conversationId + ':' + chatPreviewKey(selectedArtifact)}
             conversationId={chat.conversationId}
-            scopeFiles={scopeFiles}
             artifact={selectedArtifact}
           />
         </aside>

@@ -41,7 +41,8 @@ internal static class WindowsChatFiles
             query += "&attachmentId=" + Uri.EscapeDataString(attachment.GetString()!);
         } else if (args.TryGetProperty("conversationId", out var conv)) {
             query += "&conversationId=" + Uri.EscapeDataString(conv.GetString()!);
-            var key = args.TryGetProperty("messageId", out _) ? "messageId" : "artifactId";
+            var key = args.TryGetProperty("messageId", out _) ? "messageId" :
+                args.TryGetProperty("runId", out _) ? "runId" : "artifactId";
             query += "&" + key + "=" + Uri.EscapeDataString(args.GetProperty(key).GetString()!);
         }
         var response = await runtime.Request("/windows-host/file" + query, identity, null, default);
