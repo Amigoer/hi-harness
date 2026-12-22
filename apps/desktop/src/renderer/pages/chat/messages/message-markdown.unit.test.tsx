@@ -298,3 +298,16 @@ test('a price before wrapped math preserves Markdown emphasis and parentheses', 
   assert.match(html, /<annotation encoding="application\/x-tex">x\^2<\/annotation>/);
   assert.match(html, /<\/strong>\)<\/p>/);
 });
+
+test('only closed Mermaid fences opt into diagram rendering', () => {
+  const html = (text: string) => renderToStaticMarkup(<MessageMarkdown text={text} />);
+  const source = '~~~~mermaid\nflowchart LR\n A --> B\n';
+  assert.doesNotMatch(html(source), /mermaid-diagram/);
+  assert.doesNotMatch(html(source + '~~~'), /mermaid-diagram/);
+  assert.doesNotMatch(html(source + '    ~~~~'), /mermaid-diagram/);
+  assert.doesNotMatch(html(source.trimEnd()), /mermaid-diagram/);
+  assert.match(html('> ~~~mermaid\r\n> graph LR\r\n> A --> B\r\n> ~~~'), /mermaid-diagram/);
+  assert.match(html(source + '~~~~'), /mermaid-diagram/);
+  assert.match(html('```Mermaid\nsequenceDiagram\n A->>B: hello\n```'), /mermaid-diagram/);
+  assert.doesNotMatch(html(source.replace('mermaid', 'text') + '~~~~'), /mermaid-diagram/);
+});

@@ -5,7 +5,12 @@ import type { ImageSource } from '../../../host/chat-client.js';
 import { desktopBridge, installedWindows, windowsRequest } from '../../../host/desktop-bridge.js';
 import { desktopIdentity } from '../../../host/account-client.js';
 import { t } from '../../../i18n/locale.js';
-import Markdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown';
+import Markdown, {
+  defaultUrlTransform,
+  type Components,
+  type ExtraProps,
+  type Options,
+} from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import {
   Children,
@@ -258,6 +263,32 @@ function observeTableWidth(viewport: HTMLDivElement | null) {
   return () => observer.disconnect();
 }
 
+function MermaidDiagram({ source, children }: { source: string; children: ReactNode }) {
+  const [image, setImage] = useState<string>();
+  useEffect(() => {
+    let active = true;
+    void import('./mermaid.js')
+      .then(({ renderDiagram }) => {
+        if (active) setImage(renderDiagram(source));
+      })
+      .catch(() => {
+        // Invalid or unsupported syntax and failed chunk loads keep the original code.
+      });
+    return () => {
+      active = false;
+    };
+  }, [source]);
+  return (
+    <div className="mermaid-diagram">
+      {image ? (
+        <img src={image} alt={source} onError={() => setImage(undefined)} />
+      ) : (
+        <pre>{children}</pre>
+      )}
+    </div>
+  );
+}
+
 type CodeElement = ReactElement<{ className?: string; children?: ReactNode }, 'code'>;
 
 function findCodeElement(children: ReactNode): CodeElement | undefined {
@@ -281,7 +312,10 @@ function languageOf(className: unknown): string | undefined {
   return typeof className === 'string' ? /(?:^|\s)language-(\S+)/.exec(className)?.[1] : undefined;
 }
 
-const CodeBlockPre = memo(function CodeBlockPre({ children }: { children?: ReactNode }) {
+const CodeBlockPre = memo(function CodeBlockPre({
+  children,
+  node,
+}: ExtraProps & { children?: ReactNode }) {
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   useEffect(() => {
     if (copyState === 'idle') return;
@@ -290,6 +324,16 @@ const CodeBlockPre = memo(function CodeBlockPre({ children }: { children?: React
   }, [copyState]);
   const code = findCodeElement(children);
   const language = languageOf(code?.props.className);
+  const diagram =
+    language?.toLowerCase() === 'mermaid' ? textOfChildren(code?.props.children) : undefined;
+  // CommonMark accepts an unfinished fence. A closed block spans an extra line
+  // beyond its code (which includes a final newline), ending after the delimiter.
+  const position = node?.position;
+  const closed =
+    diagram &&
+    position &&
+    position.end.column > 1 &&
+    position.end.line - position.start.line === diagram.split(/\r\n?|\n/).length;
   const copyLabel =
     copyState === 'copied'
       ? t('desktop.markdown.codeCopied')
@@ -298,7 +342,7 @@ const CodeBlockPre = memo(function CodeBlockPre({ children }: { children?: React
         : t('desktop.markdown.copyCode');
   async function copySource() {
     if (!code) return;
-    const text = textOfChildren(code.props.children);
+    const text = diagram ?? textOfChildren(code.props.children);
     try {
       const bridge = desktopBridge();
       if (bridge)
@@ -322,7 +366,13 @@ const CodeBlockPre = memo(function CodeBlockPre({ children }: { children?: React
           {copyLabel}
         </button>
       </div>
-      <pre>{children}</pre>
+      {diagram && closed ? (
+        <MermaidDiagram source={diagram} key={diagram}>
+          {children}
+        </MermaidDiagram>
+      ) : (
+        <pre>{children}</pre>
+      )}
     </div>
   );
 });

@@ -978,7 +978,7 @@ button .hh-loading {
 .chat-view .bubble.assistant {
   max-width: min(760px, 100%);
 }
-.chat-view .bubble.assistant:has(.markdown-table) {
+.chat-view .bubble.assistant:has(.markdown-table, .mermaid-diagram img) {
   width: 100%;
   max-width: 100%;
 }
@@ -987,11 +987,11 @@ button .hh-loading {
   overflow-x: scroll;
   scrollbar-width: auto;
 }
-.chat-view .bubble.assistant .markdown-table::-webkit-scrollbar {
+.chat-view .bubble.assistant :is(.markdown-table, .mermaid-diagram)::-webkit-scrollbar {
   display: block;
   height: 6px;
 }
-.chat-view .bubble.assistant .markdown-table::-webkit-scrollbar-thumb {
+.chat-view .bubble.assistant :is(.markdown-table, .mermaid-diagram)::-webkit-scrollbar-thumb {
   background: var(--muted);
   border-radius: 6px;
 }
@@ -1125,6 +1125,19 @@ button .hh-loading {
   --code-comment: #6e7781;
   background: var(--subtle);
   border-radius: 8px;
+}
+.message-markdown .mermaid-diagram {
+  overflow-x: auto;
+  scrollbar-width: auto;
+}
+.message-markdown .mermaid-diagram img {
+  display: block;
+  max-width: none;
+  margin: 0 auto;
+  background: white;
+}
+:root:is(.dark, [data-theme='dark']) .mermaid-diagram img {
+  filter: invert(1) hue-rotate(180deg);
 }
 .message-markdown .code-block pre {
   padding: 12px;
