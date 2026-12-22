@@ -254,3 +254,37 @@ test('empty projections consume no space in a dense batch', () => {
   assert.equal(text.length, 24576);
   assert.equal(JSON.parse(text).events.filter((row) => row.head).length, 1);
 });
+
+test('a short action stays whole among 127 long messages', () => {
+  const action = '中'.repeat(50) + '暂停转账' + '文'.repeat(50);
+  const input = batch([action, ...Array(127).fill('x'.repeat(1200))]);
+  const [text] = renderEventBatches([input], false).texts;
+  const rows = JSON.parse(text).events;
+  assert.equal(rows[0].body, action);
+  assert.equal(rows.length, 128);
+  assert.ok(rows.slice(1).every((row) => row.head && row.tail));
+  assert.ok(text.length <= 24576);
+});
+
+test('held logs cannot crowd a short action out of the shared preview', () => {
+  const active = batch(['暂停转账', '请先确认', ...Array(126).fill('x'.repeat(1200))]);
+  active.events.reverse();
+  const held = batch(Array(112).fill('y'.repeat(1200)));
+  held.batch_id = 'held';
+  for (const { event, decision_result } of held.events) {
+    event.request_id = 'held-' + event.request_id;
+    decision_result.tag = 'wait';
+  }
+  const original = structuredClone(active);
+  const texts = renderEventBatches([active, held], false).texts;
+  const rows = JSON.parse(texts[0]).events;
+  assert.deepEqual(active, original);
+  assert.deepEqual(
+    rows.map((row) => row.eventId),
+    active.events.map(({ event }) => eventIdFromRequestId(event.request_id)),
+  );
+  assert.equal(rows.at(-1).body, '暂停转账');
+  assert.equal(rows.at(-2).body, '请先确认');
+  assert.equal(JSON.parse(texts[1]).events.length, 112);
+  assert.ok(texts.join('').length <= 24576);
+});

@@ -7,6 +7,8 @@ type Batch = DecidedEventsBatch & { summary?: string };
 // material in UTF-16 units, not the native session, tool schemas or host instructions.
 const eventMaterialLimit = 24_576;
 const previewLimit = 2_048;
+// Protect brief messages before dividing space among previews. Count the JSON field too.
+const shortBodyLimit = 128;
 
 export function goalEventMaterial(batch: Batch): string {
   const events = batch.events.map(({ event }) => ({
@@ -78,27 +80,26 @@ export function renderEventBatches(batches: readonly Batch[], goal: boolean) {
   const render = () => ({ partial: true, texts: index.map((item) => JSON.stringify(item)) });
   if (remaining <= 0) return render();
   const entries = batches.flatMap((batch, i) =>
-    batch.events.map(({ event }, j) => ({
-      row: index[i]!.events[j]!,
-      body: event.body,
-      text: typeof event.body === 'string' ? event.body : JSON.stringify(event.body),
-    })),
+    batch.events.map(({ event: { body } }, j) => {
+      const text = typeof body === 'string' ? body : JSON.stringify(body);
+      // Skip serializing strings that cannot possibly fit, even after redistribution.
+      const fullSize =
+        text.length > eventMaterialLimit
+          ? Infinity
+          : (typeof body === 'string' ? JSON.stringify(body).length : text.length) +
+            ',"body":'.length;
+      return { row: index[i]!.events[j]!, body, text, fullSize };
+    }),
   );
-  // Reserve a fair preview for every item before spending the surplus on whole
-  // bodies. Sorting the allocation list does not change the delivery order.
-  entries.sort((a, b) => a.text.length - b.text.length);
-  const allocations = entries.map(({ body, text }, i) => {
-    const allowance = Math.floor(remaining / (entries.length - i));
-    // Skip serializing strings that cannot possibly fit, even after redistribution.
-    const fullSize =
-      text.length > eventMaterialLimit
-        ? Infinity
-        : (typeof body === 'string' ? JSON.stringify(body).length : text.length) +
-          ',"body":'.length;
+  // Allocate by serialized cost without changing delivery order.
+  entries.sort((a, b) => a.fullSize - b.fullSize);
+  const allocations = entries.map(({ body, text, fullSize }, i) => {
+    const share = Math.floor(remaining / (entries.length - i));
+    const keepWhole = fullSize <= shortBodyLimit && fullSize <= remaining;
     const reserved =
-      fullSize <= allowance && text.length <= previewLimit
+      keepWhole || (fullSize <= share && text.length <= previewLimit)
         ? { part: { body }, size: fullSize }
-        : preview(text, allowance);
+        : preview(text, share);
     remaining -= reserved.size;
     return { fullSize, ...reserved };
   });
