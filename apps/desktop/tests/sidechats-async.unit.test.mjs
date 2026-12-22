@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import { stripSidechatSystemText } from '@hi-harness/contracts';
 
 function deferred() {
   let resolve, reject;
@@ -68,13 +69,15 @@ function sidebar(t, client) {
     throw new Error('Unexpected helper import');
   });
   function resolve(name) {
+    if (name === '@hi-harness/contracts') return { stripSidechatSystemText };
     if (name === 'react') return hooks;
     if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'Fragment' };
     if (name.endsWith('sidechat-create.js')) return helpers;
     if (name.endsWith('sidechat-fork.js')) return fork;
     if (name.endsWith('chat-client.js')) return { runtimeConnection: { isConnected: () => true } };
     if (name.endsWith('locale.js')) return { t: (key) => key };
-    if (name.endsWith('chat-timeline.js')) return { sidechatDisplayTitle: (title) => title };
+    if (name.endsWith('chat-timeline.js')) return loadSource('chat-timeline.ts', resolve);
+    if (name.endsWith('reference-draft.js')) return { referenceDraftText: (text) => text };
     if (name.endsWith('sidechat-empty-copy.js'))
       return { sidechatEmptyCopy: () => ({ title: 'empty' }) };
     if (name.endsWith('project-picker.js'))
@@ -100,6 +103,7 @@ function sidebar(t, client) {
   const props = {
     client,
     visible: true,
+    seenMessages: new Map(),
     query: '',
     children: null,
     onQueryChange() {},
@@ -581,7 +585,7 @@ test('each run returns to Active until successfully opened, even on an old chat'
     }),
     get: async (id) => {
       if (offline) throw new Error('offline');
-      return { conversationId: id };
+      return { conversationId: id, messages: [] };
     },
   });
   const refresh = async (next) => {
@@ -826,3 +830,38 @@ for (const closeBeforeFailure of [true, false]) {
     );
   }
 }
+
+test('opening a review row fetches only the missing question page and clears the badge', async (t) => {
+  const plan = workspace('Unread');
+  plan.sessions[0].status = 'review';
+  const requests = [];
+  const opened = [];
+  const ui = sidebar(t, {
+    sidechats: async () => plan,
+    get: async (conversationId, limit, cursor) => {
+      requests.push({ conversationId, limit, cursor });
+      return {
+        conversationId,
+        turnMessageId: 'question',
+        hasEarlier: true,
+        messageWindow: { firstSeq: 201, lastSeq: 201 },
+        messages: cursor.beforeSeq
+          ? [{ id: 'question', role: 'user', text: 'Why?' }]
+          : [{ id: 'reply', role: 'assistant', text: 'Because' }],
+      };
+    },
+  });
+  ui.render({ onOpen: (chat, anchor) => opened.push([chat.messages.map((m) => m.id), anchor]) });
+  await tick();
+  ui.render();
+  assert.match(ui.text(), /desktop.sidechats.done/);
+  ui.row('Unread').onClick();
+  await tick();
+  ui.render();
+  assert.deepEqual(requests, [
+    { conversationId: 'existing', limit: 200, cursor: { paged: true } },
+    { conversationId: 'existing', limit: 200, cursor: { paged: true, beforeSeq: 201 } },
+  ]);
+  assert.deepEqual(opened, [[['question', 'reply'], 'question']]);
+  assert.doesNotMatch(ui.text(), /desktop.sidechats.done/);
+});
