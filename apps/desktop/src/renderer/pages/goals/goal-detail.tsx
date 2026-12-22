@@ -1,7 +1,12 @@
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { desktopLanguage, t } from '../../i18n/locale.js';
 import { LoadingLabel } from '../../ui/loading.js';
-import { taskDisplayState, taskProgressPreview, taskStatusOrder } from './task-status.js';
+import {
+  assigneeLabel,
+  taskDisplayState,
+  taskProgressPreview,
+  taskStatusOrder,
+} from './task-status.js';
 import { TaskStatusChip } from './task-status-chip.js';
 import { TaskConfirmationPanel } from '../chat/cards/task-confirmation.js';
 import { useEffect, useRef, useState } from 'react';
@@ -204,6 +209,8 @@ export function GoalRules({
 }
 
 export function GoalTaskPreviewList({
+  onAdd,
+  agentName,
   tasks,
   counts,
   loading,
@@ -214,6 +221,8 @@ export function GoalTaskPreviewList({
   onSelectTask,
   restoreTask,
 }: {
+  onAdd?: () => void;
+  agentName: string;
   tasks: readonly Task[];
   counts?: readonly import('@hi-harness/contracts').TaskGroupCount[] | undefined;
   loading?: boolean | undefined;
@@ -257,9 +266,14 @@ export function GoalTaskPreviewList({
         <h3>{t('desktop.task.title')}</h3>
         {counts && total !== undefined && total > 0 && (
           <span>
-            {done} / {total}
-            {t('desktop.task.completed')}
+            {done} / {total} {t('desktop.task.completed')}
           </span>
+        )}
+        {onAdd && (
+          <button type="button" className="goal-add-task" onClick={onAdd}>
+            <Icon name="plus" />
+            {t('desktop.task.add')}
+          </button>
         )}
       </div>
       {loading && tasks.length === 0 ? (
@@ -284,6 +298,7 @@ export function GoalTaskPreviewList({
                   type="button"
                   className="goal-task-row tab-card"
                   data-goal-task-row={task.taskId}
+                  data-state={task.state}
                   onClick={() => {
                     const scroller = findScrollParent(sectionRef.current);
                     const scrollTop =
@@ -320,6 +335,18 @@ export function GoalTaskPreviewList({
                           )
                           .join('、')}
                       </span>
+                    )}
+                  </span>
+                  <span
+                    className="goal-row-assignee"
+                    role="img"
+                    aria-label={assigneeLabel(task.worker, agentName)}
+                    data-ui-tooltip={assigneeLabel(task.worker, agentName)}
+                  >
+                    {task.worker === 'agent' ? (
+                      Array.from(agentName.trim())[0] || <Icon name="person" />
+                    ) : (
+                      <Icon name="person" />
                     )}
                   </span>
                   <span className="goal-task-row-chevron" aria-hidden="true">

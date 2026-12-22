@@ -218,9 +218,11 @@ function ScheduleDetails({ schedule, onClose }: { schedule: Schedule; onClose():
 }
 
 export function SchedulesPanel({
+  goalOnly = false,
   goalId,
   conversationId,
 }: {
+  goalOnly?: boolean;
   goalId?: string | undefined;
   conversationId?: string | undefined;
 }) {
@@ -382,6 +384,7 @@ export function SchedulesPanel({
       )}
     </>
   );
+  if (goalOnly && !error && schedules?.length === 0) return null;
   return (
     <div
       ref={list}
@@ -392,30 +395,35 @@ export function SchedulesPanel({
         if (selected && event.key === 'Escape') event.stopPropagation();
       }}
     >
-      <Tabs
-        className="hh-underline-tabs"
-        variant="secondary"
-        selectedKey={scope}
-        onSelectionChange={(key: string | number) => setShowAll(key === 'all')}
-      >
-        <Tabs.ListContainer>
-          <Tabs.List aria-label={t('settings.schedules.schedules')}>
-            <Tabs.Tab id="current" data-ui-tooltip={currentScopeHint}>
-              <span className="assistant-scope-label">
-                {t('settings.refinement.currentChat')}
-                <Tabs.Indicator />
-              </span>
-            </Tabs.Tab>
-            <Tabs.Tab id="all">
-              <span className="assistant-scope-label">
-                {t('settings.refinement.allSchedules')}
-                <Tabs.Indicator />
-              </span>
-            </Tabs.Tab>
-          </Tabs.List>
-        </Tabs.ListContainer>
-        <Tabs.Panel id={scope}>{scheduleContent}</Tabs.Panel>
-      </Tabs>
+      {goalOnly && <h3>{t('settings.App.schedules')}</h3>}
+      {goalOnly ? (
+        scheduleContent
+      ) : (
+        <Tabs
+          className="hh-underline-tabs"
+          variant="secondary"
+          selectedKey={scope}
+          onSelectionChange={(key: string | number) => setShowAll(key === 'all')}
+        >
+          <Tabs.ListContainer>
+            <Tabs.List aria-label={t('settings.schedules.schedules')}>
+              <Tabs.Tab id="current" data-ui-tooltip={currentScopeHint}>
+                <span className="assistant-scope-label">
+                  {t('settings.refinement.currentChat')}
+                  <Tabs.Indicator />
+                </span>
+              </Tabs.Tab>
+              <Tabs.Tab id="all">
+                <span className="assistant-scope-label">
+                  {t('settings.refinement.allSchedules')}
+                  <Tabs.Indicator />
+                </span>
+              </Tabs.Tab>
+            </Tabs.List>
+          </Tabs.ListContainer>
+          <Tabs.Panel id={scope}>{scheduleContent}</Tabs.Panel>
+        </Tabs>
+      )}
       <OverlayPresence>
         {selected && <ScheduleDetails schedule={selected} onClose={closeDetails} />}
       </OverlayPresence>
