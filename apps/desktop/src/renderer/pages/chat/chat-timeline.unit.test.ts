@@ -6,6 +6,7 @@ import {
   unreadQuestion,
   retainOpeningPage,
   chatTimeline,
+  mergeSubmissions,
   sidechatDisplayMessages,
   sidechatRunPresentation,
 } from './chat-timeline.js';
@@ -149,20 +150,51 @@ test('an event marker cannot hide tool failures when no summary renders', () => 
   assert.equal(markerOnly.sidechatRunRows.size, 0);
   assert.equal(markerOnly.failedTools, 1);
   const withAnswer = present([event, answer]);
-  assert.equal(withAnswer.sidechatRunRows.get(run.runId), answer);
+  assert.equal(withAnswer.sidechatRunRows.get(answer), run);
   assert.equal(withAnswer.failedTools, 0);
 });
 
-test('a pending sidechat shows the reply indicator without hiding tool failures', () => {
-  const run = { ...mainRun, status: 'running', failedToolCalls: 1 } as const;
-  const question = message('question', { role: 'user', runId: run.runId });
-  const { rows } = chatTimeline([question], [run], 'history');
-  const pending = sidechatRunPresentation(rows, [run], run, run.runId);
-  assert.equal(pending.sidechatRunRows.size, 0);
-  assert.equal(pending.failedTools, 1);
-  const visible = sidechatRunPresentation(rows, [run], run);
-  assert.equal(visible.sidechatRunRows.get(run.runId), question);
-  assert.equal(visible.failedTools, 0);
+test('anchor work after the triggering user even before a reply or a run ID arrives on the message', () => {
+  const run = { ...mainRun, trigger: { kind: 'human', messageId: 'q' } } as const;
+  const question = message('q', { role: 'user' });
+  const steer = message('follow-up', { role: 'user', runId: run.runId });
+  const answer = message('answer', { runId: run.runId });
+  for (const messages of [[question], [question, steer, answer]]) {
+    const { rows } = chatTimeline(messages, [run], 'history');
+    const { sidechatRunRows } = sidechatRunPresentation(rows, [run], run);
+    assert.deepEqual([...sidechatRunRows], [[question, run]]);
+  }
+});
+
+test('a submitted or queued second turn owns a pending feed until its run arrives', () => {
+  const old = { ...mainRun, trigger: { kind: 'human', messageId: 'first' } } as const;
+  const first = message('first', { role: 'user' });
+  const next = message('second', { role: 'user', clientMessageId: 'local' });
+  const { rows } = chatTimeline(
+    [first, message('reply', { runId: old.runId }), next],
+    [old],
+    'history',
+  );
+  for (const pending of [
+    { submittedId: 'local' },
+    { status: 'queued', turnMessageId: next.id },
+    { status: 'starting' },
+  ] as const) {
+    const result = sidechatRunPresentation(rows, [old], old, pending);
+    assert.equal(result.pendingMessage, next);
+    assert.deepEqual([...result.sidechatRunRows], [[first, old]]);
+    assert.equal(result.hasCurrentFeed, true);
+  }
+  assert.equal(sidechatRunPresentation(rows, [old], old).pendingMessage, undefined);
+  const run = {
+    ...old,
+    runId: 'new',
+    status: 'starting',
+    trigger: { kind: 'human', messageId: next.id },
+  } as const;
+  const ready = sidechatRunPresentation(rows, [old, run], run, { submittedId: 'local' });
+  assert.equal(ready.pendingMessage, undefined);
+  assert.equal(ready.sidechatRunRows.get(next), run);
 });
 
 test('unread sidechats open at the first new question, including a previously seen question with a new answer', () => {
@@ -217,4 +249,53 @@ test('live updates retain a question from a short older page without duplicating
     ['q', 'updated', 'next'],
   );
   assert.equal(result.hasEarlier, false);
+});
+
+test('failed and uncertain submissions stay at their original boundary across refreshes', () => {
+  const local = (
+    id: string,
+    status: 'desktop.chat.sendRateLimited' | 'desktop.chat.deliveryUnconfirmed',
+  ) => ({
+    conversationId: 'main',
+    clientMessageId: id,
+    afterId: 'previous',
+    message: message(id, { role: 'user', clientMessageId: id }),
+    status,
+  });
+  const failed = local('first', 'desktop.chat.sendRateLimited');
+  const uncertain = local('second', 'desktop.chat.deliveryUnconfirmed');
+  const other = { ...uncertain, conversationId: 'other' };
+  const submitted = [failed, uncertain, other];
+  const later = [message('question', { role: 'user' }), message('reply')];
+  const history = [message('previous'), ...later];
+  const result = mergeSubmissions(history, 'main', submitted);
+  assert.deepEqual(result.messages, [history[0], failed.message, uncertain.message, ...later]);
+  assert.equal(result.remaining, submitted);
+  const confirmed = message('server', { role: 'user', clientMessageId: 'second' });
+  const synced = mergeSubmissions([...history, confirmed], 'main', result.remaining);
+  assert.deepEqual(synced.messages, [history[0], failed.message, ...later, confirmed]);
+  assert.deepEqual(synced.remaining, [failed, other]);
+  assert.deepEqual(mergeSubmissions(later, 'main', synced.remaining).messages, [
+    failed.message,
+    ...later,
+  ]);
+});
+
+test('a synced plugin command retains progress until its operation completes', () => {
+  const command = message('stored', { role: 'user', clientMessageId: 'command' });
+  const entry = {
+    conversationId: 'main',
+    clientMessageId: 'command',
+    message: command,
+    status: { pluginProgress: 'plugins.installing' as const },
+  };
+  const progress = mergeSubmissions([command], 'main', [entry]);
+  assert.deepEqual(progress.messages, [command]);
+  assert.deepEqual(progress.remaining, [entry]);
+  const failed = { ...entry, status: { pluginError: 'desktop.chat.pluginCommandError' as const } };
+  assert.deepEqual(mergeSubmissions([command], 'main', [failed]).remaining, [failed]);
+  assert.deepEqual(
+    mergeSubmissions([command], 'main', [{ ...entry, status: undefined }]).remaining,
+    [],
+  );
 });

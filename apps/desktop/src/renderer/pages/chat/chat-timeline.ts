@@ -1,6 +1,44 @@
+import { stripSidechatSystemText } from '@hi-harness/contracts';
+import type { MessageKey } from '../../i18n/locale-messages.js';
 import { t } from '../../i18n/locale.js';
 import { referenceDraftText } from './references/reference-draft.js';
 import type { ChatMessage, ChatSnapshot, ConversationRunSummary } from '@hi-harness/contracts';
+
+export type SubmittedMessage = {
+  conversationId: string;
+  clientMessageId: string;
+  message: ChatMessage;
+  afterId?: string | undefined;
+  pendingTurn?: boolean;
+  status?: MessageKey | { pluginProgress: MessageKey } | { pluginError: MessageKey } | undefined;
+};
+
+export function mergeSubmissions(
+  messages: readonly ChatMessage[],
+  conversationId: string | undefined,
+  submitted: SubmittedMessage[],
+) {
+  if (!submitted.length) return { messages, remaining: submitted };
+  const confirmed = new Set(messages.map((message) => message.clientMessageId));
+  const positions = new Map(messages.map((message, index) => [message.id, index + 1]));
+  const displayed: ChatMessage[] = [];
+  let cursor = 0;
+  const remaining = submitted.filter((item) => {
+    if (item.conversationId !== conversationId) return true;
+    // Plugin progress and errors can outlive the acknowledgement of its command.
+    if (confirmed.has(item.clientMessageId)) return typeof item.status === 'object';
+    // Keep the service order even when clocks differ. A paged-out anchor
+    // precedes the newest page, as does a submission to an empty chat.
+    const position = item.afterId ? (positions.get(item.afterId) ?? 0) : 0;
+    while (cursor < position) displayed.push(messages[cursor++]!);
+    displayed.push(item.message);
+    return true;
+  });
+  return {
+    messages: displayed.length ? displayed.concat(messages.slice(cursor)) : messages,
+    remaining: remaining.length === submitted.length ? submitted : remaining,
+  };
+}
 
 export interface ChatNavigationTurn {
   id: string;
@@ -87,22 +125,6 @@ export function chatNavigationTurns(
       turn.reply = { id: message.id, text: message.text.trim() };
   }
   return result;
-}
-
-export function stripSidechatSystemText(text: string) {
-  const visible = text
-    .replace(
-      /^# AGENTS\.md instructions for [^\r\n]+\r?\n\s*<INSTRUCTIONS>[\s\S]*?<\/INSTRUCTIONS>/gm,
-      '',
-    )
-    .replace(/<!--\s*serverRequestId\s*=[\s\S]*?(?:-->|$)/g, '')
-    .replace(/<system-reminder\s*\/>/g, '')
-    .replace(/<system-reminder\s*>[\s\S]*?(?:<\/system-reminder\s*>|$)/g, '')
-    .replace(
-      /<(environment_context|resource_context|guardian_tool_descriptions|in-app-browser-context|external_browser_tabs|external_codex_apps_open_page|external_codex_apps_selected_page_part_\d+_of_\d+)\s*>[\s\S]*?<\/\1\s*>/g,
-      '',
-    );
-  return visible === text ? text : visible.trim();
 }
 
 export function sidechatDisplayMessages(messages: readonly ChatMessage[]): ChatMessage[] {
@@ -205,30 +227,65 @@ export function sidechatRunPresentation(
   rows: ReturnType<typeof chatTimeline>['rows'],
   runs: readonly ConversationRunSummary[] | undefined,
   currentRun: ConversationRunSummary | undefined,
-  pendingSidechatRunId?: string,
+  pending?: {
+    submittedId?: string | undefined;
+    status?: ChatSnapshot['status'];
+    turnMessageId?: string | undefined;
+  },
 ) {
-  const sidechatRunRows = new Map<string, ChatMessage>();
+  const sidechatRunRows = new Map<ChatMessage, ConversationRunSummary>();
+  const anchors = new Map<string, ChatMessage>();
+  const replies = new Map<string, string[]>();
   if (runs) {
-    const runIds = new Set(runs.map((run) => run.runId));
+    const questions = new Map<string, string>();
+    for (const run of runs)
+      if (run.trigger.kind === 'human') questions.set(run.trigger.messageId, run.runId);
     for (const { message, showSource } of rows) {
-      const id = message.runId;
-      if (
-        !id ||
-        id === pendingSidechatRunId ||
-        !runIds.has(id) ||
-        message.origin === 'event' ||
-        message.card ||
-        showSource
-      )
-        continue;
-      const current = sidechatRunRows.get(id);
-      if (!current || (current.role === 'user' && message.role === 'assistant'))
-        sidechatRunRows.set(id, message);
+      const id =
+        questions.get(message.id) ??
+        (message.clientMessageId && questions.get(message.clientMessageId)) ??
+        message.runId;
+      if (!id || message.origin === 'event' || message.card || showSource) continue;
+      if (message.role === 'assistant') {
+        const texts = replies.get(id) ?? [];
+        texts.push(message.text);
+        replies.set(id, texts);
+      }
+      // Keep the same anchor when a reply arrives. Older pages may only contain the reply.
+      if (!anchors.has(id) || questions.has(message.id)) anchors.set(id, message);
+    }
+    for (const run of runs) {
+      const anchor = anchors.get(run.runId);
+      if (anchor) sidechatRunRows.set(anchor, run);
     }
   }
-  const failedTools =
-    currentRun && !sidechatRunRows.has(currentRun.runId) ? currentRun.failedToolCalls : 0;
-  return { sidechatRunRows, failedTools };
+  // The snapshot may still describe the previous turn while send() is in flight.
+  let candidate: ChatMessage | undefined;
+  if (pending?.submittedId) {
+    candidate = rows.find(
+      ({ message }) => message.clientMessageId === pending.submittedId,
+    )?.message;
+  } else if (
+    pending?.status === 'queued' ||
+    pending?.status === 'starting' ||
+    pending?.status === 'running'
+  ) {
+    candidate = pending.turnMessageId
+      ? rows.find(({ message }) => message.id === pending.turnMessageId)?.message
+      : rows.at(-1)?.message;
+  }
+  const pendingMessage =
+    candidate?.role === 'user' &&
+    !candidate.steering &&
+    !candidate.card &&
+    candidate.origin !== 'event' &&
+    !sidechatRunRows.has(candidate) &&
+    (!candidate.runId || !anchors.has(candidate.runId))
+      ? candidate
+      : undefined;
+  const hasCurrentFeed = Boolean(pendingMessage || (currentRun && anchors.has(currentRun.runId)));
+  const failedTools = currentRun && !hasCurrentFeed ? currentRun.failedToolCalls : 0;
+  return { sidechatRunRows, pendingMessage, replies, hasCurrentFeed, failedTools };
 }
 
 export type SeenMessage = Pick<ChatMessage, 'id' | 'role' | 'runId'>;
