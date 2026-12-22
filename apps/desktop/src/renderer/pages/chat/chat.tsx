@@ -112,6 +112,8 @@ import {
   retainOpeningPage,
   type SeenMessage,
   chatTimeline,
+  mergeSubmissions,
+  type SubmittedMessage,
   sidechatRunPresentation,
   sidechatDisplayTitle,
   latestAssistantReply,
@@ -258,13 +260,6 @@ const deliveryErrors: Record<string, MessageKey> = {
   not_found: 'desktop.chat.chatMissing',
   conflict: 'desktop.chat.sendConflict',
   rate_limited: 'desktop.chat.sendRateLimited',
-};
-type SubmittedMessage = {
-  conversationId: string;
-  clientMessageId: string;
-  message: ChatMessage;
-  pendingTurn?: boolean;
-  status?: MessageKey | { pluginProgress: MessageKey } | { pluginError: MessageKey } | undefined;
 };
 const active = (
   chat?: ChatSnapshot,
@@ -1670,16 +1665,18 @@ export function ChatView({
     kind: 'speak',
     conversationId: chat?.conversationId,
   });
-  const displayMessages = useMemo(() => {
-    const messages = chat?.messages ?? [];
-    const extra = submittedMessages.filter(
-      (item) =>
-        item.conversationId === chat?.conversationId &&
-        !messages.some((message) => message.clientMessageId === item.clientMessageId),
+  const { messages: displayMessages, remaining } = useMemo(() => {
+    const { messages, remaining } = mergeSubmissions(
+      chat?.messages ?? [],
+      chat?.conversationId,
+      submittedMessages,
     );
-    const displayed = [...messages, ...extra.map((item) => item.message)];
-    return historyKind ? sidechatDisplayMessages(displayed) : displayed;
+    return { messages: historyKind ? sidechatDisplayMessages(messages) : messages, remaining };
   }, [chat?.conversationId, chat?.messages, historyKind, submittedMessages]);
+  useEffect(() => {
+    if (remaining !== submittedMessages)
+      setSubmittedMessages((previous) => (previous === submittedMessages ? remaining : previous));
+  }, [remaining, submittedMessages]);
   const { rows, mergedRuns } = useMemo(
     () => chatTimeline(displayMessages, chat?.runs ?? [], purpose),
     [displayMessages, chat?.runs, purpose],
@@ -1719,24 +1716,6 @@ export function ChatView({
     const timer = setTimeout(() => setSlowProgress(true), 15000);
     return () => clearTimeout(timer);
   }, [chat?.conversationId, chat?.runId, chat?.status, latestSequence]);
-  useEffect(() => {
-    const ids = new Set(chat?.messages.map((message) => message.clientMessageId));
-    setSubmittedMessages((previous) =>
-      previous.some(
-        (item) =>
-          item.conversationId === chat?.conversationId &&
-          !item.status &&
-          ids.has(item.clientMessageId),
-      )
-        ? previous.filter(
-            (item) =>
-              item.conversationId !== chat?.conversationId ||
-              item.status ||
-              !ids.has(item.clientMessageId),
-          )
-        : previous,
-    );
-  }, [chat?.conversationId, chat?.messages]);
   const turns = useMemo(
     () => chatNavigationTurns(displayMessages, chat?.runs ?? [], purpose),
     [displayMessages, chat?.runs, purpose],
@@ -2289,12 +2268,14 @@ export function ChatView({
         : active(chat)
           ? 'desktop.chat.appending'
           : 'desktop.chat.sending';
+      const afterId = chatRef.current.messages.at(-1)?.id;
       setSubmittedMessages((previous) => [
         ...previous.filter((item) => item.clientMessageId !== submittedId),
         {
           conversationId,
           clientMessageId: submittedId,
           message: localMessage,
+          afterId,
           status,
           pendingTurn: !active(chat) && !packageCommand,
         },
