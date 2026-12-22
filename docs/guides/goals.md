@@ -20,7 +20,15 @@ An in-progress assistant task shows its current step below the title. For exampl
 
 ![The Tasks section shows Add task and an open task named Verify the installer checksum.](../assets/goals/example.png)
 
-_Expand the row to inspect the work. Use Add task for a separate action._
+_Select a task to review its completion criteria. Choose Add task to track another action._
+
+To work across goals, open **Tasks** in the main navigation. Under **Needs my attention**, scroll through pending confirmations and to-do items in one list. Select a status to jump to its group. Hover over a request or focus it with the keyboard to see the available actions. On touchscreens the actions are visible. Select a row again to close its details.
+
+Open a task in **Goals** or **Tasks** to read its related updates, newest first. Select a title or image to open the full update. For your own to-do items, you can ask the assistant for help and review the draft in the goal conversation before sending it. Choose **Mark complete** when the work is finished. If the work is no longer needed, set the status to **Closed** and save. The task stays on record and can be reopened. To remove it, choose **Edit**, then **Delete** and confirm.
+
+Within a goal, use the actions at the top right to request changes or confirm a proposal. In **Tasks**, these actions stay at the bottom of the detail pane while the list keeps the proposal and next step visible. When an answer is required, enter it at the bottom of the pane. Select a goal name in either pane to open that goal. **Back to tasks** returns to your place in the list.
+
+Select **Request changes** to write feedback, then **Send feedback** to submit it. If a request requires an answer, enter it before choosing either action. Confirming a proposal never sends an unfinished revision draft.
 
 If you confirmed work before a restart, the assistant can pick up the saved decision in the original conversation. For example, one stalled goal no longer holds up all the other goals waiting for their decisions.
 

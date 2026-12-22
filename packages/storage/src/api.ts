@@ -620,6 +620,8 @@ export interface ProgressRecordWithMeta {
   taskTitle?: string;
 }
 export interface FeedProgressV2Query {
+  /** Limit history and incremental updates to this goal in the caller's scope. */
+  goalId?: string;
   cursor?: string;
   /** Local IANA time zone. Invalid values fall back to UTC. */
   timezone?: string;

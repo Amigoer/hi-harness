@@ -299,6 +299,12 @@ export async function routeRuntime(
       const timezone = url.searchParams.get('tz') ?? undefined;
       const rawDays = url.searchParams.get('days');
       const rawLimit = url.searchParams.get('limit');
+      const goalId = url.searchParams.get('goalId');
+      if (
+        goalId !== null &&
+        (!/^[a-zA-Z0-9_-]{1,128}$/.test(goalId) || url.searchParams.getAll('goalId').length !== 1)
+      )
+        throw new ChannelError('invalid_input');
       const rawAfterSeq = url.searchParams.get('afterSeq');
       const days = rawDays === null ? undefined : Number(rawDays);
       const limit = rawLimit === null ? undefined : Number(rawLimit);
@@ -312,6 +318,7 @@ export async function routeRuntime(
       }
       send(
         await services.updates.feedV2(context, {
+          ...(goalId ? { goalId } : {}),
           ...(cursor ? { cursor } : {}),
           ...(timezone ? { timezone } : {}),
           ...(days !== undefined ? { days } : {}),

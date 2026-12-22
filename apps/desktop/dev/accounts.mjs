@@ -76,9 +76,9 @@ function isGoalUpdatesV2Route(method, target) {
   if (pathname === '/v1/goal-updates/v2/feed') {
     if (query === undefined) return true;
     const pairs = query.split('&');
-    if (pairs.length > 5) return false;
+    if (pairs.length > 6) return false;
     return pairs.every((pair) =>
-      /^(?:cursor=[a-zA-Z0-9_-]{1,512}|tz=[a-zA-Z0-9%_.+-]{1,128}|days=(?:[1-9]|1[0-4])|limit=(?:[1-9][0-9]?|100)|afterSeq=\d{1,18})$/.test(
+      /^(?:cursor=[a-zA-Z0-9_-]{1,512}|tz=[a-zA-Z0-9%_.+-]{1,128}|days=(?:[1-9]|1[0-4])|limit=(?:[1-9][0-9]?|100)|afterSeq=\d{1,18}|goalId=[a-zA-Z0-9_-]{1,128})$/.test(
         pair,
       ),
     );

@@ -655,6 +655,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       return request<Page<GoalUpdate>>('/v1/goal-updates' + (search ? '?' + search : ''));
     },
     goalUpdatesFeedV2: (options?: {
+      goalId?: string;
       cursor?: string;
       timezone?: string;
       days?: number;
@@ -663,6 +664,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     }) => {
       const query = new URLSearchParams();
       if (options?.cursor) query.set('cursor', options.cursor);
+      if (options?.goalId !== undefined) query.set('goalId', options.goalId);
       if (options?.timezone) query.set('tz', options.timezone);
       if (options?.days !== undefined) query.set('days', String(options.days));
       if (options?.limit !== undefined) query.set('limit', String(options.limit));
@@ -1111,13 +1113,19 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       cursor?: string,
       limit = 100,
       filter: 'all' | 'needs_me' | 'human' | 'agent' = 'all',
-      group?: 'open' | 'done' | 'closed',
+      group?: 'open' | 'done' | 'closed' | { state: Task['state'] },
     ) =>
       request<Page<Task & { groupCount?: number }> & { version?: string }>(
         '/v1/tasks?limit=' +
           limit +
           (filter === 'needs_me' ? '&view=needs_me' : filter === 'all' ? '' : '&worker=' + filter) +
-          (group === 'open' ? '&section=unfinished' : group ? '&section=' + group : '') +
+          (typeof group === 'object'
+            ? '&state=' + group.state
+            : group === 'open'
+              ? '&section=unfinished'
+              : group
+                ? '&section=' + group
+                : '') +
           (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''),
       ),
     agentTasks: (cursor?: string, limit = 100) =>

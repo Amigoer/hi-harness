@@ -1,17 +1,11 @@
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { t } from '../../i18n/locale.js';
-import { LoadingLabel } from '../../ui/loading.js';
 import { useState } from 'react';
 import type { Task, TaskTimeInput } from '@hi-harness/contracts';
 import type { GoalEditResult, TaskPatchInput } from '@hi-harness/client-sdk';
-import { CompleteItems } from './complete-items.js';
-import { taskTimeChanges, taskTimeParts } from './task-time.js';
-import { TaskDependencies } from './task-dependencies.js';
-import { IconButton } from '../../ui/components.js';
-import { Input } from '@heroui/react/input';
+import { taskEditFailure } from './task-fields.js';
+import { WorkspaceTaskSheet, type WorkspaceDrafts } from './workspace-task-sheet.js';
 import { TextArea } from '@heroui/react/textarea';
-import { UiSelect } from '../../ui/ui-select.js';
-import { DateInput, TimeInput } from '../../ui/date-input.js';
 
 export type TaskSaveResult = GoalEditResult<Task> | GoalEditResult<{ status: 'deleted' }>;
 export interface TaskActions {
@@ -27,270 +21,38 @@ export interface TaskActions {
   update(task: Task, patch: TaskPatchInput): Promise<GoalEditResult<Task>>;
   remove(task: Task): Promise<GoalEditResult<{ status: 'deleted' }>>;
 }
-export function taskEditFailure(error: unknown) {
-  const code = error instanceof Error ? error.message : '';
-  if (code === 'conflict') return t('desktop.task.changed');
-  if (code === 'invalid_dependency') return t('desktop.task.dependencyCycle');
-  return t('desktop.task.updateUnconfirmed');
-}
-export function taskFields(task?: Task) {
-  return {
-    title: task?.title ?? '',
-    description: task?.description ?? '',
-    state: task?.state ?? 'open',
-    worker: task?.worker ?? ('' as const),
-    dependsOn: task?.dependsOn ?? [],
-    checkAt: taskTimeParts(task?.checkAt ?? null),
-    dueAt: taskTimeParts(task?.dueAt ?? null),
-  };
-}
-export type TaskFields = ReturnType<typeof taskFields>;
-export function taskInput(task: Task | undefined, fields: TaskFields) {
-  if (!fields.worker) throw new Error('missing_assignee');
-  return {
-    worker: fields.worker,
-    title: fields.title.trim(),
-    description: fields.description.trim(),
-    dependsOn: fields.dependsOn,
-    ...taskTimeChanges(task, fields),
-  };
-}
-export type TaskDrafts = Map<string, { original: Task; fields: TaskFields }>;
 
 export function TaskEditor({
-  drafts,
-  task,
-  tasks,
-  actions,
-  onSaved,
+  agentName = t('desktop.task.assigneeAgent'),
   onCancel,
+  ...props
 }: {
-  drafts?: TaskDrafts | undefined;
+  agentName?: string;
   task: Task | undefined;
   tasks: readonly Task[];
   actions: TaskActions;
   onSaved(result: TaskSaveResult): void;
   onCancel(): void;
 }) {
-  const [fields, setFields] = useState(
-    () => (task && drafts?.get(task.taskId)?.fields) ?? taskFields(task),
-  );
-  const { title, description, state, worker, dependsOn, checkAt, dueAt } = fields;
-  const [criteria, setCriteria] = useState<string[]>([]);
-  function change(patch: Partial<TaskFields>) {
-    if (patch.dependsOn && dependencyError) {
-      setError('');
-      setDependencyError(false);
-    }
-    const next = { ...fields, ...patch };
-    setFields(next);
-    if (task) drafts?.set(task.taskId, { original: task, fields: next });
-  }
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [dependencyError, setDependencyError] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  async function submit(remove = false) {
-    if (busy || error || !worker) return;
-    setBusy(true);
-    try {
-      const input = taskInput(task, fields);
-      const result =
-        remove && task
-          ? await actions.remove(task)
-          : task
-            ? await actions.update(task, { ...input, state })
-            : await actions.create({
-                ...input,
-                doneWhen: criteria.map((x) => x.trim()).filter(Boolean),
-              });
-      onSaved(result);
-    } catch (cause) {
-      setDependencyError(cause instanceof Error && cause.message === 'invalid_dependency');
-      setError(taskEditFailure(cause));
-      if (confirming) throw cause;
-    } finally {
-      setBusy(false);
-    }
-  }
+  const [drafts] = useState<WorkspaceDrafts>(() => new Map());
   return (
-    <form
-      className="goal-task-editor"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (task && task.state !== 'done' && state === 'done') setConfirming(true);
-        else void submit();
-      }}
-    >
-      {confirming && task && (
-        <CompleteItems
-          items={[task]}
-          onClose={() => setConfirming(false)}
-          onConfirm={() => submit()}
-        />
-      )}
-      <h4>{task ? t('desktop.task.edit') : t('desktop.task.add')}</h4>
-      <label>
-        {t('desktop.task.name')}
-        <Input
-          variant="secondary"
-          fullWidth
-          autoFocus
-          value={title}
-          disabled={busy}
-          onChange={(event) => change({ title: event.target.value })}
-        />
-      </label>
-      <UiSelect
-        label={t('desktop.task.assignee')}
-        placeholder={t('desktop.task.chooseAssignee')}
-        required
-        value={worker}
-        options={[
-          { value: 'human', label: t('desktop.task.assigneeHuman') },
-          { value: 'agent', label: t('desktop.task.assigneeAgent') },
-        ]}
-        disabled={busy || task?.state === 'awaiting_confirmation'}
-        onChange={(value) => change({ worker: value as Task['worker'] })}
-      />
-      {task && (
-        <UiSelect
-          label={t('desktop.task.status')}
-          value={state}
-          disabled={busy || task.state === 'awaiting_confirmation'}
-          options={[
-            ...(task.state === 'awaiting_confirmation'
-              ? [{ value: 'awaiting_confirmation', label: t('desktop.task.confirmUsingPanel') }]
-              : []),
-            {
-              value: task.state === 'in_progress' ? 'in_progress' : 'open',
-              label: t(
-                task.state === 'in_progress' ? 'desktop.task.inProgress' : 'desktop.task.todo',
-              ),
-            },
-            { value: 'done', label: t('desktop.task.completed') },
-            { value: 'closed', label: t('desktop.task.closed') },
-          ]}
-          onChange={(value) => change({ state: value as Task['state'] })}
-        />
-      )}
-      <label>
-        {t('desktop.task.dueOptional')}
-        <span className="goal-task-time">
-          <DateInput
-            value={dueAt.date}
-            disabled={busy}
-            onValueChange={(date) => change({ dueAt: { ...dueAt, date } })}
-          />
-          <TimeInput
-            value={dueAt.time}
-            disabled={busy}
-            onValueChange={(time) => change({ dueAt: { ...dueAt, time } })}
-          />
-        </span>
-      </label>
-      <label>
-        {t('desktop.task.reminderOptional')}
-        <span className="goal-task-time">
-          <DateInput
-            value={checkAt.date}
-            disabled={busy}
-            onValueChange={(date) => change({ checkAt: { ...checkAt, date } })}
-          />
-          <TimeInput
-            value={checkAt.time}
-            disabled={busy}
-            onValueChange={(time) => change({ checkAt: { ...checkAt, time } })}
-          />
-        </span>
-      </label>
-      <TaskDependencies
-        task={task}
-        tasks={tasks}
-        selected={dependsOn}
-        disabled={busy}
-        onChange={(dependsOn) => change({ dependsOn })}
-      />
-      <label>
-        {t('desktop.task.description')}
-        <TextArea
-          variant="secondary"
-          fullWidth
-          rows={3}
-          value={description}
-          disabled={busy}
-          onChange={(e) => change({ description: e.target.value })}
-        />
-      </label>
-      {!task && (
-        <div>
-          <h4>{t('desktop.task.criteria')}</h4>
-          {criteria.map((text, i) => (
-            <div className="task-criteria-line" key={i}>
-              <span>{String(i + 1).padStart(2, '0')}</span>
-              <Input
-                variant="secondary"
-                fullWidth
-                aria-label={t('desktop.task.criteria') + ' ' + (i + 1)}
-                disabled={busy}
-                value={text}
-                onChange={(event) =>
-                  setCriteria(
-                    criteria.map((old, index) => (i === index ? event.target.value : old)),
-                  )
-                }
-              />
-              <IconButton
-                label={t('desktop.task.removeCriterion') + ' ' + (i + 1)}
-                icon="close"
-                disabled={busy}
-                onClick={() => setCriteria(criteria.filter((_, index) => index !== i))}
-              />
-            </div>
-          ))}
-          <button
-            type="button"
-            className="account-link"
-            disabled={busy}
-            onClick={() => setCriteria([...criteria, ''])}
-          >
-            + {t('desktop.task.addCriterion')}
-          </button>
+    <WorkspaceTaskSheet
+      {...props}
+      agentName={agentName}
+      drafts={drafts}
+      startEditing
+      readOnly={false}
+      onBack={onCancel}
+      onCancel={onCancel}
+      renderLayout={(sheet, controls) => (
+        <div className="workspace-item">
+          {sheet}
+          {controls}
         </div>
       )}
-      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
-      {deleting && <p className="goal-rule-error">{t('desktop.task.deletionEffect')}</p>}
-      <div className="goal-rule-actions">
-        {task && (
-          <button
-            type="button"
-            className="pill goal-rule-delete"
-            disabled={busy || !!error}
-            onClick={() => (deleting ? void submit(true) : setDeleting(true))}
-          >
-            {deleting ? t('desktop.task.confirmDelete') : t('desktop.task.delete')}
-          </button>
-        )}
-        <button type="button" className="pill" disabled={busy} onClick={onCancel}>
-          {t('desktop.action.cancel')}
-        </button>
-        <button
-          type="submit"
-          className="pill primary"
-          disabled={busy || !!error || !worker || !title.trim() || !description.trim()}
-        >
-          {busy ? (
-            <LoadingLabel>{t('desktop.action.processing')}</LoadingLabel>
-          ) : (
-            t('desktop.action.save')
-          )}
-        </button>
-      </div>
-    </form>
+    />
   );
 }
-
 /** Each criteria edit uses the existing one-operation, revision-bound list contract. */
 export function TaskConditions({
   task,

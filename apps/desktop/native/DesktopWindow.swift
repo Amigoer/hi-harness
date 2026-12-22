@@ -584,6 +584,15 @@ private final class DesktopTitlebarDragView: NSView {
         }) else { return }
         // 缩放真实系统控件的原绘制坐标，不替换 target/action、无障碍或悬停行为。
         // 缓存原 bounds 防止更新时重复缩小；未知尺寸保持系统布局，全屏位置也交给系统。
+        // A scaled button can read back as 13.999999999999998 pt instead of 14.
+        // Reapplying the same geometry on every update resets WebKit's cursor.
+        func needsLayout(_ current: NSRect, _ target: NSRect) -> Bool {
+            let tolerance = 0.5 / window.backingScaleFactor
+            return abs(current.minX - target.minX) >= tolerance ||
+                abs(current.minY - target.minY) >= tolerance ||
+                abs(current.width - target.width) >= tolerance ||
+                abs(current.height - target.height) >= tolerance
+        }
         for (index, button) in buttons.enumerated() {
             guard let parent = button.superview else { continue }
             let id = ObjectIdentifier(button)
@@ -596,8 +605,8 @@ private final class DesktopTitlebarDragView: NSView {
                 y: content.isFlipped ? content.bounds.minY + 9 : content.bounds.maxY - 9 - height,
                 width: width, height: height)
             let frame = parent.convert(target, from: content)
-            if button.frame != frame { button.frame = frame }
-            if button.bounds != bounds { button.bounds = bounds }
+            if needsLayout(button.frame, frame) { button.frame = frame }
+            if needsLayout(button.bounds, bounds) { button.bounds = bounds }
         }
     }
     private func nativeTitlebarInset() -> CGFloat {

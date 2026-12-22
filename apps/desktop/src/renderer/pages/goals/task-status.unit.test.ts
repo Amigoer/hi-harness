@@ -1,3 +1,4 @@
+import { itemSections } from './task-status.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { taskTimeChanges, taskTimeParts, taskUrgency } from './task-time.js';
@@ -10,10 +11,30 @@ test('needs-me includes unfinished human work and agent tasks waiting for a deci
     { id: 'delegate', worker: 'agent', state: 'in_progress' },
     { id: 'mine', worker: 'human', state: 'open' },
     { id: 'history', worker: 'human', state: 'done' },
+    { id: 'review', worker: 'human', state: 'awaiting_confirmation' },
   ] as const;
+  const totals = tasks.map((task) => ({ ...task, count: 1 }));
+  assert.deepEqual(itemSections('needs_me', totals), [
+    { state: 'awaiting_confirmation', count: 2 },
+    { state: 'open', count: 1 },
+  ]);
+  assert.deepEqual(
+    itemSections('agent', totals).map((row) => row.count),
+    [1, 0, 1, 0, 0],
+  );
+  assert.deepEqual(
+    itemSections('all', totals).map((row) => row.count),
+    [2, 1, 1, 1, 0],
+  );
+  assert.deepEqual(
+    itemSections('needs_me', [{ worker: 'human', state: 'in_progress', count: 3 }]).map(
+      (row) => row.count,
+    ),
+    [0, 0, 3],
+  );
   assert.deepEqual(
     tasks.filter((task) => matchesTaskFilter(task, 'needs_me')).map((task) => task.id),
-    ['decide', 'mine'],
+    ['decide', 'mine', 'review'],
   );
 });
 

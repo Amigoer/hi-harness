@@ -424,6 +424,7 @@ export function GoalTaskPreviewList({
 }
 
 export function GoalTasks({
+  agentName,
   counts,
   tasks,
   actions,
@@ -431,6 +432,7 @@ export function GoalTasks({
 }: {
   tasks: readonly Task[];
   actions: TaskActions;
+  agentName: string;
   counts?: readonly import('@hi-harness/contracts').TaskGroupCount[] | undefined;
   onChanged(result?: import('./goal-task-editor.js').TaskSaveResult): void;
 }) {
@@ -468,6 +470,7 @@ export function GoalTasks({
       </div>
       {editing && (
         <TaskEditor
+          agentName={agentName}
           key={editing === 'new' ? 'new' : editing.taskId}
           task={editing === 'new' ? undefined : editing}
           tasks={tasks}
@@ -576,7 +579,7 @@ export function GoalTasks({
                   <button
                     type="button"
                     className="pill"
-                    disabled={!!editing}
+                    disabled={!!editing || task.state === 'awaiting_confirmation'}
                     onClick={() => {
                       setEditing(task);
                       setFeedback('');
