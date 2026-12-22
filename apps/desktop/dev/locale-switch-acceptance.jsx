@@ -51,10 +51,10 @@ tasks[2].confirmation = {
 const mode = new URLSearchParams(location.search).get('case');
 const taskRows = mode === 'empty' ? [] : tasks;
 const taskGroups = {
-  needs_me: { open: [2, 0, 1] },
-  human: { open: [0, 1], done: [4] },
-  agent: { open: [2, 3], closed: [5] },
-  all: { open: [0, 1, 2, 3], done: [4], closed: [5] },
+  needs_me: { awaiting_confirmation: [2], open: [0], in_progress: [1] },
+  human: { open: [0], in_progress: [1], done: [4] },
+  agent: { awaiting_confirmation: [2], open: [3], closed: [5] },
+  all: { awaiting_confirmation: [2], open: [0, 3], in_progress: [1], done: [4], closed: [5] },
 };
 const taskRequests = [];
 const confirmationRequests = [];
@@ -111,14 +111,14 @@ Object.assign(client, {
       { name: 'imported-skill', source: 'workspace', description: '第三方技能说明', enabled: true },
     ],
   }),
-  allTasks: async (cursor, limit, filter, group) => {
-    taskRequests.push([cursor, limit, filter, group]);
-    if (cursor !== undefined || limit !== 20 || !Object.hasOwn(taskGroups, filter))
+  allTasks: async (cursor, limit, filter, { state }) => {
+    taskRequests.push([cursor, limit, filter, state]);
+    if (cursor !== undefined || limit !== 20 || !Object.hasOwn(taskGroups[filter], state))
       throw Error('Unexpected Tasks request');
-    return {
-      items: mode === 'empty' ? [] : (taskGroups[filter][group] ?? []).map((id) => tasks[id]),
-    };
+    return { items: mode === 'empty' ? [] : taskGroups[filter][state].map((id) => tasks[id]) };
   },
+  task: async (id) => taskRows.find((task) => task.taskId === id),
+  taskProgress: async () => ({ items: [] }),
   setTaskState: async () => {
     failedOperations += 1;
     throw Error('fixture');
@@ -317,8 +317,6 @@ function App() {
           goals={[]}
           scopeKey="fixture"
           onOpenGoal={() => {}}
-          goalDetailOpen={false}
-          goalDetailError=""
           onCompose={() => {}}
           active
         />
@@ -382,13 +380,13 @@ async function changeLanguage(language) {
 }
 
 const taskTitles = () =>
-  [...root.querySelectorAll('.task-state-open .item-title')].map((title) => title.textContent);
+  [...root.querySelectorAll('.items-results .item-title')].map((title) => title.textContent);
 
 async function checkTaskFilter(label, id, titles) {
   const before = taskRequests.length;
   item('.items-switch button', label).click();
-  await waitFor(
-    () => taskRequests.length > before && taskRequests.at(-1).slice(2).join(':') === id + ':open',
+  await waitFor(() =>
+    taskRequests.slice(before).some(([, , filter, state]) => filter === id && state === 'open'),
   );
   await waitFor(() => taskTitles().join('|') === titles.join('|'));
 }
@@ -404,19 +402,40 @@ const closeToast = () =>
     'button[data-slot="toast-close-button"], button[data-slot="toast-close"], button[aria-label="Close toast"]',
   );
 
-async function failTask() {
-  if (!root.querySelector('dialog[open]'))
-    root.querySelector('[aria-label="用户写的任务"]').click();
-  const button = await waitFor(() =>
-    root.querySelector('dialog[open] .item-actions .primary:not([disabled])'),
+async function openItem(title) {
+  const button = item('.item-open', title);
+  if (button.getAttribute('aria-expanded') !== 'true') button.click();
+  return waitFor(
+    () =>
+      button.getAttribute('aria-expanded') === 'true' &&
+      root.querySelector('.item-detail-pane[aria-hidden="false"], dialog.item-dialog[open]'),
   );
+}
+
+async function closeItem() {
+  const dialog = root.querySelector('dialog.item-dialog[open]');
+  if (dialog) dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+  else window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  await waitFor(
+    () => !root.querySelector('.item-open[aria-expanded="true"], dialog.item-dialog[open]'),
+  );
+}
+
+async function failTask() {
+  const pane = await openItem('用户写的任务');
+  const button = await waitFor(() => pane.querySelector('.item-footer .primary:not([disabled])'));
   button.click();
+  const confirm = await waitFor(() =>
+    root.querySelector('dialog[open] .completion-actions button:last-child'),
+  );
+  assert(/Confirm completion|确认完成/.test(confirm.textContent), 'Missing completion prompt');
+  confirm.click();
 }
 
 async function failConfirmation() {
-  if (!root.querySelector('dialog[open]')) item('button', 'Approval task').click();
+  const pane = await openItem('批准发布说明？');
   const button = await waitFor(() =>
-    root.querySelector('dialog[open] .task-confirmation .item-actions button:not([disabled])'),
+    pane.querySelector('.item-footer .item-actions button:last-child:not([disabled])'),
   );
   button.click();
 }
@@ -860,14 +879,14 @@ async function verify() {
       await verifyToast(
         failTask,
         /Couldn’t confirm task updates \(1\)/,
-        /有 1 项任务未确认更新结果/,
+        /有 1 个事项的更新结果尚未确认/,
       );
       return;
     }
     if (mode === 'confirmation') {
       await verifyToast(failConfirmation, /Your reply is still here/, /答复已保留/);
       assert(
-        item('dialog[open] button', '重试同一答复'),
+        item('.item-footer button', '重试同一答复'),
         'Dismissing a toast changed the retry action',
       );
       assert(
@@ -887,46 +906,59 @@ async function verify() {
     if (mode === 'empty') match(text(), /No tasks yet/);
     else {
       match(text(), /In progress/);
-      match(text(), /Awaiting confirmation/);
+      match(text(), /Needs approval/);
+      match(root.querySelector('#item-status-2').textContent, /Awaiting confirmation/);
       assert(
-        taskTitles().join('|') === 'Approval task|用户写的任务|In-flight task',
+        taskTitles().join('|') === '批准发布说明？|用户写的任务|In-flight task',
         'Unexpected default task order',
       );
       assert(
         taskRequests.some((request) => request.slice(2).join(':') === 'needs_me:open'),
         'Missing needs_me request',
       );
-      root.querySelector('[aria-label="用户写的任务"]').click();
-      const details = await waitFor(() => root.querySelector('dialog'));
-      match(details.innerText, /Status[\s\S]*To do[\s\S]*Assigned to me[\s\S]*用户写的描述/);
-      details.dispatchEvent(new Event('cancel', { cancelable: true }));
-      await checkTaskFilter('Assigned to me', 'human', ['用户写的任务', 'In-flight task']);
-      await checkTaskFilter('Assigned to Nova', 'agent', ['Approval task', 'Agent task']);
-      assert(
-        [...root.querySelectorAll('.task-state-open .item-assignee')].every(
-          (row) => row.textContent.trim() === 'Assigned to Nova',
-        ),
-        'Task rows must show the current agent name',
-      );
-      item('button', 'Agent task').click();
-      const agentDetail = await waitFor(() => root.querySelector('dialog[open]'));
-      match(agentDetail.innerText, /Assigned to Nova/);
-      agentDetail.dispatchEvent(new Event('cancel', { cancelable: true }));
-      await checkTaskFilter('All', 'all', [
-        'Approval task',
+      const details = await openItem('用户写的任务');
+      match(details.querySelector('.item-task-meta').textContent, /To doMe/);
+      match(details.innerText, /用户写的任务[\s\S]*用户写的描述/);
+      await closeItem();
+      await checkTaskFilter('Assigned to me', 'human', [
         '用户写的任务',
         'In-flight task',
+        'Completed task',
+      ]);
+      await checkTaskFilter('Assigned to Nova', 'agent', [
+        '批准发布说明？',
         'Agent task',
+        'Closed task',
+      ]);
+      const labels = root.querySelectorAll('.items-results .item-assignee-label');
+      assert(
+        labels.length === 3 &&
+          [...labels].every((row) => row.textContent.trim() === 'Assigned to Nova'),
+        'Task rows must show the current agent name',
+      );
+      const agentDetail = await openItem('Agent task');
+      match(agentDetail.querySelector('.item-task-meta').textContent, /To doNova/);
+      match(agentDetail.innerText, /Agent task/);
+      await closeItem();
+      await checkTaskFilter('All', 'all', [
+        '批准发布说明？',
+        '用户写的任务',
+        'Agent task',
+        'In-flight task',
+        'Completed task',
+        'Closed task',
       ]);
       for (const [group, label] of [
         ['done', 'Completed'],
         ['closed', 'Closed'],
       ]) {
-        const summary = root.querySelector(`.task-state-${group} summary`);
-        assert(summary.textContent.trim().startsWith(label), 'Unexpected task group label');
-        summary.click();
-        await waitFor(() =>
+        const heading = root.querySelector('#items-heading-' + group);
+        assert(heading.textContent.trim().startsWith(label), 'Unexpected task group label');
+        item('.items-states button', label).click();
+        assert(document.activeElement === heading.closest('section'), 'Task navigation lost focus');
+        assert(
           taskRequests.some((request) => request.slice(2).join(':') === 'all:' + group),
+          'Missing task group request',
         );
       }
       await waitFor(() => text().includes('Completed task') && text().includes('Closed task'));
