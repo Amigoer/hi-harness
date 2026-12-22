@@ -98,6 +98,8 @@ import {
 import { ChatMessages, type ChatMessagesHandle } from './chat-messages.js';
 import {
   chatNavigationTurns,
+  retainOpeningPage,
+  type SeenMessage,
   chatTimeline,
   sidechatRunPresentation,
   sidechatDisplayTitle,
@@ -877,6 +879,8 @@ export function ChatView({
   navigationGuard,
   goalState,
   initialChat,
+  initialUnreadId,
+  seenMessages,
   openingMessage,
   preferCodex = false,
   openingKey,
@@ -914,6 +918,8 @@ export function ChatView({
   navigationGuard?: NavigationIntentGuard;
   goalState?: GoalSummary['state'];
   initialChat?: ChatSnapshot;
+  initialUnreadId?: string | undefined;
+  seenMessages?: Map<string, SeenMessage>;
   composerDrafts?: ConversationDrafts;
   initialDraft?: MainDraftRequest | undefined;
   draftAddition?: { text: string } | undefined;
@@ -1320,6 +1326,11 @@ export function ChatView({
     profilesRequest.current = { profileId, result };
     return result;
   }
+  function openingPage(next: ChatSnapshot) {
+    return initialUnreadId && initialChat && historyLimit.current.limit === historyPage
+      ? retainOpeningPage(initialChat, next)
+      : next;
+  }
   async function refresh() {
     const version = ++refreshVersion.current;
     const view = viewVersion.current;
@@ -1331,8 +1342,15 @@ export function ChatView({
       let restored = false;
       if (chatRef.current?.purpose === 'history') {
         const profilesResult = loadProfiles(chatRef.current.profileId).catch(() => []);
-        const snapshot = await client.get(chatRef.current.conversationId);
-        if (!snapshot) throw new Error('native_conversation_unavailable');
+        const fresh = await client.get(
+          chatRef.current.conversationId,
+          historyLimit.current.limit,
+          initialUnreadId && historyLimit.current.limit === historyPage
+            ? { paged: true }
+            : undefined,
+        );
+        if (!fresh) throw new Error('native_conversation_unavailable');
+        const snapshot = openingPage(fresh);
         if (mounted.current && version === refreshVersion.current && view === viewVersion.current) {
           chatRef.current = snapshot;
           setChat(snapshot);
@@ -1545,13 +1563,17 @@ export function ChatView({
     const current = () => !disposed && version === viewVersion.current;
     const conversationId = chat.conversationId;
     const watching = client.watch(conversationId, {
+      get paged() {
+        return !!initialUnreadId && historyLimit.current.limit === historyPage;
+      },
       ...(cursor ? { cursor } : {}),
       limit: () =>
         historyLimit.current.conversationId === conversationId
           ? historyLimit.current.limit
           : historyPage,
-      onSnapshot(next) {
+      onSnapshot(fresh) {
         if (current() && !selectionPending.current) {
+          const next = openingPage(fresh);
           if (
             next.purpose === 'history' &&
             (chatRef.current?.title !== next.title ||
@@ -1612,6 +1634,13 @@ export function ChatView({
   const submittedForChat = submittedMessages.filter(
     (item) => item.conversationId === chat?.conversationId,
   );
+  const lastMessage = chat?.messages.at(-1);
+  useLayoutEffect(() => {
+    if (!hidden && chat?.conversationId && lastMessage && seenMessages) {
+      const { id, role, runId } = lastMessage;
+      seenMessages.set(chat.conversationId, { id, role, ...(runId && { runId }) });
+    }
+  }, [hidden, chat?.conversationId, lastMessage, seenMessages]);
   const persistedMessageIds = new Set(chat?.messages.map((message) => message.id));
   const readMessage = useVisibleReceipts(scopeKey, !hidden && !attention, {
     kind: 'speak',
@@ -3354,6 +3383,7 @@ export function ChatView({
       <ChatMessages
         panelOpen={profileSidebar || Boolean(selectedArtifact)}
         conversationId={chat?.conversationId}
+        initialUnreadId={initialUnreadId}
         turns={turns}
         lastMessageText={rows.at(-1)?.message.text}
         ref={messageList}

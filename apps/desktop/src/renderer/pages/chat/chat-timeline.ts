@@ -230,3 +230,52 @@ export function sidechatRunPresentation(
     currentRun && !sidechatRunRows.has(currentRun.runId) ? currentRun.failedToolCalls : 0;
   return { sidechatRunRows, failedTools };
 }
+
+export type SeenMessage = Pick<ChatMessage, 'id' | 'role' | 'runId'>;
+
+// null requests an older window. undefined means there is no reliable question to target.
+export function unreadQuestion(
+  chat: Pick<ChatSnapshot, 'messages' | 'runs' | 'turnMessageId' | 'hasEarlier' | 'runId'>,
+  lastSeen: SeenMessage | undefined,
+): string | null | undefined {
+  const missing = chat.hasEarlier ? null : undefined;
+  const turns = chatNavigationTurns(
+    sidechatDisplayMessages(chat.messages),
+    chat.runs ?? [],
+    'history',
+  );
+  if (!lastSeen) {
+    // On first observation the review badge describes only the current turn.
+    const trigger = chat.runs?.find((run) => run.runId === chat.runId)?.trigger;
+    const id = chat.turnMessageId ?? (trigger?.kind === 'human' ? trigger.messageId : undefined);
+    if (turns.some((turn) => turn.id === id)) return id;
+    const question =
+      chat.runId && chat.messages.find((m) => m.role === 'user' && m.runId === chat.runId);
+    if (question && turns.some((turn) => turn.id === question.id)) return question.id;
+    return id && !chat.messages.some((m) => m.id === id) ? missing : undefined;
+  }
+  let boundary = chat.messages.findIndex((m) => m.id === lastSeen.id);
+  // A native echo and its locally verified question can have different IDs.
+  if (boundary < 0 && lastSeen.runId && lastSeen.role === 'user')
+    boundary = chat.messages.findIndex((m) => m.role === 'user' && m.runId === lastSeen.runId);
+  if (boundary < 0) return missing;
+  const unread = new Set(chat.messages.slice(boundary + 1).map((m) => m.id));
+  const turn = turns.find((t) => unread.has(t.id) || (t.reply && unread.has(t.reply.id)));
+  if (turn) return turn.id;
+  return unread.size && !turns.length ? missing : undefined;
+}
+
+// Keep the opening window stable when a live snapshot replaces just its newest page.
+export function retainOpeningPage(opening: ChatSnapshot, next: ChatSnapshot): ChatSnapshot {
+  if (!next.hasEarlier || opening.conversationId !== next.conversationId) return next;
+  const first = next.messages[0]?.id;
+  const start = opening.messages.findIndex((m) => m.id === first);
+  if (start <= 0) return next;
+  const runs = new Set(next.runs?.map((run) => run.runId));
+  return {
+    ...next,
+    messages: [...opening.messages.slice(0, start), ...next.messages],
+    runs: [...(opening.runs ?? []).filter((run) => !runs.has(run.runId)), ...(next.runs ?? [])],
+    hasEarlier: !!opening.hasEarlier,
+  };
+}
