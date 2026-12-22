@@ -431,18 +431,22 @@ export function createManagedConversationService(
         !(await state.messages({ conversationId: input.conversationId, human: true, limit: 1 }))
           .length
       ) {
-        const title = (input.displayText ?? input.text).replace(/\s+/g, ' ').trim();
+        const opening = extractAttachmentLinks(input.displayText ?? input.text);
+        const title = (opening.text || opening.attachments[0]?.name || '')
+          .replace(/\s+/g, ' ')
+          .trim();
         if (title) {
           view.title = Array.from(title).slice(0, 40).join('');
-          const selection = deps.generateSidechatTitle
-            ? await readSelectedRuntime(state.tx, view)
-            : undefined;
+          const selection =
+            opening.text && deps.generateSidechatTitle
+              ? await readSelectedRuntime(state.tx, view)
+              : undefined;
           if (selection?.runtimeProfileId) {
             state.sidechatTitle = {
               conversationId: view.conversationId,
               profileId: selection.runtimeProfileId,
               model: selection.runtimeModel,
-              user: input.displayText ?? input.text,
+              user: opening.text,
             };
             await state.put('sidechat-title-policy', input.conversationId, 'suggest');
           }
