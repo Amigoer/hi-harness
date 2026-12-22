@@ -31,6 +31,16 @@ test('Windows calls correlate out-of-order replies and discard replies after ide
   page.addEventListener('hh-open-attention', (event) => opened.push((event as CustomEvent).detail));
   host.dispatchEvent(new MessageEvent('message', { data: { petAttention: attention } }));
   assert.deepEqual(opened, [attention]);
+  page.addEventListener('hh-open-pets', (event) => opened.push((event as CustomEvent).detail));
+  host.dispatchEvent(
+    new MessageEvent('message', { data: { petOpen: true, deliveryId: 'settings-3' } }),
+  );
+  assert.deepEqual(opened[1], { deliveryId: 'settings-3' });
+  const panels: boolean[] = [];
+  page.addEventListener('hh-pet-panel', (event) => panels.push((event as CustomEvent).detail));
+  for (const petPanelOpen of [true, 'false', false])
+    host.dispatchEvent(new MessageEvent('message', { data: { petPanelOpen } }));
+  assert.deepEqual(panels, [true, false]);
   const folder = windowsRequest('chooseProjectDirectory');
   const login = windowsRequest('openAccountAuthorization', 'https://example.test');
   host.dispatchEvent(new MessageEvent('message', { data: { id: calls[1]!.id, value: null } }));

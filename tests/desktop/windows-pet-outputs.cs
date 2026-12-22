@@ -423,9 +423,17 @@ var unsent = context.QueuedMessage;
 context.DocumentChanged();
 context.ClearUnless("user");
 Check(unsent != null && context.QueuedMessage == unsent && !context.Report("user", "previous", null));
-context.OpenPage();
+string DispatchSettings()
+{
+    context.ClearUnless(null);
+    context.QueueNavigation("user", id => id);
+    var settings = context.QueuedMessage!;
+    context.DidDispatch();
+    return settings;
+}
+var settingsId = DispatchSettings();
 Check(context.QueuedMessage == null && !context.Report("user", "stale", unsent));
-Check(context.Report("user", "manual", null) && context.Viewed("user", true) == "manual");
+Check(context.Report("user", "manual", settingsId) && context.Viewed("user", true) == "manual");
 context.QueueNavigation("user", id => id);
 context.ClearUnless("other");
 Check(context.QueuedMessage == null && context.Viewed("user", true) == null);
@@ -441,14 +449,16 @@ await readFeed.Refresh();
 bool Activate() => readFeed.MarkViewed(context.Viewed("user", true), Mark);
 // Directly opening settings activates the window before the overlay mounts.
 // The previously visible chat has an unread reply and an approval.
-context.OpenPage();
+settingsId = DispatchSettings();
 Check(!Activate() && localReads.Count == 0);
-Check(context.Report("user", "other", null));
+Check(!context.Report("user", "other", null) && !Activate() && localReads.Count == 0);
 context.QueueNavigation("user", id => id);
 var firstClick = context.QueuedMessage;
 context.DidDispatch();
-context.OpenPage();
+var nextSettings = DispatchSettings();
 Check(!Activate() && !context.Report("user", "other", null));
+Check(!context.Report("user", "other", settingsId) && !Activate());
+Check(!context.Report("user", "other", firstClick) && !Activate());
 context.ClearUnless("user");
 Check(!Activate() && localReads.Count == 0);
 // Failed lookups cannot acknowledge a different click, even for the same destination.
@@ -461,10 +471,13 @@ Check(context.Report("user", "goal", retry));
 Check(context.Viewed("user", false) == null && context.Viewed("another-user", true) == null);
 Check(Activate() && !Activate() && localReads.SetEquals(new[] { "goal" }));
 Check(!context.Report("user", null, firstClick) && context.Viewed("user", true) == "goal");
-context.OpenPage();
+var restoredSettings = DispatchSettings();
 Check(context.Viewed("user", true) == null && !context.Report("user", "other", firstClick));
-Check(context.Report("user", "goal", retry) && context.Viewed("user", true) == "goal");
-Check(context.Report("user", null, retry) && !Activate());
+Check(!context.Report("user", "other", nextSettings) && !Activate());
+Check(!context.Report("user", "other", retry) && !Activate() && localReads.SetEquals(new[] { "goal" }));
+Check(context.Report("user", "goal", restoredSettings) && context.Viewed("user", true) == "goal");
+Check(!context.Report("user", null, retry) && context.Viewed("user", true) == "goal");
+Check(context.Report("user", null, restoredSettings) && !Activate());
 context.DocumentChanged();
 Check(!context.Report("user", "goal", retry));
 Check(context.Report("another-user", "other", null) && !Activate());

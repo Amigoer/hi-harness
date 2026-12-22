@@ -71,6 +71,10 @@ test(
       malformed: delivery('failed'),
       brokenText: delivery('failed'),
       shown: delivery('accepted'),
+      focus1: delivery('accepted'),
+      focus2: delivery('accepted'),
+      focus3: delivery('accepted'),
+      resumed: delivery('accepted'),
       interrupted: delivery('failed'),
       preference: delivery('failed'),
     };
@@ -219,11 +223,23 @@ test(
           output.claim.resolve(res);
           if (id === 'malformed') res.end(JSON.stringify({ deliveryId: id, preview: null }));
           if (id === 'brokenText') res.end(JSON.stringify({ deliveryId: id, preview: '\ud800' }));
-          if (id === 'shown') res.end(JSON.stringify({ deliveryId: id }));
+          if (id === 'shown' || id.startsWith('focus') || id === 'resumed')
+            res.end(JSON.stringify({ deliveryId: id }));
           return;
         }
         assert.deepEqual(JSON.parse(body), { deliveryId: id, state: output.state });
         output.receipt.resolve();
+        return res.end('{}');
+      }
+      if (req.url.startsWith('/fixture/focus/')) {
+        const id = req.url.split('/').at(-1);
+        if (id === 'focus1') reconnectItems = [];
+        reconnectItems.push({
+          ...managed(id),
+          conversationId: id === 'suppressed' ? 'other-chat' : 'second-chat',
+        });
+        if (id === 'settings') reconnectItems.push(item('covered-approval', true, 'second-chat'));
+        await invalidate(id);
         return res.end('{}');
       }
       if (req.url === '/fixture/offline') {
@@ -500,6 +516,8 @@ test(
       'mute-managed',
       'paused-managed',
       'foreground-managed',
+      'suppressed',
+      'settings',
       'results-managed',
       'queued',
     ])

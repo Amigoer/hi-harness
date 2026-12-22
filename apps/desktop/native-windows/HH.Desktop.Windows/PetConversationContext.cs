@@ -25,14 +25,6 @@ internal sealed class PetConversationContext
 
     internal void DidDispatch() => QueuedMessage = null;
 
-    internal void OpenPage()
-    {
-        // Activating settings must not count as viewing the chat underneath.
-        // A live document keeps its dispatched token when the overlay closes.
-        conversation = null;
-        if (QueuedMessage != null) ClearUnless(null);
-    }
-
     internal void DocumentChanged()
     {
         if (QueuedMessage == null) ClearUnless(null);

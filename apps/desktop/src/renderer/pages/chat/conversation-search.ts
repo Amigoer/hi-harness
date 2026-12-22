@@ -264,6 +264,8 @@ export function fuseHybridConversationHits(
 }
 
 export interface NavigationIntentGuard {
+  /** Observe a selection without superseding it when a background write starts. */
+  capture(): number;
   /** Advance the latest navigation intent token (e.g. when selecting any destination). */
   advance(): number;
   /** True only while `token` still matches the most recent navigation intent. */
@@ -275,6 +277,7 @@ export interface NavigationIntentGuard {
 export function createNavigationIntentGuard(): NavigationIntentGuard {
   let seq = 0;
   return {
+    capture: () => seq,
     advance() {
       seq += 1;
       return seq;
@@ -284,7 +287,13 @@ export function createNavigationIntentGuard(): NavigationIntentGuard {
     },
     async openLatest<T>(load: () => Promise<T>, apply: (value: T) => void): Promise<boolean> {
       const token = ++seq;
-      const value = await load();
+      let value: T;
+      try {
+        value = await load();
+      } catch (error) {
+        if (token !== seq) return false;
+        throw error;
+      }
       if (token !== seq) return false;
       apply(value);
       return true;

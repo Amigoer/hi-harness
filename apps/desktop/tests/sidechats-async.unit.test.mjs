@@ -88,6 +88,7 @@ function sidebar(t, client) {
   }
   const fork = loadSource('sidechat-fork.tsx', resolve);
   const { Sidechats } = loadSource('sidechats.tsx', resolve);
+  const { createNavigationIntentGuard } = loadSource('conversation-search.ts', resolve);
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   const events = new EventTarget();
   Object.defineProperty(globalThis, 'window', { configurable: true, value: events });
@@ -99,6 +100,7 @@ function sidebar(t, client) {
   const opened = [];
   const props = {
     client,
+    navigationGuard: createNavigationIntentGuard(),
     visible: true,
     query: '',
     children: null,
@@ -125,6 +127,7 @@ function sidebar(t, client) {
   return {
     render,
     opened,
+    guard: props.navigationGuard,
     copyAction() {
       const row = find(tree, (node) => node.props?.className === 'sidechat-open');
       row.props.onContextMenu({
@@ -201,6 +204,77 @@ async function copySidebar(t, forkSidechat, session = { profileId: 'pi', canCopy
   await tick();
   ui.render();
   return ui;
+}
+
+test('a pending sidebar lookup cannot reopen a chat after a newer pet selection', async (t) => {
+  const read = deferred();
+  const ui = sidebar(t, { sidechats: async () => workspace('Plan'), get: () => read.promise });
+  ui.render();
+  await tick();
+  ui.render();
+  ui.row('Plan').onClick();
+  const reminder = ui.guard.advance();
+  read.resolve({ conversationId: 'existing' });
+  await tick();
+  assert.deepEqual(ui.opened, []);
+  assert.ok(ui.guard.isCurrent(reminder));
+});
+
+for (const action of ['rename', 'archive', 'create', 'editor-create']) {
+  test(
+    'a confirmed ' + action + ' updates the list without leaving a newer destination',
+    async (t) => {
+      const write = deferred();
+      const calls = [];
+      const ui = sidebar(t, {
+        sidechats: async () => workspace('Plan'),
+        profiles: async () => [{ profileId: 'codex', availability: 'ready' }],
+        get: async (id) => ({ conversationId: id }),
+        createHistoryDraft: () => {
+          calls.push('draft');
+          return write.promise;
+        },
+        manageSidechats: (command) => {
+          calls.push(command.action);
+          return write.promise;
+        },
+      });
+      const archived = [];
+      ui.render({ selectedId: 'existing', onArchived: (id) => archived.push(id) });
+      await tick();
+      ui.render();
+      const previous = ui.guard.capture();
+      if (action === 'create') {
+        ui.menu().onCreateChat({});
+      } else {
+        ui.menu().onCreateFolder({});
+        ui.render();
+        if (action === 'editor-create') void ui.editor().onCreate('codex', 'request-id');
+        else
+          void ui
+            .editor()
+            .manage({ action, conversationId: 'existing', name: 'Renamed', archived: true });
+      }
+      await tick();
+      const creating = action.endsWith('create');
+      assert.deepEqual(calls, [creating ? 'draft' : action]);
+      assert.equal(ui.guard.isCurrent(previous), !creating);
+      const reminder = ui.guard.advance();
+      write.resolve({
+        conversationId: 'saved',
+        title: 'Saved',
+        profileId: 'codex',
+        model: { id: 'default' },
+      });
+      await tick();
+      ui.render();
+      assert.ok(ui.guard.isCurrent(reminder));
+      assert.deepEqual(ui.opened, []);
+      assert.deepEqual(archived, []);
+      if (action === 'archive') assert.equal(ui.row('Plan'), undefined);
+      else assert.ok(ui.row(creating ? 'Saved' : 'Renamed'));
+    },
+  );
 }
 
 test('the sidebar hides copy when the session lacks the capability, even for Codex', async (t) => {

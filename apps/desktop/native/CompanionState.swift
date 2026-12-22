@@ -164,6 +164,7 @@ extension CompanionItem {
 struct CompanionNavigation {
     enum Target {
         case attention(CompanionItem?)
+        case petSettings
         case budget
     }
 
@@ -171,14 +172,28 @@ struct CompanionNavigation {
     var ready = false
     private var pending: Target?
     private var inFlight: UUID?
+    // Keep the last dispatch ID after acknowledgement. A visibility report
+    // may already be on the bridge when the next navigation covers its chat.
+    private var contextDeliveryId: UUID?
+    private(set) var visibleConversationId: String?
+
+    mutating func reportConversation(_ id: String?, deliveryId: String?) {
+        guard ready, pending == nil || inFlight != nil,
+              deliveryId == contextDeliveryId?.uuidString else { return }
+        visibleConversationId = id
+    }
 
     mutating func pageEnded() {
         page = UUID()
+        contextDeliveryId = nil
+        visibleConversationId = nil
         ready = false
         inFlight = nil
     }
 
     mutating func enqueue(_ target: Target) {
+        // Activation can synchronously mark the foreground conversation as read.
+        visibleConversationId = nil
         pending = target
         inFlight = nil
     }
@@ -187,14 +202,16 @@ struct CompanionNavigation {
         guard ready, let pending, inFlight == nil else { return nil }
         let id = UUID()
         inFlight = id
+        contextDeliveryId = id
         return (id, pending)
     }
 
     mutating func dispatched(_ id: UUID, succeeded: Bool) {
         guard inFlight == id else { return }
         // Dispatch is synchronous, but resolving a side chat or goal is not.
-        if !succeeded { inFlight = nil }
-        else if case .budget = pending { acknowledge(id) }
+        guard succeeded else { inFlight = nil; return }
+        if case .attention = pending { return }
+        acknowledge(id)
     }
 
     mutating func acknowledge(_ id: UUID) {

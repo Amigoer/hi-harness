@@ -526,6 +526,7 @@ private final class CompanionTestApplication: NSApplication {
                 model.viewingDidChange()
                 _ = try await accounts.request("/fixture/release/interrupted", post: true, timeout: 5)
                 precondition(model.speech == nil)
+                try await verifyWindowFocus(model: model, accounts: accounts, panel: panel, reminder: reminder)
                 // An authenticated chat remains usable when only notifications return 503.
                 _ = try await accounts.request("/fixture/offline", post: true)
                 try await until { model.connection == "offline" }
@@ -559,6 +560,94 @@ private final class CompanionTestApplication: NSApplication {
             }
         }
         app.run()
+    }
+
+    @MainActor static func verifyWindowFocus(
+        model: DesktopCompanion, accounts: DesktopAccounts, panel: NSWindow, reminder: NSWindow
+    ) async throws {
+        // Use the production focus binding. A nonactivating panel can make NSApp
+        // active while the visible main window is not receiving keyboard input.
+        let main = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 180, height: 100),
+                            styleMask: [.titled], backing: .buffered, defer: false)
+        main.ignoresMouseEvents = true
+        // Finish the asynchronous app activation before transferring key status.
+        // A nonactivating panel alone can satisfy NSApp.isActive while the OS
+        // is still handing keyboard focus to the main window.
+        main.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        defer { main.orderOut(nil) }
+        try await until("main window owns system focus before the first transfer") {
+            NSRunningApplication.current.isActive && NSApp.isActive &&
+                main.isMainWindow && main.isKeyWindow && NSApp.keyWindow === main
+        }
+        var navigation = CompanionNavigation()
+        navigation.ready = true
+        navigation.reportConversation("second-chat", deliveryId: nil)
+        model.bindMainWindow(main) { navigation.visibleConversationId }
+        model.chat.draft = "unsent draft"
+        model.toggleComposer()
+        try await focusComposer(panel, draft: "unsent draft")
+        try await until("pet editor active over a visible main chat") {
+            NSApp.isActive && main.isVisible && !main.isKeyWindow && panel.isKeyWindow
+        }
+        for index in 1...3 {
+            let id = "focus\(index)"
+            _ = try await accounts.request("/fixture/focus/" + id, post: true)
+            try await until("bubble \(index) with the field editor focused") {
+                reminder.isVisible && model.speech?.items.count == index && model.speech?.lead.outputRequestId == id
+            }
+            precondition(panel.isKeyWindow && panel.firstResponder is NSTextView && !main.isKeyWindow)
+            precondition(model.unreadCount == index && model.chat.draft == "unsent draft")
+        }
+        main.makeKeyAndOrderFront(nil)
+        try await until("main window receives keyboard focus") {
+            NSApp.isActive && main.isKeyWindow && !panel.isVisible
+        }
+        try await until("main chat clears its unread and closes the bubble") {
+            !reminder.isVisible && model.speech == nil && model.unreadCount == 0
+        }
+        _ = try await accounts.request("/fixture/focus/suppressed", post: true)
+        try await until("another chat remains unread in the foreground") {
+            model.unreadCount == 1 && model.items.first?.outputRequestId == "suppressed"
+        }
+        precondition(model.speech == nil)
+        model.toggleComposer()
+        try await focusComposer(panel, draft: "unsent draft")
+        precondition(NSApp.keyWindow === panel && !main.isKeyWindow)
+        _ = try await accounts.request("/fixture/focus/resumed", post: true)
+        try await until("only the new reply alerts after focus returns") {
+            reminder.isVisible && model.speech?.items.map(\.outputRequestId) == ["resumed"] && model.unreadCount == 2
+        }
+        precondition(panel.isKeyWindow && model.chat.draft == "unsent draft")
+        model.dismissSpeech()
+
+        // Manage Pets activates the same main window, but covers the previous chat.
+        model.onManagePets = {
+            navigation.enqueue(.petSettings)
+            main.makeKeyAndOrderFront(nil)
+        }
+        defer { model.onManagePets = nil }
+        model.managePets()
+        try await until("settings activate the main window") {
+            main.isKeyWindow && NSApp.isActive && !panel.isVisible
+        }
+        guard case let (id, .petSettings)? = navigation.beginDelivery() else {
+            preconditionFailure("Missing pet settings target")
+        }
+        navigation.reportConversation("second-chat", deliveryId: nil)
+        navigation.dispatched(id, succeeded: true)
+        navigation.reportConversation("second-chat", deliveryId: nil)
+        model.viewingDidChange()
+        precondition(navigation.visibleConversationId == nil && model.unreadCount == 2)
+        _ = try await accounts.request("/fixture/focus/settings", post: true)
+        try await until("covered replies and approvals stay unread in settings") {
+            model.items.contains { $0.key == "covered-approval" } &&
+                model.items.contains { $0.outputRequestId == "settings" } && model.unreadCount == 4
+        }
+        precondition(model.speech == nil && model.chat.draft == "unsent draft")
+        navigation.reportConversation("second-chat", deliveryId: id.uuidString)
+        model.viewingDidChange()
+        precondition(model.unreadCount == 1 && model.items.contains { $0.outputRequestId == "suppressed" })
     }
 
     // Hit the label under the pet name, independent of desktop position and display scale.

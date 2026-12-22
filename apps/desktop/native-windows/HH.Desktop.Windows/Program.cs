@@ -342,6 +342,7 @@ internal sealed class DesktopWindow : Window
             toast.Click += (_, _) => notifications?.SetToastEnabled(!toast.Checked);
         }
         Activated += (_, _) => {
+            if (!IsMainForeground) return;
             // A system toast may be in flight even if the pet window is hidden.
             Pets?.InterruptDelivery();
             Pets?.RefreshViewedConversation();
@@ -389,7 +390,9 @@ internal sealed class DesktopWindow : Window
             OpenPetAttention(null, identity, placeWindow);
             return;
         }
-        companionContext.OpenPage();
+        // Invalidate the previous view before restoring the window. The
+        // current account may still be loading for a cold-start app link.
+        companionContext.ClearUnless(null);
         notifications?.ClearContext();
         pendingPage = page;
         DispatchPetPage();
@@ -429,12 +432,19 @@ internal sealed class DesktopWindow : Window
         OnLaunchContentReady();
         if (!petPageReady && !File.Exists(Path.Combine(petData, "pet-hidden"))) SetPetVisibility(true);
         petPageReady = true;
+        ReportPetPanel();
         if (pendingLink != null) pendingPage ??= PetPage.Settings;
         DispatchPetPage();
     }
     private void DispatchPetPage()
     {
         if (!petPageReady || PetCore == null) return;
+        // A visibility report posted before opening settings can arrive after
+        // activation. Only the document returning from settings has this ID.
+        if (companionContext.QueuedMessage == null && pendingPage == PetPage.Settings &&
+            Pets?.Identity is { } identity)
+            companionContext.QueueNavigation(identity, deliveryId =>
+                JsonSerializer.Serialize(new { petOpen = true, deliveryId }));
         var message = companionContext.QueuedMessage;
         if (message == null && pendingPage == null) return;
         PetCore.PostWebMessageAsJson(message ??
@@ -510,7 +520,14 @@ internal sealed class DesktopWindow : Window
     }
 
     private bool Hidden => !IsVisible || WindowState == WindowState.Minimized;
-    internal bool IsMainForeground => !Hidden && IsActive;
+    // A non-activating WPF popup can own keyboard input while both IsActive
+    // and WebView2 document.hasFocus() still describe the underlying window.
+    internal bool IsMainForeground => !Hidden && IsActive && pet?.PanelOpen != true;
+    internal void ReportPetPanel()
+    {
+        if (!closed && petPageReady)
+            PetCore?.PostWebMessageAsJson(JsonSerializer.Serialize(new { petPanelOpen = pet?.PanelOpen == true }));
+    }
     private void UpdateDeadline()
     {
         visibilityRevision++;

@@ -423,6 +423,15 @@ private final class CompanionSpeechPanel: NSPanel {
             noticeExpired = destinations.isEmpty
         }
     }
+    func bindMainWindow(_ window: NSWindow, visibleConversationId: @escaping () -> String?) {
+        let foreground = { [weak window] in
+            guard let window else { return false }
+            // A nonactivating pet panel can make NSApp active while the main window is in the background.
+            return NSApp.isActive && window.isKeyWindow && window.isVisible && !window.isMiniaturized
+        }
+        isForeground = foreground
+        isViewing = { item in foreground() && visibleConversationId() == item.conversationId }
+    }
     func viewingDidChange() {
         if isForeground?() == true {
             if speech != nil { dismissSpeech() }

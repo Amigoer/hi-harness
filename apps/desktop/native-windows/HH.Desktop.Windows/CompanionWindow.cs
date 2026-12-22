@@ -60,6 +60,7 @@ internal sealed partial class CompanionWindow : Window
     private CancellationTokenSource? lookup;
     private bool covered;
     internal bool Reading => surface.Reading();
+    internal bool PanelOpen => panel.IsOpen;
     private HwndSource? panelSource;
     private JsonElement? snapshot;
     private PetAppearance? appearance;
@@ -152,6 +153,7 @@ internal sealed partial class CompanionWindow : Window
         };
         DpiChanged += (_, _) => { if (!dragging) Dispatcher.BeginInvoke(Place); };
         panel.Opened += (_, _) => {
+            main.ReportPetPanel();
             panelSource = PresentationSource.FromVisual(panel.Child) as HwndSource;
             panelSource?.AddHook(PanelMouse);
             RefreshLabel();
@@ -160,6 +162,8 @@ internal sealed partial class CompanionWindow : Window
             if (panelSource is { IsDisposed: false }) panelSource.RemoveHook(PanelMouse);
             panelSource = null;
             surface = PetSurface.Closed;
+            // Let a click that opens a conversation queue its navigation before reads resume.
+            Dispatcher.InvokeAsync(main.ReportPetPanel, DispatcherPriority.Background);
             bubblePress.Cancel();
             RefreshBubble();
             ClearPanel();

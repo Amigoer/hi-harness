@@ -884,6 +884,7 @@ export function ChatView({
   goal,
   onOpenGoal,
   onOpenSidechat,
+  onOpenSidechatById,
   navigationGuard,
   goalState,
   initialChat,
@@ -923,6 +924,7 @@ export function ChatView({
   goal?: { goalId: string; title: string };
   onOpenGoal?(): void;
   onOpenSidechat?(snapshot: ChatSnapshot): void;
+  onOpenSidechatById?(conversationId: string): Promise<void>;
   navigationGuard?: NavigationIntentGuard;
   goalState?: GoalSummary['state'];
   initialChat?: ChatSnapshot;
@@ -1888,10 +1890,6 @@ export function ChatView({
     };
   }, [client, purpose, chat?.messages.length]);
 
-  async function drillDownSidechat(conversationId: string) {
-    const snap = await client.get(conversationId);
-    window.dispatchEvent(new CustomEvent('hh-open-sidechat', { detail: snap }));
-  }
   const openArtifact = (artifact: ConversationArtifact) => {
     artifactOpener.current = document.activeElement as HTMLElement | null;
     setRunsOpen(false);
@@ -2701,7 +2699,7 @@ export function ChatView({
     };
   }, [attention, hidden, onAttentionHandled]);
   useEffect(() => {
-    if (hidden || !attentionFocus || attentionFocus.target !== attention) return;
+    if (hidden || readsPaused || !attentionFocus || attentionFocus.target !== attention) return;
     const { target, messageId } = attentionFocus;
     const frame = requestAnimationFrame(() => {
       if (messageId) {
@@ -2725,7 +2723,7 @@ export function ChatView({
       onAttentionHandled?.(target);
     });
     return () => cancelAnimationFrame(frame);
-  }, [attention, attentionFocus, hidden, onAttentionHandled]);
+  }, [attention, attentionFocus, hidden, readsPaused, onAttentionHandled]);
   useEffect(() => {
     if (
       !hidden &&
@@ -3506,11 +3504,13 @@ export function ChatView({
                               replyCreatedAt={message.createdAt}
                             />
                           ) : null}
-                          {purpose === 'main' && mainSidechatIndex.length > 0 ? (
+                          {purpose === 'main' &&
+                          onOpenSidechatById &&
+                          mainSidechatIndex.length > 0 ? (
                             <SidechatDrilldownLinks
                               text={message.text}
                               sidechats={mainSidechatIndex}
-                              onOpen={drillDownSidechat}
+                              onOpen={onOpenSidechatById}
                             />
                           ) : null}
                           {queryHints(message.id)}

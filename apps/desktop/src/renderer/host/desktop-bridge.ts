@@ -142,6 +142,8 @@ export function installedWindowsSync() {
 if (typeof window !== 'undefined') {
   windowsHost()?.addEventListener('message', (event) => {
     const message = (event as MessageEvent).data;
+    if (typeof message?.petPanelOpen === 'boolean')
+      window.dispatchEvent(new CustomEvent('hh-pet-panel', { detail: message.petPanelOpen }));
     if (typeof message?.petVisible === 'boolean')
       window.dispatchEvent(
         new CustomEvent('hh-pet-visibility-changed', { detail: message.petVisible }),
@@ -161,7 +163,10 @@ if (typeof window !== 'undefined') {
       window.dispatchEvent(
         new CustomEvent('hh-storage-restart', { detail: { status: 'recovered' } }),
       );
-    if (message?.petOpen === true) window.dispatchEvent(new Event('hh-open-pets'));
+    if (message?.petOpen === true)
+      window.dispatchEvent(
+        new CustomEvent('hh-open-pets', { detail: { deliveryId: message.deliveryId } }),
+      );
     if (message?.petOpenMain === true) window.dispatchEvent(new Event('hh-pet-open-main'));
     if (message?.petAttention)
       window.dispatchEvent(new CustomEvent('hh-open-attention', { detail: message.petAttention }));
