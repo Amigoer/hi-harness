@@ -119,6 +119,93 @@ async function fixture(t, hooks = {}) {
   };
 }
 
+test('retargeting a schedule rejects invalid destinations without losing the previous plan', async (t) => {
+  const f = await fixture(t);
+  const goal = (await f.create()).output;
+  const [plan] = (await f.schedules(goal.goalId)).items;
+  const move = (version, target) =>
+    f.scheduler.update(context, plan.scheduleId, version, { target });
+
+  const main = { type: 'main_session', id: goal.homeConversationId };
+  const moved = await move(plan.version, main);
+  assert.deepEqual(moved.target, main);
+
+  // Passing the Goal ID instead of its session ID would cancel the plan on the next fire.
+  const wrongTarget = { type: 'goal_session', id: goal.goalId };
+  await assert.rejects(move(plan.version, wrongTarget), { code: 'conflict' });
+  await assert.rejects(move(moved.version, wrongTarget), { code: 'invalid_request' });
+  assert.deepEqual(await f.scheduler.get(context, plan.scheduleId), moved);
+
+  const corrected = await move(moved.version, { type: 'goal_session', id: goal.goalSessionId });
+  assert.deepEqual(corrected.target, plan.target);
+});
+
+async function mainReminder(t, state) {
+  const f = await fixture(t);
+  f.at(Date.parse('2026-11-01T00:00:00Z'));
+  const goal = (await f.create()).output;
+  const source = await f.conversations.goal(context, { goalId: goal.goalId, title: goal.title });
+  const plan = await f.scheduler.create(context, {
+    operationId: 'main-reminder',
+    source: { conversationId: source.conversationId, goalId: goal.goalId },
+    target: { type: 'main_session', id: goal.homeConversationId },
+    rule: { kind: 'interval', seconds: 10 },
+    timezone: 'UTC',
+    instruction: 'Review delivery progress',
+    missedFirePolicy: 'once',
+  });
+  const edit = await f.invoke('goals_edit', {
+    goalId: goal.goalId,
+    expectedRevision: goal.revision,
+    patch: { state },
+  });
+  assert.equal(edit.output.state, state);
+  const target = { type: 'goal_session', id: goal.goalSessionId };
+  return { f, plan, goal: edit.output, target };
+}
+
+for (const state of ['achieved', 'cancelled']) {
+  test(`a reminder stays in Main when the requested goal is ${state}`, async (t) => {
+    const { f, plan, target } = await mainReminder(t, state);
+    // A null target restores the goal that originally scheduled the reminder.
+    for (const destination of [target, null]) {
+      await assert.rejects(
+        f.scheduler.update(context, plan.scheduleId, plan.version, { target: destination }),
+        { code: 'invalid_request' },
+      );
+    }
+    assert.deepEqual(await f.scheduler.get(context, plan.scheduleId), plan);
+    f.at(Date.parse(plan.nextFireAt));
+    await f.scheduler.processDue(context);
+    assert.deepEqual(
+      f.deliveries.map((entry) => entry.conversationId),
+      [plan.target.id],
+    );
+    const after = await f.scheduler.get(context, plan.scheduleId);
+    assert.equal(after.state, 'active');
+    assert.equal(after.lastFiredAt, plan.nextFireAt);
+  });
+}
+
+test('a reminder moved to a paused goal waits for it to resume', async (t) => {
+  const { f, plan, goal, target } = await mainReminder(t, 'paused');
+  const moved = await f.scheduler.update(context, plan.scheduleId, plan.version, { target });
+  f.at(Date.parse(moved.nextFireAt));
+  await f.scheduler.processDue(context);
+  assert.equal(f.deliveries.length, 0);
+  await f.invoke('goals_edit', {
+    goalId: goal.goalId,
+    expectedRevision: goal.revision,
+    patch: { state: 'active' },
+  });
+  await f.scheduler.processDue(context);
+  assert.deepEqual(
+    f.deliveries.map((entry) => entry.expectedTarget),
+    [{ purpose: 'goal', goalId: goal.goalId }],
+  );
+  assert.equal((await f.scheduler.get(context, plan.scheduleId)).state, 'active');
+});
+
 test('restart and ordinary edits neither resurrect deleted plans nor overwrite user instructions', async (t) => {
   const f = await fixture(t);
   const goal = (await f.create()).output;

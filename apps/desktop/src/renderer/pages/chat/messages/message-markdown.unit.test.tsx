@@ -362,3 +362,16 @@ test('assistant preview links support local Markdown targets and reject unsafe d
   assert.match(html, /href="https:\/\/example.com\/"/);
   assert.doesNotMatch(html, /secret|javascript:|file:|remote.md/);
 });
+
+test('only closed Mermaid fences opt into diagram rendering', () => {
+  const html = (text: string) => renderToStaticMarkup(<MessageMarkdown text={text} />);
+  const source = '~~~~mermaid\nflowchart LR\n A --> B\n';
+  assert.doesNotMatch(html(source), /mermaid-diagram/);
+  assert.doesNotMatch(html(source + '~~~'), /mermaid-diagram/);
+  assert.doesNotMatch(html(source + '    ~~~~'), /mermaid-diagram/);
+  assert.doesNotMatch(html(source.trimEnd()), /mermaid-diagram/);
+  assert.match(html('> ~~~mermaid\r\n> graph LR\r\n> A --> B\r\n> ~~~'), /mermaid-diagram/);
+  assert.match(html(source + '~~~~'), /mermaid-diagram/);
+  assert.match(html('```Mermaid\nsequenceDiagram\n A->>B: hello\n```'), /mermaid-diagram/);
+  assert.doesNotMatch(html(source.replace('mermaid', 'text') + '~~~~'), /mermaid-diagram/);
+});
