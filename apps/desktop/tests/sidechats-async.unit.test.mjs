@@ -486,6 +486,20 @@ test('a cancelled lookup cannot finish or unlock a newer create operation', asyn
   assert.equal(ui.opened[0].conversationId, writes[0]);
 });
 
+test('settling is silent and can be undone from the settled row', async (t) => {
+  const ui = sidebar(t, { sidechats: async () => workspace('Example') });
+  ui.render();
+  await tick();
+  ui.render();
+  ui.row('desktop.sidechats.settle').onClick();
+  ui.render();
+  assert.doesNotMatch(ui.text(), /FeedbackToast|settledToast/);
+  ui.row('desktop.sidechats.undo').onClick();
+  ui.render();
+  assert.ok(ui.row('desktop.sidechats.settle'));
+  assert.equal(ui.row('desktop.sidechats.undo'), undefined);
+});
+
 test('a dispatched worker appears live below Active without polling unrelated runs', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   let reads = 0;
