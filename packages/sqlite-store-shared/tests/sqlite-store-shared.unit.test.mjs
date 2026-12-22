@@ -299,14 +299,19 @@ describe('@hi-harness/sqlite-store-shared', () => {
         operationId: 'release',
         summary: 'Published',
         content: 'Report',
+        meta: { version: 1, kind: 'update' },
         actor: { type: 'agent', id: 'user-1' },
       });
       const apply = primary.writer.apply.bind(primary.writer);
       primary.writer.apply = async (batch, options) => {
-        primary.paDbs
-          .get(paKey(scopeA))
-          .main.prepare("UPDATE progress SET progress_id='replacement' WHERE progress_id=?")
-          .run(progress.progressId);
+        const db = primary.paDbs.get(paKey(scopeA)).main;
+        // Keep the replacement's evidence valid so only the report ID differs.
+        db.prepare(
+          "UPDATE records SET id='replacement' WHERE collection='progress-meta' AND id=?",
+        ).run(progress.progressId);
+        db.prepare("UPDATE progress SET progress_id='replacement' WHERE progress_id=?").run(
+          progress.progressId,
+        );
         return apply(batch, options);
       };
       await assert.rejects(
@@ -314,6 +319,7 @@ describe('@hi-harness/sqlite-store-shared', () => {
           goalId: goal.goalId,
           expectedRevision: goal.revision,
           patch: { state: 'achieved' },
+          requireCompletionEvidence: true,
           checkedReport: progress.progressId,
         }),
         { code: 'conflict' },
