@@ -3,7 +3,7 @@ import { desktopAgentName, t } from '../../i18n/locale.js';
 import { GoalRuleFields, type RuleRow } from './goal-rule-fields.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { GoalSummary } from '@hi-harness/contracts';
+import { goalTitleLimit, type GoalSummary } from '@hi-harness/contracts';
 import { Button } from '@heroui/react/button';
 import { Input } from '@heroui/react/input';
 import { TextArea } from '@heroui/react/textarea';
@@ -338,7 +338,7 @@ export function CreateGoalDialog({
               value={title}
               placeholder={t('desktop.goal.outcome')}
               onChange={(event) => setTitle(event.target.value)}
-              maxLength={100}
+              maxLength={goalTitleLimit}
               disabled={preparing}
               required
             />

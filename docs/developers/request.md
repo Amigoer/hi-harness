@@ -85,6 +85,23 @@ The client SDK’s `followGoal` sends `POST /v1/goals`. Send the user’s goal d
 
 The response is a `Goal`. Retain its `goalId` for goal queries and its `revision` for guarded edits. `goalSessionId` identifies the goal’s execution context; `homeConversationId` identifies the home conversation. Let the service assign both.
 
+## Save a manual goal edit
+
+Goal titles are limited to 120 characters. For an active or paused goal, read `GET /v1/goals/{goalId}` when opening the editor. Send the complete form to `POST /v1/goals/{goalId}/edit` with the revision you read. Use an empty array to clear the rules. Pause, resume and end remain separate actions.
+
+```json
+{
+  "title": "Friday release",
+  "description": "Review the remaining checks and flag any release risk.",
+  "rules": ["Wait for test results before approving the release."],
+  "expectedRevision": 3
+}
+```
+
+A changed form advances the revision once. On HTTP 409, keep the draft and fetch the latest goal before reconciling changes. A rejected or unchanged form sends no edit event.
+
+The service delivers the changes as platform context to Main and the owning goal conversation with `wake: next`. Saving does not start a run. A successful response with a nonempty `notificationUnconfirmed` lists the destinations whose delivery is uncertain. Keep the saved revision and avoid resubmitting the edit.
+
 ## Know which record to read
 
 | Record   | Fields that identify it                                               | What a client can conclude                                                             |
@@ -100,6 +117,12 @@ The response is a `Goal`. Retain its `goalId` for goal queries and its `revision
 3. Read `GET /v1/goals/{goalId}/progress` and match `subject.id` to the goal. The Updates view projects those records into display entries, including the goal title when available.
 
 For an executable example of the last two steps, see `tests/goals/goal-execution-progress.e2e.test.mjs`. It uses a controlled model response. The record definitions are in `packages/contracts/src/goal.ts` and `task.ts`; the client calls are in `packages/client-sdk/src/chat.ts`.
+
+Send task fields and the full list of completion criteria together to `POST /v1/goals/{goalId}/tasks`. For example, use `{"action":"update","taskId":"task-1","expectedRevision":3,"patch":{"description":"Check release notes","doneWhen":{"set":["Record the result"]}}}`. An empty array clears the criteria. A successful change advances the revision once. A version conflict leaves every field unchanged.
+
+### Review scheduled runs
+
+To review a goal schedule, call `GET /v1/schedules/{scheduleId}/runs`. A page includes up to ten occurrences from the currently targeted goal conversation, newest first. URL-encode the returned `nextCursor` as `cursor` for the same schedule. Each occurrence shows its original input and recorded execution state. A trigger without a confirmed result does not count as success. This read never dispatches a run.
 
 ### Read progress by scope
 
@@ -122,6 +145,30 @@ A Goal agent calls `goals_publish_progress` with its `goalId` and a standalone `
 ```
 
 Use authorized workspace files. References depend on the original files remaining available. Read details from `GET /v1/goal-updates/v2/items/{progressId}` and use the returned attachment reference for `GET /v1/goal-updates/v2/items/{progressId}/attachments/{ref}/preview`. The daily count in the receipt is informational. A routine check with no useful change does not require a publication.
+
+### Edit a goal schedule
+
+Send `POST /v1/schedules/{scheduleId}/edit` with the stored version, for example `{"expectedVersion":1,"patch":{"state":"paused"}}`. The patch accepts `instruction`, `rule`, `timezone` and `state` (active or paused). Saving preserves the destination and does not trigger a run. Check for notification warnings before retrying.
+
+A change to the time zone alone also notifies Main and the owning goal conversation. Previews, unchanged values and rejected edits send no notification.
+
+To preview daily runs at 11:30 and 18:15 in Shanghai, send the following body to the same endpoint.
+
+```json
+{
+  "expectedVersion": 1,
+  "preview": {
+    "rule": {
+      "kind": "cron",
+      "expression": "30 11 * * *",
+      "additionalExpressions": ["15 18 * * *"]
+    },
+    "timezone": "Asia/Shanghai"
+  }
+}
+```
+
+The response contains `upcoming` with up to three UTC timestamps. A preview changes neither the schedule nor its conversations. Replace `preview` with `patch` to save. The two fields are mutually exclusive. The optional `additionalExpressions` array accepts up to 59 more cron expressions. Matching instants trigger only once.
 
 ## Switch a sidechat Runtime
 

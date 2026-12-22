@@ -32,6 +32,11 @@ export function taskDisplayState(state: Task['state']) {
   return state === 'in_progress' ? 'open' : state;
 }
 
+export function orderedGoalTasks(tasks: readonly Task[]) {
+  const rank = (task: Task) => taskStatusOrder.indexOf(taskDisplayState(task.state));
+  return [...tasks].sort((a, b) => rank(a) - rank(b));
+}
+
 export const taskFilters = [
   { id: 'needs_me', labelKey: 'desktop.task.needsMe' },
   { id: 'human', labelKey: 'desktop.task.mine' },

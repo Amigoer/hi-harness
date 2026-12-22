@@ -24,6 +24,48 @@ async function fixture(t) {
   return { root, storage };
 }
 
+test('desktop replaces criteria and edits task fields in a single revision and notification', async (t) => {
+  const { createDesktopGoals } = await import(
+    '../../apps/runtime-service/dist/bootstrap/goals/desktop-goals.js'
+  );
+  const { storage } = await fixture(t);
+  const goal = await storage.goals.create(testScope, goalInput);
+  const owner = { goalId: goal.goalId };
+  const { task } = await storage.tasks.create(testScope, {
+    owner,
+    title: 'Check',
+    description: 'Initial',
+    doneWhen: ['A', 'B'],
+  });
+  const notices = [];
+  const api = createDesktopGoals(
+    storage,
+    {
+      goal: async () => ({ conversationId: 'target' }),
+      deliver: async (_, notice) => {
+        notices.push(notice);
+      },
+    },
+    { refresh: async () => {} },
+    {},
+  )({ scope: testScope, principalId: goalInput.ownerPrincipalId, requestId: 'atomic' });
+  const edit = (doneWhen, expectedRevision = task.revision) =>
+    api.editTask('update', owner, {
+      taskId: task.taskId,
+      expectedRevision,
+      patch: { description: 'Revised', doneWhen },
+    });
+  assert.equal((await edit({ set: [' '] })).isError, true);
+  assert.equal((await edit({ set: [], append: ['C'] })).isError, true);
+  const result = await edit({ set: ['B', 'C', 'D'] });
+  assert.equal(result.output.revision, task.revision + 1);
+  assert.deepEqual(result.output.doneWhen, ['B', 'C', 'D']);
+  assert.equal(result.output.description, 'Revised');
+  assert.equal((await edit({ set: [] })).isError, true);
+  assert.equal(notices.length, 2);
+  assert.deepEqual((await edit({ set: [] }, result.output.revision)).output.doneWhen, []);
+});
+
 test('Dependency edits reject transitive cycles and invalid links; reopening blocks again', async (t) => {
   const { storage } = await fixture(t);
   const goal = await storage.goals.create(testScope, goalInput);

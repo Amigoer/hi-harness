@@ -5,6 +5,7 @@ import {
 } from './dsh-reference-acceptance.jsx';
 import { configureAntigravity, verifyAntigravity } from './antigravity-acceptance.js';
 import { configureOpenCodeChat, verifyOpenCodeModelPicker } from './opencode-model-acceptance.js';
+import { ScheduleRuns } from '../src/renderer/pages/schedules/schedule-runs.js';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { client, runtimeConnection } from '../src/renderer/host/chat-client.js';
@@ -302,6 +303,16 @@ if (screen === 'preview') {
   });
   client.previewMessageFile = async () => ({ kind: 'text', content: 'Report contents' });
 }
+const lastFiredAt = '2026-04-02T12:00:00Z';
+let complete = false;
+client.goalScheduleRuns = async (_id, cursor) =>
+  cursor
+    ? { items: [{ plannedAt: '2026-04-01T12:00:00Z', state: 'failed' }] }
+    : {
+        items: [{ plannedAt: lastFiredAt, state: complete ? 'succeeded' : 'running' }],
+        nextCursor: 'older',
+      };
+
 function App() {
   const [hidden, setHidden] = useState(false);
   const language = useDesktopLanguage();
@@ -319,7 +330,12 @@ function App() {
       >
         {language === 'en' ? '简体中文' : 'English'}
       </button>
-      {referenceChat ? (
+      {screen === 'runs' ? (
+        <ScheduleRuns
+          schedule={{ scheduleId: 'job', timezone: 'UTC', lastFiredAt }}
+          formatTime={(time) => time}
+        />
+      ) : referenceChat ? (
         <>
           {screen === 'preview' && (
             <button data-toggle-chat aria-pressed={hidden} onClick={() => setHidden(!hidden)}>
@@ -801,6 +817,22 @@ async function verifyInstallRetry() {
 }
 
 async function verify() {
+  if (screen === 'runs') {
+    await waitFor(() => root.querySelector('[data-state="running"]'));
+    root.querySelector('details').open = true;
+    root.querySelector('.schedule-runs button').click();
+    await waitFor(() => root.querySelector('[data-state="failed"]'));
+    complete = true;
+    await new Promise((resolve) => setTimeout(resolve, 5100));
+    await waitFor(() => root.querySelector('[data-state="succeeded"]'));
+    assert(
+      root.querySelector('details').open &&
+        root.querySelectorAll('details').length === 2 &&
+        root.querySelector('[data-state="failed"]'),
+      'Older or expanded run lost',
+    );
+    return;
+  }
   if (screen === 'preview') {
     const panel = () => root.querySelector('.artifact-preview');
     const toggle = await waitFor(() => root.querySelector('[data-toggle-chat]'));
@@ -892,7 +924,7 @@ async function verify() {
       await verifyToast(
         failTask,
         /Couldn’t confirm task updates \(1\)/,
-        /有 1 项任务未确认更新结果/,
+        /有 1 个事项的更新结果尚未确认/,
       );
       return;
     }

@@ -1,3 +1,4 @@
+import { deliveryWarning } from './goal-detail.js';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { GoalUpdateV2FeedItem, Task } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
@@ -366,7 +367,7 @@ export function GoalTaskDetailPanel({
     : '';
 
   function handleSaved(result?: TaskSaveResult) {
-    setFeedback(t('desktop.goal.taskUpdated'));
+    setFeedback((result && deliveryWarning(result)) || t('desktop.goal.taskUpdated'));
     onChanged(result);
     if (result && 'status' in result && result.status === 'deleted') {
       onBack();
