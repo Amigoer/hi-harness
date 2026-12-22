@@ -3994,21 +3994,14 @@ export function ChatView({
                   onActive={setSpeechActive}
                   onSend={(text) => void send(text)}
                 />
-                {!active(chat) ||
-                draft.trim() ||
-                attachments.length ||
-                sessionRefs.references.length ? (
+                {!active(chat) || hasVisibleDraft(composer) ? (
                   <button
                     type="submit"
-                    className={active(chat) ? 'pill' : 'send icon-button'}
-                    aria-label={
-                      active(chat) ? t('desktop.chat.addInstructions') : t('desktop.chat.send')
-                    }
+                    className="send icon-button"
+                    aria-label={t('desktop.chat.send')}
                     data-ui-tooltip={
                       canUseModel || packageDraft
-                        ? active(chat)
-                          ? t('desktop.chat.addInstructionsEnter')
-                          : t('desktop.chat.sendEnter')
+                        ? t('desktop.chat.sendEnter')
                         : t('desktop.chat.selectModelFirst')
                     }
                     disabled={
@@ -4027,10 +4020,9 @@ export function ChatView({
                         (Boolean(quote) || !sessionRefs.references.length))
                     }
                   >
-                    {active(chat) ? t('desktop.chat.addInstructions') : <Icon name="arrow" />}
+                    <Icon name="arrow" />
                   </button>
-                ) : null}
-                {active(chat) && (
+                ) : (
                   <button
                     type="button"
                     className="stop-execution icon-button"

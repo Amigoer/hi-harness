@@ -3566,9 +3566,7 @@ export const zhCN = {
   'desktop.chat.fullAccessEnabledHint':
     '开启后不再请求批准，执行器可不受限制地访问互联网和你电脑上的任何文件',
   'desktop.chat.askForCommandsAndEdits': '执行命令和修改文件时请求批准',
-  'desktop.chat.addInstructions': '追加要求',
   'desktop.chat.send': '发送消息',
-  'desktop.chat.addInstructionsEnter': '追加要求（Enter）',
   'desktop.chat.sendEnter': '发送消息（Enter）',
   'desktop.chat.selectModelFirst': '请先选择模型',
   'desktop.chat.runStopping': '正在停止本次执行',
@@ -7793,9 +7791,7 @@ export const en = {
     'Allow internet and file access without approval prompts. System permissions still apply.',
   'desktop.chat.askForCommandsAndEdits':
     'Ask for approval before running commands or editing files',
-  'desktop.chat.addInstructions': 'Add instructions',
   'desktop.chat.send': 'Send message',
-  'desktop.chat.addInstructionsEnter': 'Add instructions (Enter)',
   'desktop.chat.sendEnter': 'Send message (Enter)',
   'desktop.chat.selectModelFirst': 'Select a model first',
   'desktop.chat.runStopping': 'Stopping this run',
