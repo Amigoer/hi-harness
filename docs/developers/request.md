@@ -39,7 +39,7 @@ For example, send this as the assistant reply to check numbering and task states
 
 ## Read a local image in an assistant reply
 
-On desktop, select a file link such as `[Report](weekly.md)` in a reply to preview the current file in the side panel. Relative paths start in the working directory of the original run. Absolute paths and local `file://` links must also stay within that directory. No artifact registration is needed. HTTP(S) links open in a sandboxed preview with scripts disabled. Choose **Open original link** for sites that require sign-in or block embedding.
+On desktop, select a file link such as `[Report](weekly.md)` in a reply to preview the current file in the side panel. Relative paths start in the working directory of the original run. Absolute paths and local `file://` links must also stay within that directory. No artifact registration is needed. For imported conversations, the host must verify the working directory before it can preview a file. Leaving the conversation closes the preview. HTTP(S) links open in a sandboxed preview with scripts disabled. Choose **Open original link** for sites that require sign-in or block embedding.
 
 An assistant can place `![Diagram](<architecture diagram.png>)` between two paragraphs. The Runtime stores the original Markdown. Mobile and Web receive a reference such as `/v1/chat/conversations/c1/messages/m1/inline-images/0`. An inline illustration does not create an attachment or an artifact.
 

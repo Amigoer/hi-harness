@@ -1695,7 +1695,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     context: RequestContext,
     id: string,
     messageWindow: number | { messageId: string } = 200,
-    historyPage?: import('@hi-harness/contracts').RuntimeHistoryPage,
     before?: { beforeSeq: number } | { beforeMessageId: string },
     nativePage?: { cursor?: string; limit?: number; localOnly?: boolean; nativeOnly?: boolean },
   ): Promise<ChatSnapshot | null> {
@@ -1743,9 +1742,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       : undefined;
     const nativeSessionId =
       conversation.historySession?.nativeSessionId ?? session?.nativeSessionId ?? '';
-    const fileRoots = conversation.historySession?.cwd
-      ? [conversation.historySession.cwd]
-      : undefined;
+    let fileRoots: string[] | undefined;
     const rejectedMessages = new Set<string>();
     if (codexSidechat) {
       for (const turn of turns) {
@@ -2002,26 +1999,29 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       !conversation.historySession.summaryOnly &&
       !localHistoryWindow
     ) {
-      const remote =
-        historyPage ??
-        (await readHistory(
+      const session = conversation.historySession;
+      // Even a desktop window spanning many pages must retain the provider's
+      // actual cursor and page size so a link can be re-read with a single request.
+      const readPage = async (cursor: string | undefined, size: number) => {
+        const page = await readHistory(
           context,
           id,
-          conversation.historySession.profileId,
-          conversation.historySession.nativeSessionId,
-          nativePage?.cursor,
-          nativePage?.limit,
-        ));
+          session.profileId,
+          session.nativeSessionId,
+          cursor,
+          size,
+        );
+        if (
+          page.session.nativeSessionId !== session.nativeSessionId ||
+          page.session.nativeSessionVersion !== session.nativeSessionVersion
+        )
+          throw new ApplicationError('conflict', 'Native session identity changed');
+        nativeImagePages.remember(context, conversation, page, cursor, size);
+        return page;
+      };
+      const remote = await readPage(nativePage?.cursor, nativePage?.limit ?? Math.min(limit, 200));
       if (conversation.sidechatOrigin !== 'hh') title = remote.session.title;
-      if (remote.session.nativeSessionVersion !== conversation.historySession.nativeSessionVersion)
-        throw new ApplicationError('conflict', 'Native session identity changed');
-      nativeImagePages.remember(
-        context,
-        conversation,
-        remote,
-        nativePage?.cursor,
-        nativePage?.limit,
-      );
+      if (remote.session.cwd) fileRoots = [remote.session.cwd];
       const visited = new Set<string>(nativePage?.cursor ? [nativePage.cursor] : []);
       let cursor = remote.nextCursor;
       // The desktop expands a message window. A cursor client needs only one visible page,
@@ -2032,19 +2032,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         if (visited.has(cursor)) throw new Error('Invalid native history pagination');
         if (remote.messages.length + localCount >= target) break;
         visited.add(cursor);
-        const previous = await readHistory(
-          context,
-          id,
-          conversation.historySession.profileId,
-          conversation.historySession.nativeSessionId,
+        const previous = await readPage(
           cursor,
-          nativePage?.limit,
+          nativePage?.limit ?? Math.min(200, target - remote.messages.length - localCount),
         );
-        if (
-          previous.session.nativeSessionVersion !== conversation.historySession.nativeSessionVersion
-        )
-          throw new ApplicationError('conflict', 'Native session identity changed');
-        nativeImagePages.remember(context, conversation, previous, cursor, nativePage?.limit);
         remote.messages.unshift(...previous.messages);
         cursor = previous.nextCursor;
       }
@@ -3092,7 +3083,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           context,
           id,
           pageSize,
-          undefined,
           { beforeSeq: 1 },
           {
             limit: pageSize,
@@ -3105,7 +3095,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           context,
           id,
           pageSize,
-          undefined,
           window.beforeSeq === undefined ? undefined : { beforeSeq: window.beforeSeq },
           { localOnly: true },
         );
@@ -3120,7 +3109,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           context,
           id,
           pageSize,
-          undefined,
           // This continuation was issued only after exhausting the local rows. New
           // local writes belong on the live page, not in an older native window.
           completedLocal ? { beforeSeq: 1 } : undefined,
@@ -3136,7 +3124,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           context,
           id,
           pageSize,
-          undefined,
           { beforeSeq: window.beforeSeq },
           { localOnly: true },
         );
@@ -3145,7 +3132,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           window.beforeSeq !== undefined
             ? { beforeSeq: window.beforeSeq }
             : { beforeMessageId: anchor! };
-        const result = await snapshot(context, id, pageSize, undefined, bound);
+        const result = await snapshot(context, id, pageSize, bound);
         if (!result || !anchor) return result;
         const index = result.messages.findIndex((m) => m.id === anchor);
         if (index < 0) throw new ApplicationError('conflict', 'History anchor no longer exists');
@@ -3161,7 +3148,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           context,
           id,
           pageSize,
-          undefined,
           { beforeMessageId: anchor },
           { localOnly: true },
         );
@@ -3169,7 +3155,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         const index = local.messages.findIndex((m) => m.id === anchor);
         if (index >= 0) return { ...local, messages: local.messages.slice(0, index) };
       } else {
-        const recent = await snapshot(context, id, pageSize, undefined, undefined, {
+        const recent = await snapshot(context, id, pageSize, undefined, {
           limit: pageSize,
         });
         if (!recent) return null;

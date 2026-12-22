@@ -175,9 +175,11 @@ export function chatPreviewKey(item: ChatPreview) {
 
 export function ArtifactPreviewPanel({
   conversationId,
+  scopeFiles,
   artifact,
 }: {
   conversationId: string;
+  scopeFiles: boolean;
   artifact: ChatPreview;
 }) {
   const path = 'path' in artifact ? artifact.path : undefined;
@@ -267,7 +269,9 @@ export function ArtifactPreviewPanel({
           {path && (
             <div className="artifact-location message-markdown">
               {path.startsWith('/') || /^[a-z]:\//i.test(path) ? (
-                <FileReference path={path}>{t('desktop.artifacts.originalFile')}</FileReference>
+                <FileReference path={path} conversationId={scopeFiles ? conversationId : undefined}>
+                  {t('desktop.artifacts.originalFile')}
+                </FileReference>
               ) : (
                 <code>{path}</code>
               )}

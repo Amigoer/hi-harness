@@ -7,9 +7,9 @@ import {
 import type { RuntimeConversationOptions } from './chat-api.js';
 
 // Native providers have page cursors, not a by-message lookup. Remember only where to
-// re-read an message with a Markdown link or image, never its contents or an authorization decision.
+// re-read a message with a Markdown link or image, never its contents or an authorization decision.
 export function createNativeImagePages(runtimes: RuntimeConversationOptions['runtimes']) {
-  const pages = new Map<string, { cursor?: string; limit?: number }>();
+  const pages = new Map<string, { cursor?: string; limit: number }>();
   const key = (context: RequestContext, view: ConversationView, id: string) =>
     JSON.stringify([
       dataScopeKey(context.scope),
@@ -25,17 +25,15 @@ export function createNativeImagePages(runtimes: RuntimeConversationOptions['run
       context: RequestContext,
       view: ConversationView,
       page: RuntimeHistoryPage,
-      cursor?: string,
-      limit?: number,
+      cursor: string | undefined,
+      limit: number,
     ) {
       for (const message of page.messages) {
         if (message.role !== 'assistant' || !message.text.includes('[')) continue;
         const id = key(context, view, message.id);
-        // A full desktop refresh must not displace a more precise historical cursor.
-        if (!limit && pages.get(id)?.limit) continue;
         pages.delete(id);
         if (pages.size >= 1024) pages.delete(pages.keys().next().value!);
-        pages.set(id, { ...(cursor && { cursor }), ...(limit && { limit }) });
+        pages.set(id, { ...(cursor && { cursor }), limit });
       }
     },
     async read(context: RequestContext, view: ConversationView, id: string) {
@@ -47,9 +45,7 @@ export function createNativeImagePages(runtimes: RuntimeConversationOptions['run
         session.profileId,
         session.nativeSessionId,
         location.cursor,
-        // Omitting a limit asks some providers for the entire transcript. Even if
-        // the original view was unpaged, never repeat that scan for one link or image.
-        location.limit ?? 200,
+        location.limit,
       );
       if (
         page.session.nativeSessionId !== session.nativeSessionId ||

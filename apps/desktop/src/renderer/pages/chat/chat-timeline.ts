@@ -1,3 +1,4 @@
+import { stripSidechatSystemText } from '@hi-harness/contracts';
 import { t } from '../../i18n/locale.js';
 import { referenceDraftText } from './references/reference-draft.js';
 import type { ChatMessage, ChatSnapshot, ConversationRunSummary } from '@hi-harness/contracts';
@@ -87,22 +88,6 @@ export function chatNavigationTurns(
       turn.reply = { id: message.id, text: message.text.trim() };
   }
   return result;
-}
-
-export function stripSidechatSystemText(text: string) {
-  const visible = text
-    .replace(
-      /^# AGENTS\.md instructions for [^\r\n]+\r?\n\s*<INSTRUCTIONS>[\s\S]*?<\/INSTRUCTIONS>/gm,
-      '',
-    )
-    .replace(/<!--\s*serverRequestId\s*=[\s\S]*?(?:-->|$)/g, '')
-    .replace(/<system-reminder\s*\/>/g, '')
-    .replace(/<system-reminder\s*>[\s\S]*?(?:<\/system-reminder\s*>|$)/g, '')
-    .replace(
-      /<(environment_context|resource_context|guardian_tool_descriptions|in-app-browser-context|external_browser_tabs|external_codex_apps_open_page|external_codex_apps_selected_page_part_\d+_of_\d+)\s*>[\s\S]*?<\/\1\s*>/g,
-      '',
-    );
-  return visible === text ? text : visible.trim();
 }
 
 export function sidechatDisplayMessages(messages: readonly ChatMessage[]): ChatMessage[] {

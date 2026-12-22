@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createRuntimeConversationService } from '../../packages/conversations/dist/index.js';
 import { startGateway } from '../../packages/gateway/dist/index.js';
 import { createChatClient, createGatewayClient } from '../../packages/client-sdk/dist/index.js';
+import { createChatInlineImages } from '../../apps/runtime-service/dist/bootstrap/conversations/chat-inline-images.js';
 
 const owner = {
   scope: { tenantId: 'sidechat-test', accountId: 'alice', agentId: 'pa' },
@@ -325,6 +326,90 @@ test('inline image reads recheck one native history page and its session identit
   version = 'v2';
   assert.equal(await f.bundle.chatImageSource(owner, first, 'native:one'), null);
   assert.equal(calls.length, 3);
+});
+
+test('file previews use the visible sidechat Markdown and only a verified history root', async (t) => {
+  const trusted = await mkdtemp(join(tmpdir(), 'hh-verified-'));
+  const submitted = await mkdtemp(join(tmpdir(), 'hh-submitted-'));
+  for (const dir of [trusted, submitted]) t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(trusted, 'report.md'), '# Verified');
+  await writeFile(join(submitted, 'report.md'), '# Untrusted');
+  await writeFile(join(trusted, 'second.md'), '# Second');
+  const session = { nativeSessionId: 'history', nativeSessionVersion: 'v1', title: 'History' };
+  const prefix = '<system-reminder/>\n\n';
+  const visible = '[First](report.md) 🗂️ [Second](second.md)';
+  const text = prefix + visible.replace(' 🗂️ ', ' 🗂️ <!--serverRequestId=x-->');
+  const f = await fixture(t, {
+    async readHistorySession() {
+      return { session, messages: [{ id: 'report', role: 'assistant', text }] };
+    },
+  });
+  const { conversationId } = await f.bundle.conversations.bindConversation(owner, {
+    ...session,
+    profileId: 'pi',
+    cwd: submitted,
+  });
+  const files = createChatInlineImages(f.bundle.chatImageSource, async (_, source) => ({
+    root: source.root ?? source.conversation.historySession.cwd,
+  }));
+  const preview = (offset) =>
+    files.previewMessageFile(owner, conversationId, 'native:report', offset);
+  assert.equal((await f.bundle.chat.get(owner, conversationId)).fileRoots, undefined);
+  assert.equal((await preview(0)).kind, 'unavailable');
+  session.cwd = trusted;
+  assert.deepEqual((await f.bundle.chat.get(owner, conversationId)).fileRoots, [trusted]);
+  assert.deepEqual(await preview(0), { kind: 'markdown', content: '# Verified' });
+  assert.deepEqual(await preview(visible.indexOf('[Second]')), {
+    kind: 'markdown',
+    content: '# Second',
+  });
+  assert.equal((await preview(text.indexOf('[First]'))).kind, 'unavailable');
+  delete session.cwd;
+  assert.equal((await preview(0)).kind, 'unavailable');
+});
+
+test('an expanded desktop history reopens the first image and link using their provider cursor', async (t) => {
+  const calls = [];
+  const session = {
+    nativeSessionId: 'long',
+    nativeSessionVersion: 'v1',
+    title: 'History',
+    cwd: '/project',
+  };
+  const messages = Array.from({ length: 201 }, (_, i) => ({
+    id: String(i),
+    role: 'assistant',
+    text: i === 0 ? '![Chart](chart.png) [Report](report.md)' : 'Turn ' + i,
+  }));
+  const f = await fixture(t, {
+    async readHistorySession(_context, _profile, id, cursor, limit) {
+      assert.equal(id, session.nativeSessionId);
+      assert.ok(limit > 0 && limit <= 200);
+      calls.push([cursor, limit]);
+      const end = cursor === 'older-page' ? 1 : messages.length;
+      const start = Math.max(0, end - limit);
+      return {
+        session,
+        messages: messages.slice(start, end),
+        ...(start && { nextCursor: 'older-page' }),
+      };
+    },
+  });
+  const { conversationId } = await f.bundle.conversations.bindConversation(owner, {
+    ...session,
+    profileId: 'pi',
+  });
+  const view = await f.bundle.chat.get(owner, conversationId, 201);
+  assert.equal(view.messages.length, 201);
+  assert.equal(view.messages[0].id, 'native:0');
+  assert.deepEqual(calls, [
+    [undefined, 200],
+    ['older-page', 1],
+  ]);
+  calls.length = 0;
+  const source = await f.bundle.chatImageSource(owner, conversationId, 'native:0');
+  assert.equal(source.text, messages[0].text);
+  assert.deepEqual(calls, [['older-page', 1]]);
 });
 
 test('restoring an unconfigured sidechat commits its native model or the available default without replacing an explicit choice', async (t) => {

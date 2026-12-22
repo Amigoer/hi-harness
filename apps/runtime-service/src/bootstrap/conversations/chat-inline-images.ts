@@ -1,5 +1,5 @@
 import { isAbsolute, join } from 'node:path';
-import { ApplicationError } from '@hi-harness/contracts';
+import { ApplicationError, stripSidechatSystemText } from '@hi-harness/contracts';
 import type { createRuntimeConversationService } from '@hi-harness/conversations';
 import { readWorkspaceBytes, sniffSafeImageMimeType, WorkspaceReadError } from '@hi-harness/fs';
 import type { GatewayServices } from '@hi-harness/gateway';
@@ -37,7 +37,10 @@ export function createChatInlineImages(
       } as const;
       const source = await sourceFor(context, conversationId, messageId);
       if (!source) return unavailable;
-      const candidate = chatFileLinkAt(source.text, offset);
+      const history = source.conversation.purpose === 'history';
+      if (history && (!source.root || !isAbsolute(source.root))) return unavailable;
+      const text = history ? stripSidechatSystemText(source.text) : source.text;
+      const candidate = chatFileLinkAt(text, offset);
       if (!candidate || /(?:^|[\\/])(?:\.hh-attachments|generated_images)[\\/]/i.test(candidate))
         return unavailable;
       const { root } = await authorize(context, source);

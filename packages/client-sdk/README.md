@@ -105,7 +105,7 @@ sidechats() / manageSidechats(command) 读取及管理 hi harness 旁聊、逻�
 Memory 客户端提供 upsert/get/recall/remove/status 以及 list/graph/conflicts。共用可信 ChatTransport，不复制认证，不自动重试写入。接入顺序见 [Memory 接入指南](../../docs/api/memory-store-integration.md)。
 
 `createMemoryClient(transport).maintain()` 发起图谱整理并立即返回；`maintenance()` 读取最近一次整理的状态。不自动重试。
-`previewMessageFile(conversationId, messageId, offset)` 按助手消息和 Markdown 链接起点的 UTF-16 偏移量读取文件预览。
+`previewMessageFile(conversationId, messageId, offset)` 按助手消息和可见 Markdown 中链接起点的 UTF-16 偏移量读取文件预览。旁聊先用 `stripSidechatSystemText` 去除系统上下文。
 
 `previewArtifact(conversationId, artifactId)` 通过当前账号连接读取产物预览。卡片元数据来自 ChatSnapshot.artifacts，沿既有会话同步刷新；客户端不把路径作为预览请求参数。
 
