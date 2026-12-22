@@ -32,6 +32,10 @@ internal static class PetBubble
         internal string? Preview(JsonElement item) => members[item.GetProperty("key").GetString()!].Preview;
     }
 
+    internal static bool InboxIsEmpty(JsonElement? snapshot, Func<JsonElement, bool> isResultRead) =>
+        snapshot is { } current && !PetSnapshot.HasWork(current) &&
+        current.GetProperty("items").EnumerateArray().All(isResultRead);
+
     internal static IEnumerable<JsonElement> VisibleItems(JsonElement snapshot,
         Group? expanded, Func<JsonElement, bool> isRead) =>
         snapshot.GetProperty("items").EnumerateArray()
@@ -55,8 +59,31 @@ internal static class PetBubble
             title = "";
         }
         var summary = preview ?? item.GetProperty("summary").GetString() ?? "";
-        summary = System.Text.RegularExpressions.Regex.Replace(summary, @"\[([^\[\]]+)\]\(https?://[^\s()]+\)", "$1");
-        return (SingleLine(title, 20), SingleLine(summary, 120));
+        return (SingleLine(title, 20), SingleLine(LinkText(summary), 120));
+    }
+
+    // Server excerpts can end inside a URL, including a nested parenthesis.
+    private static string LinkText(string text)
+    {
+        var result = new System.Text.StringBuilder();
+        int cursor = 0;
+        foreach (System.Text.RegularExpressions.Match link in
+            System.Text.RegularExpressions.Regex.Matches(text, @"\[([^\[\]]+)\]\(https?://")) {
+            if (link.Index < cursor) continue;
+            result.Append(text, cursor, link.Index - cursor).Append(link.Groups[1].Value);
+            cursor = link.Index + link.Length;
+            int depth = 1;
+            bool escaped = false;
+            while (cursor < text.Length && depth > 0 && !char.IsWhiteSpace(text[cursor])) {
+                char character = text[cursor++];
+                if (!escaped) {
+                    if (character == '(') depth++;
+                    if (character == ')') depth--;
+                }
+                escaped = !escaped && character == '\\';
+            }
+        }
+        return result.Append(text, cursor, text.Length - cursor).ToString();
     }
 
     internal static bool Eligible(JsonElement item)

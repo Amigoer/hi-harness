@@ -92,8 +92,28 @@ struct CompanionItem: Codable, Identifiable, Equatable {
         let line = displaySummary.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         // The entire row opens the conversation. Keep link text without spending
         // the preview on a long destination or turning the link into a nested button.
-        return line.replacingOccurrences(of: #"\[([^\[\]]+)\]\(https?://[^\s()]+\)"#,
-                                         with: "$1", options: .regularExpression)
+        var result = ""
+        var cursor = line.startIndex
+        while let link = line.range(of: #"\[[^\[\]]+\]\(https?://"#, options: .regularExpression,
+                                    range: cursor..<line.endIndex) {
+            let label = line.index(after: link.lowerBound)
+            let end = line[label..<link.upperBound].firstIndex(of: "]")!
+            result += line[cursor..<link.lowerBound] + line[label..<end]
+            cursor = link.upperBound
+            // A server excerpt can end inside a URL. Consume only its destination.
+            var depth = 1
+            var escaped = false
+            while cursor < line.endIndex, depth > 0, !line[cursor].isWhitespace {
+                let character = line[cursor]
+                if !escaped {
+                    if character == "(" { depth += 1 }
+                    if character == ")" { depth -= 1 }
+                }
+                escaped = !escaped && character == "\\"
+                cursor = line.index(after: cursor)
+            }
+        }
+        return result + line[cursor...]
     }
     var canShowBubble: Bool {
         (requiresAction ? systemNotification : kind == "result") &&

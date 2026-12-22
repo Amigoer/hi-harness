@@ -126,7 +126,7 @@ In **Tasks**, use an agent named Nova and check that the filter, task cards, and
 
 On a fresh public install, **Settings → Pets** should list only hi. Import another pet and select it. In the session list, hover over the Main Chat portrait and click it. The portrait stays still while the floating pet and the chat header can animate.
 
-On macOS and Windows, hover over the pet. Check that the pencil and bell appear, with an unread count on the bell only when there are unread items. Click the bell to see all messages and pending requests. Right-click the pet to check usage and notification settings.
+On macOS and Windows, hover over the pet. Check that the pencil and bell appear, with an unread count on the bell only when there are unread items. Click the bell to see all messages and pending requests. When connected with no messages, pending requests, or work, check that the bell opens Main Chat directly without an empty popup. A seen approval that still needs action should remain in the list. Right-click the pet to check usage and notification settings.
 
 Click the pencil or the pet to open the input bar. While a task is running, check that the status and input bar fit on the same display without covering the pet or each other. Press Enter or click Send. Check that Main Chat receives one message, the field clears and you can send another message immediately. Switch windows and check that the input bar closes. An unconfirmed send keeps the draft. Choose **Open Main Chat** from the pet’s context menu or the **+** menu. Check that an unsent draft is still there when you reopen the input bar.
 

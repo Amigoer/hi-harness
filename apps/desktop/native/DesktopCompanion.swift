@@ -12,7 +12,7 @@ private final class CompanionSpeechPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-@MainActor final class DesktopCompanion: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
+@MainActor final class DesktopCompanion: NSObject, ObservableObject, UNUserNotificationCenterDelegate, NSMenuDelegate {
     // Keep the blue brand color in both light and dark menu bars.
     static let statusIcon: NSImage = {
         guard let url = Bundle.main.url(forResource: "HHStatusIcon", withExtension: "png"),
@@ -189,9 +189,10 @@ private final class CompanionSpeechPanel: NSPanel {
         petVisible = true
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         let menu = NSMenu()
+        menu.delegate = self
         menu.addItem(withTitle: DesktopLanguage.text("打开 hi harness", "Open hi harness"), action: #selector(openHH), keyEquivalent: "")
         menu.addItem(.separator())
-        menu.addItem(withTitle: DesktopLanguage.openPetMessages, action: #selector(togglePanel), keyEquivalent: "")
+        menu.addItem(withTitle: bellActionTitle, action: #selector(togglePanel), keyEquivalent: "")
         menu.addItem(withTitle: DesktopLanguage.text("管理宠物…", "Manage pets…"), action: #selector(managePets), keyEquivalent: "")
         menu.addItem(withTitle: petVisibilityMenuTitle, action: #selector(togglePetVisibility), keyEquivalent: "")
         menu.addItem(.separator())
@@ -695,8 +696,20 @@ private final class CompanionSpeechPanel: NSPanel {
     func toggleComposer() {
         if surface == .composer { dismissPanel() } else { showPanel(.composer) }
     }
+    var bellOpensMainChat: Bool {
+        !preview && connection == "connected" && notificationError.isEmpty && items.isEmpty &&
+            runningCount == 0 && queuedCount == 0 && activeWork.isEmpty
+    }
+    var bellActionTitle: String {
+        bellOpensMainChat ? DesktopLanguage.openMainChat : DesktopLanguage.openPetMessages
+    }
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.items.first { $0.action == #selector(togglePanel) }?.title = bellActionTitle
+    }
     @objc func togglePanel() {
-        if surface == .messages { dismissPanel() } else { showPanel(.messages) }
+        if bellOpensMainChat { open() }
+        else if surface == .messages { dismissPanel() }
+        else { showPanel(.messages) }
     }
     func showUsage() { showPanel(.usage) }
 

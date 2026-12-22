@@ -418,6 +418,17 @@ readFeed = new PetAttention(ToastRequest, Toast, () => viewing == null,
 // Settings may replace a queued chat before a recycled WebView is ready.
 // The new page can then report manual selections without the unsent token.
 var context = new PetConversationContext();
+// A missing ready reply must not re-open an unconsumed import over a later selection.
+Check(!context.Ready && context.MarkReady() && context.Ready);
+context.QueueNavigation("user", id => id, replayUntilHandled: false);
+context.DidDispatch();
+context.QueueNavigation("user", id => id);
+var chosen = context.QueuedMessage;
+context.DidDispatch();
+Check(!context.MarkReady() && context.QueuedMessage == null);
+Check(context.Report("user", "chosen", chosen) && context.Viewed("user", true) == "chosen");
+context.DocumentChanged();
+Check(!context.Ready && context.MarkReady() && !context.MarkReady());
 context.QueueNavigation("user", id => id);
 var unsent = context.QueuedMessage;
 context.DocumentChanged();
@@ -426,11 +437,36 @@ Check(unsent != null && context.QueuedMessage == unsent && !context.Report("user
 string DispatchSettings()
 {
     context.ClearUnless(null);
-    context.QueueNavigation("user", id => id);
+    context.QueueNavigation("user", id => id, replayUntilHandled: false);
     var settings = context.QueuedMessage!;
     context.DidDispatch();
     return settings;
 }
+// Dispatch is not acknowledgement. The old document can disappear before
+// an async lookup ends, or send a late pagehide, visibility report or ack.
+context.DidDispatch();
+Check(context.Report("user", null, unsent));
+context.Acknowledge("other", unsent);
+context.DocumentChanged();
+var replay = context.QueuedMessage;
+Check(replay != null && replay != unsent && !context.Report("user", "previous", null));
+context.Acknowledge("user", replay);
+context.DidDispatch();
+context.Acknowledge("user", unsent);
+Check(!context.Report("user", "previous", unsent) && !context.Report("user", "previous", null));
+context.DocumentChanged();
+var lastDelivery = context.QueuedMessage;
+Check(lastDelivery != null && lastDelivery != replay);
+context.DidDispatch();
+context.Acknowledge("user", lastDelivery);
+Check(context.Viewed("user", true) == null && !context.Report("user", "previous", replay));
+context.DocumentChanged();
+Check(context.QueuedMessage == null && !context.Report("user", "old", lastDelivery));
+context.QueueNavigation("user", id => id);
+context.DidDispatch();
+context.ClearUnless("another-user");
+context.DocumentChanged();
+Check(context.QueuedMessage == null);
 var settingsId = DispatchSettings();
 Check(context.QueuedMessage == null && !context.Report("user", "stale", unsent));
 Check(context.Report("user", "manual", settingsId) && context.Viewed("user", true) == "manual");

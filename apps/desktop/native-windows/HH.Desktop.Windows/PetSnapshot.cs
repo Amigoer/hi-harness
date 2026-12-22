@@ -89,6 +89,11 @@ internal static class PetSnapshot
 
     private static readonly string[] OptionalFields = ["conversationPurpose", "goalId", "runId", "approvalId", "messageId", "sourceLabel"];
 
+    internal static bool HasWork(JsonElement snapshot) =>
+        snapshot.GetProperty("runningCount").GetInt32() > 0 ||
+        snapshot.GetProperty("queuedCount").GetInt32() > 0 ||
+        snapshot.GetProperty("activeWork").GetArrayLength() > 0;
+
     internal static bool Seen(JsonElement item) =>
         item.TryGetProperty("seen", out var seen) && seen.ValueKind == JsonValueKind.True;
 

@@ -206,6 +206,24 @@ async function copySidebar(t, forkSidechat, session = { profileId: 'pi', canCopy
   return ui;
 }
 
+test('a sidebar selection retires a pending reminder even when the new lookup rejects', async (t) => {
+  const read = deferred();
+  const ui = sidebar(t, { sidechats: async () => workspace('Plan'), get: () => read.promise });
+  ui.render();
+  await tick();
+  ui.render();
+  const retired = [];
+  const reminder = ui.guard.advance(() => retired.push('reminder'));
+  ui.row('Plan').onClick();
+  assert.deepEqual(retired, ['reminder']);
+  read.reject(new Error('offline'));
+  await tick();
+  assert.deepEqual(ui.opened, []);
+  assert.equal(ui.guard.isCurrent(reminder), false);
+  ui.guard.advance();
+  assert.deepEqual(retired, ['reminder']);
+});
+
 test('a pending sidebar lookup cannot reopen a chat after a newer pet selection', async (t) => {
   const read = deferred();
   const ui = sidebar(t, { sidechats: async () => workspace('Plan'), get: () => read.promise });
@@ -218,6 +236,55 @@ test('a pending sidebar lookup cannot reopen a chat after a newer pet selection'
   await tick();
   assert.deepEqual(ui.opened, []);
   assert.ok(ui.guard.isCurrent(reminder));
+});
+
+for (const action of ['rename', 'archive']) {
+  test(
+    action + ' submitted during a reminder lookup cannot replace it with the old chat',
+    async (t) => {
+      const calls = [];
+      const ui = sidebar(t, {
+        sidechats: async () => workspace('Plan'),
+        manageSidechats: async () => {
+          calls.push(action);
+        },
+        get: async () => {
+          calls.push('unexpected refresh');
+          throw new Error('offline');
+        },
+      });
+      ui.render({ selectedId: 'existing', onArchived: () => calls.push('main') });
+      await tick();
+      ui.render();
+      ui.menu().onCreateFolder({});
+      ui.render();
+      const reminder = ui.guard.advance(() => calls.push('cancel'));
+      await ui
+        .editor()
+        .manage({ action, conversationId: 'existing', name: 'Renamed', archived: true });
+      ui.render();
+      assert.ok(ui.guard.isCurrent(reminder));
+      assert.deepEqual(calls, [action]);
+      assert.equal(ui.row('Plan'), undefined);
+      if (action === 'rename') assert.ok(ui.row('Renamed'));
+      assert.deepEqual(ui.opened, []);
+    },
+  );
+}
+
+test('a confirmed archive can still return to main when no selection is pending', async (t) => {
+  const archived = [];
+  const ui = sidebar(t, {
+    sidechats: async () => workspace('Plan'),
+    manageSidechats: async () => {},
+  });
+  ui.render({ selectedId: 'existing', onArchived: (id) => archived.push(id) });
+  await tick();
+  ui.render();
+  ui.menu().onCreateFolder({});
+  ui.render();
+  await ui.editor().manage({ action: 'archive', conversationId: 'existing', archived: true });
+  assert.deepEqual(archived, ['existing']);
 });
 
 for (const action of ['rename', 'archive', 'create', 'editor-create']) {

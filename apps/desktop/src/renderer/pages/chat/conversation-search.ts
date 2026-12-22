@@ -266,8 +266,10 @@ export function fuseHybridConversationHits(
 export interface NavigationIntentGuard {
   /** Observe a selection without superseding it when a background write starts. */
   capture(): number;
+  /** A background write may redirect only an unchanged, settled selection. */
+  canRedirect(token: number): boolean;
   /** Advance the latest navigation intent token (e.g. when selecting any destination). */
-  advance(): number;
+  advance(onSuperseded?: () => void): number;
   /** True only while `token` still matches the most recent navigation intent. */
   isCurrent(token: number): boolean;
   /** Resolve an async lookup and apply its result only if no newer navigation happened. */
@@ -276,23 +278,33 @@ export interface NavigationIntentGuard {
 
 export function createNavigationIntentGuard(): NavigationIntentGuard {
   let seq = 0;
+  let pending: (() => void) | undefined;
+  let lookup: number | undefined;
+  function advance(onSuperseded?: () => void) {
+    const previous = pending;
+    pending = onSuperseded;
+    seq += 1;
+    previous?.();
+    return seq;
+  }
   return {
     capture: () => seq,
-    advance() {
-      seq += 1;
-      return seq;
-    },
+    canRedirect: (token) => token === seq && !pending && lookup !== token,
+    advance,
     isCurrent(token: number) {
       return token === seq;
     },
     async openLatest<T>(load: () => Promise<T>, apply: (value: T) => void): Promise<boolean> {
-      const token = ++seq;
+      const token = advance();
+      lookup = token;
       let value: T;
       try {
         value = await load();
       } catch (error) {
         if (token !== seq) return false;
         throw error;
+      } finally {
+        if (lookup === token) lookup = undefined;
       }
       if (token !== seq) return false;
       apply(value);

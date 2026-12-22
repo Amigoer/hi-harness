@@ -151,6 +151,11 @@ var main = JsonSerializer.SerializeToElement(new { kind = "result", summary = " 
 Check(PetBubble.ReplyDetails(main, true, null, "Reply ready") == ("", ""));
 Check(PetBubble.ReplyDetails(main, true, "New text", "Reply ready") == ("", "New text"));
 Check(PetBubble.ReplyDetails(main, true, "[PR #527](https://example.com/pull/527) 还有两项", "Main Chat") == ("", "PR #527 还有两项"));
+Check(PetBubble.ReplyDetails(main, true, "看[文档](https://e.io/a(b(c)))，见[另一个](http://e.io/ok)！", "Main Chat") == ("", "看文档，见另一个！"));
+Check(PetBubble.ReplyDetails(main, true, "[项目](https://e.io/a\\)b) suffix", "Main Chat") == ("", "项目 suffix"));
+Check(PetBubble.ReplyDetails(main, true, "[主页](https://e.io/path(truncated…", "Main Chat") == ("", "主页"));
+Check(PetBubble.ReplyDetails(main, true, "[帮助](https://e.io/partial 后文", "Main Chat") == ("", "帮助 后文"));
+Check(PetBubble.ReplyDetails(main, true, "[注](relative) https://e.io/a(b)", "Main Chat") == ("", "[注](relative) https://e.io/a(b)"));
 Check(PetBubble.ReplyDetails(main, false, "private", "Reply ready") == ("", ""));
 var legacy = JsonSerializer.SerializeToElement(new { kind = "result", summary = "主聊原文" });
 Check(PetBubble.ReplyDetails(legacy, true, null, "主聊") == ("", "主聊原文"));
@@ -203,6 +208,21 @@ var read = JsonSerializer.SerializeToElement(new { key = "read", kind = "result"
 Check(PetSnapshot.IsResultRead(read) && !PetBubble.CanDisplay(read));
 var action = JsonSerializer.SerializeToElement(new { key = "request", kind = "approval", requiresAction = true, seen = true });
 Check(!PetSnapshot.IsResultRead(action, ["request"]) && !PetBubble.CanDisplay(action));
+
+// A zero badge can still leave a pending approval or work in the inbox.
+static JsonElement Inbox(JsonElement[] items, int runningCount = 0, int queuedCount = 0, int active = 0) =>
+    JsonSerializer.SerializeToElement(new { items, runningCount, queuedCount, activeWork = new object[active] });
+static bool IsRead(JsonElement item) => PetSnapshot.IsResultRead(item);
+Check(!PetBubble.InboxIsEmpty(null, IsRead));
+Check(PetBubble.InboxIsEmpty(Inbox([]), IsRead));
+Check(PetBubble.InboxIsEmpty(Inbox([read]), IsRead));
+Check(!PetBubble.InboxIsEmpty(Inbox([read, action]), IsRead));
+Check(!PetBubble.InboxIsEmpty(Inbox([consumed]), IsRead));
+Check(PetBubble.InboxIsEmpty(Inbox([consumed]), item => PetSnapshot.IsResultRead(item, ["output:claimed"])));
+Check(!PetBubble.InboxIsEmpty(Inbox([], runningCount: 1), IsRead));
+Check(!PetBubble.InboxIsEmpty(Inbox([], queuedCount: 1), IsRead));
+Check(!PetBubble.InboxIsEmpty(Inbox([], active: 1), IsRead));
+
 Check(PetBubble.Retains(consumed, consumed));
 var replacement = JsonSerializer.SerializeToElement(new {
     key = "output:claimed", kind = "result", requiresAction = false, outputRequestId = "different"

@@ -29,9 +29,9 @@ private struct CompanionActions: View {
                         }
                     }
             }
-            .accessibilityLabel(DesktopLanguage.openPetMessages)
+            .accessibilityLabel(model.bellActionTitle)
             .accessibilityValue(String(model.unreadCount))
-            .help(DesktopLanguage.text("查看消息", "View messages"))
+            .help(model.bellActionTitle)
         }
         .buttonStyle(.plain).font(.system(size: 15, weight: .medium))
         .foregroundStyle(companionInk).padding(.horizontal, 4)
@@ -97,7 +97,7 @@ struct CompanionPetView: View {
                     .padding(.horizontal, 10 * labelScale).padding(.vertical, 5 * labelScale)
                     .background(.thickMaterial, in: Capsule())
                     .overlay(Capsule().stroke(.primary.opacity(0.12), lineWidth: labelScale))
-                }.buttonStyle(.plain).accessibilityLabel(DesktopLanguage.openPetMessages)
+                }.buttonStyle(.plain).accessibilityLabel(model.bellActionTitle)
                 .opacity(hovered || model.petLabelAutoHide || model.surface == .composer ? 0 : 1)
                 .allowsHitTesting(!hovered && !model.petLabelAutoHide && model.surface != .composer)
                 .accessibilityHidden(hovered || model.petLabelAutoHide || model.surface == .composer)
@@ -124,10 +124,12 @@ private struct CompanionMenu: View {
 
     var body: some View {
         Button { model.open() } label: {
-            Label(DesktopLanguage.text("打开主会话", "Open Main Chat"), systemImage: "arrow.up.right")
+            Label(DesktopLanguage.openMainChat, systemImage: "arrow.up.right")
         }
-        Button { model.togglePanel() } label: {
-            Label(DesktopLanguage.openPetMessages, systemImage: "bell")
+        if !model.bellOpensMainChat {
+            Button { model.togglePanel() } label: {
+                Label(model.bellActionTitle, systemImage: "bell")
+            }
         }
         Button { model.showUsage() } label: {
             Label(DesktopLanguage.text("查看剩余额度", "Usage"), systemImage: "chart.bar.fill")

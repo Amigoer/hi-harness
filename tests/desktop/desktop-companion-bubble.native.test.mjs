@@ -38,6 +38,23 @@ test.after(async () => {
 });
 
 test(
+  'native companion only opens Main Chat from the bell when the inbox is empty',
+  {
+    skip: !enabled,
+    timeout: 60000,
+  },
+  async (t) => {
+    for (const locale of ['zh-CN', 'en']) {
+      const home = await mkdtemp(join(directory, 'bell-'));
+      await exec(binary, ['--bell', locale], {
+        signal: t.signal,
+        env: { ...process.env, HOME: home, CFFIXED_USER_HOME: home },
+      });
+    }
+  },
+);
+
+test(
   'native companion only speaks in background, opens and reads items, and isolates a PA switch',
   {
     skip: !enabled,

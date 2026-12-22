@@ -23,7 +23,7 @@ import { OnboardingGate, OnboardingCard } from '../pages/onboarding/onboarding.j
 import { onboardingKey, readOnboarding } from '../pages/onboarding/onboarding-state.js';
 import { DeveloperTools } from '../pages/diagnostics/developer-tools.js';
 import { updateUnread, type Unread } from './unread.js';
-import { useCompanionNavigation } from './use-companion-navigation.js';
+import { connectCompanionPage, useCompanionNavigation } from './use-companion-navigation.js';
 import { useLaunchContent } from './launch-content.js';
 import { Sidechats } from '../pages/chat/sidechats.js';
 import { NewSidechatPage } from '../pages/chat/new-sidechat-page.js';
@@ -1379,7 +1379,6 @@ function PersonalAgentApp({
   const [navigationGuard] = useState(createNavigationIntentGuard);
   const navigateChatTarget = (target: ChatTarget) => {
     finishNavigation('conversation');
-    setAttention(undefined);
     setAttentionOpenError('');
     setChatTarget((current) => {
       // Selecting the current chat confirms the navigation without reloading its draft.
@@ -1433,17 +1432,21 @@ function PersonalAgentApp({
     setSelectedGoalTask(undefined);
     setRestoreGoalTask(undefined);
   }, [scopeKey, selectedId]);
-  const [attention, setAttention] = useState<AttentionNavigation>();
   const [attentionOpenError, setAttentionOpenError] = useState('');
   const [petPageReady, setPetPageReady] = useState(() => !windowsHost() && !desktopBridge());
-  const { beginNavigation, openSettings, finishNavigation, readsPaused, companionDeliveryId } =
-    useCompanionNavigation(
-      !petPageReady || Boolean(settingsPage) || searchPaletteOpen,
-      navigationGuard,
-    );
-  const clearAttention = useCallback((target: AttentionNavigation) => {
-    setAttention((current) => (current === target ? undefined : current));
-  }, []);
+  const {
+    beginNavigation,
+    openSettings,
+    finishNavigation,
+    focusAttention,
+    attention,
+    clearAttention,
+    readsPaused,
+    companionDeliveryId,
+  } = useCompanionNavigation(
+    !petPageReady || Boolean(settingsPage) || searchPaletteOpen,
+    navigationGuard,
+  );
   const attentionProps = {
     attention,
     onAttentionHandled: clearAttention,
@@ -1536,7 +1539,6 @@ function PersonalAgentApp({
     setSearchPaletteOpen(false);
     if (next !== 'chat') {
       finishNavigation('other');
-      setAttention(undefined);
       setAttentionOpenError('');
     }
     if (!chatsPinned && sessionDrawerRef.current?.contains(document.activeElement)) {
@@ -1560,8 +1562,7 @@ function PersonalAgentApp({
     }
     if (isSettingsPage(next)) {
       setSearchPaletteOpen(false);
-      finishNavigation('other');
-      if (!windowsHost()) setAttention(undefined);
+      finishNavigation('settings');
       setAttentionOpenError('');
       if (next === 'runtime' || (next === 'models' && !configuringGoalModel))
         setMainChatOpened(true);
@@ -1838,16 +1839,12 @@ function PersonalAgentApp({
         setAttentionOpenError(message);
         // A missing target is terminal. Keep transient failures available for
         // retry without ever confirming the chat underneath the failed lookup.
-        if (
-          native &&
-          error instanceof Error &&
-          ['not_found', 'gateway_http_404'].includes(error.message)
-        )
+        if (error instanceof Error && ['not_found', 'gateway_http_404'].includes(error.message))
           finishNavigation('other');
       };
       const focus = () => {
         if (target.kind && target.conversationId)
-          setAttention({ ...target, kind: target.kind, conversationId: target.conversationId });
+          focusAttention({ ...target, kind: target.kind, conversationId: target.conversationId });
       };
       if (target.observedConversation && target.conversationId) {
         void client
@@ -1899,18 +1896,10 @@ function PersonalAgentApp({
     window.addEventListener('hh-open-pets', openNativeSettings);
     window.addEventListener('hh-open-budget', openNativeSettings);
     window.addEventListener('hh-open-attention', open);
-    // The host dispatches queued navigation before replying. Do not report
-    // the default chat while restoring a window for another destination.
-    if (windowsHost())
-      void windowsRequest('petLinkReady')
-        .then(() => setPetPageReady(true))
-        .catch(() => {});
     window.addEventListener('hh-unread-changed', receiveUnread);
-    void native
-      ?.postMessage({ method: 'companionReady', identity: desktopIdentity() })
-      .then(() => setPetPageReady(true))
-      .catch(() => {});
+    const disconnect = connectCompanionPage(() => setPetPageReady(true));
     return () => {
+      disconnect();
       window.removeEventListener('hh-open-pets', openNativeSettings);
       window.removeEventListener('hh-open-budget', openNativeSettings);
       window.removeEventListener('hh-open-attention', open);

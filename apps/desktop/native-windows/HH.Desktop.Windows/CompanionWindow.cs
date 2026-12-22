@@ -257,12 +257,14 @@ internal sealed partial class CompanionWindow : Window
             var icon = PanelText(glyph, 16, FontWeights.Normal);
             icon.FontFamily = new FontFamily("Segoe MDL2 Assets");
             var button = PanelButton(icon, 36, 30);
-            button.ToolTipOpening += (_, _) => {
-                button.ToolTip = main.PetText(key);
-                System.Windows.Automation.AutomationProperties.SetName(button, main.PetText(key));
-            };
-            button.ToolTip = main.PetText(key);
-            System.Windows.Automation.AutomationProperties.SetName(button, main.PetText(key));
+            void RefreshAction() {
+                var text = main.PetText(messages && BellOpensMainChat ? "pet.openMainConversation" : key);
+                button.ToolTip = text;
+                System.Windows.Automation.AutomationProperties.SetName(button, text);
+            }
+            button.ToolTipOpening += (_, _) => RefreshAction();
+            button.IsVisibleChanged += (_, _) => RefreshAction();
+            RefreshAction();
             button.Click += (_, _) => {
                 if (messages) ShowMessages();
                 else ShowComposer();
@@ -295,8 +297,17 @@ internal sealed partial class CompanionWindow : Window
         ShowSurface(PetSurface.Composer);
     }
 
-    private void ShowMessages(PetBubble.Group? group = null) =>
+    private bool BellOpensMainChat => PetBubble.InboxIsEmpty(snapshot, pets.IsResultRead);
+
+    private void ShowMessages(PetBubble.Group? group = null)
+    {
+        if (group == null && BellOpensMainChat) {
+            panel.IsOpen = false;
+            OpenMainWindow(PetPage.MainChat);
+            return;
+        }
         ShowSurface(group == null ? PetSurface.Inbox : PetSurface.Stack, group);
+    }
 
     private void ShowSurface(PetSurface next, PetBubble.Group? group = null)
     {
@@ -538,7 +549,7 @@ internal sealed partial class CompanionWindow : Window
             if (rows.Children.Count == 0) panel.IsOpen = false;
             return;
         }
-        if (running > 0 || work.Length > 0 || queued > 0) {
+        if (PetSnapshot.HasWork(current)) {
             var content = new StackPanel();
             var section = PanelText(main.PetText("pet.work") + "   " + running, 11, FontWeights.Medium, PanelMuted);
             content.Children.Add(section);

@@ -16,7 +16,25 @@ enum CollectorApp {
 }
 
 @main struct CompanionShutdownTest {
+    private static func checkReplyLinks() {
+        var reply = CompanionItem(key: "output:a", kind: "result", conversationId: "chat",
+            goalId: nil, runId: nil, approvalId: nil, title: "Reply", summary: "",
+            createdAt: "", requiresAction: false, systemNotification: false)
+        for (text, expected) in [
+            ("[PR #527](https://example.com/pull/527) 还有两项", "PR #527 还有两项"),
+            ("看[文档](https://e.io/a(b(c)))，见[另一个](http://e.io/ok)！", "看文档，见另一个！"),
+            ("[项目](https://e.io/a\\)b) suffix", "项目 suffix"),
+            ("[主页](https://e.io/path(truncated…", "主页"),
+            ("[帮助](https://e.io/partial 后文", "帮助 后文"),
+            ("[注](relative) https://e.io/a(b)", "[注](relative) https://e.io/a(b)"),
+        ] {
+            reply.summary = text
+            precondition(reply.replyExcerpt == expected)
+        }
+    }
+
     private static func checkDeferredUnread() {
+        checkReplyLinks()
         var main = CompanionItem(key: "output:m", kind: "result", conversationId: "m",
             goalId: nil, runId: "r", approvalId: nil, title: "Reply", summary: "Main",
             createdAt: "2026-12-21T10:00:00Z", requiresAction: false, systemNotification: false,

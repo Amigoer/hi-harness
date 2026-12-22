@@ -4,7 +4,7 @@ import { parseHTML } from 'linkedom';
 import { act, createElement } from 'react';
 import { rememberIdentity } from '../host/account-client.js';
 import { createNavigationIntentGuard } from '../pages/chat/conversation-search.js';
-import { useCompanionNavigation } from './use-companion-navigation.js';
+import { connectCompanionPage, useCompanionNavigation } from './use-companion-navigation.js';
 
 for (const platform of ['Windows', 'macOS'] as const) {
   test(
@@ -16,21 +16,149 @@ for (const platform of ['Windows', 'macOS'] as const) {
     platform + ' the latest manual or pet selection wins regardless of lookup order',
     async (t) => checkLookupOrder(t, await setupNavigation(t, platform)),
   );
+  test(
+    platform + ' waits for the last covering overlay before reading a same-chat reminder',
+    async (t) => {
+      const fixture = await setupNavigation(t, platform);
+      const { window, renderChat, reads, begin } = fixture;
+      await act(() => renderChat('A'));
+      const layer = document.createElement('div');
+      layer.innerHTML = '<div role="dialog" aria-modal="true"><input value="draft"></div>';
+      await act(async () => {
+        document.body.append(layer);
+      });
+      await act(() => {
+        begin('same-chat');
+      });
+      const target = { kind: 'result', conversationId: 'A', messageId: 'A-unread' } as const;
+      await act(() => {
+        fixture.navigation.finishNavigation('conversation');
+        fixture.navigation.focusAttention(target);
+      });
+      await act(() =>
+        fixture.navigation.openSettings('settings', () => {
+          fixture.navigation.finishNavigation('settings');
+          fixture.renderSettings(true, 'A');
+        }),
+      );
+      const tools = document.createElement('dialog');
+      tools.setAttribute('open', '');
+      const settings = document.createElement('dialog');
+      await act(async () => {
+        document.body.append(tools, settings);
+        settings.setAttribute('open', '');
+      });
+      await act(async () => {
+        settings.removeAttribute('open');
+        fixture.renderSettings(false, 'A');
+      });
+      await act(async () => {
+        tools.remove();
+      });
+      window.dispatchEvent(new Event('focus'));
+      t.mock.timers.tick(500);
+      assert.equal(fixture.navigation.readsPaused, true);
+      assert.equal(layer.querySelector('input')?.value, 'draft');
+      assert.deepEqual(reads, []);
+      await act(async () => {
+        layer.remove();
+      });
+      assert.equal(fixture.navigation.readsPaused, false);
+      assert.equal(fixture.navigation.companionDeliveryId, 'settings');
+      assert.equal(fixture.navigation.attention, target);
+      await act(() => fixture.navigation.clearAttention({ ...target }));
+      t.mock.timers.tick(500);
+      assert.deepEqual(reads, []);
+      await act(() => fixture.navigation.clearAttention(target));
+      t.mock.timers.tick(150);
+      assert.deepEqual(reads, [
+        ['/v1/notifications/read', { conversationId: 'A', messageIds: ['A-unread'] }],
+      ]);
+    },
+  );
+  test(platform + ' discards a superseded reminder even if the sidebar lookup fails', async (t) => {
+    const fixture = await setupNavigation(t, platform);
+    await act(() => fixture.renderChat('A'));
+    let current!: () => boolean;
+    await act(() => {
+      current = fixture.begin('B');
+    });
+    await act(() => {
+      fixture.guard.advance();
+    });
+    assert.equal(current(), false);
+    assert.deepEqual(fixture.acknowledgements, ['B']);
+    t.mock.timers.tick(500);
+    assert.deepEqual(fixture.reads, []);
+    assert.equal(fixture.navigation.readsPaused, true);
+    await act(() => {
+      fixture.begin('C');
+    });
+    await act(() => {
+      fixture.navigation.finishNavigation('conversation');
+      fixture.renderChat('C');
+    });
+    t.mock.timers.tick(150);
+    assert.deepEqual(fixture.acknowledgements, ['B', 'C']);
+    assert.deepEqual(fixture.reads, [
+      ['/v1/notifications/read', { conversationId: 'C', messageIds: ['C-unread'] }],
+    ]);
+  });
+  test(
+    platform + ' retries a rejected or lost ready reply and ignores late replies after teardown',
+    async (t) => {
+      const { window } = await setupNavigation(t, platform);
+      let calls = 0,
+        ready = 0;
+      const replies: (() => void)[] = [];
+      if (platform === 'Windows') {
+        const host = window.chrome!.webview!;
+        host.postMessage = (message: unknown) => {
+          const { action, id } = message as { action: string; id: string };
+          assert.equal(action, 'petLinkReady');
+          if (++calls === 1) throw new Error('unavailable');
+          replies.push(() =>
+            host.dispatchEvent(Object.assign(new Event('message'), { data: { id, value: null } })),
+          );
+        };
+      } else {
+        window.webkit!.messageHandlers!.hh!.postMessage = async (message) => {
+          assert.deepEqual(message, { method: 'companionReady', identity: 'account' });
+          if (++calls === 1) throw new Error('unavailable');
+          return new Promise<void>((resolve) => replies.push(resolve));
+        };
+      }
+      const stop = connectCompanionPage(() => ready++);
+      await act(async () => {});
+      t.mock.timers.tick(250);
+      assert.equal(calls, 2);
+      t.mock.timers.tick(5000);
+      t.mock.timers.tick(500);
+      assert.equal(calls, 3);
+      await act(async () => {
+        replies[0]!();
+      });
+      assert.equal(ready, 0);
+      await act(async () => {
+        replies[1]!();
+      });
+      assert.equal(ready, 1);
+      stop();
+      const dispose = connectCompanionPage(() => ready++);
+      dispose();
+      await act(async () => {
+        replies[2]!();
+      });
+      t.mock.timers.tick(10000);
+      assert.equal(calls, 4);
+      assert.equal(ready, 1);
+    },
+  );
 }
 
 test('a sidechat editor covering the destination blocks reads until the last dialog closes', async (t) => {
   const fixture = await setupNavigation(t, 'Windows');
   const { renderChat, window, reads, begin } = fixture;
-  // Linkedom only delivers subtree attribute records when childList is enabled.
-  const prototype = window.MutationObserver.prototype;
-  const observe = prototype.observe;
-  t.mock.method(
-    prototype,
-    'observe',
-    function (this: MutationObserver, target: Node, options: MutationObserverInit) {
-      observe.call(this, target, { ...options, childList: true });
-    },
-  );
   await act(() => renderChat('old'));
   const editor = document.createElement('dialog');
   const confirm = document.createElement('dialog');
@@ -60,6 +188,28 @@ test('a sidechat editor covering the destination blocks reads until the last dia
   t.mock.timers.tick(150);
   assert.deepEqual(reads, [
     ['/v1/notifications/read', { conversationId: 'new', messageIds: ['new-unread'] }],
+  ]);
+});
+
+test('unmounting open Developer Tools after closing Settings resumes only the visible chat', async (t) => {
+  const fixture = await setupNavigation(t, 'Windows');
+  await act(() => fixture.renderChat('A'));
+  const portal = document.createElement('div');
+  portal.innerHTML = '<dialog open></dialog>';
+  await act(async () => {
+    document.body.append(portal);
+  });
+  assert.equal(fixture.navigation.readsPaused, true);
+  await act(() => fixture.renderSettings(true, 'A'));
+  await act(() => fixture.renderSettings(false, 'A'));
+  t.mock.timers.tick(500);
+  assert.deepEqual(fixture.reads, []);
+  await act(async () => {
+    portal.remove();
+  });
+  t.mock.timers.tick(150);
+  assert.deepEqual(fixture.reads, [
+    ['/v1/notifications/read', { conversationId: 'A', messageIds: ['A-unread'] }],
   ]);
 });
 
@@ -127,7 +277,17 @@ async function setupNavigation(t: TestContext, platform: 'Windows' | 'macOS') {
   Object.assign(window, {
     __hhWindowsHost: windows,
     webkit: windows ? undefined : { messageHandlers: { hh: native } },
-    chrome: { webview: new EventTarget() },
+    chrome: {
+      webview: Object.assign(document.createElement('div'), {
+        postMessage({ action, id, value }: { action: string; id: string; value: string }) {
+          assert.equal(action, 'companionContext');
+          void native.postMessage(JSON.parse(value));
+          window.chrome!.webview!.dispatchEvent(
+            Object.assign(new Event('message'), { data: { id, value: null } }),
+          );
+        },
+      }),
+    },
     IntersectionObserver: class {
       constructor(private notify: (entries: unknown[]) => void) {}
       observe(target: HTMLElement) {
@@ -156,7 +316,7 @@ async function setupNavigation(t: TestContext, platform: 'Windows' | 'macOS') {
     settingsOpen?: boolean;
   }) {
     navigation = useCompanionNavigation(settingsOpen, guard);
-    const ref = useVisibleReceipts('account', !navigation.readsPaused, {
+    const ref = useVisibleReceipts('account', !navigation.readsPaused && !navigation.attention, {
       kind: 'speak',
       conversationId,
     });
@@ -189,7 +349,7 @@ async function setupNavigation(t: TestContext, platform: 'Windows' | 'macOS') {
 type Fixture = Awaited<ReturnType<typeof setupNavigation>>;
 
 async function checkLookupOrder(t: TestContext, fixture: Fixture) {
-  const { windows, reads, acknowledgements, guard, window, begin, renderChat } = fixture;
+  const { reads, acknowledgements, guard, window, begin, renderChat } = fixture;
   const selected: string[] = [];
   function select(id: string) {
     selected.push(id);
@@ -224,7 +384,10 @@ async function checkLookupOrder(t: TestContext, fixture: Fixture) {
       },
     );
     // The sidebar advances the same guard before it starts an uncached lookup.
-    const opening = guard.openLatest(() => manual.promise, select);
+    let opening!: Promise<boolean>;
+    await act(() => {
+      opening = guard.openLatest(() => manual.promise, select);
+    });
     const finishManual = () =>
       act(async () => {
         manual.resolve(target);
@@ -240,7 +403,7 @@ async function checkLookupOrder(t: TestContext, fixture: Fixture) {
       window.dispatchEvent(new Event('focus'));
       t.mock.timers.tick(500);
       assert.equal(fixture.navigation.readsPaused, true);
-      assert.deepEqual(acknowledgements, []);
+      assert.deepEqual(acknowledgements, [order]);
       assert.deepEqual(reads, []);
       await finishManual();
     }
@@ -249,7 +412,7 @@ async function checkLookupOrder(t: TestContext, fixture: Fixture) {
     assert.deepEqual(reads.splice(0), [
       ['/v1/notifications/read', { conversationId: target, messageIds: [target + '-unread'] }],
     ]);
-    assert.deepEqual(acknowledgements.splice(0), windows ? [] : [order]);
+    assert.deepEqual(acknowledgements.splice(0), [order]);
     assert.equal(fixture.navigation.companionDeliveryId, order);
   }
   // Returning via Sessions restores the previous target without a new lookup.
@@ -271,7 +434,7 @@ async function checkLookupOrder(t: TestContext, fixture: Fixture) {
     assert.deepEqual(reads.splice(0), [
       ['/v1/notifications/read', { conversationId: previous, messageIds: [previous + '-unread'] }],
     ]);
-    assert.deepEqual(acknowledgements.splice(0), windows ? [] : [id]);
+    assert.deepEqual(acknowledgements.splice(0), [id]);
     assert.deepEqual(selected.splice(0), [previous]);
   }
   let superseded!: () => boolean;
@@ -279,7 +442,10 @@ async function checkLookupOrder(t: TestContext, fixture: Fixture) {
     superseded = begin('before-search');
   });
   const search = lookup();
-  const failedSearch = guard.openLatest(() => search.promise, select);
+  let failedSearch!: Promise<boolean>;
+  await act(() => {
+    failedSearch = guard.openLatest(() => search.promise, select);
+  });
   await act(async () => {
     search.reject(new Error('offline'));
     await assert.rejects(failedSearch, /offline/);
@@ -287,7 +453,7 @@ async function checkLookupOrder(t: TestContext, fixture: Fixture) {
   });
   assert.equal(superseded(), false);
   assert.equal(fixture.navigation.readsPaused, true);
-  assert.deepEqual(acknowledgements.splice(0), windows ? [] : ['before-search']);
+  assert.deepEqual(acknowledgements.splice(0), ['before-search']);
   const manual = lookup();
   const opening = guard.openLatest(() => manual.promise, select);
   await act(() => {
@@ -301,13 +467,13 @@ async function checkLookupOrder(t: TestContext, fixture: Fixture) {
 }
 
 async function checkNavigation(t: TestContext, fixture: Fixture) {
-  const { windows, reads, acknowledgements, window, begin, renderChat, renderSettings } = fixture;
+  const { reads, acknowledgements, window, begin, renderChat, renderSettings } = fixture;
   // Manage Pets can open over an existing chat without a pending conversation lookup.
   await act(() => renderSettings(false));
   const settingsId = 'pet-settings';
   await act(() =>
     fixture.navigation.openSettings(settingsId, () => {
-      fixture.navigation.finishNavigation('other');
+      fixture.navigation.finishNavigation('settings');
       renderSettings(true);
     }),
   );
@@ -355,7 +521,7 @@ async function checkNavigation(t: TestContext, fixture: Fixture) {
     renderChat('B');
   });
   assert.equal(fixture.navigation.companionDeliveryId, 'retry');
-  assert.deepEqual(acknowledgements, windows ? [] : ['first', 'retry']);
+  assert.deepEqual(acknowledgements, ['first', 'retry']);
   t.mock.timers.tick(150);
   assert.deepEqual(reads, [
     ['/v1/notifications/read', { conversationId: 'B', messageIds: ['B-unread'] }],
@@ -392,15 +558,12 @@ async function checkNavigation(t: TestContext, fixture: Fixture) {
   // settings token, including after a conversation was already confirmed.
   await act(() =>
     fixture.navigation.openSettings('settings-after-main', () => {
-      fixture.navigation.finishNavigation('other');
+      fixture.navigation.finishNavigation('settings');
       renderSettings(true, 'main');
     }),
   );
   assert.equal(fixture.navigation.companionDeliveryId, 'settings-after-main');
   assert.equal(fixture.navigation.readsPaused, true);
   assert.equal(reads.length, 3);
-  assert.deepEqual(
-    acknowledgements,
-    windows ? [] : ['first', 'retry', 'failed-parent', 'failed-main'],
-  );
+  assert.deepEqual(acknowledgements, ['first', 'retry', 'failed-parent', 'failed-main']);
 }

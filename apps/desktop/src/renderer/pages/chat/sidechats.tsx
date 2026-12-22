@@ -658,11 +658,18 @@ export function Sidechats({
         }),
       };
     });
-    if (!navigationGuard.isCurrent(selection)) return;
+    // Renaming updates data only. Reopening the row would start another
+    // selection and could acknowledge a reminder that is still loading.
+    if (command.action === 'rename') {
+      const cached = snapshotCache.current.get(command.conversationId);
+      if (cached)
+        snapshotCache.current.set(command.conversationId, { ...cached, title: command.name });
+      return;
+    }
+    if (!navigationGuard.canRedirect(selection)) return;
     if (command.action === 'folder-create') onQueryChange('');
-    if (command.action === 'rename' && selected.current === command.conversationId)
-      await open(command.conversationId);
-    if (command.action === 'archive' && command.archived) onArchived(command.conversationId);
+    if (command.action === 'archive' && command.archived && !opening)
+      onArchived(command.conversationId);
   }
 
   const needle = query.trim().toLocaleLowerCase();

@@ -38,6 +38,10 @@ private final class CompanionTestApplication: NSApplication {
         let app = CompanionTestApplication.shared
         app.setActivationPolicy(.accessory)
         Task { @MainActor in
+            if CommandLine.arguments[1] == "--bell" {
+                verifyBell(app)
+                exit(0)
+            }
             let config = CollectorConfig(url: CommandLine.arguments[1], queuePath: CommandLine.arguments[2] + "/queue.sqlite")
             let accounts = DesktopAccounts(config: config, requiresLogin: false)
             let model = DesktopCompanion(accounts: accounts, config: config)
@@ -116,20 +120,13 @@ private final class CompanionTestApplication: NSApplication {
                 precondition(model.items.contains { $0.key == "fresh" })
                 precondition(model.items.contains { $0.key == "history" })
                 precondition(model.speech == nil)
-                // Exercise the native hover tracking area without moving the physical pointer.
-                let hoverTarget = findSprite(in: pet.contentView!)!
-                let center = NSPoint(x: pet.frame.width / 2, y: pet.frame.height / 2)
-                hoverTarget.mouseEntered(with: NSEvent.enterExitEvent(with: .mouseEntered, location: center,
-                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: pet.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!)
-                pet.contentView?.layoutSubtreeIfNeeded()
-                press(pet, at: NSPoint(x: center.x + 19, y: 16))
+                pressBell(pet)
                 try await until("bell opens messages only") {
                     model.surface == .messages && panel.isVisible && panel.isKeyWindow
                 }
                 model.dismissPanel()
                 model.chat.draft = "keep this draft"
-                press(pet, at: NSPoint(x: center.x - 19, y: 16))
+                press(pet, at: NSPoint(x: pet.frame.width / 2 - 19, y: 16))
                 try await until("pen opens only the composer") {
                     model.surface == .composer && panel.isKeyWindow && panel.frame.size == CompanionPanelView.composerSize
                 }
@@ -541,6 +538,8 @@ private final class CompanionTestApplication: NSApplication {
                 let demo = DesktopCompanion(preview: true)
                 demo.show()
                 demo.setPreview("idle")
+                demo.togglePanel()
+                precondition(demo.surface == .messages)
                 demo.toggleComposer()
                 demo.setPreview("working")
                 let demoBubble = app.windows.first {
@@ -650,7 +649,55 @@ private final class CompanionTestApplication: NSApplication {
         precondition(model.unreadCount == 1 && model.items.contains { $0.outputRequestId == "suppressed" })
     }
 
-    // Hit the label under the pet name, independent of desktop position and display scale.
+    @MainActor static func verifyBell(_ app: NSApplication) {
+        // Seed the regular pet with local scenes, without a network session or a preview-only click handler.
+        let model = DesktopCompanion()
+        model.show()
+        defer { model.close() }
+        let pet = app.windows.first { $0.title == DesktopLanguage.text("hi harness 桌宠", "hi harness pet") }!
+        var mainOpens = 0
+        model.onOpen = { item in
+            precondition(item == nil)
+            mainOpens += 1
+        }
+        model.chat.draft = "unsent"
+        model.setPreview("idle")
+        precondition(model.bellActionTitle == DesktopLanguage.text("打开主会话", "Open Main Chat"))
+        pressBell(pet)
+        precondition(mainOpens == 1 && model.surface == nil && model.chat.draft == "unsent")
+        precondition(!app.windows.contains { $0.title == DesktopLanguage.text("hi harness 桌宠消息", "hi harness pet messages") })
+
+        for scene in ["result", "working", "offline"] {
+            model.setPreview(scene)
+            precondition(model.bellActionTitle == DesktopLanguage.text("打开伙伴消息面板", "Open pet messages"))
+            pressBell(pet)
+            precondition(mainOpens == 1 && model.surface == .messages)
+            model.dismissPanel()
+        }
+        model.setPreview("attention")
+        model.isViewing = { _ in true }
+        model.viewingDidChange()
+        precondition(model.unreadCount == 0 && model.pendingCount == 1)
+        pressBell(pet)
+        precondition(model.surface == .messages && mainOpens == 1)
+        model.dismissPanel()
+        model.setPreview("result")
+        model.markResultsRead()
+        pressBell(pet)
+        precondition(mainOpens == 2 && model.surface == nil)
+    }
+
+    // Exercise the native hover tracking area without moving the physical pointer.
+    @MainActor static func pressBell(_ pet: NSWindow) {
+        let hoverTarget = findSprite(in: pet.contentView!)!
+        let center = NSPoint(x: pet.frame.width / 2, y: pet.frame.height / 2)
+        hoverTarget.mouseEntered(with: NSEvent.enterExitEvent(with: .mouseEntered, location: center,
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: pet.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!)
+        pet.contentView?.layoutSubtreeIfNeeded()
+        press(pet, at: NSPoint(x: center.x + 19, y: 16))
+    }
+
     @MainActor static func findSprite(in view: NSView) -> CompanionSpriteView? {
         if let sprite = view as? CompanionSpriteView { return sprite }
         for child in view.subviews {
