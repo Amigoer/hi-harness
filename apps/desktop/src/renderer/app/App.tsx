@@ -76,7 +76,14 @@ import { GoalTaskDetailPanel } from '../pages/goals/task-progress-timeline.js';
 import { dataScopeKey } from '@hi-harness/contracts';
 import { GoalWorkspace, type GoalConversation } from '../pages/goals/goal-workspace.js';
 import { TaskEditor } from '../pages/goals/goal-task-editor.js';
-import { GoalRules, GoalTaskPreviewList, GoalTasks } from '../pages/goals/goal-detail.js';
+import { GoalEditDialog } from '../pages/goals/goal-edit-dialog.js';
+import type { GoalEditResult } from '@hi-harness/client-sdk';
+import {
+  deliveryWarning,
+  GoalRules,
+  GoalTaskPreviewList,
+  GoalTasks,
+} from '../pages/goals/goal-detail.js';
 import { ItemsPage } from '../pages/goals/items-page.js';
 import { WideGoalLayout } from '../pages/goals/goal-heading.js';
 import { GoalActions, GoalDetailFrame, GoalPage } from '../pages/goals/goal-page.js';
@@ -331,6 +338,7 @@ function mergeGoalProgressItems(
 
 function GoalRuntimeDetail({
   conversation,
+  savedGoal,
   agentName,
   versions,
   latestDelta,
@@ -349,6 +357,7 @@ function GoalRuntimeDetail({
   conversation: GoalConversation | undefined;
   agentName: string;
   goalId: string;
+  savedGoal?: FullGoal | undefined;
   goalTitle: string;
   versions: ReturnType<typeof useGoalVersions>;
   latestDelta?: ProgressFeedDelta | undefined;
@@ -363,7 +372,9 @@ function GoalRuntimeDetail({
   restoreTask?: { taskId: string; scrollTop: number; seq: number } | undefined;
 }) {
   useDesktopLanguage();
-  const [goal, setGoal] = useState<FullGoal>();
+  const [loadedGoal, setGoal] = useState<FullGoal>();
+  const goal =
+    savedGoal && (!loadedGoal || savedGoal.revision > loadedGoal.revision) ? savedGoal : loadedGoal;
   const wide = useContext(WideGoalLayout);
   const [reloadGoal, setReloadGoal] = useState(0);
   const [failed, setFailed] = useState(false);
@@ -1195,6 +1206,10 @@ function PersonalAgentApp({
   const goalPage = useGoalPages(readGoals, versions?.goalsVersion);
   const { items: goals, setItems: setGoals } = goalPage;
   const goalsError = goalPage.failed ? t('settings.App.couldNotLoadGoalsReconnecting') : '';
+  const [goalReceipt, setGoalReceipt] = useState<{
+    scope: string;
+    goal: GoalEditResult<FullGoal>;
+  }>();
   const [goalActionError, setGoalActionError] = useState('');
   const [goalUpdating, setGoalUpdating] = useState(false);
   const goalUpdatePending = useRef(false);
@@ -1456,6 +1471,7 @@ function PersonalAgentApp({
   const manualGoal = ui.ideas.find(
     (idea) => idea.placements.includes('create') && idea.form === 'goal',
   );
+  const [editingGoal, setEditingGoal] = useState<{ id: string; scope: string }>();
   const [endingGoalId, setEndingGoalId] = useState('');
   const [composerDrafts] = useState(() => new ConversationDrafts());
   const [mainDraft, setMainDraft] = useState<MainDraftRequest | undefined>(() =>
@@ -1851,13 +1867,14 @@ function PersonalAgentApp({
               }
             : { onManage: () => setGoalManaging(true) })}
         onEdit={() => {
-          void client.goalDraft(goal.goalId).then(
-            (draft) => composeMainDraft(draft.text),
-            () => setGoalActionError(t('settings.App.couldNotLoadGoalDetails')),
-          );
+          setGoalActionError('');
+          setEditingGoal({ id: goal.goalId, scope: connectionScope });
         }}
         onToggle={() => void updateGoalState(goal, goal.state === 'paused' ? 'active' : 'paused')}
-        onEnd={() => setEndingGoalId(goal.goalId)}
+        onEnd={() => {
+          setGoalActionError('');
+          setEndingGoalId(goal.goalId);
+        }}
       />
     );
   }
@@ -1867,6 +1884,16 @@ function PersonalAgentApp({
     setInGoalChat(true);
     if (request) setAdditions((pending) => [...pending, { goalId: goal.goalId, text: request }]);
   }
+  function acceptGoalUpdate(updated: GoalEditResult<FullGoal>) {
+    const apply = (current: readonly GoalSummary[]) =>
+      current.map((item) =>
+        item.goalId === updated.goalId && item.revision <= updated.revision ? updated : item,
+      );
+    setGoals(apply);
+    setExtraGoals(apply);
+    setGoalActionError('');
+    setGoalReceipt({ scope: connectionScope, goal: updated });
+  }
   async function updateGoalState(goal: GoalSummary, state: 'active' | 'paused' | 'cancelled') {
     if (goalUpdatePending.current) return;
     goalUpdatePending.current = true;
@@ -1875,11 +1902,7 @@ function PersonalAgentApp({
     try {
       const updated = await client.setGoalState(goal.goalId, state, goal.revision);
       if (state === 'cancelled') setEndingGoalId('');
-      setGoals((current) =>
-        current.map((item) =>
-          item.goalId === updated.goalId && item.revision <= updated.revision ? updated : item,
-        ),
-      );
+      acceptGoalUpdate(updated);
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
       setGoalActionError(
@@ -2007,7 +2030,8 @@ function PersonalAgentApp({
       window.removeEventListener('hh-unread-changed', receiveUnread);
     };
   }, []);
-  useEffect(() => setGoalActionError(''), [selectedId, endingGoalId]);
+  useEffect(() => setGoalActionError(''), [selectedId]);
+  useEffect(() => setEditingGoal(undefined), [connectionScope]);
   useEffect(() => setGoalManaging(false), [selectedId]);
   useEffect(() => {
     const onHash = () => navigate(pageFromHash());
@@ -2219,6 +2243,11 @@ function PersonalAgentApp({
         </>
       )}
       <GoalRuntimeDetail
+        savedGoal={
+          goalReceipt?.scope === connectionScope && goalReceipt.goal.goalId === selectedGoal.goalId
+            ? goalReceipt.goal
+            : undefined
+        }
         conversation={
           page === 'goals'
             ? {
@@ -2855,13 +2884,34 @@ function PersonalAgentApp({
         )}
       </OverlayPresence>
       <OverlayPresence>{page !== 'goals' && goalDetail}</OverlayPresence>
+      {goalReceipt?.scope === connectionScope && (
+        <FeedbackToast event={goalReceipt}>
+          {deliveryWarning(goalReceipt.goal) || t('desktop.goal.saved')}
+        </FeedbackToast>
+      )}
+      <OverlayPresence>
+        {editingGoal?.scope === connectionScope && (
+          <GoalEditDialog
+            key={editingGoal.id}
+            goalId={editingGoal.id}
+            onClose={() => setEditingGoal(undefined)}
+            onSaved={(updated) => {
+              acceptGoalUpdate(updated);
+              setEditingGoal(undefined);
+            }}
+          />
+        )}
+      </OverlayPresence>
       <OverlayPresence>
         {endingGoal && (
           <Drawer
             title={t('settings.App.endGoal')}
             className="prd-dialog goal-form-dialog"
             onClose={() => {
-              if (!goalUpdatePending.current) setEndingGoalId('');
+              if (!goalUpdatePending.current) {
+                setEndingGoalId('');
+                setGoalActionError('');
+              }
             }}
           >
             <p>
@@ -2871,7 +2921,14 @@ function PersonalAgentApp({
             </p>
             {goalActionError && <FeedbackToast tone="danger">{goalActionError}</FeedbackToast>}
             <div className="detail-actions">
-              <button className="pill" disabled={goalUpdating} onClick={() => setEndingGoalId('')}>
+              <button
+                className="pill"
+                disabled={goalUpdating}
+                onClick={() => {
+                  setEndingGoalId('');
+                  setGoalActionError('');
+                }}
+              >
                 {t('settings.App.back')}
               </button>
               <button

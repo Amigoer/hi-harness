@@ -15,6 +15,7 @@ import { recordWait, tracedSpan, traceServiceObject, traceScope } from './spans.
 import { createHash, randomUUID } from 'node:crypto';
 import { createPromptService } from '@hi-harness/prompts';
 import {
+  goalTitleLimit,
   ApplicationError,
   backgroundPauseChanged,
   backgroundPauseFor,
@@ -2054,7 +2055,6 @@ export function createManagedConversationService(
     },
     async goal(context, input) {
       identifier(input.goalId);
-      textInput(input.title, 120);
       const existing = await read(context, async (state) => {
         const found = (await state.views({ goalId: input.goalId, limit: 1 }))[0];
         return found && withRuntimeSelection(state, found);
@@ -2063,6 +2063,7 @@ export function createManagedConversationService(
       return transaction(context, async (state) => {
         const existing = (await state.views({ goalId: input.goalId, limit: 1 }))[0];
         if (existing) return withRuntimeSelection(state, existing);
+        textInput(input.title, goalTitleLimit);
         const conversation: ConversationView = {
           accountId: context.scope.accountId,
           agentId: context.scope.agentId,

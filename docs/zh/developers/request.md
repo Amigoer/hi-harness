@@ -85,6 +85,23 @@ const { draft } = await client.previewIdea(idea, crypto.randomUUID(), {}, 'zh-CN
 
 返回值为 `Goal`。使用 `goalId` 查询目标，编辑时保留 `revision` 以检测版本冲突。`goalSessionId` 标识目标的执行上下文，`homeConversationId` 标识主会话，二者均由服务分配。
 
+## 保存手动修改的目标
+
+目标名称最多 120 个字符。编辑进行中或已暂停的目标时，先通过 `GET /v1/goals/{goalId}` 读取详情。将完整表单和读取时的版本号一起提交到 `POST /v1/goals/{goalId}/edit`。规则传空数组即可清空。暂停、恢复和结束仍需单独操作。
+
+```json
+{
+  "title": "Friday release",
+  "description": "Review the remaining checks and flag any release risk.",
+  "rules": ["Wait for test results before approving the release."],
+  "expectedRevision": 3
+}
+```
+
+一次保存有变化的表单只会增加一个版本。收到 HTTP 409 时，保留草稿，重新读取目标并核对差异。提交被拒绝或内容未变化时，不发送编辑事件。
+
+服务以 `wake: next` 将变更作为平台事件发给主聊和所属目标会话。保存不会启动执行。保存成功后，若返回的 `notificationUnconfirmed` 非空，列出的会话尚未确认收到通知。保留已保存的版本号，避免重复提交。
+
 ## 选择要读的记录
 
 | 记录     | 标识和关键字段                                                        | 客户端可以据此判断什么                                   |
@@ -100,6 +117,12 @@ const { draft } = await client.previewIdea(idea, crypto.randomUUID(), {}, 'zh-CN
 3. 读取 `GET /v1/goals/{goalId}/progress`，确认 `subject.id` 指向当前目标。Updates 面板将这些记录展示为条目，并在可用时带上目标名称。
 
 后两步的可执行示例在 `tests/goals/goal-execution-progress.e2e.test.mjs`，它使用受控的模型响应。记录定义见 `packages/contracts/src/goal.ts` 和同目录的 `task.ts`，客户端调用见 `packages/client-sdk/src/chat.ts`。
+
+将事项字段和完整的完成条件列表一起提交到 `POST /v1/goals/{goalId}/tasks`。例如 `{"action":"update","taskId":"task-1","expectedRevision":3,"patch":{"description":"核对发布说明","doneWhen":{"set":["记录结论"]}}}`。传入空数组可清空条件。保存成功只增加一个版本，版本冲突时所有字段保持不变。
+
+### 查看定时任务执行记录
+
+通过 `GET /v1/schedules/{scheduleId}/runs` 查看目标定时任务的执行记录。每页最多十条，按计划触发时间倒序排列，只匹配该计划在当前指定的目标会话中的执行。将返回的 `nextCursor` 按 URL 编码后作为同一计划的 `cursor` 继续读取。记录展示当时的输入和执行状态。仅有触发时间不能判定执行成功，读取历史不会触发执行。
 
 ### 按范围读取进展
 
@@ -122,6 +145,30 @@ const { draft } = await client.previewIdea(idea, crypto.randomUUID(), {}, 'zh-CN
 ```
 
 请使用授权工作区内的文件并保留原件。通过 `GET /v1/goal-updates/v2/items/{progressId}` 取得详情，再用返回的附件引用请求 `GET /v1/goal-updates/v2/items/{progressId}/attachments/{ref}/preview`。回执中的当日发布量仅供参考。例行检查没有产生有价值的新变化时，可以不发进展。
+
+### 修改目标定时任务
+
+通过 `POST /v1/schedules/{scheduleId}/edit` 提交已有版本，例如 `{"expectedVersion":1,"patch":{"state":"paused"}}`。可修改指令 `instruction`、触发规则 `rule`、时区 `timezone` 和状态 `state`（启用或暂停）。保存保留原投递目标，不会立即执行。若返回通知警告，修改已经保存，请勿重复提交。
+
+单独修改时区也会通知主聊和所属目标会话。预览、未改变任何值或提交被拒绝时不会发送通知。
+
+要预览北京时间每天 11:30 和 18:15 的执行时间，向同一地址提交以下请求。
+
+```json
+{
+  "expectedVersion": 1,
+  "preview": {
+    "rule": {
+      "kind": "cron",
+      "expression": "30 11 * * *",
+      "additionalExpressions": ["15 18 * * *"]
+    },
+    "timezone": "Asia/Shanghai"
+  }
+}
+```
+
+预览返回 `upcoming`，包含最多三个 UTC 时间，不写入任务或会话。保存时将 `preview` 改成 `patch`。二者不能同时提交。`additionalExpressions` 可选，最多 59 条，与主表达式合并，同一时刻只触发一次。
 
 ## 切换旁聊 Runtime
 

@@ -1,7 +1,44 @@
 import { stripSidechatSystemText } from '@hi-harness/contracts';
+import type { MessageKey } from '../../i18n/locale-messages.js';
 import { t } from '../../i18n/locale.js';
 import { referenceDraftText } from './references/reference-draft.js';
 import type { ChatMessage, ChatSnapshot, ConversationRunSummary } from '@hi-harness/contracts';
+
+export type SubmittedMessage = {
+  conversationId: string;
+  clientMessageId: string;
+  message: ChatMessage;
+  afterId?: string | undefined;
+  pendingTurn?: boolean;
+  status?: MessageKey | { pluginProgress: MessageKey } | { pluginError: MessageKey } | undefined;
+};
+
+export function mergeSubmissions(
+  messages: readonly ChatMessage[],
+  conversationId: string | undefined,
+  submitted: SubmittedMessage[],
+) {
+  if (!submitted.length) return { messages, remaining: submitted };
+  const confirmed = new Set(messages.map((message) => message.clientMessageId));
+  const positions = new Map(messages.map((message, index) => [message.id, index + 1]));
+  const displayed: ChatMessage[] = [];
+  let cursor = 0;
+  const remaining = submitted.filter((item) => {
+    if (item.conversationId !== conversationId) return true;
+    // Plugin progress and errors can outlive the acknowledgement of its command.
+    if (confirmed.has(item.clientMessageId)) return typeof item.status === 'object';
+    // Keep the service order even when clocks differ. A paged-out anchor
+    // precedes the newest page, as does a submission to an empty chat.
+    const position = item.afterId ? (positions.get(item.afterId) ?? 0) : 0;
+    while (cursor < position) displayed.push(messages[cursor++]!);
+    displayed.push(item.message);
+    return true;
+  });
+  return {
+    messages: displayed.length ? displayed.concat(messages.slice(cursor)) : messages,
+    remaining: remaining.length === submitted.length ? submitted : remaining,
+  };
+}
 
 export interface ChatNavigationTurn {
   id: string;
