@@ -1581,6 +1581,9 @@ export function ChatView({
     onDraftAdditionConsumed?.(draftAddition);
     requestAnimationFrame(() => composerInput.current?.focus());
   }, [draftAddition, draftKey, composingText]);
+  // The docked composer is interactive even when its message timeline is not visible.
+  const messagesHidden =
+    hidden || Boolean(embedded && (!embedded.backToChat || embedded.historyOpen));
   const conversationVisible = !hidden || Boolean(modelSettingsContainer);
   const needsVisibleSnapshot = useRef(false);
   useEffect(() => {
@@ -1670,13 +1673,13 @@ export function ChatView({
   );
   const lastMessage = chat?.messages.at(-1);
   useLayoutEffect(() => {
-    if (!hidden && chat?.conversationId && lastMessage && seenMessages) {
+    if (!messagesHidden && chat?.conversationId && lastMessage && seenMessages) {
       const { id, role, runId } = lastMessage;
       seenMessages.set(chat.conversationId, { id, role, ...(runId && { runId }) });
     }
-  }, [hidden, chat?.conversationId, lastMessage, seenMessages]);
+  }, [messagesHidden, chat?.conversationId, lastMessage, seenMessages]);
   const persistedMessageIds = new Set(chat?.messages.map((message) => message.id));
-  const readMessage = useVisibleReceipts(scopeKey, !hidden && !attention, {
+  const readMessage = useVisibleReceipts(scopeKey, !messagesHidden && !attention, {
     kind: 'speak',
     conversationId: chat?.conversationId,
   });
@@ -1939,7 +1942,7 @@ export function ChatView({
   );
   const conversationId = chat?.conversationId;
   const selectedArtifact =
-    !hidden && previewSelection && previewSelection.conversationId === conversationId
+    !messagesHidden && previewSelection && previewSelection.conversationId === conversationId
       ? previewSelection.artifact
       : undefined;
   const artifactOpener = useRef<HTMLElement | null>(null);
@@ -2858,7 +2861,7 @@ export function ChatView({
 
   useEffect(() => {
     const native = companionContextBridge();
-    if (!native || hidden || attention || !chat?.conversationId) return;
+    if (!native || messagesHidden || attention || !chat?.conversationId) return;
     const send = (conversationId: string | null) => {
       void native
         .postMessage({
@@ -2875,7 +2878,7 @@ export function ChatView({
       document.removeEventListener('visibilitychange', update);
       send(null);
     };
-  }, [hidden, chat?.conversationId, attention]);
+  }, [messagesHidden, chat?.conversationId, attention]);
   const showWelcome =
     !openingMessage &&
     !openingItem &&

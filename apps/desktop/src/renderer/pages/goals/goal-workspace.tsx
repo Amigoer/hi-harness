@@ -23,7 +23,7 @@ export function GoalWorkspace({
 }: {
   conversation: GoalConversation;
   heading: GoalHeadingProps;
-  tasks: ReactNode;
+  tasks: ReactNode | ((visible: boolean) => ReactNode);
   rules: ReactNode;
   taskCount: string;
   ruleCount: number;
@@ -141,7 +141,7 @@ export function GoalWorkspace({
             className="goal-task-panel"
             hidden={tab !== 'tasks'}
           >
-            {tasks}
+            {typeof tasks === 'function' ? tasks(tab === 'tasks') : tasks}
           </div>
           <div
             role="tabpanel"

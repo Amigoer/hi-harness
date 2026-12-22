@@ -5,6 +5,7 @@ import { LoadingLabel } from '../../ui/loading.js';
 import {
   useEffect,
   useId,
+  useContext,
   useLayoutEffect,
   useRef,
   useState,
@@ -20,6 +21,8 @@ import { useResizableColumn } from '../../app/session-column.js';
 import { TopicIcon } from '../../ui/topic-icon.js';
 import { UiEmptyState } from '../../ui/ui-empty-state.js';
 import './goal-page.css';
+
+import { WideGoalLayout } from './goal-heading.js';
 
 const goalSidebarResizeQuery = '(width > 680px)';
 
@@ -135,11 +138,9 @@ export function GoalActions({
         )}
         {canEdit && (
           <>
-            {!inDetail && (
-              <button type="button" onClick={() => runAction(onEdit)}>
-                {t('desktop.goal.edit')}
-              </button>
-            )}
+            <button type="button" onClick={() => runAction(onEdit)}>
+              {t('desktop.goal.edit')}
+            </button>
             <button type="button" disabled={busy} onClick={() => runAction(onToggle)}>
               {goal.state === 'paused' ? t('desktop.goal.resume') : t('desktop.goal.pause')}
             </button>
@@ -160,14 +161,45 @@ export function GoalActions({
 
 export function GoalDetailFrame({
   inline,
+  fromItems,
   ...props
-}: ComponentProps<typeof Drawer> & { inline: boolean }) {
+}: ComponentProps<typeof Drawer> & { inline: boolean; fromItems?: boolean }) {
+  const wide = useContext(WideGoalLayout);
+  const back = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (inline && props.onBack) back.current?.focus();
+  }, [inline, Boolean(props.onBack)]);
   if (!inline) return <Drawer {...props} />;
   return (
     <section
       className="goal-page-main goal-page-detail goal-detail-dialog"
       aria-label={props.title}
+      onKeyDown={(event) => {
+        if (
+          event.key !== 'Escape' ||
+          event.defaultPrevented ||
+          !(event.target instanceof HTMLElement) ||
+          !event.currentTarget.contains(event.target) ||
+          event.target.closest(
+            'input,textarea,[contenteditable=true],[role=dialog],[role=menu],[aria-expanded=true]',
+          )
+        )
+          return;
+        if (props.onBack) props.onBack();
+        else if (!wide || fromItems) props.onClose();
+        else return;
+        event.preventDefault();
+      }}
     >
+      {props.onBack && (
+        <header className="goal-task-navigation">
+          <button ref={back} type="button" className="workspace-return" onClick={props.onBack}>
+            <Icon name="back" />
+            {props.backLabel ?? t('settings.detail.back')}
+          </button>
+          <h2>{props.title}</h2>
+        </header>
+      )}
       {props.children}
     </section>
   );
@@ -256,12 +288,12 @@ export function GoalPage({
   useLayoutEffect(() => {
     if (selectedId) opened.current = true;
     else if (!firstId) opened.current = false;
-    else if (loaded && !opened.current) {
+    else if (loaded && (!opened.current || wide)) {
       opened.current = true;
       trigger.current = column.current?.querySelector<HTMLButtonElement>('.goal-page-row') ?? null;
       onOpen(firstId);
     }
-  }, [loaded, firstId, selectedId, onOpen, column]);
+  }, [loaded, firstId, selectedId, onOpen, column, wide]);
   const empty = loaded && !error && !goals.length && !selectedId;
   function list(items: readonly GoalSummary[]) {
     return (
@@ -370,19 +402,21 @@ export function GoalPage({
             )}
           </div>
         </aside>
-        {detail ||
-          (empty && (
-            <section className="goal-page-main" aria-labelledby="goal-starters-title">
-              <div className="goal-starters">
-                <header className="goal-starters-heading">
-                  <TopicIcon kind="goal" />
-                  <h2 id="goal-starters-title">{t('desktop.goal.create')}</h2>
-                  <p>{t('desktop.goal.createDescription')}</p>
-                </header>
-                {starters && <div className="card-tab-grid idea-card-grid">{starters}</div>}
-              </div>
-            </section>
-          ))}
+        <WideGoalLayout.Provider value={wide}>
+          {detail ||
+            (empty && (
+              <section className="goal-page-main" aria-labelledby="goal-starters-title">
+                <div className="goal-starters">
+                  <header className="goal-starters-heading">
+                    <TopicIcon kind="goal" />
+                    <h2 id="goal-starters-title">{t('desktop.goal.create')}</h2>
+                    <p>{t('desktop.goal.createDescription')}</p>
+                  </header>
+                  {starters && <div className="card-tab-grid idea-card-grid">{starters}</div>}
+                </div>
+              </section>
+            ))}
+        </WideGoalLayout.Provider>
       </div>
       {!collapsed && handle}
     </section>

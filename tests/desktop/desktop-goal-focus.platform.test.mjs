@@ -35,7 +35,7 @@ test('inline goals restore focus and preserve conversation drafts across tabs an
     '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="check.css"><div id="root"></div><script>onerror = message => { document.body.textContent = message }; onunhandledrejection = e => { document.body.textContent = String(e.reason) }</script><script src="check.js"></script>',
   );
   try {
-    for (const width of [640, 1335]) {
+    for (const width of [640, 900, 1335]) {
       const { stdout } = await exec(
         chrome,
         [

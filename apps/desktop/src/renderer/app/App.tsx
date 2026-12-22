@@ -78,6 +78,7 @@ import { GoalWorkspace, type GoalConversation } from '../pages/goals/goal-worksp
 import { TaskEditor } from '../pages/goals/goal-task-editor.js';
 import { GoalRules, GoalTaskPreviewList, GoalTasks } from '../pages/goals/goal-detail.js';
 import { ItemsPage } from '../pages/goals/items-page.js';
+import { WideGoalLayout } from '../pages/goals/goal-heading.js';
 import { GoalActions, GoalDetailFrame, GoalPage } from '../pages/goals/goal-page.js';
 import { GoalStatusChip } from '../pages/goals/goal-status-chip.js';
 import { PartnerArchive } from '../pages/archive/partner-archive.js';
@@ -95,7 +96,7 @@ import type {
   ChatSnapshot,
   Task,
 } from '@hi-harness/contracts';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Drawer, Icon, SettingsDetailContext } from '../ui/components.js';
 import { IngestionPanel } from '../pages/connections/ingestion.js';
@@ -363,6 +364,8 @@ function GoalRuntimeDetail({
 }) {
   useDesktopLanguage();
   const [goal, setGoal] = useState<FullGoal>();
+  const wide = useContext(WideGoalLayout);
+  const [reloadGoal, setReloadGoal] = useState(0);
   const [failed, setFailed] = useState(false);
   const [fallbackDetailItem, setFallbackDetailItem] = useState<GoalProgress>();
   const inline = Boolean(conversation);
@@ -409,7 +412,7 @@ function GoalRuntimeDetail({
     return () => {
       live = false;
     };
-  }, [goalId, versions?.goalsVersion]);
+  }, [goalId, versions?.goalsVersion, reloadGoal]);
 
   useEffect(() => {
     const seq = ++progressReqSeqRef.current;
@@ -694,7 +697,34 @@ function GoalRuntimeDetail({
     return (
       <div className="evidence">
         {failed ? (
-          <FeedbackToast tone="danger">{t('settings.App.couldNotLoadGoalDetails')}</FeedbackToast>
+          <div role="alert" className="task-timeline-error-state">
+            <p>{t('settings.App.couldNotLoadGoalDetails')}</p>
+            <button
+              type="button"
+              className="pill"
+              onClick={() => {
+                setFailed(false);
+                setReloadGoal((n) => n + 1);
+              }}
+            >
+              {t('desktop.task.timelineRetry')}
+            </button>
+            {conversation && (!wide || conversation.heading.fromItems) && (
+              <button
+                type="button"
+                className={
+                  conversation.heading.fromItems ? 'workspace-return' : 'goal-heading-back'
+                }
+                onClick={conversation.heading.onBack}
+              >
+                {t(
+                  conversation.heading.fromItems
+                    ? 'desktop.goal.backToItems'
+                    : 'settings.detail.back',
+                )}
+              </button>
+            )}
+          </div>
         ) : (
           <LoadingLabel>{t('settings.App.loading')}</LoadingLabel>
         )}
@@ -918,12 +948,12 @@ function GoalRuntimeDetail({
           rules={ruleList}
           activityCount={progressItems.length ? String(progressItems.length) : ''}
           activity={() => timeline}
-          tasks={
+          tasks={(visible) => (
             <>
               {taskList}
-              <SchedulesPanel goalId={goalId} goalOnly />
+              <SchedulesPanel goalId={goalId} goalOnly active={visible} />
             </>
-          }
+          )}
         />
       ) : (
         <>
@@ -2149,13 +2179,14 @@ function PersonalAgentApp({
   }
   const goalDetail = selectedGoal && (
     <GoalDetailFrame
+      fromItems={fromItems}
       inline={page === 'goals'}
       key={selectedGoal.goalId}
-      title={selectedGoalTask && page !== 'goals' ? selectedGoalTask.title : selectedGoal.title}
+      title={selectedGoalTask ? selectedGoalTask.title : selectedGoal.title}
       className="prd-dialog goal-detail-dialog"
       focusTitleOnOpen
       onBack={
-        selectedGoalTask && page !== 'goals'
+        selectedGoalTask
           ? () => {
               const prevTask = selectedGoalTask;
               setSelectedGoalTask(undefined);
@@ -2168,7 +2199,7 @@ function PersonalAgentApp({
           : undefined
       }
       backLabel={t('desktop.task.backToGoal')}
-      onClose={closeGoalDetail}
+      onClose={fromItems ? () => show('todo') : closeGoalDetail}
       actions={selectedGoalTask || page === 'goals' ? undefined : goalActions(selectedGoal, true)}
     >
       {!selectedGoalTask && (

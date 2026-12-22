@@ -1,4 +1,11 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { Goal } from '@hi-harness/contracts';
 import { t } from '../../i18n/locale.js';
 import { Drawer, Icon, IconButton } from '../../ui/components.js';
@@ -53,6 +60,8 @@ function GoalDescription({ text, edit }: { text: string; edit: (() => void) | un
   );
 }
 
+export const WideGoalLayout = createContext(false);
+
 export interface GoalHeadingProps {
   goal: Goal;
   fromItems?: boolean;
@@ -60,6 +69,7 @@ export interface GoalHeadingProps {
   actions: ReactNode;
 }
 export function GoalHeading({ goal, actions, onBack, fromItems }: GoalHeadingProps) {
+  const wide = useContext(WideGoalLayout);
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
     heading.current?.focus({ preventScroll: true });
@@ -73,12 +83,14 @@ export function GoalHeading({ goal, actions, onBack, fromItems }: GoalHeadingPro
             {t('desktop.goal.backToItems')}
           </button>
         ) : (
-          <IconButton
-            className="goal-heading-back"
-            icon="back"
-            label={t('settings.detail.back')}
-            onClick={onBack}
-          />
+          !wide && (
+            <IconButton
+              className="goal-heading-back"
+              icon="back"
+              label={t('settings.detail.back')}
+              onClick={onBack}
+            />
+          )
         )}
         <GoalStatusChip state={goal.state} />
         <time dateTime={goal.updatedAt}>

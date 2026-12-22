@@ -13,6 +13,7 @@ const goals = [
 
 function Goals() {
   const [selectedId, setSelectedId] = useState('');
+  const [task, setTask] = useState(false);
   const [chat, setChat] = useState(false);
   const goal = goals.find((item) => item.goalId === selectedId);
   return (
@@ -26,8 +27,10 @@ function Goals() {
       detail={
         goal && (
           <GoalDetailFrame
+            key={goal.goalId}
             inline
-            title={goal.title}
+            title={task ? 'Task detail' : goal.title}
+            onBack={task ? () => setTask(false) : undefined}
             focusTitleOnOpen
             onClose={() => setSelectedId('')}
           >
@@ -35,7 +38,13 @@ function Goals() {
               conversation={{
                 active: chat,
                 onChange: setChat,
-                view: () => <textarea aria-label="Draft" />,
+                view: () => (
+                  <div className="chat-view">
+                    <div className="composer-dock">
+                      <textarea aria-label="Draft" />
+                    </div>
+                  </div>
+                ),
               }}
               heading={{
                 goal: {
@@ -45,7 +54,14 @@ function Goals() {
                 },
                 onBack: () => setSelectedId(''),
               }}
-              tasks={<button>Detail action</button>}
+              tasks={(visible) => (
+                <>
+                  <div style={{ height: 1200 }} />{' '}
+                  <button data-visible={visible} onClick={() => setTask(true)}>
+                    Detail action
+                  </button>
+                </>
+              )}
               taskCount={goal.goalId === 'one' ? '1 / 2' : ''}
               ruleCount={goal.goalId === 'one' ? 1 : 0}
               rules={<GoalRules goal={{ ...goal, revision: 1, rules: ['Rule body'] }} />}
@@ -118,10 +134,17 @@ for (const row of rows) {
     throw new Error('Short text should not be truncated');
   const [tasks, conversation, rules] = document.querySelectorAll('.goal-tabs button');
   const input = document.querySelector('textarea');
+  const panel = document.querySelector('.goal-task-panel');
+  panel.scrollTop = panel.scrollHeight;
+  if (
+    panel.querySelector('button').getBoundingClientRect().bottom > input.getBoundingClientRect().top
+  )
+    throw Error('The composer hides the last task');
   input.value = 'Follow up';
   flushSync(() => conversation.click());
   if (
     conversation.getAttribute('aria-selected') !== 'true' ||
+    !document.querySelector('button[data-visible=false]') ||
     document.body.innerText.includes('Detail action')
   )
     throw new Error('Conversation did not replace the task list');
@@ -134,7 +157,24 @@ for (const row of rows) {
   flushSync(() => tasks.click());
   if (input !== document.querySelector('textarea') || input.value !== 'Follow up')
     throw new Error('Switching tabs lost the draft');
-  const back = header.querySelector('button');
+  const openTask = () =>
+    flushSync(() => document.querySelector('button[data-visible=true]').click());
+  openTask();
+  const taskBack = () => document.querySelector('.goal-task-navigation button');
+  if (document.activeElement !== taskBack() || !document.body.innerText.includes('Task detail'))
+    throw Error('Missing task navigation');
+  flushSync(() => taskBack().click());
+  if (taskBack()) throw Error('Click did not return to the goal');
+  openTask();
+  flushSync(() =>
+    taskBack().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+  );
+  if (taskBack()) throw Error('Escape did not return to the goal');
+  const back = header.querySelector('.goal-heading-back');
+  if (!narrow) {
+    if (back) throw new Error('Wide layouts must not offer Back');
+    continue;
+  }
   back.focus();
   flushSync(() => back.click());
   if (document.activeElement !== row) throw new Error('Back did not restore the selected row');

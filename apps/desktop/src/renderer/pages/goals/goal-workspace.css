@@ -27,21 +27,19 @@
 .goal-heading-meta .icon-button {
   color: var(--muted);
 }
-.goal-heading-meta .goal-heading-back {
-  position: absolute;
-  right: 100%;
-  margin-right: 4px;
+.goal-task-navigation {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 16px;
 }
-@media (hover: hover) and (width > 1050px) {
-  .goal-page-detail-head:not(:hover, :has(:focus-visible)) .goal-heading-back {
-    opacity: 0;
-  }
+.goal-task-navigation .workspace-return {
+  flex: none;
 }
-@media (width <= 1050px) {
-  .goal-heading-meta .goal-heading-back {
-    position: static;
-    margin: 0;
-  }
+.goal-task-navigation h2 {
+  font-size: 18px;
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .goal-page-detail:has(.goal-workspace) .goal-page-detail-head h2 {
   font-size: 26px;
@@ -71,72 +69,6 @@
 .goal-page-detail-head h2 button:hover svg {
   color: var(--accent);
   opacity: 1;
-}
-.goal-page-detail-head textarea,
-.workspace-sheet textarea {
-  background: transparent;
-  border: 0;
-  border-bottom: 1px solid transparent;
-  border-radius: 0;
-  padding: 0;
-  width: 100%;
-  font: inherit;
-  color: inherit;
-  resize: none;
-  box-shadow: none;
-  outline: none;
-  field-sizing: content;
-  display: block;
-  min-height: 1lh;
-  max-height: 7lh;
-}
-.goal-page-detail-head > textarea {
-  line-height: 24px;
-  font-size: 14px;
-  max-height: 4lh;
-}
-:is(.goal-page-detail-head, .workspace-sheet) textarea:hover:not(:focus, :disabled, :read-only) {
-  border-bottom-color: var(--border);
-}
-.goal-page-detail-head textarea:focus,
-.workspace-sheet textarea:focus {
-  border-bottom-color: var(--accent);
-  box-shadow: none;
-}
-.sheet-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  white-space: nowrap;
-}
-.sheet-actions button {
-  color: var(--muted);
-  padding: 0 10px;
-  height: 34px;
-  border-radius: 99px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-.sheet-actions button:hover:not(:disabled) {
-  background: var(--hover);
-}
-.sheet-actions button.sheet-save {
-  background: var(--accent);
-  color: var(--accent-foreground);
-  padding-inline: 14px;
-  font-weight: 500;
-}
-.sheet-actions button.sheet-save:hover:not(:disabled) {
-  background: var(--accent-hover);
-}
-.sheet-actions button:disabled {
-  opacity: 0.48;
-}
-.sheet-actions button svg {
-  width: 15px;
-  height: 15px;
 }
 .goal-workspace {
   position: relative;
@@ -545,6 +477,10 @@
 .goal-conversation[data-docked] .chat-view {
   grid-template-rows: auto;
 }
+.goal-conversation[data-docked] .chat-view > .composer-dock {
+  position: static;
+  transform: none;
+}
 .goal-conversation[data-docked] .chat-messages-layout {
   display: none;
 }
@@ -591,7 +527,6 @@
   font-size: 12px;
   margin-inline-start: 9px;
 }
-.goal-task-panel > .goal-detail-tasks > .goal-section-heading,
 .workspace-item .goal-task-inline-goal {
   display: none;
 }
@@ -829,7 +764,7 @@ button.workspace-source:hover,
   background: var(--muted);
   color: var(--app);
 }
-.goal-workspace :is(.goal-rule-actions, .workspace-schedule, .sheet-actions) {
+.goal-workspace :is(.goal-rule-actions, .workspace-schedule) {
   --hh-primary-background: var(--blue);
   --hh-primary-border: var(--blue);
   --hh-primary-foreground: var(--accent-foreground);
@@ -853,6 +788,9 @@ button.workspace-source:hover,
   opacity: 0.48;
 }
 .goal-workspace .goal-add-task {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
   font-size: 14px;
   gap: 12px;
   margin: 0;
@@ -934,15 +872,6 @@ button.workspace-source:hover,
 .goal-page-detail-head h2 button span {
   letter-spacing: -0.02em;
 }
-.goal-page-detail-head .goal-heading-meta .goal-heading-back:not(:hover, :focus-visible) {
-  opacity: 0;
-}
-@media (hover: none), (width <=1050px) {
-  .goal-page-detail-head .goal-heading-meta .goal-heading-back:not(:hover, :focus-visible) {
-    opacity: 1;
-  }
-}
-
 .goal-activity-empty {
   margin: 18px 0;
   font-size: 13px;

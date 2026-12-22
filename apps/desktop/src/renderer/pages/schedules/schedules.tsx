@@ -218,10 +218,12 @@ function ScheduleDetails({ schedule, onClose }: { schedule: Schedule; onClose():
 }
 
 export function SchedulesPanel({
+  active = true,
   goalOnly = false,
   goalId,
   conversationId,
 }: {
+  active?: boolean;
   goalOnly?: boolean;
   goalId?: string | undefined;
   conversationId?: string | undefined;
@@ -248,6 +250,7 @@ export function SchedulesPanel({
     if (lostOpener) requestAnimationFrame(() => list.current?.focus());
   }
   useEffect(() => {
+    if (!active) return;
     let stopped = false;
     if (previousScope.current !== filterGoalId) {
       previousScope.current = filterGoalId;
@@ -288,7 +291,7 @@ export function SchedulesPanel({
       stopped = true;
       clearTimeout(timer);
     };
-  }, [refresh, filterGoalId, pages]);
+  }, [active, refresh, filterGoalId, pages]);
 
   const schedules = showAll
     ? loaded
