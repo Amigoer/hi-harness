@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ChatMessage, ConversationRunSummary } from '@hi-harness/contracts';
 import {
+  assistantRepliesByRun,
   chatNavigationTurns,
   unreadQuestion,
   retainOpeningPage,
@@ -32,6 +33,26 @@ const reply = (id: string) =>
   message(id, {
     source: { kind: 'speak', conversationId: 'main-chat', runId: mainRun.runId },
   });
+
+test('run previews use the last visible reply of the originating run', () => {
+  const messages = [
+    message('prompt', { role: 'user', runId: 'a' }),
+    message('working', { runId: 'a' }),
+    message('final', { runId: 'a' }),
+    message('internal', { runId: 'a', origin: 'platform' }),
+    message('question', { runId: 'a', userInputRequest: { runId: 'a', requestId: 'q' } }),
+    message('prompt only', { role: 'user', runId: 'b' }),
+    message('unlinked'),
+    { ...reply('spoken'), runId: 'delivery' },
+  ];
+  assert.deepEqual(
+    [...assistantRepliesByRun(messages.map((message) => ({ message })))],
+    [
+      ['a', 'final'],
+      [mainRun.runId, 'spoken'],
+    ],
+  );
+});
 
 test('native history matches partially linked messages within the current question', () => {
   const question = (id: string, runId?: string) =>

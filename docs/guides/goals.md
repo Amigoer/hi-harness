@@ -32,6 +32,20 @@ Select **Request changes** to write feedback, then **Send feedback** to submit i
 
 If you confirmed work before a restart, the assistant can pick up the saved decision in the original conversation. For example, one stalled goal no longer holds up all the other goals waiting for their decisions.
 
+## Work in a goal conversation
+
+Select a goal and use **Tasks** to review the work or **Conversation** to read the discussion. Both tabs share the same message box. Sending from **Tasks** opens the conversation for that goal. If you switch goals before sending, return to the original goal to continue its draft.
+
+On a wide screen, select **Goals** again to hide or show the list. Collapse **Progress** to move it into the tab bar. Narrow windows use this tab automatically. Updates are grouped by day. Risk and insight labels appear below the time. Select a task name to open the task, or an update title to read the full report.
+
+Choose **… → Run history** at the top of a goal. **All** includes runs started by the system. Choose **From me** to see only your requests. Expand a run to read the latest reply available in this chat. Choose **Run details** to inspect the execution. Select **Back** or press Esc to return to the tab you were reading.
+
+If you widen the window while reading the **Progress** tab, it stays open. Use **Show progress alongside tasks** to move it back to the right. The full report shows its goal and any related task below the text. Long reports scroll inside the window.
+
+From **Progress** in the main navigation, select a goal or task name to open it in **Goals**. Select the title, summary or thumbnail to open the update. Select an image in the details to enlarge it. Press Escape to return to the details.
+
+To continue a goal conversation, open **Goals**, select the goal and choose **Conversation**. You can switch between the progress sidebar and tab even before the first update is published.
+
 ## Give the assistant an update
 
 In the goal conversation, say what changed and what you want recorded. For example: “I verified the checksum against the release record. Mark that task complete and publish an update listing any remaining checks.” Read the task state and the update separately. Completing one task can still leave the goal open.

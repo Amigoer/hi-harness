@@ -6,9 +6,11 @@ import { LoadingLabel } from '../../ui/loading.js';
 import './schedule-runs.css';
 
 export function ScheduleRuns({
+  active = true,
   schedule,
   formatTime,
 }: {
+  active?: boolean;
   schedule: Schedule;
   formatTime(value: string, zone: string): string;
 }) {
@@ -20,6 +22,7 @@ export function ScheduleRuns({
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
   const last = schedule.lastFiredAt;
   useEffect(() => {
+    if (!active) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
     const loaded = pages.current;
@@ -57,7 +60,7 @@ export function ScheduleRuns({
       live = false;
       clearTimeout(timer);
     };
-  }, [schedule.scheduleId, last, request]);
+  }, [active, schedule.scheduleId, last, request]);
   return (
     <section className="schedule-detail-section schedule-runs">
       <h4>{t('settings.scheduleRuns.runs')}</h4>

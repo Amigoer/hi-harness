@@ -156,11 +156,13 @@ function ScheduleInstruction({ text }: { text: string }) {
 }
 
 function ScheduleDetails({
+  active,
   inline,
   schedule,
   onClose,
   onUpdate,
 }: {
+  active: boolean;
   inline: boolean;
   schedule: Schedule;
   onClose(): void;
@@ -295,6 +297,7 @@ function ScheduleDetails({
           )}
           {hasGoal && (
             <ScheduleRuns
+              active={active}
               key={
                 schedule.scheduleId +
                 ':' +
@@ -345,10 +348,12 @@ function ScheduleDetails({
 }
 
 export function SchedulesPanel({
+  active = true,
   goalOnly = false,
   goalId,
   conversationId,
 }: {
+  active?: boolean;
   goalOnly?: boolean;
   goalId?: string | undefined;
   conversationId?: string | undefined;
@@ -387,6 +392,7 @@ export function SchedulesPanel({
     } else if (lostOpener) requestAnimationFrame(() => list.current?.focus());
   }
   useEffect(() => {
+    if (!active) return;
     let stopped = false;
     if (previousScope.current !== filterGoalId) {
       previousScope.current = filterGoalId;
@@ -427,7 +433,7 @@ export function SchedulesPanel({
       stopped = true;
       clearTimeout(timer);
     };
-  }, [refresh, filterGoalId, pages]);
+  }, [active, refresh, filterGoalId, pages]);
 
   const schedules =
     showAll || goalId
@@ -536,6 +542,7 @@ export function SchedulesPanel({
   if (goalOnly && !error && schedules?.length === 0) return null;
   const details = selected && (
     <ScheduleDetails
+      active={active}
       inline={goalOnly}
       key={selected.scheduleId}
       schedule={selected}
