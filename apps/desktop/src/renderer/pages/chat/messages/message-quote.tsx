@@ -152,6 +152,7 @@ export function QuotableMessage({
     keyboard: boolean;
     image?: ReturnType<typeof imageActions>;
     file?: string | undefined;
+    attachmentId?: string | undefined;
   }>();
   const [fileError, setFileError] = useState('');
   const contextMenu = useRef<HTMLDivElement>(null);
@@ -248,7 +249,8 @@ export function QuotableMessage({
   }
   function openContextMenu(target: Element, x: number, y: number, keyboard: boolean) {
     const image = imageActions(target);
-    const file = target.closest<HTMLElement>('[data-file-path]')?.dataset.filePath;
+    const reference = target.closest<HTMLElement>('[data-file-path]')?.dataset;
+    const file = reference?.filePath;
     menuOrigin.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setFileError('');
@@ -258,6 +260,7 @@ export function QuotableMessage({
       keyboard,
       image,
       file,
+      attachmentId: message.role === 'user' ? reference?.attachmentId : undefined,
     });
   }
   return (
@@ -380,7 +383,9 @@ export function QuotableMessage({
                     onClick={() => {
                       void attachmentRequest(method, {
                         path: menu.file,
-                        ...(conversationId && { conversationId, messageId: message.id }),
+                        ...(menu.attachmentId
+                          ? { attachmentId: menu.attachmentId }
+                          : conversationId && { conversationId, messageId: message.id }),
                       }).catch(() => setFileError(t('desktop.quotes.openFailed')));
                       setMenu(undefined);
                     }}

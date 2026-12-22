@@ -44,6 +44,8 @@ declare global {
 }
 
 const windowsDrivePath = /^[A-Za-z]:\//;
+// Markdown percent-encodes backslashes before the URL transform runs.
+const windowsDriveHref = /^[a-z]:(?:\/|%5c|\\)/i;
 const localPetImport = /^hiharness:\/\/pets\/import\?path=[^&#]+$/;
 
 const MarkdownLink = createContext(false);
@@ -172,8 +174,9 @@ function fileLinkPath(href: string) {
     if (/^file:/i.test(value)) {
       if (!/^file:\/\/(?:localhost)?\/(?!\/)/i.test(value)) return;
       value = new URL(value).pathname.replace(/^\/([A-Za-z]:\/)/, '$1');
-    } else if (!windowsDrivePath.test(value) && /^[a-z][a-z0-9+.-]*:/i.test(value)) return;
-    const path = decodeURIComponent(value);
+    } else if (!windowsDriveHref.test(value) && /^[a-z][a-z0-9+.-]*:/i.test(value)) return;
+    const decoded = decodeURIComponent(value);
+    const path = windowsDriveHref.test(value) ? decoded.replaceAll('\\', '/') : decoded;
     if (!path || path.startsWith('//') || /[\\\u0000-\u001f\u007f]/.test(path)) return;
     return path;
   } catch {
@@ -191,7 +194,7 @@ export function FileReference({
   path: string;
   children: ReactNode;
   onPreview?: () => void;
-  fileScope?: FileScope | undefined;
+  fileScope?: FileScope | { attachmentId: string } | undefined;
 }) {
   const native = typeof window !== 'undefined' && Boolean(desktopBridge());
   const { showToast, toast } = useResultToast();
@@ -226,6 +229,9 @@ export function FileReference({
         type="button"
         className="markdown-file-link"
         data-file-path={absolute ? path : undefined}
+        data-attachment-id={
+          fileScope && 'attachmentId' in fileScope ? fileScope.attachmentId : undefined
+        }
         data-ui-tooltip={`${action}：${path}`}
         aria-label={`${action}：${path}`}
         onClick={onPreview ?? (() => void activate())}
@@ -240,7 +246,7 @@ export function FileReference({
         </>
       )}
       {toast}
-      {native && absolute && fileScope && (
+      {native && absolute && fileScope && 'conversationId' in fileScope && (
         <button
           type="button"
           className="markdown-file-download"
@@ -455,7 +461,7 @@ function componentsFor(
           );
         }
       }
-      if (href && (href.startsWith('/') || windowsDrivePath.test(href))) {
+      if (href && (href.startsWith('/') || windowsDriveHref.test(href))) {
         const path = fileLinkPath(href);
         return path ? (
           <FileReference path={path} fileScope={fileScope}>
@@ -599,7 +605,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
             if (key === 'src' && images) return imageTarget(url);
             if (onPreview && key === 'href' && /^file:\/\//i.test(url)) return url;
             return (chatPetImport && key === 'href' && localPetImport.test(url)) ||
-              windowsDrivePath.test(url)
+              windowsDriveHref.test(url)
               ? url
               : defaultUrlTransform(url);
           }}

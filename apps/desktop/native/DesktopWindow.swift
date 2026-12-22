@@ -1518,6 +1518,12 @@ private final class DesktopTitlebarDragView: NSView {
             let roots: [URL]
             if method == "readWorkspaceImage" {
                 roots = [try await attachmentRoot()]
+            } else if local, let id = input["attachmentId"] as? String {
+                let workspace = try await attachmentRoot()
+                guard input["conversationId"] == nil, input["messageId"] == nil, input["artifactId"] == nil,
+                      let file = DesktopAttachmentFile.resolveAttachment(url, id: id, workspace: workspace)
+                else { throw BridgeError(code: "file_outside_workspace") }
+                roots = [file.deletingLastPathComponent()]
             } else if local && input["conversationId"] == nil && input["messageId"] == nil && input["artifactId"] == nil {
                 roots = []
             } else {

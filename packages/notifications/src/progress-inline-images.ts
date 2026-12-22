@@ -212,7 +212,9 @@ export function chatFileLinkAt(markdown: string, offset: number): string | undef
   visit(parseMdast(markdown));
   const target = link?.url ?? (link?.identifier && definitions.get(link.identifier));
   if (!target || target.startsWith('#') || target.startsWith('?')) return;
-  return classifyImageTarget(target).candidates[0];
+  // Markdown renderers may encode the separator after a Windows drive letter.
+  const path = classifyImageTarget(target.replace(/^([a-z]:)%5c/i, '$1/')).candidates[0];
+  return path && WINDOWS_DRIVE_RE.test(path) ? path.replaceAll('\\', '/') : path;
 }
 
 export function scanChatInlineImages(markdown: string): ProgressMarkdownScan {

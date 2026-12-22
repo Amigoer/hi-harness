@@ -261,10 +261,11 @@ const Block = memo(
             );
           }
           if (tok.kind === 'file') {
-            const label =
-              tok.label && tok.label !== tok.filename && tok.label !== tok.path
-                ? tok.label + ' · ' + tok.filename
-                : tok.filename;
+            const first = tok.label[0];
+            const redundant =
+              tok.label.length === 1 &&
+              first?.kind === 'text' &&
+              (first.value === tok.filename || first.value === tok.path);
             return (
               <Text
                 key={index}
@@ -276,7 +277,8 @@ const Block = memo(
                   textDecorationLine: 'underline',
                 }}
               >
-                {label}
+                {tok.label.length && !redundant ? <>{renderTokens(tok.label)} · </> : null}
+                {tok.filename}
               </Text>
             );
           }
@@ -289,7 +291,7 @@ const Block = memo(
                   void Linking.openURL(tok.url).catch(() => {});
                 }}
               >
-                {tok.label}
+                {renderTokens(tok.label)}
               </Text>
             );
           }

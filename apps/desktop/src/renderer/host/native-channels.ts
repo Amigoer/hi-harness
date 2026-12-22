@@ -9,12 +9,12 @@ export type FileScope = { conversationId: string } & (
 );
 export async function activateFileReference(
   path: string,
-  scope?: FileScope,
+  scope?: FileScope | { attachmentId: string },
 ): Promise<'revealed' | 'copied'> {
   const native = desktopBridge();
   if (native) {
     await native.postMessage({
-      method: scope ? 'revealAuthorizedFile' : 'revealLocalFile',
+      method: scope && 'conversationId' in scope ? 'revealAuthorizedFile' : 'revealLocalFile',
       identity: desktopIdentity(),
       path,
       ...scope,

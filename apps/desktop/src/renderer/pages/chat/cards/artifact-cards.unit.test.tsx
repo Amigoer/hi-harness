@@ -81,6 +81,7 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
     document,
     innerWidth: 1024,
     innerHeight: 720,
+    Node: window.Node,
     Element: window.Element,
     HTMLElement: window.HTMLElement,
     matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
@@ -158,38 +159,67 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
     text: '[Report](/project/report.md)',
     createdAt: artifact.createdAt,
   };
-  await act(async () => {
-    root.render(
-      <QuotableMessage
-        conversationId="sidechat"
-        message={message}
-        enabled
-        agentName="Assistant"
-        onQuote={() => assert.fail()}
-        onJump={() => assert.fail()}
-      >
-        <button data-file-path={path}>Report</button>
-      </QuotableMessage>,
-    );
-  });
-  for (const [i, method] of ['openLocalFile', 'revealLocalFile'].entries()) {
+  const { UserMessage } = await import('../messages/message-reference-chips.js');
+  const { attachmentMarkdown } = await import('../attachments.js');
+  const attachmentId = '688EB6B5-B5FE-4DA7-B8F8-059093E78E32';
+  const upload = '/workspace/.hh-attachments/' + attachmentId + '/report.md';
+  const user: ChatMessage = {
+    ...message,
+    id: 'user-1',
+    role: 'user',
+    text: attachmentMarkdown({ path: upload, name: 'report.md', kind: 'file' }),
+  };
+  for (const [source, file, scope] of [
+    [message, path, { conversationId: 'sidechat', messageId: message.id }],
+    [user, upload, { attachmentId }],
+  ] as const) {
     await act(async () => {
-      document.querySelector('[data-file-path]')!.dispatchEvent(
-        Object.assign(new window.Event('contextmenu', { bubbles: true }), {
-          clientX: 80,
-          clientY: 120,
-        }),
+      root.render(
+        <QuotableMessage
+          conversationId="sidechat"
+          message={source}
+          enabled
+          agentName="Assistant"
+          onQuote={() => assert.fail()}
+          onJump={() => assert.fail()}
+        >
+          {source.role === 'user' ? (
+            <UserMessage message={source} sources={[]} onPreview={() => assert.fail()} />
+          ) : (
+            <button data-file-path={path}>Report</button>
+          )}
+        </QuotableMessage>,
       );
     });
-    await act(async () => {
-      document.querySelectorAll<HTMLButtonElement>('.message-context-menu button')[i]!.click();
-    });
-    assert.deepEqual(calls.at(-1), {
-      method,
-      identity: null,
-      conversationId: 'sidechat',
-      messageId: message.id,
-      path,
-    });
+    if (source.role === 'user') {
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('[data-file-path]')!.click();
+      });
+      assert.deepEqual(calls.at(-1), {
+        method: 'revealLocalFile',
+        identity: null,
+        path: upload,
+        attachmentId,
+      });
+    }
+    for (const [i, method] of ['openLocalFile', 'revealLocalFile'].entries()) {
+      await act(async () => {
+        document.querySelector('[data-file-path]')!.dispatchEvent(
+          Object.assign(new window.Event('contextmenu', { bubbles: true }), {
+            clientX: 80,
+            clientY: 120,
+          }),
+        );
+      });
+      await act(async () => {
+        document.querySelectorAll<HTMLButtonElement>('.message-context-menu button')[i]!.click();
+      });
+      assert.deepEqual(calls.at(-1), {
+        method,
+        identity: null,
+        ...scope,
+        path: file,
+      });
+    }
   }
 });

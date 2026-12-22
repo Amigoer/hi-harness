@@ -414,7 +414,7 @@ test('an expanded desktop history reopens the first image and link using their p
 
 test('link-heavy pages survive narrow reads, appends and eviction by other conversations', async (t) => {
   const calls = [];
-  const history = Array.from({ length: 1200 }, (_, i) => ({
+  const history = Array.from({ length: 1602 }, (_, i) => ({
     id: String(i),
     role: 'assistant',
     text: '[Report](' + i + '.md)',
@@ -429,7 +429,7 @@ test('link-heavy pages survive narrow reads, appends and eviction by other conve
         session: {
           nativeSessionId: id,
           nativeSessionVersion: 'v1',
-          title: 'History',
+          title: 'Page at ' + start,
           cwd: '/project',
         },
         messages: history.slice(start, end),
@@ -447,21 +447,22 @@ test('link-heavy pages survive narrow reads, appends and eviction by other conve
     return conversationId;
   };
   const id = await bind('long');
-  const snapshot = await f.bundle.chat.get(owner, id, 1200);
-  assert.equal(snapshot.messages.length, 1200);
+  const snapshot = await f.bundle.chat.get(owner, id, 1602);
+  assert.equal(snapshot.messages.length, 1602);
+  assert.equal(snapshot.title, 'History');
   const read = async (n) =>
     assert.equal((await f.bundle.chatImageSource(owner, id, 'native:' + n))?.text, history[n].text);
   calls.length = 0;
-  for (const n of [0, 999, 1000, 1175, 1199]) await read(n);
+  for (const n of [0, 999, 1402, 1175, 1601]) await read(n);
   assert.equal(calls.length, 5);
   await f.bundle.chat.get(owner, id, 1);
-  history.push({ id: '1200', role: 'assistant', text: '[More](more.md)' });
+  history.push({ id: '1602', role: 'assistant', text: '[More](more.md)' });
   calls.length = 0;
-  await read(1199);
+  await read(1601);
   assert.deepEqual(calls, [{ cursor: undefined, limit: 200 }]);
-  await read(1000);
+  await read(1402);
   assert.equal(calls.length, 3);
-  // Displace even the entire first conversation, not just a single reply.
+  // Churn through more than a full page index in a second window.
   const other = await bind('other');
   for (let i = 1; i <= 130; i++)
     await f.bundle.chat.get(owner, other, 1, {
@@ -471,6 +472,10 @@ test('link-heavy pages survive narrow reads, appends and eviction by other conve
     });
   calls.length = 0;
   await read(0);
+  assert.deepEqual(calls, [{ cursor: '2', limit: 2 }]);
+  // A displaced recent page still falls back to a bounded scan.
+  calls.length = 0;
+  await read(1175);
   assert.ok(calls.length <= 8);
   assert.equal(
     await f.bundle.chatImageSource({ ...owner, principalId: 'other' }, id, 'native:0'),

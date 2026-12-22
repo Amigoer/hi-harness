@@ -56,6 +56,14 @@ struct BridgeError: Error { let code: String }
         try manager.createSymbolicLink(at: link, withDestinationURL: secret)
         rejects { _ = try DesktopAttachmentFile.read(link, root: root) }
         let report = URL(fileURLWithPath: document["path"]!)
+        let id = report.deletingLastPathComponent().lastPathComponent
+        precondition(DesktopAttachmentFile.resolveAttachment(report, id: id, workspace: root) == report.resolvingSymlinksInPath())
+        precondition(DesktopAttachmentFile.resolveAttachment(report, id: UUID().uuidString, workspace: root) == nil)
+        precondition(DesktopAttachmentFile.resolveAttachment(report, id: id, workspace: outside) == nil)
+        precondition(DesktopAttachmentFile.resolveAttachment(secret, id: id, workspace: root) == nil)
+        let alias = report.deletingLastPathComponent().appendingPathComponent("alias")
+        try manager.createSymbolicLink(at: alias, withDestinationURL: secret)
+        precondition(DesktopAttachmentFile.resolveAttachment(alias, id: id, workspace: root) == nil)
         precondition(DesktopAttachmentFile.resolve(report, within: [root]) == report.resolvingSymlinksInPath())
         precondition(DesktopAttachmentFile.resolve(report, within: []) == nil)
         precondition(DesktopAttachmentFile.resolve(secret, within: [root]) == nil)

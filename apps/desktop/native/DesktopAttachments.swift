@@ -196,6 +196,13 @@ enum DesktopAttachmentFile {
     static func read(_ url: URL, root: URL) throws -> Data {
         try read(url, roots: [root])
     }
+    static func resolveAttachment(_ url: URL, id: String, workspace: URL) -> URL? {
+        guard UUID(uuidString: id) != nil else { return nil }
+        let root = workspace.resolvingSymlinksInPath()
+        let expected = root.appendingPathComponent(".hh-attachments").appendingPathComponent(id).appendingPathComponent(url.lastPathComponent)
+        let target = url.resolvingSymlinksInPath()
+        return target.path == expected.path ? target : nil
+    }
     static func resolve(_ url: URL, within roots: [URL]) -> URL? {
         let target = url.resolvingSymlinksInPath()
         return roots.contains(where: { target.path.hasPrefix($0.resolvingSymlinksInPath().path + "/") }) ? target : nil

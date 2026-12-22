@@ -26,7 +26,7 @@ function splitRow(line: string) {
   let endOfCode = -1;
   for (let i = 0; i < row.length; i++) {
     const ch = row[i]!;
-    if (i > endOfCode && ch === '\\' && i + 1 < row.length) {
+    if (ch === '\\' && i + 1 < row.length && (i > endOfCode || row[i + 1] === '|')) {
       const next = row[++i]!;
       cell += next === '|' ? next : '\\' + next;
     } else if (i > endOfCode && ch === '`') {
@@ -122,13 +122,14 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
 type InlineToken =
   | { kind: 'text' | 'code'; value: string }
   | { kind: 'bold' | 'italic' | 'strike'; children: InlineToken[] }
-  | { kind: 'file'; label: string; path: string; filename: string }
-  | { kind: 'link'; label: string; url: string };
+  | { kind: 'file'; label: InlineToken[]; path: string; filename: string }
+  | { kind: 'link'; label: InlineToken[]; url: string };
 
 // A path in Markdown is a reference on the host, never a URL to open on the phone.
-function linkToken(label: string, destination: string): InlineToken {
-  const plain: InlineToken = { kind: 'text', value: label };
-  const raw = destination
+function linkToken(token: Tokens.Link): InlineToken {
+  const label = inlineTokens(token.tokens);
+  const plain: InlineToken = { kind: 'text', value: token.text };
+  const raw = token.href
     .trim()
     .replace(/^<(.+)>$/, '$1')
     .replace(/\\([()])/g, '$1');
@@ -181,7 +182,7 @@ function inlineTokens(tokens: Token[]): InlineToken[] {
       case 'codespan':
         return { kind: 'code', value: token.text };
       case 'link':
-        return linkToken(token.text, token.href);
+        return linkToken(token);
       case 'br':
         return { kind: 'text', value: '\n' };
       case 'html':

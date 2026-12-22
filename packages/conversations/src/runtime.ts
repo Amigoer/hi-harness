@@ -2002,6 +2002,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const session = conversation.historySession;
       // Even a desktop window spanning many pages must retain the provider's
       // actual cursor and page size so a link can be re-read with a single request.
+      let pageNumber = 0;
       const readPage = async (cursor: string | undefined, size: number) => {
         const page = await readHistory(
           context,
@@ -2016,11 +2017,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           page.session.nativeSessionVersion !== session.nativeSessionVersion
         )
           throw new ApplicationError('conflict', 'Native session identity changed');
-        nativeImagePages.remember(context, conversation, page, cursor, size);
+        nativeImagePages.remember(context, conversation, page, cursor, size, ++pageNumber);
         return page;
       };
       const remote = await readPage(nativePage?.cursor, nativePage?.limit ?? Math.min(limit, 200));
-      if (conversation.sidechatOrigin !== 'hh') title = remote.session.title;
+      // Unnamed Pi pages use the first user message on that page as their title.
+      // The binding already carries the session title from history discovery.
+      if (conversation.sidechatOrigin !== 'hh' && kind !== 'pi') title = remote.session.title;
       if (remote.session.cwd) fileRoots = [remote.session.cwd];
       const visited = new Set<string>(nativePage?.cursor ? [nativePage.cursor] : []);
       let cursor = remote.nextCursor;

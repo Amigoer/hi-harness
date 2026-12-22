@@ -345,6 +345,10 @@ test('assistant preview links support local Markdown targets and reject unsafe d
       onPreview={() => assert.fail()}
       text={[
         '[Absolute](/work/report.md#title)',
+        '[Windows](C:\\docs\\weekly%20report.md#title)',
+        '[Encoded](D:%5Cdocs%5Ca.md)',
+        '[UNC](%5C%5Cserver%5Cshare.md)',
+        '[Relative drive](C:report.md)',
         '[Relative](docs/weekly%20report.md)',
         '[URL](file:///work/detail.csv)',
         '[Web](https://example.com/)',
@@ -355,7 +359,9 @@ test('assistant preview links support local Markdown targets and reject unsafe d
       ].join(' ')}
     />,
   );
-  assert.equal(html.match(/class="markdown-file-link"/g)?.length, 3);
+  assert.equal(html.match(/class="markdown-file-link"/g)?.length, 5);
+  assert.match(html, /data-file-path="C:\/docs\/weekly report.md"/);
+  assert.match(html, /data-file-path="D:\/docs\/a.md"/);
   assert.match(html, /data-file-path="\/work\/report.md"/);
   assert.match(html, /docs\/weekly report.md/);
   assert.match(html, /data-file-path="\/work\/detail.csv"/);

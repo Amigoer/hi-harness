@@ -13,6 +13,9 @@ test('tables interrupt prose, keep escaped and inline pipes, and align missing c
   const [text, table] = parseMarkdownBlocks(
     'Results\r\n| Item | Reply |\n|:---|---:|\n|A\\|B|`a|b`|\n|short|',
   );
+  const [escaped] = parseMarkdownBlocks('| Args | Value |\n|---|---|\n|\x60a\\|b\x60|ok|');
+  assert.deepEqual(tokenizeInline(escaped.rows[0][0]), [{ kind: 'code', value: 'a|b' }]);
+  assert.equal(escaped.rows[0][1], 'ok');
   assert.equal(text.text, 'Results');
   assert.deepEqual(table.align, ['left', 'right']);
   assert.deepEqual(table.headers, ['Item', 'Reply']);
@@ -42,7 +45,7 @@ test('host file references preserve names, Unicode, spaces and source lines with
   const parse = (text) => tokenizeInline(text)[0];
   assert.deepEqual(parse('[Note](/Users/demo/A%20B/报告(2).md#L42)'), {
     kind: 'file',
-    label: 'Note',
+    label: [{ kind: 'text', value: 'Note' }],
     path: '/Users/demo/A B/报告(2).md#L42',
     filename: '报告(2).md:42',
   });
@@ -107,6 +110,14 @@ test('native chat keeps nested formatting, line breaks, URLs and literal code di
   assert.equal(tokens[3].children[0].kind, 'italic');
   assert.equal(tokens[4].value, '\n');
   assert.equal(tokens[5].url, 'https://example.org');
+  for (const href of ['https://example.org', 'docs/readme.md']) {
+    const [link] = tokenizeInline('[**Guide** and \x60code\x60](' + href + ')');
+    assert.deepEqual(link.label, [
+      { kind: 'bold', children: [{ kind: 'text', value: 'Guide' }] },
+      { kind: 'text', value: ' and ' },
+      { kind: 'code', value: 'code' },
+    ]);
+  }
   assert.deepEqual(tokens[7], { kind: 'code', value: '~~code~~' });
   assert.equal(tokens[8].value, '\n');
   assert.equal(tokens[9].value, 'foo_bar_baz');
@@ -135,7 +146,7 @@ test('reference definitions resolve throughout a single reply and stay out of th
   const { blocks, links } = parseMarkdownDocument(source);
   assert.equal(blocks.length, 2);
   assert.deepEqual(tokenizeInline(blocks[0].text, links), [
-    { kind: 'link', label: 'Site', url: 'https://example.org/a' },
+    { kind: 'link', label: [{ kind: 'text', value: 'Site' }], url: 'https://example.org/a' },
   ]);
   assert.equal(tokenizeInline(blocks[1].blocks[0].text, links)[0].path, 'folder/report 1.pdf');
   assert.equal(tokenizeInline(blocks[0].text)[0].kind, 'text');

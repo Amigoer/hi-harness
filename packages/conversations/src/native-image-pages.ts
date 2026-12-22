@@ -15,7 +15,10 @@ const maxLookupPages = 8;
 type PageHint = { scope: string; cursor: string | undefined; limit: number; ids: Set<string> };
 
 export function createNativeImagePages(runtimes: RuntimeConversationOptions['runtimes']) {
-  const pages = new Map<string, PageHint>();
+  // Older pages in an expanded desktop window can be beyond the bounded
+  // recovery scan. Keep their cursors separately from ordinary page churn.
+  const recent = new Map<string, PageHint>();
+  const deep = new Map<string, PageHint>();
   // A whole conversation can be displaced by other open windows. Retain
   // only its scoped identity for bounded recovery, never a path or text.
   const displaced = new Set<string>();
@@ -35,6 +38,7 @@ export function createNativeImagePages(runtimes: RuntimeConversationOptions['run
     page: RuntimeHistoryPage,
     cursor: string | undefined,
     limit: number,
+    pageNumber: number,
   ) {
     const ids = new Set<string>();
     for (const message of page.messages) {
@@ -43,6 +47,9 @@ export function createNativeImagePages(runtimes: RuntimeConversationOptions['run
     if (!ids.size) return;
     const scope = scopeKey(context, view);
     const key = JSON.stringify([scope, cursor, limit]);
+    // Reserve the last recoverable page too, as new replies can push it out.
+    const pages = pageNumber >= maxLookupPages || deep.has(key) ? deep : recent;
+    if (pages === deep) recent.delete(key);
     const previous = pages.get(key);
     if (
       previous &&
@@ -68,10 +75,12 @@ export function createNativeImagePages(runtimes: RuntimeConversationOptions['run
       if (!session || session.summaryOnly || session.localTranscript) return null;
       const scope = scopeKey(context, view);
       let location: PageHint | undefined;
-      for (const page of pages.values()) {
-        if (page.scope !== scope) continue;
-        // A narrow read (e.g. file-roots) must not displace a wider visible page.
-        if (page.ids.has(id) && (!location || page.limit >= location.limit)) location = page;
+      for (const pages of [deep, recent]) {
+        for (const page of pages.values()) {
+          if (page.scope !== scope) continue;
+          // A narrow read (e.g. file-roots) must not displace a wider visible page.
+          if (page.ids.has(id) && (!location || page.limit >= location.limit)) location = page;
+        }
       }
       if (!location && !displaced.has(scope)) return null;
       const kind = runtimes.list(context).find((p) => p.profileId === session.profileId)?.kind;
@@ -102,7 +111,7 @@ export function createNativeImagePages(runtimes: RuntimeConversationOptions['run
         const message = page.messages.find((item) => item.id === id);
         if (message) {
           if (message.role !== 'assistant' || !message.text.includes('[')) return null;
-          if (!location || attempt) remember(context, view, page, cursor, limit);
+          if (!location || attempt) remember(context, view, page, cursor, limit, attempt + 1);
           return {
             text: message.text,
             conversation: view,
