@@ -383,6 +383,44 @@ test('file previews use the visible sidechat Markdown and only a verified histor
   assert.equal((await preview(0)).kind, 'unavailable');
 });
 
+test('an unnamed Pi session keeps Q1 when the latest 200 messages start with the answer to Q1', async (t) => {
+  const history = Array.from({ length: 201 }, (_, index) => {
+    const user = index % 2 === 0;
+    return {
+      id: String(index),
+      role: user ? 'user' : 'assistant',
+      text: (user ? 'Q' : 'A') + (Math.floor(index / 2) + 1),
+    };
+  });
+  const session = { nativeSessionId: 'unnamed', nativeSessionVersion: 'unnamed' };
+  const titles = [];
+  const f = await fixture(t, {
+    async readHistorySession(_context, _profile, _id, cursor, limit) {
+      const end = cursor ? Number(cursor) : history.length;
+      const start = Math.max(0, end - limit);
+      const messages = history.slice(start, end);
+      const title = messages.find((message) => message.role === 'user').text;
+      titles.push(title);
+      return {
+        session: { ...session, title },
+        messages,
+        ...(start && { nextCursor: String(start) }),
+      };
+    },
+  });
+  const { conversationId } = await f.bundle.conversations.bindConversation(owner, {
+    ...session,
+    profileId: 'pi',
+    title: 'Q1',
+  });
+  const view = await f.bundle.chat.get(owner, conversationId, 201);
+  assert.deepEqual(titles, ['Q2', 'Q1']);
+  assert.equal(view.messages.length, 201);
+  assert.equal(view.messages[0].text, 'Q1');
+  assert.equal(view.messages.at(-1).text, 'Q101');
+  assert.equal(view.title, 'Q1');
+});
+
 test('an expanded desktop history reopens the first image and link using their provider cursor', async (t) => {
   const calls = [];
   const session = {
