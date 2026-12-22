@@ -42,6 +42,7 @@ import {
 import { projectMonogram, projectTone } from './project-picker.js';
 import { currentRunProgress, runToolLabel } from './run-progress.js';
 import { toolFailure, runToolNotice } from '../diagnostics/tool-diagnostics.js';
+import type { ChatFileSource } from '../../host/native-channels.js';
 import { attachmentImage, ChatImage } from './chat-image.js';
 import {
   attachmentMarkdown,
@@ -50,8 +51,14 @@ import {
   savePastedFiles,
   type Attachment,
 } from './attachments.js';
-import { ArtifactCards, ArtifactPreviewPanel, artifactsByMessage } from './cards/artifact-cards.js';
-import type { ConversationArtifact, PreparedSessionReference } from '@hi-harness/contracts';
+import {
+  ArtifactCards,
+  ArtifactPreviewPanel,
+  artifactsByMessage,
+  chatPreviewKey,
+  type ChatPreview,
+} from './cards/artifact-cards.js';
+import type { PreparedSessionReference } from '@hi-harness/contracts';
 import './cards/artifacts.css';
 import './chat-layout.css';
 import {
@@ -67,6 +74,7 @@ import { RecalledMemories } from './recalled-memories.js';
 import type { MessageQuoteInput, MessageQuote } from '@hi-harness/contracts';
 import { desktopIdentity } from '../../host/account-client.js';
 import {
+  stripSidechatSystemText,
   canQuoteMessage,
   computerUseApprovalDetails,
   genericFormTemplateId,
@@ -108,7 +116,6 @@ import {
   sidechatDisplayTitle,
   latestAssistantReply,
   sidechatDisplayMessages,
-  stripSidechatSystemText,
 } from './chat-timeline.js';
 import type { ChatSubscription, SyncState } from '@hi-harness/client-sdk';
 import type {
@@ -728,7 +735,13 @@ export function RunModal({
               )}
             </div>
           )}
-          {step.kind === 'text' && <MessageMarkdown text={displayText(step.text ?? '')} />}
+          {step.kind === 'text' && (
+            <MessageMarkdown
+              text={displayText(step.text ?? '')}
+              conversationId={run.conversationId}
+              runId={run.runId}
+            />
+          )}
           {step.kind === 'tool' && step.call && (
             <>
               <section className="tool-payload">
@@ -764,7 +777,11 @@ export function RunModal({
             <div className="run-step-prose">
               {failureMessage && <p className="runtime-error">{failureMessage}</p>}
               {step.final ? (
-                <MessageMarkdown text={displayText(step.text ?? '')} />
+                <MessageMarkdown
+                  text={displayText(step.text ?? '')}
+                  conversationId={run.conversationId}
+                  runId={run.runId}
+                />
               ) : (
                 <>
                   {!failureMessage && <p className="run-muted">{t(st.text)}</p>}
@@ -976,7 +993,10 @@ export function ChatView({
     [runsOpen, setRunsOpen] = useState(false),
     [stopping, setStopping] = useState(false),
     [panelTab, setPanelTab] = useState<'runs' | 'schedules' | 'archive'>('runs'),
-    [selectedArtifact, setSelectedArtifact] = useState<ConversationArtifact>(),
+    [previewSelection, setPreviewSelection] = useState<{
+      conversationId: string;
+      artifact: ChatPreview;
+    }>(),
     [allRuns, setAllRuns] = useState(false),
     [visibleRunCount, setVisibleRunCount] = useState(30),
     [runId, setRunId] = useState(''),
@@ -1889,7 +1909,7 @@ export function ChatView({
         onClick={() => {
           const parent = chat?.runs?.find((run) => run.runId === record.runId);
           if (parent && parent.trigger.kind !== 'human') setAllRuns(true);
-          setSelectedArtifact(undefined);
+          setPreviewSelection(undefined);
           setQueryTarget({ runId: record.runId, messageId });
           setPanelTab('runs');
           setRunsOpen(true);
@@ -1907,12 +1927,17 @@ export function ChatView({
       .map(({ message }) => message),
     chat?.artifacts ?? [],
   );
+  const conversationId = chat?.conversationId;
+  const selectedArtifact =
+    !hidden && previewSelection && previewSelection.conversationId === conversationId
+      ? previewSelection.artifact
+      : undefined;
   const artifactOpener = useRef<HTMLElement | null>(null);
   const artifactClose = useRef<HTMLButtonElement>(null);
   const stopRequested = useRef(false);
   useEffect(() => {
     if (!archiveRequest) return;
-    setSelectedArtifact(undefined);
+    setPreviewSelection(undefined);
     setPanelTab('archive');
     setRunsOpen(true);
   }, [archiveRequest]);
@@ -1945,14 +1970,18 @@ export function ChatView({
     const snap = await client.get(conversationId);
     window.dispatchEvent(new CustomEvent('hh-open-sidechat', { detail: snap }));
   }
-  const openArtifact = (artifact: ConversationArtifact) => {
-    artifactOpener.current = document.activeElement as HTMLElement | null;
-    setRunsOpen(false);
-    setSelectedArtifact(artifact);
-    requestAnimationFrame(() => artifactClose.current?.focus());
-  };
+  const openArtifact = useCallback(
+    (artifact: ChatPreview) => {
+      if (!conversationId) return;
+      artifactOpener.current = document.activeElement as HTMLElement | null;
+      setRunsOpen(false);
+      setPreviewSelection({ conversationId, artifact });
+      requestAnimationFrame(() => artifactClose.current?.focus());
+    },
+    [conversationId],
+  );
   const closeArtifact = () => {
-    setSelectedArtifact(undefined);
+    setPreviewSelection(undefined);
     requestAnimationFrame(() => {
       const opener = artifactOpener.current;
       (opener?.isConnected ? opener : persona.current)?.focus();
@@ -2078,16 +2107,13 @@ export function ChatView({
       if (mounted.current) setAttachmentBusy(false);
     }
   }
-  async function addFileFromMessage(path: string) {
+  async function addFileFromMessage(path: string, source: ChatFileSource) {
     if (attachmentBusy || !chat?.canSend || cardInputLocked || sessionRefs.preparing) return;
     const conversation = chat.conversationId;
     invalidatePendingSubmit();
     setAttachmentBusy(true);
     try {
-      const files = await attachmentRequest<Attachment[]>('addFileAttachment', {
-        path,
-        conversationId: conversation,
-      });
+      const files = await attachmentRequest<Attachment[]>('addFileAttachment', { path, ...source });
       if (mounted.current && attachmentConversation.current === conversation) {
         addAttachments(files);
         composerInput.current?.focus();
@@ -2386,11 +2412,14 @@ export function ChatView({
     setQuote(undefined);
     setDetail(undefined);
     setQueryTarget(undefined);
-    setSelectedArtifact(undefined);
     setRunsOpen(false);
     stopRequested.current = false;
     setStopping(false);
   }, [chat?.conversationId]);
+  useEffect(() => {
+    setPreviewSelection(undefined);
+    artifactOpener.current = null;
+  }, [conversationId, hidden]);
   const pendingApprovals = chatApprovals(chat);
   const waitingInSidechat = historyKind && waitingForFirstReply && !hasCurrentFeed;
   const sidechatAvatar = (
@@ -2929,7 +2958,7 @@ export function ChatView({
     ? (['runs', 'schedules', 'archive'] as const)
     : (['runs', 'schedules'] as const);
   const selectPanelTab = (tab: (typeof panelTabs)[number]) => {
-    if (tab === 'archive') setSelectedArtifact(undefined);
+    if (tab === 'archive') setPreviewSelection(undefined);
     setPanelTab(tab);
   };
   const panelTabLabel = (tab: (typeof panelTabs)[number]) =>
@@ -3528,7 +3557,7 @@ export function ChatView({
                 <div className={'bubble ' + message.role}>
                   {historyKind && message.role === 'assistant' && sidechatAvatar}
                   <QuotableMessage
-                    conversationId={chat?.conversationId}
+                    conversationId={conversationId}
                     message={message}
                     agentName={agentName}
                     enabled={quoteEnabled}
@@ -3575,17 +3604,14 @@ export function ChatView({
                       ) : undefined
                     }
                     onQuote={quoteMessage}
-                    onAddFile={
-                      chat?.canSend && !attachmentBusy
-                        ? (path) => void addFileFromMessage(path)
-                        : undefined
-                    }
+                    onAddFile={chat?.canSend && !attachmentBusy ? addFileFromMessage : undefined}
                     onJump={(id) => void jumpToQuotedMessage(id)}
                   >
                     {message.role === 'assistant' ? (
                       <MessageMarkdown
+                        key={desktopLanguage()}
                         text={message.text}
-                        conversationId={chat?.fileRoots?.length ? chat.conversationId : undefined}
+                        conversationId={conversationId}
                         imageSource={
                           chat && message.inlineFileImages?.length
                             ? {
@@ -3596,6 +3622,8 @@ export function ChatView({
                             : undefined
                         }
                         assistantMessage
+                        messageId={message.id}
+                        onPreview={openArtifact}
                       />
                     ) : message.cardResponse ? (
                       <UserMessageText
@@ -3658,9 +3686,9 @@ export function ChatView({
                   {sendingStatus ?? steeringStatus(message.steering!)}
                 </span>
               )}
-              {artifactRows.has(message.id) && (
+              {conversationId && artifactRows.has(message.id) && (
                 <ArtifactCards
-                  conversationId={chat?.conversationId}
+                  conversationId={conversationId}
                   artifacts={artifactRows.get(message.id)!}
                   onOpen={openArtifact}
                   onQuote={
@@ -3668,11 +3696,7 @@ export function ChatView({
                       ? () => quoteMessage({ mode: 'message', messageId: message.id })
                       : undefined
                   }
-                  onAddFile={
-                    chat?.canSend && !attachmentBusy
-                      ? (path) => void addFileFromMessage(path)
-                      : undefined
-                  }
+                  onAddFile={chat?.canSend && !attachmentBusy ? addFileFromMessage : undefined}
                 />
               )}
               {message.role === 'user' && feed}
@@ -4127,7 +4151,7 @@ export function ChatView({
           }}
         >
           <header className="chat-artifact-header">
-            <Icon name="file" />
+            <Icon name={'webUrl' in selectedArtifact ? 'globe' : 'file'} />
             <strong data-ui-tooltip={selectedArtifact.title}>{selectedArtifact.title}</strong>
             <button
               ref={artifactClose}
@@ -4140,7 +4164,7 @@ export function ChatView({
             </button>
           </header>
           <ArtifactPreviewPanel
-            key={chat.conversationId + ':' + selectedArtifact.id}
+            key={chat.conversationId + ':' + chatPreviewKey(selectedArtifact)}
             conversationId={chat.conversationId}
             artifact={selectedArtifact}
           />
