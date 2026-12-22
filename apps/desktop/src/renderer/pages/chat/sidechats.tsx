@@ -220,12 +220,6 @@ export function Sidechats({
       return {};
     }
   });
-  const [settleToast, setSettleToast] = useState<{
-    id: string;
-    prev: boolean | undefined;
-    title: string;
-  }>();
-
   function saveSettledOverrides(next: Record<string, boolean>) {
     setSettledOverrides(next);
     try {
@@ -233,25 +227,6 @@ export function Sidechats({
     } catch (error) {
       console.warn('Could not save settled side chats', error);
     }
-  }
-
-  function settleSession(session: SidechatSummary) {
-    const prev = settledOverrides[session.conversationId];
-    saveSettledOverrides({ ...settledOverrides, [session.conversationId]: true });
-    setSettleToast({
-      id: session.conversationId,
-      prev,
-      title: sidechatDisplayTitle(session.title).slice(0, 18),
-    });
-  }
-
-  function undoSettle() {
-    if (!settleToast) return;
-    const next = { ...settledOverrides };
-    if (settleToast.prev === undefined) delete next[settleToast.id];
-    else next[settleToast.id] = settleToast.prev;
-    saveSettledOverrides(next);
-    setSettleToast(undefined);
   }
 
   function isSessionSettled(session: SidechatSummary): boolean {
@@ -1030,18 +1005,24 @@ export function Sidechats({
             )}
           </button>
           <div className="sidechat-row-actions-group">
-            {!settled &&
-              !session.archived &&
+            {!session.archived &&
               session.status !== 'running' &&
               session.status !== 'attention' && (
                 <button
                   type="button"
                   className="icon-button sidechat-row-settle"
-                  aria-label={t('desktop.sidechats.settle')}
-                  data-ui-tooltip={t('desktop.sidechats.settle')}
-                  onClick={() => settleSession(session)}
+                  aria-label={t(settled ? 'desktop.sidechats.undo' : 'desktop.sidechats.settle')}
+                  data-ui-tooltip={t(
+                    settled ? 'desktop.sidechats.undo' : 'desktop.sidechats.settle',
+                  )}
+                  onClick={() =>
+                    saveSettledOverrides({
+                      ...settledOverrides,
+                      [session.conversationId]: !settled,
+                    })
+                  }
                 >
-                  <Icon name="check" />
+                  <Icon name={settled ? 'reset' : 'check'} />
                 </button>
               )}
             <button
@@ -1272,18 +1253,6 @@ export function Sidechats({
                 {section('working', workingItems, workingOpen, setWorkingOpen)}
                 {section('settled', settledItems, settledOpen, setSettledOpen)}
               </div>
-            )}
-            {settleToast && (
-              <FeedbackToast
-                event={settleToast}
-                onDismiss={() => setSettleToast(undefined)}
-                action={{
-                  children: t('desktop.sidechats.undo'),
-                  onPress: undoSettle,
-                }}
-              >
-                {t('desktop.sidechats.settledToast', { title: settleToast.title })}
-              </FeedbackToast>
             )}
             {showListEmptyState && (
               <UiEmptyState
