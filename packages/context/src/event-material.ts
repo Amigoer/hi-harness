@@ -24,23 +24,17 @@ function edges(text: string, count: number) {
   return { head: text.slice(0, left), tail: text.slice(right) };
 }
 
-// Count escaped JSON, including quotes, newlines and control characters.
-function fit(body: unknown, text: string, allowance: number) {
-  if (allowance < 9) return {};
-  if (
-    text.length + 8 <= allowance &&
-    (typeof body !== 'string' || JSON.stringify(body).length + 8 <= allowance)
-  )
-    return { body };
-  if (allowance < 22) return {};
+// The extra JSON fields replace the two braces of a standalone object with a comma.
+function preview(text: string, allowance: number) {
+  if (allowance < 22) return { part: {}, size: 0 };
   let count = Math.min(text.length, allowance, previewLimit);
   while (count > 0) {
     const part = edges(text, count);
     const size = JSON.stringify(part).length - 1;
-    if (size <= allowance) return part;
+    if (size <= allowance) return { part, size };
     count = Math.min(count - 1, Math.floor((count * allowance) / size));
   }
-  return {};
+  return { part: {}, size: 0 };
 }
 
 export function renderEventBatches(batches: readonly Batch[], goal: boolean) {
@@ -81,6 +75,8 @@ export function renderEventBatches(batches: readonly Batch[], goal: boolean) {
   // large queues this minimum index can itself exceed the preview allowance.
   remaining =
     eventMaterialLimit - index.reduce((sum, item) => sum + JSON.stringify(item).length, 0);
+  const render = () => ({ partial: true, texts: index.map((item) => JSON.stringify(item)) });
+  if (remaining <= 0) return render();
   const entries = batches.flatMap((batch, i) =>
     batch.events.map(({ event }, j) => ({
       row: index[i]!.events[j]!,
@@ -88,13 +84,32 @@ export function renderEventBatches(batches: readonly Batch[], goal: boolean) {
       text: typeof event.body === 'string' ? event.body : JSON.stringify(event.body),
     })),
   );
-  // Allocate shortest first but keep the original delivery order in the rendered index.
+  // Reserve a fair preview for every item before spending the surplus on whole
+  // bodies. Sorting the allocation list does not change the delivery order.
   entries.sort((a, b) => a.text.length - b.text.length);
-  for (const [i, entry] of entries.entries()) {
-    if (remaining <= 0) break;
-    const extra = fit(entry.body, entry.text, Math.floor(remaining / (entries.length - i)));
-    remaining -= Math.max(0, JSON.stringify(extra).length - 1);
-    Object.assign(entry.row, extra);
+  const allocations = entries.map(({ body, text }, i) => {
+    const allowance = Math.floor(remaining / (entries.length - i));
+    // Skip serializing strings that cannot possibly fit, even after redistribution.
+    const fullSize =
+      text.length > eventMaterialLimit
+        ? Infinity
+        : (typeof body === 'string' ? JSON.stringify(body).length : text.length) +
+          ',"body":'.length;
+    const reserved =
+      fullSize <= allowance && text.length <= previewLimit
+        ? { part: { body }, size: fullSize }
+        : preview(text, allowance);
+    remaining -= reserved.size;
+    return { fullSize, ...reserved };
+  });
+  for (const [i, { row, body }] of entries.entries()) {
+    const { fullSize, part, size } = allocations[i]!;
+    if (fullSize <= remaining + size) {
+      Object.assign(row, { body });
+      remaining -= fullSize - size;
+    } else {
+      Object.assign(row, part);
+    }
   }
-  return { partial: true, texts: index.map((item) => JSON.stringify(item)) };
+  return render();
 }

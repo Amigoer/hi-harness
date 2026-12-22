@@ -230,3 +230,27 @@ test('a per-run tool restriction restores the original material without widening
   assert.equal(pack.instruction, JSON.stringify(delivery));
   assert.equal(reads, 1);
 });
+
+test('the shorter body stays whole when only one event can fit', () => {
+  const short = 's'.repeat(12500);
+  const long = 'l'.repeat(14000);
+  for (const bodies of [
+    [long, short],
+    [short, long],
+  ]) {
+    const [text] = renderEventBatches([batch(bodies)], false).texts;
+    const rows = JSON.parse(text).events;
+    assert.ok(text.length <= 24576);
+    assert.equal(rows[bodies.indexOf(short)].body?.length, short.length);
+    assert.ok(rows[bodies.indexOf(long)].head && rows[bodies.indexOf(long)].tail);
+  }
+});
+test('empty projections consume no space in a dense batch', () => {
+  const input = batch(Array(200).fill('x'.repeat(30000)));
+  const [index] = renderEventBatches([{ ...input, batch_id: 'b'.repeat(25000) }], false).texts;
+  const required = index.length - 25000;
+  input.batch_id = 'b'.repeat(24576 - required - 22);
+  const [text] = renderEventBatches([input], false).texts;
+  assert.equal(text.length, 24576);
+  assert.equal(JSON.parse(text).events.filter((row) => row.head).length, 1);
+});
