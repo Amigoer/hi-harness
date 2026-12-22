@@ -179,13 +179,14 @@ test('changing query from A to B ignores stale remote hits from query A before B
   assert.equal(fused[0].conversationId, 'beta-chat');
 });
 
-for (const mode of ['text', 'image', 'mixed']) {
+for (const mode of ['text', 'image', 'mixed', 'manual']) {
   test(
     'NewSidechatPage retries the same opening ' + mode + ' without manually renaming the draft',
     () => checkOpeningRetry(mode),
   );
 }
 async function checkOpeningRetry(mode) {
+  const explicitTitle = mode === 'manual' ? '新旁聊' : 'Explicit title';
   const file = { kind: 'image', name: 'demo.png', path: '/demo/.hh-attachments/example/demo.png' };
   let selection = [file];
   const commands = [];
@@ -274,11 +275,11 @@ async function checkOpeningRetry(mode) {
           client: {
             async createHistoryDraft(profileId, clientConversationId) {
               drafts.push({ profileId, clientConversationId });
-              const recovered = mode === 'mixed' && sends.length > 0;
+              const recovered = (mode === 'mixed' || mode === 'manual') && sends.length > 0;
               return {
                 conversationId: 'conv-1',
                 profileId,
-                ...(recovered ? { title: 'Explicit title' } : {}),
+                ...(recovered ? { title: explicitTitle } : {}),
                 messages: recovered ? [{ ...sends[0], role: 'user', id: 'persisted' }] : [],
               };
             },
@@ -345,9 +346,9 @@ async function checkOpeningRetry(mode) {
       [expected, expected],
     );
     assert.equal(created[0].messages.length, 1);
-    if (mode === 'mixed') {
+    if (mode === 'mixed' || mode === 'manual') {
       assert.equal(created[0].messages[0].id, 'persisted');
-      assert.equal(created[0].title, 'Explicit title');
+      assert.equal(created[0].title, explicitTitle);
     }
     assert.equal(created[0].messages[0].text, expected);
     assert.deepEqual(commands, []);

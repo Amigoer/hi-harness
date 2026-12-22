@@ -190,11 +190,10 @@ export function NewSidechatPage({
       const snapshot: ChatSnapshot = {
         ...draft,
         title:
-          draft.title && draft.title !== '新旁聊'
-            ? draft.title
-            : Array.from(trimmed.replace(/\s+/g, ' ') || attachments[0]?.name || '')
-                .slice(0, 40)
-                .join(''),
+          draft.title ||
+          Array.from(trimmed.replace(/\s+/g, ' ') || attachments[0]?.name || '')
+            .slice(0, 40)
+            .join(''),
         ...(effectiveModel ? { model: effectiveModel } : {}),
         messages: draft.messages?.some((message) => message.clientMessageId === clientMessageId)
           ? draft.messages
