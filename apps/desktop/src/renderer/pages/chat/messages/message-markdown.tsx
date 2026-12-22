@@ -3,9 +3,28 @@ import { chatInlineImagePath } from '@hi-harness/client-sdk';
 import type { ChatMessage } from '@hi-harness/contracts';
 import type { ImageSource } from '../../../host/chat-client.js';
 import { desktopBridge, installedWindows, windowsRequest } from '../../../host/desktop-bridge.js';
+import { desktopIdentity } from '../../../host/account-client.js';
 import { t } from '../../../i18n/locale.js';
-import Markdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown';
-import { createContext, memo, useContext, useId, useMemo, type ReactNode } from 'react';
+import Markdown, {
+  defaultUrlTransform,
+  type Components,
+  type ExtraProps,
+  type Options,
+} from 'react-markdown';
+import rehypeHighlight from 'rehype-highlight';
+import {
+  Children,
+  createContext,
+  isValidElement,
+  memo,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import rehypeKatex from 'rehype-katex';
 import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
 import remarkGfm from 'remark-gfm';
@@ -244,6 +263,120 @@ function observeTableWidth(viewport: HTMLDivElement | null) {
   return () => observer.disconnect();
 }
 
+function MermaidDiagram({ source, children }: { source: string; children: ReactNode }) {
+  const [image, setImage] = useState<string>();
+  useEffect(() => {
+    let active = true;
+    void import('./mermaid.js')
+      .then(({ renderDiagram }) => {
+        if (active) setImage(renderDiagram(source));
+      })
+      .catch(() => {
+        // Invalid or unsupported syntax and failed chunk loads keep the original code.
+      });
+    return () => {
+      active = false;
+    };
+  }, [source]);
+  return (
+    <div className="mermaid-diagram">
+      {image ? (
+        <img src={image} alt={source} onError={() => setImage(undefined)} />
+      ) : (
+        <pre>{children}</pre>
+      )}
+    </div>
+  );
+}
+
+type CodeElement = ReactElement<{ className?: string; children?: ReactNode }, 'code'>;
+
+function findCodeElement(children: ReactNode): CodeElement | undefined {
+  let found: CodeElement | undefined;
+  Children.forEach(children, (child) => {
+    if (found || !isValidElement(child)) return;
+    if (child.type === 'code') found = child as CodeElement;
+  });
+  return found;
+}
+
+function textOfChildren(node: ReactNode): string {
+  if (node == null || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(textOfChildren).join('');
+  if (isValidElement<{ children?: ReactNode }>(node)) return textOfChildren(node.props.children);
+  return '';
+}
+
+function languageOf(className: unknown): string | undefined {
+  return typeof className === 'string' ? /(?:^|\s)language-(\S+)/.exec(className)?.[1] : undefined;
+}
+
+const CodeBlockPre = memo(function CodeBlockPre({
+  children,
+  node,
+}: ExtraProps & { children?: ReactNode }) {
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  useEffect(() => {
+    if (copyState === 'idle') return;
+    const timer = setTimeout(() => setCopyState('idle'), 1800);
+    return () => clearTimeout(timer);
+  }, [copyState]);
+  const code = findCodeElement(children);
+  const language = languageOf(code?.props.className);
+  const diagram =
+    language?.toLowerCase() === 'mermaid' ? textOfChildren(code?.props.children) : undefined;
+  // CommonMark accepts an unfinished fence. A closed block spans an extra line
+  // beyond its code (which includes a final newline), ending after the delimiter.
+  const position = node?.position;
+  const closed =
+    diagram &&
+    position &&
+    position.end.column > 1 &&
+    position.end.line - position.start.line === diagram.split(/\r\n?|\n/).length;
+  const copyLabel =
+    copyState === 'copied'
+      ? t('desktop.markdown.codeCopied')
+      : copyState === 'failed'
+        ? t('desktop.markdown.copyCodeFailed')
+        : t('desktop.markdown.copyCode');
+  async function copySource() {
+    if (!code) return;
+    const text = diagram ?? textOfChildren(code.props.children);
+    try {
+      const bridge = desktopBridge();
+      if (bridge)
+        await bridge.postMessage({
+          method: 'copyText',
+          text,
+          identity: desktopIdentity(),
+        });
+      else await navigator.clipboard.writeText(text);
+      setCopyState('copied');
+    } catch {
+      setCopyState('failed');
+    }
+  }
+  return (
+    <div className="code-block">
+      <div className="code-block-header">
+        <span className="code-block-language">{language ?? 'text'}</span>
+        <button type="button" className="code-block-copy" onClick={() => void copySource()}>
+          <Icon name="copy" />
+          {copyLabel}
+        </button>
+      </div>
+      {diagram && closed ? (
+        <MermaidDiagram source={diagram} key={diagram}>
+          {children}
+        </MermaidDiagram>
+      ) : (
+        <pre>{children}</pre>
+      )}
+    </div>
+  );
+});
+
 function componentsFor(
   conversationId: string | undefined,
   chatPetImport: boolean,
@@ -340,6 +473,7 @@ function componentsFor(
         <table>{children}</table>
       </div>
     ),
+    pre: CodeBlockPre,
   };
   return components;
 }
@@ -392,7 +526,9 @@ export const MessageMarkdown = memo(function MessageMarkdown({
         <Markdown
           remarkPlugins={plugins}
           rehypePlugins={
-            hasMath ? [[rehypeKatex, { strict: false, trust: false, maxSize: 20 }]] : []
+            hasMath
+              ? [[rehypeKatex, { strict: false, trust: false, maxSize: 20 }], rehypeHighlight]
+              : [rehypeHighlight]
           }
           remarkRehypeOptions={{
             ...messageOptions,

@@ -94,10 +94,17 @@
 }
 .multi-device-channel .multi-device-configure {
   gap: 3px;
-  padding-inline: 0;
+  height: auto;
+  min-height: 24px;
+  padding: 2px 6px;
+  margin-inline: -6px;
+  border-radius: var(--hh-radius-sm);
   color: var(--ink);
   font-size: var(--hh-font-size-sm);
   font-weight: 400;
+}
+[data-pointer-navigation] .multi-device-configure:focus {
+  box-shadow: none;
 }
 .multi-device-channel
   .multi-device-actions

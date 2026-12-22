@@ -33,7 +33,12 @@ test(
   },
 );
 
-test('dictation only commits a reviewed draft and ignores previous sessions', async (t) => {
+for (const platform of ['ios', 'android']) {
+  test(`${platform} dictation only commits a reviewed draft and ignores previous sessions`, (t) =>
+    verifyDictation(t, platform));
+}
+
+async function verifyDictation(t, platform) {
   const actions = new Map();
   const calls = [];
   const selections = [];
@@ -130,7 +135,7 @@ test('dictation only commits a reviewed draft and ignores previous sessions', as
   const mocks = {
     expo: `export const requireOptionalNativeModule=name=>name==='HhDictation'?globalThis.dictationHost.speech:null`,
     'react-native': `export const {TextInput,View,Button:Pressable}=globalThis.dictationHost,
-      Platform={OS:'ios'},Keyboard={dismiss(){}}, Alert={alert:globalThis.dictationHost.alert},Linking={},StyleSheet={create:v=>v},
+      Platform={OS:'${platform}'},Keyboard={dismiss(){}}, Alert={alert:globalThis.dictationHost.alert},Linking={},StyleSheet={create:v=>v},
       useWindowDimensions=()=>({width:402,height:874}),
       {Text,ScrollView}=globalThis.dictationHost,Image=Text,ActivityIndicator=Text;`,
     'react-native-safe-area-context': 'export const useSafeAreaInsets=()=>({bottom:34})',
@@ -150,9 +155,14 @@ test('dictation only commits a reviewed draft and ignores previous sessions', as
   const hooks = registerHooks({
     resolve(id, context, next) {
       if (!context.parentURL?.includes('/mobile/dist/')) return next(id, context);
+      // Load a fresh host and module graph for each platform.
       if (mocks[id])
-        return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(mocks[id]) };
-      return next(id.startsWith('.') && !id.endsWith('.js') ? id + '.js' : id, context);
+        return {
+          shortCircuit: true,
+          url: 'data:text/javascript,' + encodeURIComponent(mocks[id]) + '#' + platform,
+        };
+      if (!id.startsWith('.')) return next(id, context);
+      return next((id.endsWith('.js') ? id : id + '.js') + '?' + platform, context);
     },
   });
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -170,8 +180,8 @@ test('dictation only commits a reviewed draft and ignores previous sessions', as
     delete globalThis.dictationHost;
     delete globalThis.IS_REACT_ACT_ENVIRONMENT;
   });
-  const { Composer } = await import('../dist/features/chat/Composer.js');
-  const { dictationPreference } = await import('../dist/features/chat/useDictation.js');
+  const { Composer } = await import('../dist/features/chat/Composer.js?' + platform);
+  const { dictationPreference } = await import('../dist/features/chat/useDictation.js?' + platform);
   assert.equal(dictationPreference.get(), true);
   dictationPreference.set(false);
   assert.equal(dictationPreference.get(), false);
@@ -227,7 +237,8 @@ test('dictation only commits a reviewed draft and ignores previous sessions', as
   };
   const original = '前文旧词后文';
   await render('', 'main', { pendingAttachments: [] });
-  assert.equal(actions.has('chat.action.send'), false);
+  assert.equal(actions.has('chat.action.send'), platform === 'android');
+  assert.equal(actions.get('chat.action.send'), undefined);
   assert.equal(typeof actions.get('chat.sheet.addToMessage'), 'function');
   assert.equal(typeof actions.get('chat.dictate'), 'function');
   await render('', 'main', { pendingAttachments: [], isRunning: true });
@@ -262,6 +273,7 @@ test('dictation only commits a reviewed draft and ignores previous sessions', as
   const stale = listener,
     first = id;
   const beforeLevels = viewRenders;
+  assert.equal(samples.length, 0);
   for (const level of [0, 0.8, 0]) {
     await act(async () => listener({ id, kind: 'level', level }));
   }
@@ -368,6 +380,19 @@ test('dictation only commits a reviewed draft and ignores previous sessions', as
   const quickTap = id;
   await act(async () => hold.onResponderRelease(finger(790, 201, 1100)));
   assert.ok(calls.some(([kind, token]) => kind === 'cancel' && token === quickTap));
+  // The recognizer can replace a spoken number in place before release.
+  await begin();
+  for (const partial of ['五', '五三', '530']) {
+    await event('partial', partial);
+    assert.ok(displayed.has(partial));
+  }
+  assert.equal(changes.at(-1), 'Hello world');
+  await act(async () => hold.onResponderRelease(finger(790)));
+  await event('final', '530');
+  assert.equal(changes.at(-1), '530');
+  assert.deepEqual(sends, ['Hello world']);
+  await event('ready');
+  await render('', 'main', { pendingAttachments: [] });
   await begin();
   await event('partial', 'Another message');
   await act(async () => hold.onResponderRelease(finger(790)));
@@ -421,8 +446,16 @@ test('dictation only commits a reviewed draft and ignores previous sessions', as
   await event('ready');
   await press('dictation.keyboard');
   assert.equal(input.value, 'Externally changed draft');
+  if (platform === 'android') {
+    await press('dictate');
+    await event('error', '', 'unsupported');
+    assert.equal(alerts.at(-1)[1], 'chat.dictation.unsupported');
+    assert.equal(listener, undefined);
+    assert.equal(input.editable, true);
+    assert.equal(input.value, 'Externally changed draft');
+  }
   await render('Covered', null);
   assert.equal(actions.has('chat.dictate'), false);
-  assert.deepEqual(changes, [draft, more, 'Hello world', 'Another message']);
+  assert.deepEqual(changes, [draft, more, 'Hello world', '530', 'Another message']);
   assert.deepEqual(sends, ['Hello world', 'steer']);
-});
+}

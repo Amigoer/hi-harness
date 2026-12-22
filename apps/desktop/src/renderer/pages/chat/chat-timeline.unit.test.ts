@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ChatMessage, ConversationRunSummary } from '@hi-harness/contracts';
-import { chatNavigationTurns, chatTimeline, sidechatDisplayMessages } from './chat-timeline.js';
+import {
+  chatNavigationTurns,
+  unreadQuestion,
+  retainOpeningPage,
+  chatTimeline,
+  sidechatDisplayMessages,
+  sidechatRunPresentation,
+} from './chat-timeline.js';
 
 const at = '2026-11-10T20:04:00+08:00';
 const message = (id: string, fields: Partial<ChatMessage> = {}): ChatMessage => ({
@@ -127,4 +134,87 @@ test('sidechats hide native Codex and Archive context while preserving visible m
     sidechatDisplayMessages([codex, archive, markup]).map(({ text }) => text),
     ['帮我检查代码', '总结这份文档', markup.text],
   );
+});
+
+test('an event marker cannot hide tool failures when no summary renders', () => {
+  const run = { ...mainRun, status: 'running', failedToolCalls: 1 } as const;
+  const event = message('event', { origin: 'event', runId: run.runId });
+  const answer = message('answer', { runId: run.runId });
+  function present(messages: ChatMessage[]) {
+    const { rows } = chatTimeline(messages, [run], 'history');
+    assert.equal(rows[0]?.message, event);
+    return sidechatRunPresentation(rows, [run], run);
+  }
+  const markerOnly = present([event]);
+  assert.equal(markerOnly.sidechatRunRows.size, 0);
+  assert.equal(markerOnly.failedTools, 1);
+  const withAnswer = present([event, answer]);
+  assert.equal(withAnswer.sidechatRunRows.get(run.runId), answer);
+  assert.equal(withAnswer.failedTools, 0);
+});
+
+test('a pending sidechat shows the reply indicator without hiding tool failures', () => {
+  const run = { ...mainRun, status: 'running', failedToolCalls: 1 } as const;
+  const question = message('question', { role: 'user', runId: run.runId });
+  const { rows } = chatTimeline([question], [run], 'history');
+  const pending = sidechatRunPresentation(rows, [run], run, run.runId);
+  assert.equal(pending.sidechatRunRows.size, 0);
+  assert.equal(pending.failedTools, 1);
+  const visible = sidechatRunPresentation(rows, [run], run);
+  assert.equal(visible.sidechatRunRows.get(run.runId), question);
+  assert.equal(visible.failedTools, 0);
+});
+
+test('unread sidechats open at the first new question, including a previously seen question with a new answer', () => {
+  const messages = [
+    message('q1', { role: 'user' }),
+    message('a1'),
+    message('q2', { role: 'user' }),
+    message('a2'),
+    message('q3', { role: 'user' }),
+    message('a3'),
+  ];
+  const chat = { messages, turnMessageId: 'q3', hasEarlier: true };
+  assert.equal(unreadQuestion(chat, messages[1]), 'q2');
+  assert.equal(unreadQuestion(chat, messages[2]), 'q2');
+  assert.equal(unreadQuestion(chat, messages[5]), undefined);
+  assert.equal(unreadQuestion(chat, undefined), 'q3');
+  assert.equal(unreadQuestion({ ...chat, messages: messages.slice(3) }, messages[1]), null);
+  assert.equal(unreadQuestion({ ...chat, turnMessageId: 'missing' }, undefined), null);
+  assert.equal(unreadQuestion({ ...chat, hasEarlier: false }, message('missing')), undefined);
+  assert.equal(unreadQuestion({ messages }, undefined), undefined);
+});
+
+test('a verified question replaces its native echo when only the answer is new', () => {
+  const question = message('local', { role: 'user', runId: 'r' });
+  const chat = { messages: [question, message('reply', { runId: 'r' })] };
+  assert.equal(unreadQuestion(chat, { ...question, id: 'native:q' }), 'local');
+});
+
+test('live updates retain a question from a short older page without duplicating the overlap', () => {
+  const opening = {
+    conversationId: 'side',
+    profileId: 'p',
+    kind: 'codex',
+    nativeSessionId: 's',
+    status: 'succeeded',
+    events: [],
+    canSend: true,
+    messages: [message('q', { role: 'user' }), message('a')],
+  } as const;
+  const next = {
+    ...opening,
+    events: [],
+    hasEarlier: true,
+    messages: [message('a', { text: 'updated' }), message('next')],
+  };
+  const result = retainOpeningPage(
+    { ...next, hasEarlier: false, messages: [...opening.messages] },
+    next,
+  );
+  assert.deepEqual(
+    result.messages.map((m) => m.text),
+    ['q', 'updated', 'next'],
+  );
+  assert.equal(result.hasEarlier, false);
 });

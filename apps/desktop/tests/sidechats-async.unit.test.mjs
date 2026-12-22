@@ -74,7 +74,8 @@ function sidebar(t, client) {
     if (name.endsWith('sidechat-fork.js')) return fork;
     if (name.endsWith('chat-client.js')) return { runtimeConnection: { isConnected: () => true } };
     if (name.endsWith('locale.js')) return { t: (key) => key };
-    if (name.endsWith('chat-timeline.js')) return { sidechatDisplayTitle: (title) => title };
+    if (name.endsWith('chat-timeline.js')) return loadSource('chat-timeline.ts', resolve);
+    if (name.endsWith('reference-draft.js')) return { referenceDraftText: (text) => text };
     if (name.endsWith('sidechat-empty-copy.js'))
       return { sidechatEmptyCopy: () => ({ title: 'empty' }) };
     if (name.endsWith('project-picker.js'))
@@ -102,6 +103,7 @@ function sidebar(t, client) {
     client,
     navigationGuard: createNavigationIntentGuard(),
     visible: true,
+    seenMessages: new Map(),
     query: '',
     children: null,
     onQueryChange() {},
@@ -152,6 +154,8 @@ function sidebar(t, client) {
     changed: () => events.dispatchEvent(new Event('hh-sidechats-changed')),
     invalidate: (...ids) =>
       events.dispatchEvent(new CustomEvent('hh-sidechats-changed', { detail: ids })),
+    action: (name) =>
+      find(tree, (node) => node.props?.['aria-label'] === 'desktop.sidechats.' + name)?.props,
     row: (title) => find(tree, (node) => node.props?.['data-ui-tooltip'] === title)?.props,
     section: (name) =>
       find(
@@ -686,6 +690,25 @@ test('a cancelled lookup cannot finish or unlock a newer create operation', asyn
   assert.equal(ui.opened[0].conversationId, writes[0]);
 });
 
+test('settling is silent and can be undone from the settled row', async (t) => {
+  const ui = sidebar(t, { sidechats: async () => workspace('Example') });
+  ui.render();
+  await tick();
+  ui.render();
+  const settle = ui.action('settle');
+  assert.equal(settle['data-ui-tooltip'], undefined);
+  assert.equal(settle.title, undefined);
+  settle.onClick();
+  ui.render();
+  assert.doesNotMatch(ui.text(), /FeedbackToast|settledToast/);
+  const undo = ui.action('undo');
+  assert.equal(undo['data-ui-tooltip'], 'desktop.sidechats.undo');
+  undo.onClick();
+  ui.render();
+  assert.ok(ui.action('settle'));
+  assert.equal(ui.action('undo'), undefined);
+});
+
 test('a dispatched worker appears live below Active without polling unrelated runs', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   let reads = 0;
@@ -760,7 +783,7 @@ test('each run returns to Active until successfully opened, even on an old chat'
     }),
     get: async (id) => {
       if (offline) throw new Error('offline');
-      return { conversationId: id };
+      return { conversationId: id, messages: [] };
     },
   });
   const refresh = async (next) => {
@@ -1005,3 +1028,38 @@ for (const closeBeforeFailure of [true, false]) {
     );
   }
 }
+
+test('opening a review row fetches only the missing question page and clears the badge', async (t) => {
+  const plan = workspace('Unread');
+  plan.sessions[0].status = 'review';
+  const requests = [];
+  const opened = [];
+  const ui = sidebar(t, {
+    sidechats: async () => plan,
+    get: async (conversationId, limit, cursor) => {
+      requests.push({ conversationId, limit, cursor });
+      return {
+        conversationId,
+        turnMessageId: 'question',
+        hasEarlier: true,
+        messageWindow: { firstSeq: 201, lastSeq: 201 },
+        messages: cursor.beforeSeq
+          ? [{ id: 'question', role: 'user', text: 'Why?' }]
+          : [{ id: 'reply', role: 'assistant', text: 'Because' }],
+      };
+    },
+  });
+  ui.render({ onOpen: (chat, anchor) => opened.push([chat.messages.map((m) => m.id), anchor]) });
+  await tick();
+  ui.render();
+  assert.match(ui.text(), /desktop.sidechats.done/);
+  ui.row('Unread').onClick();
+  await tick();
+  ui.render();
+  assert.deepEqual(requests, [
+    { conversationId: 'existing', limit: 200, cursor: { paged: true } },
+    { conversationId: 'existing', limit: 200, cursor: { paged: true, beforeSeq: 201 } },
+  ]);
+  assert.deepEqual(opened, [[['question', 'reply'], 'question']]);
+  assert.doesNotMatch(ui.text(), /desktop.sidechats.done/);
+});

@@ -17,9 +17,12 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { requireNativeModule } from 'expo';
 import * as Sharing from 'expo-sharing';
 import { useLocale } from '../../i18n/locale';
+import { AppBottomSheet, ListRow } from '../../ui';
 import { ImagePreview } from './ImagePreview';
 import { imageBytes, withImageFile, type ChatImageSource } from './image-file';
 
@@ -45,6 +48,7 @@ export function ChatImage({
   const { t } = useLocale();
   const reference = useContext(ImageReferenceContext);
   const [open, setOpen] = useState(false);
+  const [showActions, setShowActions] = useState(false);
   const resetZoom = useRef<(() => boolean) | null>(null);
   const closePreview = () => {
     // Let iOS restore its transform before Fabric recycles this scroll view.
@@ -105,7 +109,7 @@ export function ChatImage({
   };
 
   const actions: ImageAction[] = [];
-  if (Platform.OS === 'ios')
+  if (Platform.OS === 'ios' || Platform.OS === 'android')
     actions.push({ label: t('chat.saveImage'), run: () => void save(image) });
   if (reference) {
     actions.push({
@@ -116,8 +120,8 @@ export function ChatImage({
       },
     });
   }
+  const items = [...actions, { label: t('chat.artifactShare'), run: share }];
   const menu = () => {
-    const items = [...actions, { label: t('chat.artifactShare'), run: share }];
     if (Platform.OS === 'ios') {
       ActionSheetIOS.showActionSheetWithOptions(
         {
@@ -129,12 +133,36 @@ export function ChatImage({
         },
       );
     } else {
-      Alert.alert(image.label, undefined, [
-        ...items.map((item) => ({ text: item.label, onPress: item.run })),
-        { text: t('common.cancel'), style: 'cancel' },
-      ]);
+      setShowActions(true);
     }
   };
+
+  const sheet = showActions ? (
+    <AppBottomSheet visible title={image.label} onClose={() => setShowActions(false)}>
+      {items.map((item) => (
+        <ListRow
+          key={item.label}
+          title={item.label}
+          onPress={() => {
+            setShowActions(false);
+            item.run();
+          }}
+        />
+      ))}
+      <ListRow title={t('common.cancel')} onPress={() => setShowActions(false)} />
+    </AppBottomSheet>
+  ) : null;
+  const preview = open ? (
+    <ImagePreview
+      image={image}
+      resetZoom={resetZoom}
+      onClose={closePreview}
+      onSave={save}
+      onReference={reference}
+      onShare={share}
+      onLongPress={menu}
+    />
+  ) : null;
 
   return (
     <>
@@ -147,21 +175,28 @@ export function ChatImage({
       >
         {children}
       </Pressable>
-      {open ? (
-        <Modal animationType="fade" onRequestClose={closePreview}>
+      {preview ? (
+        <Modal
+          animationType="fade"
+          onRequestClose={() => (showActions ? setShowActions(false) : closePreview())}
+        >
           <SafeAreaProvider>
-            <ImagePreview
-              image={image}
-              resetZoom={resetZoom}
-              onClose={closePreview}
-              onSave={save}
-              onReference={reference}
-              onShare={share}
-              onLongPress={menu}
-            />
+            {Platform.OS === 'android' ? (
+              // Android modals have their own window. Keep gestures and the sheet above it.
+              <GestureHandlerRootView style={{ flex: 1 }}>
+                <BottomSheetModalProvider>
+                  {preview}
+                  {sheet}
+                </BottomSheetModalProvider>
+              </GestureHandlerRootView>
+            ) : (
+              preview
+            )}
           </SafeAreaProvider>
         </Modal>
-      ) : null}
+      ) : (
+        sheet
+      )}
     </>
   );
 }

@@ -28,3 +28,25 @@ export {
   type OutputFacts,
 } from './output-service.js';
 export { createMobileReminders, type MobileReminderDependencies } from './mobile-reminders.js';
+export {
+  createVoiceCallService,
+  createVoiceCallProviderRegistry,
+  createTwilioVoiceCallProvider,
+  createWebhookVoiceCallProvider,
+  providerSecretFields,
+  isVoiceCallQuiet,
+  maskPhoneNumber,
+  renderAlertSpokenText,
+  renderTestSpokenText,
+  renderVerificationSpokenText,
+  type ConditionCheckResult,
+  type ManagedVoiceCallService,
+  type PendingApprovalMatch,
+  type VoiceCallDispatchInput,
+  type VoiceCallDispatchResult,
+  type VoiceCallProvider,
+  type VoiceCallProviderRegistry,
+  type VoiceCallSecretStore,
+  type VoiceCallServiceDependencies,
+  type VoiceCallStatusResult,
+} from './voice-call/index.js';

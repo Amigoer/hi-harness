@@ -133,7 +133,9 @@ export function ApplicationPicker({
                     {t(
                       connectError
                         ? 'settings.connections.retryConnection'
-                        : 'settings.connections.connect',
+                        : selected.presentation.setupBeforeConnect
+                          ? 'plugins.configure'
+                          : 'settings.connections.connect',
                     )}
                   </button>
                 )

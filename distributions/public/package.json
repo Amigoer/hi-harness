@@ -49,7 +49,6 @@
     "@hi-harness/desktop": "workspace:*",
     "@hi-harness/observability-mixpanel": "workspace:*",
     "@hi-harness/theme-default": "workspace:*",
-    "@hi-harness/theme-alpine": "workspace:*",
     "@hi-harness/pet-hi": "workspace:*",
     "@hi-harness/local-runtime-host": "workspace:*"
   }
