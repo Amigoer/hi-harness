@@ -11,6 +11,7 @@ import {
 } from '@hi-harness/contracts';
 import type {
   GoalStore,
+  GoalUpdateResult,
   CreateStoredGoalInput,
   ListStoredGoalsQuery,
   ListStoredTasksQuery,
@@ -184,6 +185,17 @@ export function createGoalTaskService(storage: Pick<SqliteStorageHandle, 'goals'
       const before = await getGoal(context, input.goalId);
       if (!before) return { status: 'not_found' } as const;
       if (before.revision !== input.expectedRevision) return { status: 'conflict' } as const;
+      if (
+        input.patch.rules &&
+        'set' in input.patch.rules &&
+        before.state !== 'active' &&
+        before.state !== 'paused'
+      ) {
+        const rejected: Extract<GoalUpdateResult, { status: 'invalid_transition' }> = {
+          status: 'invalid_transition',
+        };
+        return rejected;
+      }
       const result = await storage.goals.update(context.scope, input);
       return result.status === 'updated' ? { ...result, before } : result;
     },

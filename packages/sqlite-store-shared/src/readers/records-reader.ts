@@ -276,6 +276,17 @@ function queryConversationRows(
           query.historyExceptionsAfter,
         );
       }
+      if (query.schedule) {
+        const key = "json_extract(value,'$.clientMessageId')";
+        const prefix = 'schedule:' + query.schedule.id + ':';
+        index = 'records_chat_work_client';
+        order = key;
+        add(key + '>=? AND ' + key + '<?', prefix, prefix + (query.schedule.before ?? '~'));
+        add(
+          "json_extract(value,'$.background') IS NOT NULL AND json_extract(value,'$.trigger.kind')='platform' AND json_extract(value,'$.trigger.sourceId')=" +
+            key,
+        );
+      }
       if (query.clientMessageId !== undefined) {
         add("json_extract(value,'$.clientMessageId')=?", query.clientMessageId);
       }

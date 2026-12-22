@@ -1,4 +1,4 @@
-import type { ZodType } from 'zod';
+import { z, type ZodType } from 'zod';
 import {
   ApplicationError,
   type JsonValue,
@@ -13,6 +13,7 @@ import {
   type GoalMutationHooks,
   createGoalTaskService,
   notifyGoalEdit,
+  notifyConversationTaskState,
   type GoalWorkspace,
 } from '@hi-harness/goals';
 import type { SqliteStorageHandle } from '@hi-harness/storage';
@@ -20,6 +21,13 @@ import type { ConversationService } from '@hi-harness/conversations';
 import { goalToolInputs } from '@hi-harness/tools';
 
 const desktopCreateInput = goalToolInputs.goals_create.omit({ homeConversationId: true });
+
+const detailsPatch = desktopCreateInput.pick({ title: true, description: true }).extend({
+  rules: z.strictObject({ set: desktopCreateInput.shape.rules.unwrap() }),
+});
+const desktopEditInput = goalToolInputs.goals_edit.extend({
+  patch: z.union([goalToolInputs.goals_edit.shape.patch, detailsPatch]),
+});
 
 const ok = (data: unknown) => ({ isError: false, output: data as JsonValue });
 const fail = (error: string) => ({ isError: true, output: { error } as JsonValue });
@@ -134,9 +142,11 @@ export function createDesktopGoals(
         return result ? ok({ ...result, version }) : fail('not_found');
       })(raw);
     },
-    updateGoal: checked(goalToolInputs.goals_edit, async ({ patch, ...input }) => {
+    updateGoal: checked(desktopEditInput, async ({ patch, ...input }) => {
       const result = await ops.updateGoal(context, { ...input, patch: defined(patch) });
       if (result.status !== 'updated') return fail(result.status);
+      if (result.goal.revision === result.before.revision)
+        return ok({ ...result.goal, notificationWarnings: [], notificationUnconfirmed: [] });
       const warnings = await changeWarnings(hooks.onGoalChanged, context, input.goalId);
       void workspace.refresh(context.scope, input.goalId);
       const output = { ...result.goal, ...(warnings.length ? { warnings } : {}) };
@@ -160,15 +170,26 @@ export function createDesktopGoals(
       async function saved(
         name: 'tasks_create' | 'tasks_edit' | 'tasks_delete',
         id: string,
-        output: Record<string, unknown>,
+        output: (Task | { status: 'deleted'; taskId: string; goalId: string | null }) & {
+          warnings?: readonly string[];
+        },
         before?: Task,
         dependents?: readonly Pick<Task, 'taskId' | 'dependsOn'>[],
       ) {
         const warnings = await changeWarnings(hooks.onTaskChanged, context, id);
         const receipt = warnings.length
-          ? { ...output, warnings: [...((output['warnings'] as string[]) ?? []), ...warnings] }
+          ? { ...output, warnings: [...(output.warnings ?? []), ...warnings] }
           : output;
-        if (!goal) return ok(receipt);
+        if (!goal) {
+          if (!before || !('state' in output)) return ok(receipt);
+          const notification = await notifyConversationTaskState(
+            conversations,
+            context,
+            before,
+            output,
+          );
+          return ok({ ...receipt, ...notification });
+        }
         void workspace.refresh(context.scope, goal.goalId);
         const notification = await notifyGoalEdit(
           conversations,
@@ -176,7 +197,7 @@ export function createDesktopGoals(
           goal,
           name,
           { ...raw, goalId: goal.goalId },
-          receipt as JsonValue,
+          receipt as unknown as JsonValue,
           before,
           dependents,
         );

@@ -4,11 +4,15 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
-import { createConversationService } from '../../packages/conversations/dist/index.js';
+import {
+  createConversationService,
+  goalScheduleRuns,
+} from '../../packages/conversations/dist/index.js';
 import { createGoalWorkspace } from '../../packages/goals/dist/index.js';
 import { createSchedulerService } from '../../packages/scheduler/dist/index.js';
 import { createGoalToolService } from '../../packages/tools/dist/index.js';
 import { createDesktopGoals } from '../../apps/runtime-service/dist/bootstrap/goals/desktop-goals.js';
+import { goalScheduleEditor } from '../../apps/runtime-service/dist/bootstrap/schedules/goal-schedule-editor.js';
 import { createGoalDefaultSchedules } from '../../apps/runtime-service/dist/bootstrap/goals/goal-default-schedules.js';
 import {
   createDefaultSchedules,
@@ -215,6 +219,92 @@ test('a reminder moved to a paused goal waits for it to resume', async (t) => {
   assert.equal((await f.scheduler.get(context, plan.scheduleId)).state, 'active');
 });
 
+test('manual schedule edits use the original conversation and never dispatch work', async (t) => {
+  const f = await fixture(t);
+  const goal = (await f.create()).output;
+  const [plan] = (await f.schedules(goal.goalId)).items;
+  const notifications = [];
+  const edit = goalScheduleEditor(
+    f.storage,
+    {
+      ...f.conversations,
+      async deliver(ctx, input) {
+        notifications.push(input);
+        return f.conversations.deliver(ctx, input);
+      },
+    },
+    f.scheduler,
+  );
+  const save = (patch, expectedVersion = plan.version) =>
+    edit(context, plan.scheduleId, { expectedVersion, patch });
+  await assert.rejects(save({ timezone: 'Invalid/Zone' }), { code: 'invalid_request' });
+  await assert.rejects(
+    save({ instruction: 'Replaced', rule: { kind: 'cron', expression: 'not-a-cron' } }),
+    { code: 'invalid_request' },
+  );
+  await assert.rejects(save({ target: null }), { code: 'invalid_request' });
+  assert.equal((await save({ instruction: plan.instruction })).version, plan.version);
+  assert.equal(notifications.length, 0);
+  const rule = { kind: 'cron', expression: '10 11 * * 1-5' };
+  const preview = { rule, timezone: 'Asia/Tokyo' };
+  const projected = await edit(context, plan.scheduleId, {
+    expectedVersion: plan.version,
+    preview,
+  });
+  assert.equal(projected.upcoming.length, 3);
+  assert.ok(projected.upcoming.every((value) => value.endsWith('T02:10:00.000Z')));
+  assert.equal(notifications.length, 0);
+  assert.deepEqual(await f.scheduler.get(context, plan.scheduleId), plan);
+  await assert.rejects(
+    edit(context, plan.scheduleId, {
+      expectedVersion: plan.version,
+      preview,
+      patch: { state: 'paused' },
+    }),
+    { code: 'invalid_request' },
+  );
+  const saved = await save({
+    ...preview,
+    state: 'paused',
+    instruction: 'Only check the release notes.',
+  });
+  assert.equal(saved.timezone, 'Asia/Tokyo');
+  assert.equal(saved.version, plan.version + 1);
+  for (const key of [
+    'target',
+    'sessionPolicy',
+    'missedFirePolicy',
+    'startWindowSeconds',
+    'lastFiredAt',
+  ])
+    assert.deepEqual(saved[key], plan[key]);
+  await assert.rejects(save({ state: 'active' }), { code: 'conflict' });
+  assert.equal(notifications.length, 2);
+  assert.equal(
+    notifications.every((item) => item.wake === 'next' && item.trigger.kind === 'platform'),
+    true,
+  );
+  assert.deepEqual(
+    new Set(notifications.map((item) => item.conversationId)),
+    new Set([goal.homeConversationId, plan.source.conversationId]),
+  );
+  const text = notifications[0].text;
+  for (const expected of [
+    plan.scheduleId,
+    plan.rule.expression,
+    rule.expression,
+    saved.instruction,
+  ])
+    assert.ok(text.includes(expected));
+  await f.restart();
+  const reloaded = await f.scheduler.get(context, plan.scheduleId);
+  assert.equal(reloaded.instruction, saved.instruction);
+  assert.deepEqual(reloaded.rule, rule);
+  assert.equal(reloaded.timezone, 'Asia/Tokyo');
+  assert.equal(reloaded.state, 'paused');
+  assert.equal(f.deliveries.length, 0);
+});
+
 test('restart and ordinary edits neither resurrect deleted plans nor overwrite user instructions', async (t) => {
   const f = await fixture(t);
   const goal = (await f.create()).output;
@@ -294,4 +384,90 @@ test('built-in schedules follow the display language and preserve the live sched
   assert.equal((await live(chat)).instruction, chat.instruction);
   assert.equal((await live(checkin)).instruction, checkin.instruction);
   assert.deepEqual(await live(review), edited);
+});
+
+test('goal schedule history is scoped, immutable, paged by trigger and excludes unrelated turns', async (t) => {
+  const f = await fixture(t);
+  const goal = (await f.create()).output;
+  const [first, second] = (await f.schedules(goal.goalId)).items;
+  const routing = createScheduledConversationRouting(f.storage, f.conversations);
+  const fire = async (plan, i) => {
+    const plannedAt = new Date(Date.UTC(2026, 3, 1, i)).toISOString();
+    const requestId = 'schedule:' + plan.scheduleId + ':' + plannedAt;
+    await routing.dispatch(context, {
+      ...plan,
+      requestId,
+      plannedAt,
+      scheduleVersion: plan.version,
+      instruction: 'Check ' + i,
+    });
+  };
+  for (let i = 0; i < 12; i++) await fire(first, i);
+  await fire(second, 16);
+  const conversationId = first.source.conversationId;
+  await f.conversations.enqueueBackground(context, {
+    conversationId,
+    clientMessageId: 'other',
+    text: 'Other',
+    trigger: { kind: 'platform', sourceId: 'other', summary: 'Other' },
+    policy: { sessionPolicy: 'reuse' },
+  });
+  // Supply a recorded failed execution without dispatching a native executor.
+  await f.storage.transaction(context, async (tx) => {
+    const [row] = await tx.conversationRows({
+      kind: 'work',
+      conversationId,
+      clientMessageId: 'schedule:' + first.scheduleId + ':2026-04-01T11:00:00.000Z',
+    });
+    const runId = 'example-failure';
+    const run = {
+      conversationId,
+      runId,
+      sessionId: 'example',
+      trigger: row.value.trigger,
+      status: 'failed',
+      failureReason: 'model_rate_limited',
+      messages: [],
+      startedAt: '2026-04-01T11:00:02.000Z',
+      endedAt: '2026-04-01T11:01:02.000Z',
+    };
+    await tx.put('conversation-run-details', {
+      id: runId,
+      expectedRevision: null,
+      value: { run, events: [] },
+    });
+    await tx.put('conversation-work', {
+      id: row.id,
+      expectedRevision: row.revision,
+      value: {
+        ...row.value,
+        phase: 'settled',
+        view: { ...row.value.view, state: 'failed', runId },
+      },
+    });
+  });
+  const page = await goalScheduleRuns(f.storage, context, first);
+  assert.equal(page.items[0].failureReason, 'model_rate_limited');
+  assert.equal(page.items[0].state, 'failed');
+  assert.equal(page.items[0].endedAt, '2026-04-01T11:01:02.000Z');
+  assert.equal(page.items.length, 10);
+  assert.equal(page.items[0].conversationId, conversationId);
+  assert.match(page.items[0].input, /Check 11$/);
+  assert.equal(
+    page.items.some((item) => item.state === 'succeeded'),
+    false,
+  );
+  assert.ok(page.nextCursor);
+  await assert.rejects(goalScheduleRuns(f.storage, context, second, page.nextCursor), {
+    code: 'invalid_request',
+  });
+  await assert.rejects(goalScheduleRuns(f.storage, { ...context, principalId: 'other' }, first), {
+    code: 'not_found',
+  });
+  await f.restart();
+  const older = await goalScheduleRuns(f.storage, context, first, page.nextCursor);
+  assert.equal(older.items.length, 2);
+  assert.match(older.items[1].input, /Check 0$/);
+  assert.equal(older.nextCursor, undefined);
+  assert.equal((await goalScheduleRuns(f.storage, context, second)).items.length, 1);
 });

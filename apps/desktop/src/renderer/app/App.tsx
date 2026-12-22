@@ -73,7 +73,14 @@ import {
 } from '../pages/goals/goal-updates.js';
 import { GoalTaskDetailPanel } from '../pages/goals/task-progress-timeline.js';
 import { dataScopeKey } from '@hi-harness/contracts';
-import { GoalRules, GoalTaskPreviewList, GoalTasks } from '../pages/goals/goal-detail.js';
+import { GoalEditDialog } from '../pages/goals/goal-edit-dialog.js';
+import type { GoalEditResult } from '@hi-harness/client-sdk';
+import {
+  deliveryWarning,
+  GoalRules,
+  GoalTaskPreviewList,
+  GoalTasks,
+} from '../pages/goals/goal-detail.js';
 import { ItemsPage } from '../pages/goals/items-page.js';
 import { GoalActions, GoalPage } from '../pages/goals/goal-page.js';
 import { GoalStatusChip } from '../pages/goals/goal-status-chip.js';
@@ -327,6 +334,7 @@ function mergeGoalProgressItems(
 }
 
 function GoalRuntimeDetail({
+  agentName,
   versions,
   latestDelta,
   goalId,
@@ -341,6 +349,7 @@ function GoalRuntimeDetail({
   onActiveTaskTitleChange,
   restoreTask,
 }: {
+  agentName: string;
   goalId: string;
   goalTitle: string;
   versions: ReturnType<typeof useGoalVersions>;
@@ -717,6 +726,7 @@ function GoalRuntimeDetail({
         <FeedbackToast tone="danger">{t('settings.App.couldNotRefreshShowingThe')}</FeedbackToast>
       )}
       <GoalTaskPreviewList
+        agentName={agentName}
         tasks={tasks.items}
         counts={counts.loading || counts.failed ? undefined : counts.items}
         loading={tasks.loading}
@@ -1349,6 +1359,7 @@ function PersonalAgentApp({
   const manualGoal = ui.ideas.find(
     (idea) => idea.placements.includes('create') && idea.form === 'goal',
   );
+  const [editingGoal, setEditingGoal] = useState<{ id: string; scope: string }>();
   const [endingGoalId, setEndingGoalId] = useState('');
   const [composerDrafts] = useState(() => new ConversationDrafts());
   const [mainDraft, setMainDraft] = useState<MainDraftRequest | undefined>(() =>
@@ -1752,13 +1763,14 @@ function PersonalAgentApp({
           ? { onManage: () => setGoalManaging(true) }
           : { onOpenChat: () => openGoalChat(goal) })}
         onEdit={() => {
-          void client.goalDraft(goal.goalId).then(
-            (draft) => composeMainDraft(draft.text),
-            () => setGoalActionError(t('settings.App.couldNotLoadGoalDetails')),
-          );
+          setGoalActionError('');
+          setEditingGoal({ id: goal.goalId, scope: connectionScope });
         }}
         onToggle={() => void updateGoalState(goal, goal.state === 'paused' ? 'active' : 'paused')}
-        onEnd={() => setEndingGoalId(goal.goalId)}
+        onEnd={() => {
+          setGoalActionError('');
+          setEndingGoalId(goal.goalId);
+        }}
       />
     );
   }
@@ -1766,6 +1778,15 @@ function PersonalAgentApp({
     navigateChatTarget({ kind: 'goal', goalId: goal.goalId, title: goal.title });
     if (request) setAdditions((pending) => [...pending, { goalId: goal.goalId, text: request }]);
     show('chat');
+  }
+  function acceptGoalUpdate(updated: GoalEditResult<FullGoal>) {
+    const apply = (current: readonly GoalSummary[]) =>
+      current.map((item) =>
+        item.goalId === updated.goalId && item.revision <= updated.revision ? updated : item,
+      );
+    setGoals(apply);
+    setExtraGoals(apply);
+    setGoalActionError(deliveryWarning(updated));
   }
   async function updateGoalState(goal: GoalSummary, state: 'active' | 'paused' | 'cancelled') {
     if (goalUpdatePending.current) return;
@@ -1775,11 +1796,7 @@ function PersonalAgentApp({
     try {
       const updated = await client.setGoalState(goal.goalId, state, goal.revision);
       if (state === 'cancelled') setEndingGoalId('');
-      setGoals((current) =>
-        current.map((item) =>
-          item.goalId === updated.goalId && item.revision <= updated.revision ? updated : item,
-        ),
-      );
+      acceptGoalUpdate(updated);
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
       setGoalActionError(
@@ -1911,7 +1928,8 @@ function PersonalAgentApp({
       window.removeEventListener('hh-unread-changed', receiveUnread);
     };
   }, []);
-  useEffect(() => setGoalActionError(''), [selectedId, endingGoalId]);
+  useEffect(() => setGoalActionError(''), [selectedId]);
+  useEffect(() => setEditingGoal(undefined), [connectionScope]);
   useEffect(() => setGoalManaging(false), [selectedId]);
   useEffect(() => {
     const onHash = () => navigate(pageFromHash());
@@ -2673,6 +2691,7 @@ function PersonalAgentApp({
               </>
             )}
             <GoalRuntimeDetail
+              agentName={agentName}
               key={selectedGoal.goalId}
               goalId={selectedGoal.goalId}
               goalTitle={selectedGoal.title}
@@ -2713,12 +2732,28 @@ function PersonalAgentApp({
         )}
       </OverlayPresence>
       <OverlayPresence>
+        {editingGoal?.scope === connectionScope && (
+          <GoalEditDialog
+            key={editingGoal.id}
+            goalId={editingGoal.id}
+            onClose={() => setEditingGoal(undefined)}
+            onSaved={(updated) => {
+              acceptGoalUpdate(updated);
+              setEditingGoal(undefined);
+            }}
+          />
+        )}
+      </OverlayPresence>
+      <OverlayPresence>
         {endingGoal && (
           <Drawer
             title={t('settings.App.endGoal')}
             className="prd-dialog goal-form-dialog"
             onClose={() => {
-              if (!goalUpdatePending.current) setEndingGoalId('');
+              if (!goalUpdatePending.current) {
+                setEndingGoalId('');
+                setGoalActionError('');
+              }
             }}
           >
             <p>
@@ -2728,7 +2763,14 @@ function PersonalAgentApp({
             </p>
             {goalActionError && <FeedbackToast tone="danger">{goalActionError}</FeedbackToast>}
             <div className="detail-actions">
-              <button className="pill" disabled={goalUpdating} onClick={() => setEndingGoalId('')}>
+              <button
+                className="pill"
+                disabled={goalUpdating}
+                onClick={() => {
+                  setEndingGoalId('');
+                  setGoalActionError('');
+                }}
+              >
                 {t('settings.App.back')}
               </button>
               <button
