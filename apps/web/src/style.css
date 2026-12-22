@@ -650,14 +650,18 @@ dd {
 .chat-markdown li + li {
   margin-top: 4px;
 }
-.chat-markdown .task-list-item {
+.chat-markdown ul > .task-list-item {
   list-style: none;
 }
 .chat-markdown input[type='checkbox'] {
   width: 1em;
   height: 1em;
-  margin-inline: -1.5em 0.25em;
+  margin-inline: 0 0.25em;
   vertical-align: -0.12em;
+}
+.chat-markdown ul > .task-list-item > input[type='checkbox'],
+.chat-markdown ul > .task-list-item > p > input[type='checkbox'] {
+  margin-inline-start: -1.5em;
 }
 .chat-markdown blockquote {
   padding-inline-start: 12px;

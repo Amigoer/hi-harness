@@ -115,10 +115,16 @@ const MarkdownBody = memo(function MarkdownBody({ source }: { source: string }) 
             (index + 1) +
             (occurrence > 1 ? '-' + occurrence : ''),
           handlers: {
-            html: (_, { value }) =>
-              /^<br\s*\/?>$/i.test(value)
-                ? { type: 'element', tagName: 'br', properties: {}, children: [] }
-                : { type: 'text', value },
+            html: (_, { value }) => {
+              // CommonMark groups a standalone break and the following lines as one HTML block.
+              const parts = value.split(/^([ \t]*<br[ \t]*\/?>[ \t]*)(?=\r?$)/im);
+              if (parts[0] !== '') return { type: 'text', value };
+              return parts.map((part: string, index: number) =>
+                index % 2
+                  ? { type: 'element', tagName: 'br', properties: {}, children: [] }
+                  : { type: 'text', value: part },
+              );
+            },
             // A streamed image with no closing parenthesis is still a text node.
             text: (_, { value }) => ({
               type: 'text',

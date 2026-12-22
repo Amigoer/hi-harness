@@ -256,7 +256,7 @@ const Block = memo(
                   color: theme.colors.inkStrong,
                 }}
               >
-                {` ${tok.value} `}
+                {tok.value}
               </Text>
             );
           }

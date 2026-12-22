@@ -52,6 +52,11 @@ test('host file references preserve names, Unicode, spaces and source lines with
   assert.equal(parse('[Note](reports/week.pdf)').kind, 'file');
   assert.equal(parse('[Note](file:///Users/demo/report.pdf)').path, '/Users/demo/report.pdf');
   assert.equal(parse('[Note](C:/docs/readme.md)').kind, 'file');
+  for (const url of ['file:///C:/docs/readme.md', 'file://localhost/C:/docs/readme.md']) {
+    const file = parse('[Note](' + url + ')');
+    const artifact = { path: 'C:\\docs\\readme.md' };
+    assert.equal(linkedArtifact(file.path, [artifact]), artifact);
+  }
   assert.equal(parse('`[Note](/private/file)`').kind, 'code');
   assert.equal(
     parse('[Help](https://example.test/guide_(iOS))').url,
@@ -127,6 +132,16 @@ test('native chat keeps nested formatting, line breaks, URLs and literal code di
       .join(''),
     '*raw*',
   );
+});
+
+test('ordered tasks keep both numbering and task state in mixed lists', () => {
+  const [list] = parseMarkdownBlocks('3. [x] ready\n4. ordinary\n5. [ ] next\n   - [ ] child');
+  assert.deepEqual(
+    list.items.map((item) => item.marker),
+    ['3. ☑', '4.', '5. ☐'],
+  );
+  assert.equal(list.items[2].blocks[1].items[0].marker, '☐');
+  assert.deepEqual(tokenizeInline('`one  two`'), [{ kind: 'code', value: 'one  two' }]);
 });
 
 test('loose task paragraphs use one marker and keep literal brackets and nested blocks', () => {

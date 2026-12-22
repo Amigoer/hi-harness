@@ -1066,15 +1066,19 @@ button .hh-loading {
 .message-markdown li > p {
   margin: 5px 0;
 }
-.message-markdown .task-list-item {
+.message-markdown ul > .task-list-item {
   list-style: none;
 }
 .message-markdown .task-list-item input[type='checkbox'] {
   width: 1em;
   height: 1em;
-  margin-inline: -1.5em 0.25em;
+  margin-inline: 0 0.25em;
   vertical-align: -0.12em;
   accent-color: var(--ink);
+}
+.message-markdown ul > .task-list-item > input[type='checkbox'],
+.message-markdown ul > .task-list-item > p > input[type='checkbox'] {
+  margin-inline-start: -1.5em;
 }
 .message-markdown a {
   color: var(--blue);

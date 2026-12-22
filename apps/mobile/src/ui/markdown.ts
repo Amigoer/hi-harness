@@ -61,16 +61,14 @@ function blocksFromTokens(tokens: Token[]): MarkdownBlock[] {
         blocks.push({ type: 'blockquote', raw: token.raw, blocks: blocksFromTokens(token.tokens) });
         break;
       case 'list': {
-        const items = token.items.map((item, i) => ({
-          marker: item.task
-            ? item.checked
-              ? '☑'
-              : '☐'
-            : token.ordered
-              ? Number(token.start) + i + '.'
-              : '•',
-          blocks: blocksFromTokens(item.tokens),
-        }));
+        const items = token.items.map((item, i) => {
+          const number = token.ordered ? Number(token.start) + i + '.' : '';
+          const checkbox = item.task ? (item.checked ? '☑' : '☐') : '';
+          return {
+            marker: [number, checkbox].filter(Boolean).join(' ') || '•',
+            blocks: blocksFromTokens(item.tokens),
+          };
+        });
         blocks.push({ type: 'list', raw: token.raw, items });
         break;
       }
@@ -139,7 +137,9 @@ function linkToken(token: Tokens.Link): InlineToken {
       : plain;
   }
   try {
-    const local = raw.replace(/^file:\/\/(?=\/[^/])/i, '');
+    const local = raw.replace(/^file:\/\/(?:localhost)?(\/[^/].*)$/i, (_, pathname: string) =>
+      pathname.replace(/^\/([a-z]:\/)/i, '$1'),
+    );
     const path = decodeURIComponent(local).replace(/\\/g, '/');
     if (/^(?:\/\/|\/v1\/|#)|[\x00-\x1f\x7f]/.test(path)) return plain;
     if (/^[a-z][a-z+.\d-]*:/i.test(path) && !/^[a-z]:\//i.test(path)) return plain;

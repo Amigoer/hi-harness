@@ -10,7 +10,7 @@ pnpm --filter @hi-harness/web dev
 
 Deploy the contents of `apps/web/dist/site/` to a trusted HTTPS origin. Serve the directory with a trailing slash and keep its assets together. The browser must support WebCrypto Ed25519 and X25519, IndexedDB and non-exportable signing keys. Serve the Web application from an origin you trust to deliver the client code. Never put Hub credentials in the bundle. Image previews need `blob:` in `img-src`.
 
-Assistant replies preserve spaces in inline code. Footnote references and return links stay within their reply, including repeated references and labels ending in a number.
+Assistant replies preserve spaces in inline code and render standalone `<br>` lines as breaks. Numbered tasks keep their list numbers alongside read-only checkboxes. Footnote references and return links stay within their reply, including repeated references and labels ending in a number.
 
 ## Pair and reconnect
 

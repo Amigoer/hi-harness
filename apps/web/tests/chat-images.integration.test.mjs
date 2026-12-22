@@ -96,6 +96,14 @@ test('assistant bubbles render GFM while user input and code remain literal', ()
   assert.doesNotMatch(user, /<table|<strong>|<a |<h6>/);
 });
 
+test('standalone breaks stay visible before prose without enabling arbitrary HTML', () => {
+  const text = '<br>\n<BR />\nnext\n\n<br class="ignored">\n\n`<br>`';
+  const html = renderToStaticMarkup(createElement(MessageBubble, { role: 'assistant', text }));
+  assert.match(html, /<br\/>\s*<br\/>\s*next/);
+  assert.match(html, /&lt;br class=/);
+  assert.match(html, /<code>&lt;br&gt;<\/code>/);
+});
+
 test('footnote navigation and accessible labels stay within each reply', () => {
   const reply = () =>
     createElement(MessageBubble, { role: 'assistant', text: 'Note[^a]\n\n[^a]: Details' });

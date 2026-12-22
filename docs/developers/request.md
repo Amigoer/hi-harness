@@ -28,7 +28,7 @@ For runtimes that accept image blocks or image links, a turn can include up to e
 
 Desktop, Web and mobile render Markdown in assistant replies. They preserve line breaks in prose and support six heading levels, bold, italics, strikethrough, quotes, horizontal rules, nested lists, read-only task lists, aligned tables, HTTP(S) links and inline or fenced code. On mobile, link labels support inline formatting, and an escaped pipe in a table code span displays as a single pipe. User messages keep their original formatting characters. Raw HTML does not run.
 
-For example, send this as the assistant reply to check numbering and task states. The first item starts at 3. The nested items show a checked and an unchecked box. The link opens the guide, and the inline code keeps its asterisks and both spaces.
+For example, send this as the assistant reply to check numbering and task states. The first item starts at 3. The last item shows both the number 4 and an unchecked box. The nested items show a checked and an unchecked box. The link opens the guide, and the inline code keeps its asterisks and both spaces.
 
 ```md
 3. Review **changes**
@@ -36,7 +36,7 @@ For example, send this as the assistant reply to check numbering and task states
 
    - [ ] Check `**literal  text**`
 
-4. Publish
+4. [ ] Publish
 
 [docs]: https://example.org/guide
 ```
