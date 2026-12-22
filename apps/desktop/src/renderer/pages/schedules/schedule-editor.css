@@ -91,6 +91,7 @@
   color: var(--muted);
 }
 .calendar-form {
+  container-type: inline-size;
   display: flex;
   flex: 1;
   min-height: 0;
@@ -156,7 +157,7 @@
   color: var(--muted);
   font-size: 13px;
 }
-.calendar-form :is(select, input) {
+.calendar-form input[type='number'] {
   border: 1px solid var(--control-edge);
   color: var(--ink);
   font: inherit;
@@ -169,11 +170,11 @@
   width: fit-content;
   font-variant-numeric: tabular-nums;
 }
-.calendar-form :is(select, input):hover,
+.calendar-form input[type='number']:hover,
 .time-choice:hover {
   border-color: var(--muted);
 }
-.calendar-form select {
+.calendar-form .ui-select {
   width: min(194px, 100%);
   cursor: pointer;
 }
@@ -187,7 +188,7 @@
   gap: 8px;
   align-items: center;
 }
-.calendar-times :is(input[type='number'], select) {
+.calendar-times :is(input[type='number'], .ui-select) {
   width: 95px;
 }
 .time-choice {
@@ -198,7 +199,7 @@
   max-width: 100%;
   height: 34px;
 }
-.calendar-form .time-choice button,
+.calendar-form .time-choice > button,
 .calendar-form .next-time {
   display: inline-flex;
   align-items: center;
@@ -217,7 +218,7 @@
   width: 14px;
   height: 14px;
 }
-.calendar-form .time-choice button:hover,
+.calendar-form .time-choice > button:hover,
 .calendar-form .next-time:hover {
   background: var(--hover);
   color: var(--ink);
@@ -333,25 +334,42 @@
   color: var(--blue);
   margin-left: 8px;
 }
-.time-choice .clock-field {
-  display: inline-flex;
-  align-items: center;
-  min-width: 0;
-  padding-inline-end: 6px;
-  color: var(--ink);
+.calendar-form .hh-date-input {
+  max-width: 100%;
+  width: 150px;
 }
-@supports selector(input::-webkit-calendar-picker-indicator) {
-  .clock-field > svg {
-    display: none;
-  }
-}
-.calendar-form .time-choice input {
+.calendar-form .time-choice .hh-date-input {
+  width: 96px;
+  height: 32px;
   border: 0;
-  height: 30px;
-  padding: 0 6px 0 9px;
+  box-shadow: none;
+  background: transparent;
+}
+.calendar-form .time-choice .hh-date-input-value {
+  height: 32px;
+  border: none;
+  background: transparent;
+}
+dialog.drawer[open].prd-dialog.schedule-detail-dialog:has(.calendar-form) {
+  width: min(560px, var(--hh-dialog-available-width));
+  height: auto;
+  overflow: hidden;
+}
+.schedule-detail-dialog.drawer > .detail-panel:has(.calendar-form) {
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(var(--hh-dialog-available-height) - 2px);
+}
+.schedule-detail-dialog .calendar-form {
+  flex: 1 1 auto;
 }
 .schedule-detail-dialog .calendar-body {
-  max-height: 48vh;
+  flex: 1 1 auto;
+}
+.schedule-detail dd code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .schedule-detail-dialog .schedule-editor-state {
   justify-content: flex-end;

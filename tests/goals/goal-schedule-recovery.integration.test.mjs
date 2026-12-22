@@ -94,6 +94,9 @@ async function fixture(t, hooks = {}) {
   return {
     root,
     deliveries,
+    get workspace() {
+      return workspace;
+    },
     get storage() {
       return storage;
     },
@@ -234,6 +237,7 @@ test('manual schedule edits use the original conversation and never dispatch wor
       },
     },
     f.scheduler,
+    f.workspace,
   );
   const save = (patch, expectedVersion = plan.version) =>
     edit(context, plan.scheduleId, { expectedVersion, patch });
@@ -470,4 +474,150 @@ test('goal schedule history is scoped, immutable, paged by trigger and excludes 
   assert.match(older.items[1].input, /Check 0$/);
   assert.equal(older.nextCursor, undefined);
   assert.equal((await goalScheduleRuns(f.storage, context, second)).items.length, 1);
+});
+
+test('timezone edits re-render only intact check-in templates', async (t) => {
+  const f = await fixture(t, { displayLanguage: () => 'zh-CN' });
+  const goal = (await f.create()).output;
+  const plan = (await f.schedules(goal.goalId)).items.find((p) =>
+    p.instruction.startsWith('【Goal 事件与待办巡检】'),
+  );
+  const edit = goalScheduleEditor(f.storage, f.conversations, f.scheduler, f.workspace);
+  const update = (p, patch) => edit(context, p.scheduleId, { expectedVersion: p.version, patch });
+  const moved = await update(plan, { timezone: 'Pacific/Honolulu' });
+  assert.match(moved.instruction, /按计划时区 Pacific\/Honolulu/);
+  assert.equal(moved.instruction.replace('Pacific/Honolulu', plan.timezone), plan.instruction);
+  const custom = await update(moved, {
+    instruction: moved.instruction + '\nOnly report new issues.',
+  });
+  assert.equal((await update(custom, { timezone: 'UTC' })).instruction, custom.instruction);
+});
+
+test('Main-created schedules use their goal target for display, notification and run history', async (t) => {
+  const f = await fixture(t);
+  const goal = (await f.create()).output;
+  const target = await f.conversations.goal(context, { goalId: goal.goalId, title: goal.title });
+  const plan = await f.scheduler.create(context, {
+    operationId: 'retarget',
+    source: { conversationId: goal.homeConversationId },
+    rule: { kind: 'interval', seconds: 60 },
+    timezone: 'UTC',
+    instruction: 'Review delivery progress',
+    missedFirePolicy: 'once',
+  });
+  const notices = [];
+  const edit = goalScheduleEditor(
+    f.storage,
+    {
+      ...f.conversations,
+      async deliver(ctx, input) {
+        notices.push(input.conversationId);
+        return f.conversations.deliver(ctx, input);
+      },
+    },
+    f.scheduler,
+    f.workspace,
+  );
+  const save = (p) =>
+    edit(context, p.scheduleId, {
+      expectedVersion: p.version,
+      patch: { instruction: 'Read the notes.' },
+    });
+  await assert.rejects(save(plan), { code: 'not_found' });
+  await assert.rejects(
+    goalScheduleRuns(f.storage, context, { ...plan, target: { type: 'decision' } }),
+    { code: 'not_found' },
+  );
+  const moved = await f.scheduler.update(context, plan.scheduleId, plan.version, {
+    target: { type: 'goal_session', id: goal.goalSessionId },
+  });
+  const saved = await save(moved);
+  assert.deepEqual(notices.sort(), [goal.homeConversationId, target.conversationId].sort());
+  const list = await f.scheduler.list(context, {
+    goalId: goal.goalId,
+    state: 'all',
+    limit: 100,
+    groupForDisplay: true,
+  });
+  assert.ok(list.items.some((p) => p.scheduleId === plan.scheduleId));
+  const plannedAt = new Date().toISOString();
+  await createScheduledConversationRouting(f.storage, f.conversations).dispatch(context, {
+    ...saved,
+    requestId: 'schedule:' + saved.scheduleId + ':' + plannedAt,
+    plannedAt,
+    scheduleVersion: saved.version,
+  });
+  const page = await goalScheduleRuns(f.storage, context, saved);
+  assert.equal(page.items[0]?.conversationId, target.conversationId);
+});
+
+test('goal edits preserve delivery order, reject oversized titles and close writes after cancellation', async (t) => {
+  const f = await fixture(t);
+  const goal = (await f.create()).output;
+  const existing = await f.conversations.goal(context, { goalId: goal.goalId, title: goal.title });
+  const title = 'X'.repeat(121);
+  const input = { goalId: goal.goalId, expectedRevision: goal.revision };
+  assert.equal((await f.updateGoal({ ...input, patch: { title } })).output.error, 'invalid_input');
+  assert.equal(
+    (await f.conversations.goal(context, { goalId: goal.goalId, title })).conversationId,
+    existing.conversationId,
+  );
+  const gate = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  const notices = [];
+  const desktop = createDesktopGoals(
+    f.storage,
+    {
+      ...f.conversations,
+      async deliver(ctx, msg) {
+        if (msg.conversationId === existing.conversationId) notices.push(msg.text);
+        return f.conversations.deliver(ctx, msg);
+      },
+    },
+    f.workspace,
+    {
+      async onGoalChanged() {
+        entered.resolve();
+        await gate.promise;
+      },
+    },
+  );
+  const first = desktop(context).updateGoal({ ...input, patch: { title: 'B'.repeat(120) } });
+  await entered.promise;
+  const next = desktop(context).updateGoal({
+    ...input,
+    expectedRevision: goal.revision + 1,
+    patch: { title: 'Changed again' },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  gate.resolve();
+  const [a, b] = await Promise.all([first, next]);
+  assert.equal(a.isError || b.isError, false);
+  assert.equal(notices.length, 2);
+  assert.match(notices[0], /B{120}/);
+  assert.match(notices[1], /Changed again/);
+  const cancelled = (
+    await f.updateGoal({
+      ...input,
+      expectedRevision: b.output.revision,
+      patch: { state: 'cancelled' },
+    })
+  ).output;
+  assert.equal(cancelled.state, 'cancelled');
+  assert.equal(
+    (
+      await f.updateGoal({
+        ...input,
+        expectedRevision: cancelled.revision,
+        patch: { description: 'Updated' },
+      })
+    ).isError,
+    true,
+  );
+  const task = await desktop(context).editTask(
+    'create',
+    { goalId: goal.goalId },
+    { title: 'New task', worker: 'human', description: 'Read notes', checkAt: null, dueAt: null },
+  );
+  assert.equal(task.output.error, 'conflict');
 });

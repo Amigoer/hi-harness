@@ -845,9 +845,11 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
               }
             : (current.confirmation ?? null);
 
-        const doneWhenList = patch.doneWhen
-          ? applyStringListEdits(current.doneWhen, patch.doneWhen)
-          : current.doneWhen;
+        const doneWhenList = !patch.doneWhen
+          ? current.doneWhen
+          : 'set' in patch.doneWhen
+            ? patch.doneWhen.set
+            : applyStringListEdits(current.doneWhen, patch.doneWhen);
         if (!doneWhenList) return { status: 'invalid_item_number' };
 
         const dependsOnList = patch.dependsOn ?? current.dependsOn;

@@ -107,10 +107,44 @@ test('a task outside a goal notifies only its owner on a real change and retries
   await notify(before);
   assert.equal(calls.length, 0);
   const result = await notify({ ...before, state: 'done', revision: 2 });
-  assert.equal(result.notificationWarnings.length, 1);
+  assert.deepEqual(result.notificationWarnings, ['conversation_delivery_unconfirmed']);
+  assert.deepEqual(result.notificationUnconfirmed, ['conversation']);
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[0], calls[1]);
   assert.equal(calls[0].conversationId, before.conversationId);
   assert.equal(calls[0].wake, 'next');
   assert.equal(calls[0].trigger.kind, 'platform');
+});
+
+test('a slow first delivery cannot be overtaken by the next edit to that session', async () => {
+  const gate = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const seen = [];
+  const service = {
+    goal: async () => ({ conversationId: 'goal' }),
+    async deliver(ctx, msg) {
+      if (msg.conversationId !== 'goal') return;
+      if (ctx.requestId === 'B') {
+        started.resolve();
+        await gate.promise;
+      }
+      seen.push(ctx.requestId);
+    },
+  };
+  const send = (before, title) =>
+    notifyGoalEdit(
+      service,
+      { requestId: title },
+      { goalId: 'g', homeConversationId: 'main', title: before },
+      'goals_edit',
+      { patch: { title } },
+      { title, goalId: 'g' },
+    );
+  const first = send('A', 'B');
+  await started.promise;
+  const second = send('B', 'C');
+  await new Promise((resolve) => setImmediate(resolve));
+  gate.resolve();
+  await Promise.all([first, second]);
+  assert.deepEqual(seen, ['B', 'C']);
 });

@@ -78,12 +78,17 @@ export function TaskEditor({
   const { title, description, state, worker, dependsOn, checkAt, dueAt } = fields;
   const [criteria, setCriteria] = useState<string[]>([]);
   function change(patch: Partial<TaskFields>) {
+    if (patch.dependsOn && dependencyError) {
+      setError('');
+      setDependencyError(false);
+    }
     const next = { ...fields, ...patch };
     setFields(next);
     if (task) drafts?.set(task.taskId, { original: task, fields: next });
   }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [dependencyError, setDependencyError] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirming, setConfirming] = useState(false);
   async function submit(remove = false) {
@@ -102,7 +107,9 @@ export function TaskEditor({
               });
       onSaved(result);
     } catch (cause) {
+      setDependencyError(cause instanceof Error && cause.message === 'invalid_dependency');
       setError(taskEditFailure(cause));
+      if (confirming) throw cause;
     } finally {
       setBusy(false);
     }
@@ -144,7 +151,7 @@ export function TaskEditor({
           { value: 'human', label: t('desktop.task.assigneeHuman') },
           { value: 'agent', label: t('desktop.task.assigneeAgent') },
         ]}
-        disabled={busy}
+        disabled={busy || task?.state === 'awaiting_confirmation'}
         onChange={(value) => change({ worker: value as Task['worker'] })}
       />
       {task && (

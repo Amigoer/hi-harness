@@ -639,3 +639,23 @@ dialog.drawer.content-dialog.goal-new-dialog[open] {
   gap: var(--hh-space-2);
   align-items: start;
 }
+
+.goal-rules > h3 {
+  margin: 22px 0 8px;
+}
+.goal-rules > .goal-add-task,
+.goal-edit-rules .goal-add-task {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding-block: 8px;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.goal-rules > .goal-add-task:hover {
+  color: var(--ink);
+}
+.goal-rules > .goal-add-task svg {
+  width: 15px;
+  height: 15px;
+}

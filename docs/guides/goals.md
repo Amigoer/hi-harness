@@ -6,9 +6,9 @@ When the assistant retries the same task creation call after a lost reply, it ge
 
 ## Inspect or add a task
 
-Select a goal in **Goals**. In **Tasks**, open a row to review the details or choose **Add task**. New tasks default to you. To delegate, select the assistant below the title. Set deadlines, reminders and prerequisites there. Add each completion criterion on its own numbered line. When editing prerequisites, select the tasks that must finish first, choose **Apply**, then **Save** the task. Marking a task complete asks for confirmation.
+Open **Goals**, select the goal, then use its details menu and choose **View rules, tasks, and schedules**. Under **Tasks**, expand an existing task to inspect its description and completion conditions. Use **Add task** to record another action.
 
-Select the goal title or description to edit it in place, then choose **Save**. If you have made no changes, clicking outside the editor closes it. In **Tracking rules**, use the pencil on a row or select **Add rule** below the list. To change the name, description and multiple rules together, choose **Edit goal** from the goal row’s **…** menu. If another window changed the goal, keep a copy of your draft before reopening it. If the change was saved but delivery is uncertain, check the goal conversation before trying again.
+Choose **Edit goal** from the goal row’s **…** menu to update the title, description and tracking rules together. Titles can contain up to 120 characters. If delivery is uncertain after saving, check the goal conversation before trying again.
 
 An in-progress assistant task shows its current step below the title. For example, a registration task can show that a template number is waiting for the original notice. Once verified, the assistant updates the same task with the confirmed number.
 
@@ -30,4 +30,4 @@ Before the assistant marks a goal achieved, it checks for open, in-progress and 
 
 ## Pause or finish tracking
 
-Open the goal row’s **…** menu. Choose **Pause tracking** if you plan to return. Work already in progress may finish. **End goal** stops tracking without marking the goal achieved. To find a saved update, open **Progress** and filter by goal. See the [illustrated first goal](first-goal.md).
+Open the goal row’s **…** menu. Choose **Pause tracking** when you plan to return. Pausing holds future goal follow-up; an action already running may still finish. Use **End goal** when you want to stop tracking that goal. For a saved update, open **Tasks** and look under **Updates**. See the [illustrated first goal](first-goal.md).

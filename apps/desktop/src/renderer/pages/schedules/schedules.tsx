@@ -174,8 +174,10 @@ function ScheduleDetails({
   const state = scheduleDisplayState(schedule);
   const label = inline && defaultScheduleLabel(schedule.instruction);
   const [title, ...instruction] = schedule.instruction.trim().split('\n');
-  const canEdit =
-    schedule.source.goalId && (schedule.state === 'active' || schedule.state === 'paused');
+  const hasGoal = schedule.target
+    ? schedule.target.type === 'goal_session'
+    : !!schedule.source.goalId;
+  const canEdit = hasGoal && (schedule.state === 'active' || schedule.state === 'paused');
   function startEditing() {
     setEditing(schedule);
     setNotice(undefined);
@@ -220,7 +222,11 @@ function ScheduleDetails({
     <>
       {notice && (
         <FeedbackToast event={notice} onDismiss={() => setNotice(undefined)}>
-          {t(notice.warning ? 'desktop.items.notifyFailed' : 'settings.scheduleEdit.saved')}
+          {t(
+            notice.warning
+              ? 'settings.scheduleEdit.deliveryPending'
+              : 'settings.scheduleEdit.saved',
+          )}
         </FeedbackToast>
       )}
       {editing ? (
@@ -287,9 +293,15 @@ function ScheduleDetails({
               {metadata}
             </section>
           )}
-          {schedule.source.goalId && (
+          {hasGoal && (
             <ScheduleRuns
-              key={schedule.scheduleId + ':' + schedule.lastFiredAt}
+              key={
+                schedule.scheduleId +
+                ':' +
+                (schedule.target?.type === 'goal_session'
+                  ? schedule.target.id
+                  : schedule.source.goalId)
+              }
               schedule={schedule}
               formatTime={scheduleTime}
             />
@@ -301,7 +313,7 @@ function ScheduleDetails({
   if (!inline)
     return (
       <Drawer
-        title={t('settings.schedules.scheduleDetails')}
+        title={t(editing ? 'settings.scheduleEdit.edit' : 'settings.schedules.scheduleDetails')}
         className="prd-dialog schedule-detail-dialog"
         onClose={onClose}
       >
@@ -417,15 +429,15 @@ export function SchedulesPanel({
     };
   }, [refresh, filterGoalId, pages]);
 
-  const schedules = showAll
-    ? loaded
-    : loaded?.filter((schedule) =>
-        goalId
-          ? schedule.source.goalId === goalId
-          : schedule.source.conversationId === conversationId ||
+  const schedules =
+    showAll || goalId
+      ? loaded
+      : loaded?.filter(
+          (schedule) =>
+            schedule.source.conversationId === conversationId ||
             !schedule.target ||
             schedule.target.type === 'decision',
-      );
+        );
   const groups = [
     {
       label: t('settings.schedules.oneTime'),

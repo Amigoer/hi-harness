@@ -1,3 +1,4 @@
+import { goalTitleLimit } from '@hi-harness/contracts';
 import { Input } from '@heroui/react/input';
 import { TextArea } from '@heroui/react/textarea';
 import type { GoalEditResult } from '@hi-harness/client-sdk';
@@ -135,6 +136,7 @@ export function GoalEditDialog({ goalId, onClose, onSaved }: Props) {
                 required
                 autoFocus
                 value={title}
+                maxLength={goalTitleLimit}
                 disabled={saving}
                 onChange={(event) => setTitle(event.target.value)}
               />

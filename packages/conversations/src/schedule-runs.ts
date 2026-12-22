@@ -10,6 +10,25 @@ import {
 import type { SqliteStorageHandle } from '@hi-harness/storage';
 import type { Work } from './conversation-rows.js';
 
+// Legacy schedules have no explicit target. Decision routing has no fixed owner.
+export async function resolveScheduleGoal(
+  storage: SqliteStorageHandle,
+  context: RequestContext,
+  schedule: Schedule,
+) {
+  const target = schedule.target;
+  const goal = target
+    ? target.type === 'goal_session' && (await storage.goals.getBySession(context.scope, target.id))
+    : schedule.source.goalId && (await storage.goals.get(context.scope, schedule.source.goalId));
+  if (
+    !goal ||
+    goal.ownerPrincipalId !== context.principalId ||
+    schedule.ownerPrincipalId !== context.principalId
+  )
+    throw new ApplicationError('not_found', 'No fixed goal target for this schedule');
+  return goal;
+}
+
 /** The scheduler's immutable request ID joins the original input to a single background turn. */
 export async function goalScheduleRuns(
   storage: SqliteStorageHandle,
@@ -17,14 +36,7 @@ export async function goalScheduleRuns(
   schedule: Schedule,
   cursor?: string,
 ): Promise<Page<GoalScheduleRun>> {
-  const { goalId, conversationId } = schedule.source;
-  const goal = goalId && (await storage.goals.get(context.scope, goalId));
-  if (
-    !goal ||
-    goal.ownerPrincipalId !== context.principalId ||
-    schedule.ownerPrincipalId !== context.principalId
-  )
-    throw new ApplicationError('not_found', 'Schedule not found');
+  const { goalId } = await resolveScheduleGoal(storage, context, schedule);
   const prefix = 'schedule:' + schedule.scheduleId + ':';
   const before = cursor?.slice(prefix.length);
   if (
@@ -37,9 +49,11 @@ export async function goalScheduleRuns(
     throw new ApplicationError('invalid_request', 'Invalid schedule cursor');
   const limit = 10;
   return storage.transaction(context, async (tx) => {
-    const view = (await tx.get<ConversationView>('conversation-views', conversationId))?.value;
-    if (view?.purpose !== 'goal' || view.goalId !== goalId)
+    const [row] = await tx.conversationRows<ConversationView>({ kind: 'views', goalId, limit: 1 });
+    if (!row) return { items: [] };
+    if (row.value.purpose !== 'goal' || row.value.goalId !== goalId)
       throw new ApplicationError('not_found', 'Goal conversation not found');
+    const conversationId = row.value.conversationId;
     const rows = (
       await tx.conversationRows<Work>({
         kind: 'work',

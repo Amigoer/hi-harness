@@ -3153,7 +3153,12 @@ async function startWithProvider(
                     cursor,
                   ),
               }),
-              editGoalSchedule: goalScheduleEditor(storage, conversations, processing.scheduler),
+              editGoalSchedule: goalScheduleEditor(
+                storage,
+                conversations,
+                processing.scheduler,
+                goalWorkspace,
+              ),
               ...(ingestion
                 ? { channels: ingestion.channels, authorization: ingestion.authorization }
                 : {}),

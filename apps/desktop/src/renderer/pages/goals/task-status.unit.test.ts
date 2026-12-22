@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { criterionEdits } from './task-criteria.js';
 import { taskTimeChanges, taskTimeParts, taskUrgency } from './task-time.js';
 import { initializeLanguage } from '../../i18n/locale.js';
 import { assigneeLabel, matchesTaskFilter, taskProgressPreview } from './task-status.js';
@@ -94,18 +93,4 @@ test('editing task fields preserves precise instants and only clears a time expl
   assert.deepEqual(taskTimeChanges(original, { ...fields, checkAt: { date: '', time: '12:00' } }), {
     checkAt: null,
   });
-});
-
-test('completion criteria preserve numbering and use one list operation per revision', () => {
-  assert.deepEqual(criterionEdits(['A', 'B'], ['A', 'B']), []);
-  assert.deepEqual(criterionEdits(['A'], ['A', 'C']), [{ append: ['C'] }]);
-  assert.deepEqual(criterionEdits(['A', 'B', 'C'], ['B']), [
-    { replace: [{ number: 1, text: 'B' }] },
-    { remove: [2, 3] },
-  ]);
-  assert.deepEqual(criterionEdits(['A', 'B'], []), [{ remove: [1, 2] }]);
-  assert.deepEqual(criterionEdits(['A', 'B'], ['A', 'D', 'C']), [
-    { replace: [{ number: 2, text: 'D' }] },
-    { append: ['C'] },
-  ]);
 });

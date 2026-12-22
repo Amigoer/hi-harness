@@ -1,3 +1,5 @@
+import { DateInput, TimeInput } from '../../ui/date-input.js';
+import { UiSelect } from '../../ui/ui-select.js';
 import type { Schedule } from '@hi-harness/contracts';
 import cronstrue from 'cronstrue';
 import 'cronstrue/locales/zh_CN.js';
@@ -128,23 +130,23 @@ export function CalendarEditor({
     <>
       <div className="calendar-row">
         <span>{t('settings.scheduleEdit.repeat')}</span>
-        <select
-          aria-label={t('settings.scheduleEdit.repeat')}
+        <UiSelect
+          appearance="compact"
+          label={t('settings.scheduleEdit.repeat')}
           value={d.frequency}
-          onChange={(event) => change({ frequency: event.target.value as Frequency })}
-        >
-          {choices.map((k) => (
-            <option key={k} value={k}>
-              {t(`settings.scheduleEdit.${k}`)}
-            </option>
-          ))}
-        </select>
+          options={choices.map((value) => ({ value, label: t(`settings.scheduleEdit.${value}`) }))}
+          onChange={(value) => change({ frequency: value as Frequency })}
+        />
       </div>
       {d.frequency === 'once' && (
-        <label className="calendar-row">
+        <div className="calendar-row">
           <span>{t('settings.scheduleEdit.date')}</span>
-          <input type="date" value={d.date} onChange={(e) => change({ date: e.target.value })} />
-        </label>
+          <DateInput
+            aria-label={t('settings.scheduleEdit.date')}
+            value={d.date}
+            onValueChange={(date) => change({ date })}
+          />
+        </div>
       )}
       {(weekly || d.frequency === 'monthly') && (
         <div className="calendar-row">
@@ -190,17 +192,16 @@ export function CalendarEditor({
               value={d.amount}
               onChange={(e) => change({ amount: e.target.value })}
             />
-            <select
-              aria-label={t('settings.scheduleEdit.unit')}
-              value={d.unit}
-              onChange={(e) => change({ unit: Number(e.target.value) })}
-            >
-              {intervalUnits.map((value) => (
-                <option key={value} value={value}>
-                  {unitLabel(value)}
-                </option>
-              ))}
-            </select>
+            <UiSelect
+              appearance="compact"
+              label={t('settings.scheduleEdit.unit')}
+              value={String(d.unit)}
+              options={intervalUnits.map((unit) => ({
+                value: String(unit),
+                label: unitLabel(unit),
+              }))}
+              onChange={(value) => change({ unit: Number(value) })}
+            />
           </div>
         </div>
       )}
@@ -224,15 +225,11 @@ export function CalendarEditor({
           <div className="calendar-times">
             {d.times.slice(0, repeat ? undefined : 1).map((time, i) => (
               <div className="time-choice" key={i}>
-                <label className="clock-field">
-                  <input
-                    type="time"
-                    aria-label={t('settings.scheduleEdit.numbered', { index: i + 1 })}
-                    value={time}
-                    onChange={(e) => setTime(i, e.target.value)}
-                  />
-                  <Icon name="clock" />
-                </label>
+                <TimeInput
+                  aria-label={t('settings.scheduleEdit.numbered', { index: i + 1 })}
+                  value={time}
+                  onValueChange={(value) => setTime(i, value)}
+                />
                 {repeat && d.times.length > 1 && (
                   <button
                     type="button"
@@ -254,16 +251,18 @@ export function CalendarEditor({
         </div>
       )}
       {d.frequency !== 'interval' && (
-        <label className="calendar-row">
+        <div className="calendar-row">
           <span>{t('settings.scheduleEdit.zone')}</span>
-          <select value={d.timezone} onChange={(e) => change({ timezone: e.target.value })}>
-            {[...new Set(['Asia/Shanghai', 'UTC', d.timezone, ...zoneList])].map((zone) => (
-              <option key={zone} value={zone}>
-                {scheduleZone(zone)}
-              </option>
-            ))}
-          </select>
-        </label>
+          <UiSelect
+            appearance="compact"
+            label={t('settings.scheduleEdit.zone')}
+            value={d.timezone}
+            options={[...new Set(['Asia/Shanghai', 'UTC', d.timezone, ...zoneList])].map(
+              (value) => ({ value, label: scheduleZone(value) }),
+            )}
+            onChange={(timezone) => change({ timezone })}
+          />
+        </div>
       )}
     </>
   );

@@ -17,6 +17,7 @@ import { formatDayDividerLabel, formatUpdateClock, findScrollParent } from './go
 
 export function deliveryWarning(result: GoalEditResult<unknown>) {
   const destinations = result.notificationUnconfirmed;
+  if (destinations?.includes('conversation')) return t('desktop.goal.updateDeliveryUnconfirmed');
   if (destinations?.length) {
     const list = new Intl.ListFormat(desktopLanguage()).format(
       destinations.map((kind) =>
@@ -106,6 +107,10 @@ export function GoalRules({
   }
   return (
     <section className="goal-rules" aria-label={t('desktop.goal.rules')}>
+      <h3>{t('desktop.goal.trackingRules')}</h3>
+      {!edit && !goal.rules.length && (
+        <p className="goal-detail-empty">{t('desktop.goal.noRules')}</p>
+      )}
       <ol ref={rows} className="goal-rule-list">
         {(edit?.rules ?? goal.rules).map((rule, index) => (
           <li key={index}>

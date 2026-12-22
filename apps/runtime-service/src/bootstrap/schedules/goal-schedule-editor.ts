@@ -2,13 +2,17 @@ import {
   ApplicationError,
   ScheduleFieldsSchema,
   type RequestContext,
-  type SchedulePatch,
   type JsonValue,
   type Schedule,
 } from '@hi-harness/contracts';
-import type { ConversationService } from '@hi-harness/conversations';
+import { retimeDefaultCheckin } from './default-schedule-text.js';
+import { resolveScheduleGoal, type ConversationService } from '@hi-harness/conversations';
 import type { SqliteStorageHandle } from '@hi-harness/storage';
-import { previewSchedule, type SchedulerService } from '@hi-harness/scheduler';
+import {
+  changedScheduleFields,
+  previewSchedule,
+  type SchedulerService,
+} from '@hi-harness/scheduler';
 import { notifyGoalEdit } from '@hi-harness/goals';
 import { z } from 'zod';
 
@@ -29,20 +33,14 @@ export function goalScheduleEditor(
   storage: SqliteStorageHandle,
   conversations: ConversationService,
   scheduler: SchedulerService,
+  workspace: { directory(goalId: string): string },
 ) {
   return async (context: RequestContext, id: string, raw: unknown) => {
     const parsed = changeSchema.safeParse(raw);
     if (!parsed.success) throw new ApplicationError('invalid_request', 'Invalid schedule edit');
     const { expectedVersion } = parsed.data;
     const current = await scheduler.get(context, id);
-    const goal =
-      current.source.goalId && (await storage.goals.get(context.scope, current.source.goalId));
-    if (
-      !goal ||
-      goal.ownerPrincipalId !== context.principalId ||
-      current.ownerPrincipalId !== context.principalId
-    )
-      throw new ApplicationError('not_found', 'Schedule not found');
+    const goal = await resolveScheduleGoal(storage, context, current);
     if (
       current.version !== expectedVersion ||
       (current.state !== 'active' && current.state !== 'paused') ||
@@ -51,13 +49,16 @@ export function goalScheduleEditor(
       throw new ApplicationError('conflict', 'Goal or schedule has changed');
     if ('preview' in parsed.data) return previewSchedule(current, parsed.data.preview);
     const { patch } = parsed.data;
-    const changes: SchedulePatch = {};
-    if (patch.timezone && patch.timezone !== current.timezone) changes.timezone = patch.timezone;
-    if (patch.instruction !== undefined && patch.instruction !== current.instruction)
-      changes.instruction = patch.instruction;
-    if (patch.rule && JSON.stringify(patch.rule) !== JSON.stringify(current.rule))
-      changes.rule = patch.rule;
-    if (patch.state && patch.state !== current.state) changes.state = patch.state;
+    const changes = changedScheduleFields(current, patch);
+    if (changes.timezone && !changes.instruction && current.source.goalId) {
+      const next = await retimeDefaultCheckin(
+        current.instruction,
+        current.source.conversationId,
+        { goalId: current.source.goalId, workspace: workspace.directory(current.source.goalId) },
+        changes.timezone,
+      );
+      if (next) changes.instruction = next;
+    }
     if (!Object.keys(changes).length) return current;
     const saved = await scheduler.update(context, id, expectedVersion, changes);
     const fields = ({

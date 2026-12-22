@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Schedule, GoalScheduleRun } from '@hi-harness/contracts';
 import { t } from '../../i18n/locale.js';
 import { client } from '../../host/chat-client.js';
@@ -12,29 +12,52 @@ export function ScheduleRuns({
   schedule: Schedule;
   formatTime(value: string, zone: string): string;
 }) {
+  type Cursor = string | undefined;
+  const pages = useRef(new Map<Cursor, Map<string, GoalScheduleRun>>());
   const [runs, setRuns] = useState<readonly GoalScheduleRun[]>([]);
   const [next, setNext] = useState<string>();
   const [request, setRequest] = useState<{ cursor?: string | undefined }>({});
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const last = schedule.lastFiredAt;
   useEffect(() => {
     let live = true;
-    setState('loading');
-    void client.goalScheduleRuns(schedule.scheduleId, request.cursor).then(
-      (page) => {
-        if (!live) return;
-        setRuns((previous) => (request.cursor ? [...previous, ...page.items] : page.items));
-        setNext(page.nextCursor);
+    let timer: ReturnType<typeof setTimeout>;
+    const loaded = pages.current;
+    async function refresh(cursors: Cursor[]) {
+      try {
+        for (const cursor of cursors) {
+          const page = await client.goalScheduleRuns(schedule.scheduleId, cursor);
+          if (!live) return;
+          const records = loaded.get(cursor) ?? new Map<string, GoalScheduleRun>();
+          for (const run of page.items) records.set(run.plannedAt, run);
+          loaded.set(cursor, records);
+          if (cursor === request.cursor) setNext(page.nextCursor);
+        }
+        const merged = new Map<string, GoalScheduleRun>();
+        const pending: Cursor[] = [];
+        for (const [cursor, records] of loaded) {
+          for (const run of records.values()) merged.set(run.plannedAt, run);
+          if (
+            [...records.values()].some((run) =>
+              ['queued', 'running', 'awaiting_approval'].includes(run.state),
+            )
+          )
+            pending.push(cursor);
+        }
+        setRuns([...merged.values()].sort((a, b) => b.plannedAt.localeCompare(a.plannedAt)));
         setState('ready');
-      },
-      () => {
+        if (pending.length) timer = setTimeout(() => void refresh(pending), 5000);
+      } catch {
         if (live) setState('error');
-      },
-    );
+      }
+    }
+    setState('loading');
+    void refresh(request.cursor ? [undefined, request.cursor] : [undefined]);
     return () => {
       live = false;
+      clearTimeout(timer);
     };
-  }, [schedule.scheduleId, request]);
-  const last = schedule.lastFiredAt;
+  }, [schedule.scheduleId, last, request]);
   return (
     <section className="schedule-detail-section schedule-runs">
       <h4>{t('settings.scheduleRuns.runs')}</h4>

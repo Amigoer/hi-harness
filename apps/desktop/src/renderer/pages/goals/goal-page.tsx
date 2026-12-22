@@ -1,3 +1,4 @@
+import { goalTitleLimit } from '@hi-harness/contracts';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { t } from '../../i18n/locale.js';
 import { LoadingLabel } from '../../ui/loading.js';
@@ -318,7 +319,7 @@ export function CreateGoalDialog({
             fullWidth
             value={title}
             onChange={(event) => setTitle(event.target.value)}
-            maxLength={100}
+            maxLength={goalTitleLimit}
             required
           />
         </label>

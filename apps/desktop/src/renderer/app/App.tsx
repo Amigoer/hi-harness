@@ -334,6 +334,7 @@ function mergeGoalProgressItems(
 }
 
 function GoalRuntimeDetail({
+  savedGoal,
   agentName,
   versions,
   latestDelta,
@@ -351,6 +352,7 @@ function GoalRuntimeDetail({
 }: {
   agentName: string;
   goalId: string;
+  savedGoal?: FullGoal | undefined;
   goalTitle: string;
   versions: ReturnType<typeof useGoalVersions>;
   latestDelta?: ProgressFeedDelta | undefined;
@@ -365,7 +367,9 @@ function GoalRuntimeDetail({
   restoreTask?: { taskId: string; scrollTop: number; seq: number } | undefined;
 }) {
   useDesktopLanguage();
-  const [goal, setGoal] = useState<FullGoal>();
+  const [loadedGoal, setGoal] = useState<FullGoal>();
+  const goal =
+    savedGoal && (!loadedGoal || savedGoal.revision > loadedGoal.revision) ? savedGoal : loadedGoal;
   const [failed, setFailed] = useState(false);
   const [fallbackDetailItem, setFallbackDetailItem] = useState<GoalProgress>();
   const [deletedNotice, setDeletedNotice] = useState(false);
@@ -1109,6 +1113,10 @@ function PersonalAgentApp({
   const goalPage = useGoalPages(readGoals, versions?.goalsVersion);
   const { items: goals, setItems: setGoals } = goalPage;
   const goalsError = goalPage.failed ? t('settings.App.couldNotLoadGoalsReconnecting') : '';
+  const [goalReceipt, setGoalReceipt] = useState<{
+    scope: string;
+    goal: GoalEditResult<FullGoal>;
+  }>();
   const [goalActionError, setGoalActionError] = useState('');
   const [goalUpdating, setGoalUpdating] = useState(false);
   const goalUpdatePending = useRef(false);
@@ -1786,7 +1794,8 @@ function PersonalAgentApp({
       );
     setGoals(apply);
     setExtraGoals(apply);
-    setGoalActionError(deliveryWarning(updated));
+    setGoalActionError('');
+    setGoalReceipt({ scope: connectionScope, goal: updated });
   }
   async function updateGoalState(goal: GoalSummary, state: 'active' | 'paused' | 'cancelled') {
     if (goalUpdatePending.current) return;
@@ -2691,6 +2700,12 @@ function PersonalAgentApp({
               </>
             )}
             <GoalRuntimeDetail
+              savedGoal={
+                goalReceipt?.scope === connectionScope &&
+                goalReceipt.goal.goalId === selectedGoal.goalId
+                  ? goalReceipt.goal
+                  : undefined
+              }
               agentName={agentName}
               key={selectedGoal.goalId}
               goalId={selectedGoal.goalId}
@@ -2731,6 +2746,11 @@ function PersonalAgentApp({
           </Drawer>
         )}
       </OverlayPresence>
+      {goalReceipt?.scope === connectionScope && (
+        <FeedbackToast event={goalReceipt}>
+          {deliveryWarning(goalReceipt.goal) || t('desktop.goal.saved')}
+        </FeedbackToast>
+      )}
       <OverlayPresence>
         {editingGoal?.scope === connectionScope && (
           <GoalEditDialog

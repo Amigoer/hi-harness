@@ -77,10 +77,9 @@ export function ScheduleEditor({
   onSaved(next: Schedule, warning: boolean): void;
   onCancel(): void;
 }) {
-  const defaultLabel = inline && defaultScheduleLabel(schedule.instruction);
-  // Localized descriptions stand in for built-in prompts until the user explicitly replaces one.
+  const defaultLabel = defaultScheduleLabel(schedule.instruction);
   const [replacement, setReplacement] = useState<string>();
-  const instruction = replacement ?? (defaultLabel ? t(defaultLabel) : schedule.instruction);
+  const instruction = replacement ?? schedule.instruction;
   const [enabled, setEnabled] = useState(schedule.state === 'active');
   const [form, update] = useState(() => scheduleForm(schedule));
   const [busy, setBusy] = useState(false);
@@ -90,9 +89,7 @@ export function ScheduleEditor({
   const rule = scheduleRule(schedule, form);
   const ruleChanged = JSON.stringify(schedule.rule) !== JSON.stringify(rule);
   const textChanged =
-    replacement !== undefined &&
-    instruction.trim() !== schedule.instruction &&
-    (!defaultLabel || instruction.trim() !== t(defaultLabel));
+    replacement !== undefined && instruction.trim() !== schedule.instruction.trim();
   const zoneChanged = form.timezone !== schedule.timezone;
   const preview = usePreview(schedule, rule, form.timezone);
   const changed = textChanged || ruleChanged || zoneChanged || state !== schedule.state;
@@ -174,8 +171,9 @@ export function ScheduleEditor({
           <span>
             {t(inline ? 'settings.scheduleEdit.content' : 'settings.refinement.instructions')}
           </span>
+          {defaultLabel && <small>{t(defaultLabel)}</small>}
           <TextArea
-            rows={2}
+            rows={defaultLabel ? 5 : 2}
             fullWidth
             value={instruction}
             maxLength={32000}
