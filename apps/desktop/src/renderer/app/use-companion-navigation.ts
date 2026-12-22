@@ -109,7 +109,7 @@ export function useCompanionNavigation(covered: boolean, guard: NavigationIntent
 
   function beginNavigation(target: { identity: string; deliveryId?: string }) {
     // A sidebar selection supersedes this request as soon as its lookup starts.
-    const request = guard.advance(() => settle('other'));
+    const request = guard.beginLookup(() => settle('other'));
     const { identity, deliveryId } = target;
     if (deliveryId) {
       const delivery = { identity, deliveryId };
@@ -119,7 +119,18 @@ export function useCompanionNavigation(covered: boolean, guard: NavigationIntent
         setNavigation({ delivery });
       });
     }
-    return () => guard.isCurrent(request) && identity === desktopIdentity();
+    const current = () => guard.isCurrent(request) && identity === desktopIdentity();
+    return {
+      current,
+      fail(terminal: boolean) {
+        if (!current()) return false;
+        guard.endLookup(request);
+        // A deferred redirect can take ownership as soon as the lookup ends.
+        if (!current()) return false;
+        if (terminal) settle('other');
+        return true;
+      },
+    };
   }
 
   function openSettings(deliveryId: string | undefined, navigate: () => void) {

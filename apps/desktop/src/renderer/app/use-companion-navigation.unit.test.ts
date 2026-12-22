@@ -76,6 +76,45 @@ for (const platform of ['Windows', 'macOS'] as const) {
       ]);
     },
   );
+  test(platform + ' separates a failed lookup from its retry and archive fallback', async (t) => {
+    const fixture = await setupNavigation(t, platform);
+    const { guard, renderChat, acknowledgements, reads } = fixture;
+    await act(() => renderChat('A'));
+    const selection = guard.capture();
+    let first!: ReturnType<typeof fixture.navigation.beginNavigation>;
+    let second!: typeof first;
+    await act(() => {
+      first = fixture.navigation.beginNavigation({ identity: 'account', deliveryId: 'retry' });
+    });
+    await act(() => {
+      assert.equal(first.fail(false), true);
+    });
+    assert.deepEqual(acknowledgements, []);
+    assert.equal(fixture.navigation.readsPaused, true);
+    await act(() => {
+      second = fixture.navigation.beginNavigation({ identity: 'account', deliveryId: 'next' });
+    });
+    const main = () => {
+      fixture.navigation.finishNavigation('conversation');
+      renderChat('main');
+    };
+    await act(() => {
+      guard.redirectWhenIdle(selection, main);
+      assert.equal(first.fail(true), false);
+    });
+    t.mock.timers.tick(500);
+    assert.equal(second.current(), true);
+    assert.deepEqual(reads, []);
+    assert.deepEqual(acknowledgements, []);
+    await act(() => {
+      assert.equal(second.fail(false), false);
+    });
+    t.mock.timers.tick(150);
+    assert.deepEqual(acknowledgements, ['next']);
+    assert.deepEqual(reads, [
+      ['/v1/notifications/read', { conversationId: 'main', messageIds: ['main-unread'] }],
+    ]);
+  });
   test(platform + ' discards a superseded reminder even if the sidebar lookup fails', async (t) => {
     const fixture = await setupNavigation(t, platform);
     await act(() => fixture.renderChat('A'));
@@ -327,7 +366,7 @@ async function setupNavigation(t: TestContext, platform: 'Windows' | 'macOS') {
     });
   }
   function begin(deliveryId: string) {
-    return navigation.beginNavigation({ identity: 'account', deliveryId });
+    return navigation.beginNavigation({ identity: 'account', deliveryId }).current;
   }
   const renderChat = (conversationId: string) =>
     root.render(createElement(Chat, { conversationId }));

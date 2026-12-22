@@ -421,7 +421,7 @@ export function Sidechats({
         .catch(() => {});
       return;
     }
-    const intent = navigationGuard.advance();
+    const intent = navigationGuard.beginLookup();
     const current = () =>
       mounted.current && seq === openVersion.current && navigationGuard.isCurrent(intent);
     setOpening(true);
@@ -437,6 +437,7 @@ export function Sidechats({
         setError({ kind: 'open', message: t('desktop.sidechats.openFailed') });
       }
     } finally {
+      navigationGuard.endLookup(intent);
       if (mounted.current && seq === openVersion.current) setOpening(false);
     }
   }
@@ -666,10 +667,20 @@ export function Sidechats({
         snapshotCache.current.set(command.conversationId, { ...cached, title: command.name });
       return;
     }
-    if (!navigationGuard.canRedirect(selection)) return;
-    if (command.action === 'folder-create') onQueryChange('');
-    if (command.action === 'archive' && command.archived && !opening)
-      onArchived(command.conversationId);
+    if (command.action === 'folder-create' && navigationGuard.isCurrent(selection))
+      onQueryChange('');
+    if (command.action === 'archive' && command.conversationId === selectedId) {
+      // Restoring the same chat also withdraws a deferred return to Main Chat.
+      navigationGuard.redirectWhenIdle(
+        selection,
+        command.archived
+          ? () => {
+              if (mounted.current && selected.current === command.conversationId)
+                onArchived(command.conversationId);
+            }
+          : undefined,
+      );
+    }
   }
 
   const needle = query.trim().toLocaleLowerCase();

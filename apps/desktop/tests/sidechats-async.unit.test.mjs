@@ -213,7 +213,7 @@ test('a sidebar selection retires a pending reminder even when the new lookup re
   await tick();
   ui.render();
   const retired = [];
-  const reminder = ui.guard.advance(() => retired.push('reminder'));
+  const reminder = ui.guard.beginLookup(() => retired.push('reminder'));
   ui.row('Plan').onClick();
   assert.deepEqual(retired, ['reminder']);
   read.reject(new Error('offline'));
@@ -258,7 +258,7 @@ for (const action of ['rename', 'archive']) {
       ui.render();
       ui.menu().onCreateFolder({});
       ui.render();
-      const reminder = ui.guard.advance(() => calls.push('cancel'));
+      const reminder = ui.guard.beginLookup(() => calls.push('cancel'));
       await ui
         .editor()
         .manage({ action, conversationId: 'existing', name: 'Renamed', archived: true });
@@ -270,6 +270,65 @@ for (const action of ['rename', 'archive']) {
       assert.deepEqual(ui.opened, []);
     },
   );
+}
+
+for (const source of ['pet', 'sidebar']) {
+  for (const order of ['failure-first', 'archive-first', 'success', 'restore']) {
+    test(source + ' lookup and current chat archive: ' + order, async (t) => {
+      const read = deferred(),
+        write = deferred();
+      const moved = [];
+      const list = workspace('Plan');
+      list.sessions.push({ ...list.sessions[0], conversationId: 'other', title: 'New' });
+      const ui = sidebar(t, {
+        sidechats: async () => list,
+        manageSidechats: () => write.promise,
+        get: () => read.promise,
+      });
+      const move = (id) => {
+        moved.push(id);
+        ui.guard.advance();
+      };
+      ui.render({
+        selectedId: 'existing',
+        onArchived: () => move('main'),
+        onOpen: (chat) => move(chat.conversationId),
+      });
+      await tick();
+      ui.render();
+      if (source === 'sidebar') ui.row('New').onClick();
+      const intent = source === 'pet' ? ui.guard.beginLookup() : ui.guard.capture();
+      ui.render();
+      ui.menu().onCreateFolder({});
+      ui.render();
+      const archive = (archived) =>
+        ui.editor().manage({ action: 'archive', conversationId: 'existing', archived });
+      const result = archive(true);
+      const complete = async () => {
+        if (source === 'pet') {
+          assert.ok(ui.guard.isCurrent(intent));
+          if (order === 'success') move('other');
+          else ui.guard.endLookup(intent);
+        } else {
+          if (order === 'success') read.resolve({ conversationId: 'other' });
+          else read.reject(new Error('offline'));
+          await tick();
+        }
+      };
+      if (order === 'failure-first') await complete();
+      assert.deepEqual(moved, []);
+      write.resolve();
+      await result;
+      if (order !== 'failure-first') {
+        assert.deepEqual(moved, []);
+        if (order === 'restore') await archive(false);
+        await complete();
+      }
+      ui.render();
+      assert.equal(Boolean(ui.row('Plan')), order === 'restore');
+      assert.deepEqual(moved, order === 'restore' ? [] : [order === 'success' ? 'other' : 'main']);
+    });
+  }
 }
 
 test('a confirmed archive can still return to main when no selection is pending', async (t) => {

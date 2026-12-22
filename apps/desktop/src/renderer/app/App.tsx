@@ -1403,8 +1403,7 @@ function PersonalAgentApp({
         },
       );
     } catch {
-      // Only a current selection can fail here. It supersedes any prior reminder.
-      finishNavigation('other');
+      // The lookup already superseded the prior reminder. No new view was committed.
       setAttentionOpenError(t('settings.App.couldNotOpenTheSide'));
     }
   }
@@ -1832,15 +1831,13 @@ function PersonalAgentApp({
         >
       ).detail;
       if (target?.identity !== desktopIdentity()) return;
-      const current = beginNavigation(target);
+      const { current, fail } = beginNavigation(target);
       setAttentionOpenError('');
       const failed = (error: unknown, message: string) => {
-        if (!current()) return;
-        setAttentionOpenError(message);
-        // A missing target is terminal. Keep transient failures available for
-        // retry without ever confirming the chat underneath the failed lookup.
-        if (error instanceof Error && ['not_found', 'gateway_http_404'].includes(error.message))
-          finishNavigation('other');
+        // Missing targets are terminal. Other failures may retry after reload.
+        const missing =
+          error instanceof Error && ['not_found', 'gateway_http_404'].includes(error.message);
+        if (fail(missing)) setAttentionOpenError(message);
       };
       const focus = () => {
         if (target.kind && target.conversationId)

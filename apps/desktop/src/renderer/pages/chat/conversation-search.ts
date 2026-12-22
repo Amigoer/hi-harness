@@ -266,47 +266,71 @@ export function fuseHybridConversationHits(
 export interface NavigationIntentGuard {
   /** Observe a selection without superseding it when a background write starts. */
   capture(): number;
-  /** A background write may redirect only an unchanged, settled selection. */
-  canRedirect(token: number): boolean;
-  /** Advance the latest navigation intent token (e.g. when selecting any destination). */
-  advance(onSuperseded?: () => void): number;
-  /** True only while `token` still matches the most recent navigation intent. */
+  /** A confirmed write may need a fallback if the displayed selection goes away. */
+  redirectWhenIdle(token: number, redirect: (() => void) | undefined): void;
+  /** Commit a selection, discarding any fallback for the previous view. */
+  advance(): number;
+  beginLookup(onSuperseded?: () => void): number;
+  endLookup(token: number): void;
   isCurrent(token: number): boolean;
-  /** Resolve an async lookup and apply its result only if no newer navigation happened. */
   openLatest<T>(load: () => Promise<T>, apply: (value: T) => void): Promise<boolean>;
 }
 
 export function createNavigationIntentGuard(): NavigationIntentGuard {
   let seq = 0;
-  let pending: (() => void) | undefined;
-  let lookup: number | undefined;
-  function advance(onSuperseded?: () => void) {
-    const previous = pending;
-    pending = onSuperseded;
+  let committed = 0;
+  let loading = false;
+  let fallback: (() => void) | undefined;
+  // A failed reminder can still be retried on reload. Its retirement callback
+  // lives until the next selection, independently of the network request.
+  let retire: (() => void) | undefined;
+  function next(onSuperseded?: () => void) {
+    const previous = retire;
+    retire = onSuperseded;
     seq += 1;
     previous?.();
     return seq;
   }
+  function beginLookup(onSuperseded?: () => void) {
+    loading = true;
+    return next(onSuperseded);
+  }
+  function endLookup(token: number) {
+    if (token !== seq) return;
+    loading = false;
+    const redirect = fallback;
+    fallback = undefined;
+    redirect?.();
+  }
   return {
     capture: () => seq,
-    canRedirect: (token) => token === seq && !pending && lookup !== token,
-    advance,
-    isCurrent(token: number) {
-      return token === seq;
+    redirectWhenIdle(token, redirect) {
+      if (token < committed) return;
+      if (loading) fallback = redirect;
+      else redirect?.();
     },
+    advance() {
+      loading = false;
+      fallback = undefined;
+      committed = next();
+      return committed;
+    },
+    beginLookup,
+    endLookup,
+    isCurrent: (token) => token === seq,
     async openLatest<T>(load: () => Promise<T>, apply: (value: T) => void): Promise<boolean> {
-      const token = advance();
-      lookup = token;
+      const token = beginLookup();
       let value: T;
       try {
         value = await load();
       } catch (error) {
+        endLookup(token);
         if (token !== seq) return false;
         throw error;
-      } finally {
-        if (lookup === token) lookup = undefined;
       }
       if (token !== seq) return false;
+      loading = false;
+      fallback = undefined;
       apply(value);
       return true;
     },
