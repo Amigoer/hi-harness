@@ -153,11 +153,33 @@ async function createFixture(t, mockServer, options = {}) {
     outcomes: [],
     errors: [],
     failSecretDeletes: false,
+    // Called before each cleanup-queue operation ('get' | 'put' | 'delete'); throw to inject a fault.
+    onCleanupQueueOp: null,
+  };
+
+  const faultableStorage = {
+    transaction: (ctx, fn) =>
+      storage.transaction(ctx, (tx) =>
+        fn(
+          new Proxy(tx, {
+            get(target, property) {
+              const value = target[property];
+              if (typeof value !== 'function') return value;
+              return async (collection, ...args) => {
+                if (collection === 'voice-call-secret-cleanups') {
+                  harness.onCleanupQueueOp?.(property);
+                }
+                return value.call(target, collection, ...args);
+              };
+            },
+          }),
+        ),
+      ),
   };
 
   function makeService() {
     return createVoiceCallService({
-      storage,
+      storage: faultableStorage,
       secrets: {
         read: (ctx, key) =>
           createScopedSecretStore(rawSecrets, ctx, 'notifications', 'voice-call').read(key),
@@ -1418,6 +1440,112 @@ test('P1: provider credential cleanup failures stay isolated from pending call c
   fx.harness.failSecretDeletes = false;
   await fx.restart();
   assert.ok(!(await readFile(fx.secretFile, 'utf8')).includes('token-c-value'));
+});
+
+const cleanupTimerKeys = (fx) =>
+  [...fx.harness.scheduled.keys()].filter((key) => key.includes(':voice-call-secret-cleanup:'));
+
+const readCleanupQueue = (fx) =>
+  fx.storage.transaction(context, (tx) =>
+    tx.get('voice-call-secret-cleanups', context.principalId),
+  );
+
+test('P1: a failed cleanup-queue read during resume is retried without interrupting call recovery', async (t) => {
+  const mockServer = await startMockVoiceServer(t);
+  const fx = await createFixture(t, mockServer);
+  await fx.setupVerifiedWebhook();
+  const pending = await fx.service.scheduleCall(context, {
+    category: 'urgent_alert',
+    delayMinutes: 15,
+    dedupeKey: 'alert:resume-with-queue-read-failure',
+  });
+  await fx.storage.transaction(context, (tx) =>
+    tx.put('voice-call-secret-cleanups', {
+      id: context.principalId,
+      expectedRevision: null,
+      value: { keys: ['webhook:retired-target:authToken'] },
+    }),
+  );
+
+  let failReads = 1;
+  fx.harness.onCleanupQueueOp = (op) => {
+    if (op === 'get' && failReads-- > 0) throw new Error('simulated_queue_read_failure');
+  };
+  await fx.restart();
+
+  assert.ok(fx.harness.errors.some((error) => error.message === 'simulated_queue_read_failure'));
+  assert.ok([...fx.harness.scheduled.keys()].some((key) => key.endsWith(pending.callId)));
+  assert.equal(cleanupTimerKeys(fx).length, 1);
+
+  fx.harness.now = new Date(+fx.harness.now + 60);
+  await fx.fireDueTimers();
+  assert.equal(await readCleanupQueue(fx), null);
+  assert.equal(cleanupTimerKeys(fx).length, 0);
+  assert.equal((await fx.service.getCall(context, pending.callId)).state, 'scheduled');
+});
+
+test('P1: cleanup-queue read failures after commit do not fail the settings change, while dialing stays fail-closed', async (t) => {
+  const mockServer = await startMockVoiceServer(t);
+  const fx = await createFixture(t, mockServer);
+  await fx.setupVerifiedWebhook();
+
+  // Every queue read after the one inside the settings transaction fails.
+  let committed = false;
+  fx.harness.onCleanupQueueOp = (op) => {
+    if (op === 'get' && committed) throw new Error('simulated_queue_read_failure');
+    if (op === 'put') committed = true;
+  };
+  const saved = await fx.service.settings(context, {
+    provider: {
+      id: 'webhook',
+      config: { endpointUrl: `${mockServer.baseUrl}/voice-webhook-b` },
+      secrets: { authToken: 'token-b-value' },
+    },
+  });
+  assert.equal(saved.provider.config.endpointUrl, `${mockServer.baseUrl}/voice-webhook-b`);
+  assert.equal(saved.provider.configuredSecrets.authToken, true);
+  assert.equal(cleanupTimerKeys(fx).length, 1);
+
+  // Credentials must not be used while the cleanup queue cannot be checked.
+  const callsBefore = mockServer.state.calls.length;
+  await assert.rejects(fx.service.startVerification(context), /simulated_queue_read_failure/);
+  assert.equal(mockServer.state.calls.length, callsBefore);
+
+  fx.harness.onCleanupQueueOp = null;
+  assert.deepEqual(await fx.service.settings(context), saved);
+  fx.harness.now = new Date(+fx.harness.now + 60);
+  await fx.fireDueTimers();
+  assert.equal(await readCleanupQueue(fx), null);
+  const rawSecrets = await readFile(fx.secretFile, 'utf8');
+  assert.ok(!rawSecrets.includes('secret-webhook-token'));
+  assert.ok(rawSecrets.includes('token-b-value'));
+});
+
+test('P1: cleanup stays scheduled when secrets are deleted but the queue update fails', async (t) => {
+  const mockServer = await startMockVoiceServer(t);
+  const fx = await createFixture(t, mockServer);
+  await fx.setupVerifiedWebhook();
+
+  fx.harness.onCleanupQueueOp = (op) => {
+    if (op === 'delete') throw new Error('simulated_queue_delete_failure');
+  };
+  await fx.service.settings(context, { provider: null });
+  assert.ok(!(await readFile(fx.secretFile, 'utf8')).includes('secret-webhook-token'));
+  assert.ok((await readCleanupQueue(fx)).value.keys.length > 0);
+  assert.equal(cleanupTimerKeys(fx).length, 1);
+
+  // Retries stay bounded: the [50, 150] backoff runs out while the failure persists.
+  fx.harness.now = new Date(+fx.harness.now + 60);
+  await fx.fireDueTimers();
+  assert.equal(cleanupTimerKeys(fx).length, 1);
+  fx.harness.now = new Date(+fx.harness.now + 200);
+  await fx.fireDueTimers();
+  assert.equal(cleanupTimerKeys(fx).length, 0);
+
+  fx.harness.onCleanupQueueOp = null;
+  await fx.restart();
+  assert.equal(await readCleanupQueue(fx), null);
+  assert.equal(cleanupTimerKeys(fx).length, 0);
 });
 
 test('P2: extending a call deadline while executeCall is running final checks prevents dialing at the old deadline', async (t) => {

@@ -489,61 +489,63 @@ export function createVoiceCallService(
     }
   }
 
+  // Cleanup is best-effort for its callers: storage failures are reported and retried on the
+  // bounded backoff, never thrown into call recovery or an already committed settings change.
   async function drainPendingSecretCleanupsLocked(
     context: RequestContext,
     attempt: number,
   ): Promise<void> {
     if (closed) return;
-    const row = await tx(context, (t) =>
-      t.get<StoredSecretCleanupQueue>(SECRET_CLEANUP_COLLECTION, context.principalId),
-    );
-    const pendingKeys = row?.value.keys ?? [];
-    if (pendingKeys.length === 0) {
-      cancelTimer(context, secretCleanupTimerKey(context));
-      return;
-    }
-
-    const deleted = new Set<string>();
-    for (const key of pendingKeys) {
-      try {
-        await deps.secrets.delete(context, key);
-        deleted.add(key);
-      } catch (error) {
-        onError(error);
+    let queueEmpty = false;
+    try {
+      const pendingKeys = await readPendingSecretCleanups(context);
+      const deleted = new Set<string>();
+      for (const key of pendingKeys) {
+        try {
+          await deps.secrets.delete(context, key);
+          deleted.add(key);
+        } catch (error) {
+          onError(error);
+        }
       }
+      queueEmpty =
+        pendingKeys.size === 0 ||
+        (deleted.size > 0 && (await removePendingSecretCleanups(context, deleted)));
+    } catch (error) {
+      onError(error);
     }
 
-    let remainingCount = pendingKeys.length - deleted.size;
-    if (deleted.size > 0) {
-      try {
-        remainingCount = await tx(context, async (t) => {
-          const latest = await t.get<StoredSecretCleanupQueue>(
-            SECRET_CLEANUP_COLLECTION,
-            context.principalId,
-          );
-          if (!latest) return 0;
-          const nextKeys = latest.value.keys.filter((key) => !deleted.has(key));
-          if (nextKeys.length === 0) {
-            await t.delete(SECRET_CLEANUP_COLLECTION, context.principalId);
-            return 0;
-          }
-          await t.put<StoredSecretCleanupQueue>(SECRET_CLEANUP_COLLECTION, {
-            id: context.principalId,
-            expectedRevision: latest.revision,
-            value: { keys: nextKeys },
-          });
-          return nextKeys.length;
-        });
-      } catch (error) {
-        onError(error);
-      }
-    }
-
-    if (remainingCount === 0) {
+    // Only a confirmed empty persisted queue may cancel the retry.
+    if (queueEmpty) {
       cancelTimer(context, secretCleanupTimerKey(context));
     } else {
       scheduleSecretCleanupRetry(context, attempt);
     }
+  }
+
+  /** Removes deleted keys from the persisted queue and reports whether it is now empty. */
+  async function removePendingSecretCleanups(
+    context: RequestContext,
+    deleted: ReadonlySet<string>,
+  ): Promise<boolean> {
+    return tx(context, async (t) => {
+      const latest = await t.get<StoredSecretCleanupQueue>(
+        SECRET_CLEANUP_COLLECTION,
+        context.principalId,
+      );
+      if (!latest) return true;
+      const nextKeys = latest.value.keys.filter((key) => !deleted.has(key));
+      if (nextKeys.length === 0) {
+        await t.delete(SECRET_CLEANUP_COLLECTION, context.principalId);
+        return true;
+      }
+      await t.put<StoredSecretCleanupQueue>(SECRET_CLEANUP_COLLECTION, {
+        id: context.principalId,
+        expectedRevision: latest.revision,
+        value: { keys: nextKeys },
+      });
+      return false;
+    });
   }
 
   async function drainPendingSecretCleanups(
@@ -601,6 +603,7 @@ export function createVoiceCallService(
   async function resolveProviderView(
     context: RequestContext,
     selection: StoredProviderSelection | null,
+    knownPendingCleanups?: ReadonlySet<string>,
   ): Promise<VoiceCallProviderSelectionView | null> {
     if (!selection) return null;
     const provider = getRegisteredProvider(selection.id);
@@ -612,7 +615,7 @@ export function createVoiceCallService(
         supportsStatusPolling: false,
       };
     }
-    const pendingCleanups = await readPendingSecretCleanups(context);
+    const pendingCleanups = knownPendingCleanups ?? (await readPendingSecretCleanups(context));
     const secretKeys = providerSecretFields(provider);
     const entries = await Promise.all(
       secretKeys.map(async (fieldKey) => {
@@ -681,6 +684,7 @@ export function createVoiceCallService(
   async function toPublicSettings(
     context: RequestContext,
     stored: StoredVoiceCallSettings,
+    knownPendingCleanups?: ReadonlySet<string>,
   ): Promise<VoiceCallSettings> {
     const verified = isVerifiedForCurrentBoundary(stored);
     return {
@@ -689,7 +693,7 @@ export function createVoiceCallService(
       phoneNumberVerified: verified,
       verifiedAt: verified ? stored.verifiedAt : null,
       locale: stored.locale,
-      provider: await resolveProviderView(context, stored.provider),
+      provider: await resolveProviderView(context, stored.provider, knownPendingCleanups),
       events: stored.events,
       quietHours: stored.quietHours,
     };
@@ -1538,8 +1542,9 @@ export function createVoiceCallService(
           : [];
 
         let stored: StoredVoiceCallSettings;
+        let committedCleanups: ReadonlySet<string>;
         try {
-          stored = await tx(context, async (t) => {
+          ({ stored, committedCleanups } = await tx(context, async (t) => {
             const value: StoredVoiceCallSettings = {
               enabled: nextEnabled,
               phoneNumber: nextPhone,
@@ -1561,12 +1566,12 @@ export function createVoiceCallService(
             if (trustBoundaryChanged || !nextPhone) {
               await t.delete(VERIFICATIONS_COLLECTION, context.principalId);
             }
+            const cleanupRow = await t.get<StoredSecretCleanupQueue>(
+              SECRET_CLEANUP_COLLECTION,
+              context.principalId,
+            );
+            const nextCleanupKeys = new Set(cleanupRow?.value.keys ?? []);
             if (previousSecretKeysToClean.length > 0 || newlyWrittenSecretKeys.length > 0) {
-              const cleanupRow = await t.get<StoredSecretCleanupQueue>(
-                SECRET_CLEANUP_COLLECTION,
-                context.principalId,
-              );
-              const nextCleanupKeys = new Set(cleanupRow?.value.keys ?? []);
               for (const key of newlyWrittenSecretKeys) nextCleanupKeys.delete(key);
               for (const key of previousSecretKeysToClean) nextCleanupKeys.add(key);
               if (nextCleanupKeys.size > 0) {
@@ -1579,8 +1584,8 @@ export function createVoiceCallService(
                 await t.delete(SECRET_CLEANUP_COLLECTION, context.principalId);
               }
             }
-            return value;
-          });
+            return { stored: value, committedCleanups: nextCleanupKeys };
+          }));
         } catch (error) {
           await rollbackSecrets();
           if (error instanceof ApplicationError && error.code === 'conflict') {
@@ -1623,7 +1628,8 @@ export function createVoiceCallService(
 
         await drainPendingSecretCleanupsLocked(context, 0);
 
-        return toPublicSettings(context, stored);
+        // Reuse the committed queue snapshot so a later queue read cannot fail a saved change.
+        return toPublicSettings(context, stored, committedCleanups);
       });
     },
 
