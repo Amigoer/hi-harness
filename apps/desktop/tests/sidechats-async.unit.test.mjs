@@ -149,6 +149,8 @@ function sidebar(t, client) {
     changed: () => events.dispatchEvent(new Event('hh-sidechats-changed')),
     invalidate: (...ids) =>
       events.dispatchEvent(new CustomEvent('hh-sidechats-changed', { detail: ids })),
+    action: (name) =>
+      find(tree, (node) => node.props?.['aria-label'] === 'desktop.sidechats.' + name)?.props,
     row: (title) => find(tree, (node) => node.props?.['data-ui-tooltip'] === title)?.props,
     section: (name) =>
       find(
@@ -491,13 +493,18 @@ test('settling is silent and can be undone from the settled row', async (t) => {
   ui.render();
   await tick();
   ui.render();
-  ui.row('desktop.sidechats.settle').onClick();
+  const settle = ui.action('settle');
+  assert.equal(settle['data-ui-tooltip'], undefined);
+  assert.equal(settle.title, undefined);
+  settle.onClick();
   ui.render();
   assert.doesNotMatch(ui.text(), /FeedbackToast|settledToast/);
-  ui.row('desktop.sidechats.undo').onClick();
+  const undo = ui.action('undo');
+  assert.equal(undo['data-ui-tooltip'], 'desktop.sidechats.undo');
+  undo.onClick();
   ui.render();
-  assert.ok(ui.row('desktop.sidechats.settle'));
-  assert.equal(ui.row('desktop.sidechats.undo'), undefined);
+  assert.ok(ui.action('settle'));
+  assert.equal(ui.action('undo'), undefined);
 });
 
 test('a dispatched worker appears live below Active without polling unrelated runs', async (t) => {
