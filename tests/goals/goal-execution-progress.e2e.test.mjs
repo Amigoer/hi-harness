@@ -160,6 +160,13 @@ test(
       { timeout: 12000, interval: 35 },
     );
     const { items } = await chat.progress(goal.goalId);
+    const feed = await chat.goalUpdatesFeedV2({ goalId: goal.goalId, limit: 1 });
+    assert.deepEqual(
+      feed.items.map((row) => row.goalId),
+      [goal.goalId],
+    );
+    assert.deepEqual((await chat.goalUpdatesFeedV2({ goalId: 'other-goal' })).items, []);
+    await assert.rejects(chat.goalUpdatesFeedV2({ goalId: '' }), { code: 'invalid_input' });
     assert.deepEqual(
       items.map((item) => [item.summary, item.content, item.subject.id, item.actor.type]),
       [['发布还有一项待办', title + '：' + description, goal.goalId, 'agent']],

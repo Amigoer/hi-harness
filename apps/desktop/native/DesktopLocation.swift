@@ -126,10 +126,10 @@ struct DesktopLocation {
         if pathname == "/v1/goal-updates/v2/feed" {
             guard let query else { return true }
             let pairs = query.split(separator: "&", omittingEmptySubsequences: false)
-            guard pairs.count <= 5 else { return false }
+            guard pairs.count <= 6 else { return false }
             return pairs.allSatisfy {
                 String($0).range(
-                    of: #"^(?:cursor=[a-zA-Z0-9_-]{1,512}|tz=[a-zA-Z0-9%_.+-]{1,128}|days=(?:[1-9]|1[0-4])|limit=(?:[1-9][0-9]?|100)|afterSeq=\d{1,18})$"#,
+                    of: #"^(?:cursor=[a-zA-Z0-9_-]{1,512}|tz=[a-zA-Z0-9%_.+-]{1,128}|days=(?:[1-9]|1[0-4])|limit=(?:[1-9][0-9]?|100)|afterSeq=\d{1,18}|goalId=[a-zA-Z0-9_-]{1,128})$"#,
                     options: .regularExpression
                 ) != nil
             }

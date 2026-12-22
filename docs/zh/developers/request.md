@@ -68,7 +68,11 @@
 
 1. 通过 `GET /v1/goals/{goalId}/tasks` 读取待办。编辑任务时使用该任务自己的版本号。
 2. 目标会话可以要求执行器读取任务并发布进展。一条聊天回复和一条已保存的进展是两种结果。
-3. 读取 `GET /v1/goals/{goalId}/progress`，确认 `subject.id` 指向当前目标。Updates 面板将这些记录展示为条目，并在可用时带上目标名称。
+3. 读取 `GET /v1/goals/{goalId}/progress`，确认 `subject.id` 指向当前目标。「进展」按日期显示记录，附上可用的目标名称和事项名称。点击任一名称可在「目标」中打开对应内容。
+
+「事项」默认展示需我处理的任务。各状态分组在同一列表中分别分页加载。点击状态会滚动到对应分组，滚动列表时导航也会更新。点击一行查看详情，再次点击收起。可以在列表或详情中确认方案、要求调整。两处都通过 `POST /v1/tasks/{taskId}/confirm` 提交原确认编号和预期任务版本。提交结果不确定时，重试会发送原答复。其他关联目标的任务可以直接编辑，使用与目标页相同的任务接口和版本校验。
+
+修改事项状态时，向 `POST /v1/tasks/{taskId}/state` 提交 `{"state":"done","expectedRevision":3}`。目标下的事项会通知主聊和所属目标会话。直接归属会话的事项只通知其 `conversationId` 对应的会话。两种情况都使用 `wake: next`。若 `notificationWarnings` 提示投递未确认，状态已经保存，请先到所属会话核对。
 
 后两步的可执行示例在 `tests/goals/goal-execution-progress.e2e.test.mjs`，它使用受控的模型响应。记录定义见 `packages/contracts/src/goal.ts` 和同目录的 `task.ts`，客户端调用见 `packages/client-sdk/src/chat.ts`。
 

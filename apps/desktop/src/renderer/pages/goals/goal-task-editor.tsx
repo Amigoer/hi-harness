@@ -4,10 +4,12 @@ import { LoadingLabel } from '../../ui/loading.js';
 import { useState } from 'react';
 import type { Task, TaskTimeInput } from '@hi-harness/contracts';
 import type { GoalEditResult, TaskPatchInput } from '@hi-harness/client-sdk';
-import { Checkbox } from '@heroui/react/checkbox';
+import { CompleteItems } from './complete-items.js';
+import { taskTimeChanges, taskTimeParts } from './task-time.js';
+import { TaskDependencies } from './task-dependencies.js';
+import { IconButton } from '../../ui/components.js';
 import { Input } from '@heroui/react/input';
 import { TextArea } from '@heroui/react/textarea';
-import { Label } from '@heroui/react/label';
 import { UiSelect } from '../../ui/ui-select.js';
 import { DateInput, TimeInput } from '../../ui/date-input.js';
 
@@ -25,101 +27,82 @@ export interface TaskActions {
   update(task: Task, patch: TaskPatchInput): Promise<GoalEditResult<Task>>;
   remove(task: Task): Promise<GoalEditResult<{ status: 'deleted' }>>;
 }
-function taskTimeParts(iso: string | null): { date: string; time: string } {
-  if (!iso) return { date: '', time: '' };
-  const value = new Date(iso);
-  const pad = (part: number) => String(part).padStart(2, '0');
-  return {
-    date: `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`,
-    time: `${pad(value.getHours())}:${pad(value.getMinutes())}`,
-  };
-}
-function failure(error: unknown) {
+export function taskEditFailure(error: unknown) {
   const code = error instanceof Error ? error.message : '';
   if (code === 'conflict') return t('desktop.task.changed');
   if (code === 'invalid_dependency') return t('desktop.task.dependencyCycle');
   return t('desktop.task.updateUnconfirmed');
 }
+export function taskFields(task?: Task) {
+  return {
+    title: task?.title ?? '',
+    description: task?.description ?? '',
+    state: task?.state ?? 'open',
+    worker: task?.worker ?? ('' as const),
+    dependsOn: task?.dependsOn ?? [],
+    checkAt: taskTimeParts(task?.checkAt ?? null),
+    dueAt: taskTimeParts(task?.dueAt ?? null),
+  };
+}
+export type TaskFields = ReturnType<typeof taskFields>;
+export function taskInput(task: Task | undefined, fields: TaskFields) {
+  if (!fields.worker) throw new Error('missing_assignee');
+  return {
+    worker: fields.worker,
+    title: fields.title.trim(),
+    description: fields.description.trim(),
+    dependsOn: fields.dependsOn,
+    ...taskTimeChanges(task, fields),
+  };
+}
+export type TaskDrafts = Map<string, { original: Task; fields: TaskFields }>;
+
 export function TaskEditor({
+  drafts,
   task,
   tasks,
   actions,
   onSaved,
   onCancel,
 }: {
+  drafts?: TaskDrafts | undefined;
   task: Task | undefined;
   tasks: readonly Task[];
   actions: TaskActions;
   onSaved(result: TaskSaveResult): void;
   onCancel(): void;
 }) {
-  const [title, setTitle] = useState(task?.title ?? '');
-  const [description, setDescription] = useState(task?.description ?? '');
-  const [criteria, setCriteria] = useState('');
-  const [state, setState] = useState(task?.state ?? 'open');
-  const [worker, setWorker] = useState<Task['worker'] | ''>(task?.worker ?? '');
-  const [dependsOn, setDependsOn] = useState<string[]>([...(task?.dependsOn ?? [])]);
-  const [checkAt, setCheckAt] = useState(taskTimeParts(task?.checkAt ?? null));
-  const [dueAt, setDueAt] = useState(taskTimeParts(task?.dueAt ?? null));
+  const [fields, setFields] = useState(
+    () => (task && drafts?.get(task.taskId)?.fields) ?? taskFields(task),
+  );
+  const { title, description, state, worker, dependsOn, checkAt, dueAt } = fields;
+  const [criteria, setCriteria] = useState<string[]>([]);
+  function change(patch: Partial<TaskFields>) {
+    const next = { ...fields, ...patch };
+    setFields(next);
+    if (task) drafts?.set(task.taskId, { original: task, fields: next });
+  }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   async function submit(remove = false) {
     if (busy || error || !worker) return;
     setBusy(true);
     try {
+      const input = taskInput(task, fields);
       const result =
         remove && task
           ? await actions.remove(task)
           : task
-            ? await actions.update(task, {
-                worker,
-                title: title.trim(),
-                description: description.trim(),
-                state,
-                dependsOn,
-                checkAt: checkAt.date
-                  ? {
-                      date: checkAt.date,
-                      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-                      ...(checkAt.time ? { time: checkAt.time } : {}),
-                    }
-                  : null,
-                dueAt: dueAt.date
-                  ? {
-                      date: dueAt.date,
-                      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-                      ...(dueAt.time ? { time: dueAt.time } : {}),
-                    }
-                  : null,
-              })
+            ? await actions.update(task, { ...input, state })
             : await actions.create({
-                worker,
-                title: title.trim(),
-                description: description.trim(),
-                dependsOn,
-                doneWhen: criteria
-                  .split('\n')
-                  .map((x) => x.trim())
-                  .filter(Boolean),
-                checkAt: checkAt.date
-                  ? {
-                      date: checkAt.date,
-                      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-                      ...(checkAt.time ? { time: checkAt.time } : {}),
-                    }
-                  : null,
-                dueAt: dueAt.date
-                  ? {
-                      date: dueAt.date,
-                      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-                      ...(dueAt.time ? { time: dueAt.time } : {}),
-                    }
-                  : null,
+                ...input,
+                doneWhen: criteria.map((x) => x.trim()).filter(Boolean),
               });
       onSaved(result);
     } catch (cause) {
-      setError(failure(cause));
+      setError(taskEditFailure(cause));
     } finally {
       setBusy(false);
     }
@@ -129,9 +112,17 @@ export function TaskEditor({
       className="goal-task-editor"
       onSubmit={(event) => {
         event.preventDefault();
-        void submit();
+        if (task && task.state !== 'done' && state === 'done') setConfirming(true);
+        else void submit();
       }}
     >
+      {confirming && task && (
+        <CompleteItems
+          items={[task]}
+          onClose={() => setConfirming(false)}
+          onConfirm={() => submit()}
+        />
+      )}
       <h4>{task ? t('desktop.task.edit') : t('desktop.task.add')}</h4>
       <label>
         {t('desktop.task.name')}
@@ -141,7 +132,7 @@ export function TaskEditor({
           autoFocus
           value={title}
           disabled={busy}
-          onChange={(event) => setTitle(event.target.value)}
+          onChange={(event) => change({ title: event.target.value })}
         />
       </label>
       <UiSelect
@@ -154,62 +145,8 @@ export function TaskEditor({
           { value: 'agent', label: t('desktop.task.assigneeAgent') },
         ]}
         disabled={busy}
-        onChange={(value) => setWorker(value as Task['worker'])}
+        onChange={(value) => change({ worker: value as Task['worker'] })}
       />
-      <label>
-        {t('desktop.task.description')}
-        <TextArea
-          variant="secondary"
-          fullWidth
-          rows={3}
-          value={description}
-          disabled={busy}
-          onChange={(e) => setDescription(e.target.value)}
-        />
-      </label>
-      <label>
-        {t('desktop.task.reminderOptional')}
-        <span className="goal-task-time">
-          <DateInput
-            value={checkAt.date}
-            disabled={busy}
-            onValueChange={(date) => setCheckAt({ ...checkAt, date })}
-          />
-          <TimeInput
-            value={checkAt.time}
-            disabled={busy}
-            onValueChange={(time) => setCheckAt({ ...checkAt, time })}
-          />
-        </span>
-      </label>
-      <label>
-        {t('desktop.task.dueOptional')}
-        <span className="goal-task-time">
-          <DateInput
-            value={dueAt.date}
-            disabled={busy}
-            onValueChange={(date) => setDueAt({ ...dueAt, date })}
-          />
-          <TimeInput
-            value={dueAt.time}
-            disabled={busy}
-            onValueChange={(time) => setDueAt({ ...dueAt, time })}
-          />
-        </span>
-      </label>
-      {!task && (
-        <label>
-          {t('desktop.task.criteriaOptional')}
-          <TextArea
-            variant="secondary"
-            fullWidth
-            rows={3}
-            value={criteria}
-            disabled={busy}
-            onChange={(e) => setCriteria(e.target.value)}
-          />
-        </label>
-      )}
       {task && (
         <UiSelect
           label={t('desktop.task.status')}
@@ -221,57 +158,100 @@ export function TaskEditor({
               : []),
             {
               value: task.state === 'in_progress' ? 'in_progress' : 'open',
-              label: t('desktop.task.todo'),
+              label: t(
+                task.state === 'in_progress' ? 'desktop.task.inProgress' : 'desktop.task.todo',
+              ),
             },
             { value: 'done', label: t('desktop.task.completed') },
             { value: 'closed', label: t('desktop.task.closed') },
           ]}
-          onChange={(value) => setState(value as Task['state'])}
+          onChange={(value) => change({ state: value as Task['state'] })}
         />
       )}
-      <fieldset disabled={busy}>
-        <legend>{t('desktop.task.dependencies')}</legend>
-        {dependsOn
-          .filter((id) => !tasks.some((candidate) => candidate.taskId === id))
-          .map((id) => (
-            <Checkbox
-              key={id}
-              isSelected
-              isDisabled={busy}
-              onChange={() => setDependsOn((current) => current.filter((value) => value !== id))}
-            >
-              <Checkbox.Content className="goal-task-dependency-choice">
-                <Checkbox.Control>
-                  <Checkbox.Indicator />
-                </Checkbox.Control>
-                <Label>{id}</Label>
-              </Checkbox.Content>
-            </Checkbox>
+      <label>
+        {t('desktop.task.dueOptional')}
+        <span className="goal-task-time">
+          <DateInput
+            value={dueAt.date}
+            disabled={busy}
+            onValueChange={(date) => change({ dueAt: { ...dueAt, date } })}
+          />
+          <TimeInput
+            value={dueAt.time}
+            disabled={busy}
+            onValueChange={(time) => change({ dueAt: { ...dueAt, time } })}
+          />
+        </span>
+      </label>
+      <label>
+        {t('desktop.task.reminderOptional')}
+        <span className="goal-task-time">
+          <DateInput
+            value={checkAt.date}
+            disabled={busy}
+            onValueChange={(date) => change({ checkAt: { ...checkAt, date } })}
+          />
+          <TimeInput
+            value={checkAt.time}
+            disabled={busy}
+            onValueChange={(time) => change({ checkAt: { ...checkAt, time } })}
+          />
+        </span>
+      </label>
+      <TaskDependencies
+        task={task}
+        tasks={tasks}
+        selected={dependsOn}
+        disabled={busy}
+        onChange={(dependsOn) => change({ dependsOn })}
+      />
+      <label>
+        {t('desktop.task.description')}
+        <TextArea
+          variant="secondary"
+          fullWidth
+          rows={3}
+          value={description}
+          disabled={busy}
+          onChange={(e) => change({ description: e.target.value })}
+        />
+      </label>
+      {!task && (
+        <div>
+          <h4>{t('desktop.task.criteria')}</h4>
+          {criteria.map((text, i) => (
+            <div className="task-criteria-line" key={i}>
+              <span>{String(i + 1).padStart(2, '0')}</span>
+              <Input
+                variant="secondary"
+                fullWidth
+                aria-label={t('desktop.task.criteria') + ' ' + (i + 1)}
+                disabled={busy}
+                value={text}
+                onChange={(event) =>
+                  setCriteria(
+                    criteria.map((old, index) => (i === index ? event.target.value : old)),
+                  )
+                }
+              />
+              <IconButton
+                label={t('desktop.task.removeCriterion') + ' ' + (i + 1)}
+                icon="close"
+                disabled={busy}
+                onClick={() => setCriteria(criteria.filter((_, index) => index !== i))}
+              />
+            </div>
           ))}
-        {tasks
-          .filter((t) => t.taskId !== task?.taskId)
-          .map((candidate) => (
-            <Checkbox
-              key={candidate.taskId}
-              isSelected={dependsOn.includes(candidate.taskId)}
-              isDisabled={busy}
-              onChange={(selected) =>
-                setDependsOn((current) =>
-                  selected
-                    ? [...current, candidate.taskId]
-                    : current.filter((id) => id !== candidate.taskId),
-                )
-              }
-            >
-              <Checkbox.Content className="goal-task-dependency-choice">
-                <Checkbox.Control>
-                  <Checkbox.Indicator />
-                </Checkbox.Control>
-                <Label>{candidate.title}</Label>
-              </Checkbox.Content>
-            </Checkbox>
-          ))}
-      </fieldset>
+          <button
+            type="button"
+            className="account-link"
+            disabled={busy}
+            onClick={() => setCriteria([...criteria, ''])}
+          >
+            + {t('desktop.task.addCriterion')}
+          </button>
+        </div>
+      )}
       {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {deleting && <p className="goal-rule-error">{t('desktop.task.deletionEffect')}</p>}
       <div className="goal-rule-actions">
@@ -330,7 +310,7 @@ export function TaskConditions({
       onSaved(await actions.update(edit.task, { doneWhen }));
       setEdit(undefined);
     } catch (cause) {
-      setError(failure(cause));
+      setError(taskEditFailure(cause));
     } finally {
       setBusy(false);
     }
@@ -338,7 +318,7 @@ export function TaskConditions({
   return (
     <>
       {task.doneWhen.length ? (
-        <ul>
+        <ol className="task-criterion-list">
           {task.doneWhen.map((text, i) => (
             <li key={i}>
               <button
@@ -356,7 +336,7 @@ export function TaskConditions({
               </button>
             </li>
           ))}
-        </ul>
+        </ol>
       ) : (
         <p>{t('desktop.task.unset')}</p>
       )}

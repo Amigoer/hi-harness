@@ -142,6 +142,47 @@ test('Progress is durable, scoped and deduplicated across connections; paging lo
   );
 });
 
+test('the progress feed filters goals before paging and scopes cursors and new writes', async (t) => {
+  const { storage } = await fixture(t);
+  const { goalId } = await storage.goals.create(testScope, goalInput);
+  const other = await storage.goals.create(testScope, goalInput);
+  async function write(id, summary) {
+    const result = await storage.goalProgress.append(testScope, {
+      subject: { type: 'goal', id },
+      operationId: summary,
+      summary,
+      content: 'release check',
+      actor: { type: 'agent', id: 'synthetic-agent' },
+      runId: summary,
+      evidenceRefs: [],
+    });
+    assert.equal(result.status, 'created');
+  }
+  const read = (options, owner = goalInput.ownerPrincipalId) =>
+    storage.goalProgress.feedV2(testScope, owner, { limit: 1, ...options });
+  await write(goalId, 'first');
+  await write(goalId, 'second');
+  await write(other.goalId, 'different');
+  const latest = await read({ goalId });
+  assert.equal(latest.items[0].progress.summary, 'second');
+  assert.ok(latest.nextCursor);
+  const earlier = await read({ goalId, cursor: latest.nextCursor });
+  assert.equal(earlier.items[0].progress.summary, 'first');
+  assert.equal(earlier.nextCursor, undefined);
+  await assert.rejects(read({ goalId: other.goalId, cursor: latest.nextCursor }), {
+    code: 'invalid_request',
+  });
+  assert.equal((await read({ goalId }, 'another-principal')).items.length, 0);
+  await write(other.goalId, 'outside');
+  await write(goalId, 'third');
+  const delta = await read({ goalId, afterSeq: latest.latestSeq });
+  assert.deepEqual(
+    delta.items.map((row) => row.progress.summary),
+    ['third'],
+  );
+  assert.equal(delta.hasMoreNewer, undefined);
+});
+
 const testScope = { tenantId: 'default', accountId: 'default', agentId: 'default' };
 
 test('Memory insight evidence deduplicates across triggers and storage reopen within the owning Goal', async (t) => {

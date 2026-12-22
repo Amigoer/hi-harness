@@ -6625,22 +6625,6 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
 .goal-task-editor textarea {
   resize: vertical;
 }
-.goal-task-editor fieldset {
-  border: var(--hh-card-border-width) solid var(--line);
-  border-radius: var(--hh-control-radius);
-  max-height: 180px;
-  overflow-y: auto;
-}
-.goal-task-editor legend {
-  color: var(--muted);
-  font-size: 12px;
-}
-.goal-task-dependency-choice {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 8px 0;
-}
 .goal-criterion {
   border: none;
   padding: 4px 0;

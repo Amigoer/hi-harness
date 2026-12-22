@@ -51,6 +51,7 @@ import { AutoDownloadUpdateSetting, BuildInfo } from '../pages/settings/build-in
 import { DesktopUpdateButton, DesktopUpdateProvider } from '../pages/settings/desktop-update.js';
 import { appendDraftText, ConversationDrafts } from '../pages/chat/composer-draft.js';
 import { ChatView, type AttentionNavigation, type MainDraftRequest } from '../pages/chat/chat.js';
+import { UiSelect } from '../ui/ui-select.js';
 import { SchedulesPanel } from '../pages/schedules/schedules.js';
 import type { IdeaView } from '@hi-harness/contracts';
 import {
@@ -327,6 +328,7 @@ function mergeGoalProgressItems(
 }
 
 function GoalRuntimeDetail({
+  agentName,
   versions,
   latestDelta,
   goalId,
@@ -341,6 +343,7 @@ function GoalRuntimeDetail({
   onActiveTaskTitleChange,
   restoreTask,
 }: {
+  agentName: string;
   goalId: string;
   goalTitle: string;
   versions: ReturnType<typeof useGoalVersions>;
@@ -646,6 +649,7 @@ function GoalRuntimeDetail({
     if (activeTask) {
       return (
         <GoalTaskDetailPanel
+          agentName={agentName}
           key={activeTask.taskId}
           task={activeTask}
           tasks={tasks.items}
@@ -1311,7 +1315,12 @@ function PersonalAgentApp({
     goalIds: [],
   });
   const hasUnread = unread.main || unread.goalIds.length > 0;
-  const goalUpdates = useGoalUpdates(scope, page === 'updates');
+  const [progressGoal, setProgressGoal] = useState('');
+  const progressFilter = page === 'updates' ? progressGoal : '';
+  const goalUpdates = useGoalUpdates(scope, page === 'updates', progressFilter);
+  useEffect(() => {
+    if (page !== 'updates') setProgressGoal('');
+  }, [page]);
   const [modelSettingsContainer, setModelSettingsContainer] = useState<HTMLDivElement | null>(null);
   const [modelSettingsRevision, setModelSettingsRevision] = useState(0);
   useEffect(() => {
@@ -1329,7 +1338,8 @@ function PersonalAgentApp({
     taskId: string;
     title: string;
     scrollTop: number;
-    snapshot: Task;
+    snapshot?: Task;
+    sourceGoalId?: string;
   }>();
   const [restoreGoalTask, setRestoreGoalTask] = useState<{
     taskId: string;
@@ -1422,7 +1432,7 @@ function PersonalAgentApp({
   const scopeKey = dataScopeKey(scope);
   const seenMessages = useMemo(() => new Map<string, SeenMessage>(), [scopeKey, harnessRevision]);
   useEffect(() => {
-    setSelectedGoalTask(undefined);
+    setSelectedGoalTask((current) => (current?.sourceGoalId === selectedId ? current : undefined));
     setRestoreGoalTask(undefined);
   }, [scopeKey, selectedId]);
   const [attention, setAttention] = useState<AttentionNavigation>();
@@ -2058,6 +2068,16 @@ function PersonalAgentApp({
       }
     />
   );
+  function visitGoal(
+    origin: 'updates' | 'todo',
+    goalId: string,
+    task?: { taskId: string; title: string },
+  ) {
+    setSelectedId(goalId);
+    if (origin === 'updates' && task)
+      setSelectedGoalTask({ ...task, scrollTop: 0, sourceGoalId: goalId });
+  }
+
   const corePage = (
     <>
       {page === 'chat' && chatTarget.kind === 'goal' && (
@@ -2162,15 +2182,42 @@ function PersonalAgentApp({
       {page === 'updates' && (
         <section className="page card-tab updates-page" aria-labelledby="updates-title">
           <div className="card-tab-surface">
-            <header className="card-tab-header">
+            <header className="card-tab-header progress-header">
               <h1 id="updates-title">{t('settings.App.progress')}</h1>
+              {!goalUpdates.isLegacyMode && (
+                <UiSelect
+                  appearance="compact"
+                  triggerIcon={<Icon name="sliders" />}
+                  label={t('desktop.goal.filterUpdates')}
+                  value={progressFilter ? 'goal:' + progressFilter : 'all'}
+                  options={[
+                    { value: 'all', label: t('desktop.goal.allGoals') },
+                    ...goals.map((g) => ({ value: 'goal:' + g.goalId, label: g.title })),
+                    ...(goalPage.cursor
+                      ? [{ value: 'more', label: t('settings.refinement.loadMore') }]
+                      : []),
+                  ]}
+                  onChange={(value) => {
+                    if (value === 'more') {
+                      void goalPage.more();
+                      return;
+                    }
+                    setProgressGoal(value === 'all' ? '' : value.slice(5));
+                  }}
+                />
+              )}
             </header>
+            {(goalsError || goalActionError) && (
+              <FeedbackToast tone="danger">{goalsError || goalActionError}</FeedbackToast>
+            )}
             <GoalUpdatesPanel
-              key={scopeKey}
+              key={scopeKey + ':' + progressFilter}
               feed={goalUpdates}
+              filtered={!!progressFilter}
+              onTask={(goalId, taskId, title) => visitGoal('updates', goalId, { taskId, title })}
               onIdeas={() => navigate('ideas')}
               onGoal={(goalId) => {
-                setSelectedId(goalId);
+                visitGoal('updates', goalId);
                 return true;
               }}
             />
@@ -2184,10 +2231,9 @@ function PersonalAgentApp({
           versions={versions}
           scopeKey={scopeKey}
           goals={goals}
-          onOpenGoal={setSelectedId}
-          goalDetailOpen={Boolean(selectedGoal)}
-          goalDetailError={selectedId && !selectedGoal ? goalActionError : ''}
+          onOpenGoal={(goalId) => visitGoal('todo', goalId)}
           onCompose={composeItemDraft}
+          latestDelta={goalUpdates.latestDelta}
           active={page === 'todo'}
         />
       )}
@@ -2673,6 +2719,7 @@ function PersonalAgentApp({
               </>
             )}
             <GoalRuntimeDetail
+              agentName={agentName}
               key={selectedGoal.goalId}
               goalId={selectedGoal.goalId}
               goalTitle={selectedGoal.title}

@@ -68,7 +68,11 @@ The response is a `Goal`. Retain its `goalId` for goal queries and its `revision
 
 1. Read open work through `GET /v1/goals/{goalId}/tasks`. Use each task’s own revision when editing it.
 2. The goal conversation can ask its executor to read those tasks and publish progress. A normal chat reply and a saved progress record are distinct results.
-3. Read `GET /v1/goals/{goalId}/progress` and match `subject.id` to the goal. The Updates view projects those records into display entries, including the goal title when available.
+3. Read `GET /v1/goals/{goalId}/progress` and match `subject.id` to the goal. Progress groups records by day and shows goal and task names when available. Select either name to open the corresponding entry in Goals.
+
+Tasks opens on work that needs your attention. Each status group loads its own pages in a single scrolling list. Select a status to scroll to the group. The selected status follows the list as you scroll. Select a row to open its details and select it again to return to the list. Confirm a proposal or request changes from either view. Both send the original confirmation ID and expected task revision to `POST /v1/tasks/{taskId}/confirm`. If delivery is uncertain, retry the same reply. For other tasks linked to a goal, Edit uses the same revision-checked task endpoint as Goals.
+
+To change a task’s state, send `{"state":"done","expectedRevision":3}` to `POST /v1/tasks/{taskId}/state`. For a goal task, Main and the owning goal conversation receive the change. A task with a `conversationId` sends it only to that conversation. Both paths use `wake: next`. A delivery warning in `notificationWarnings` means the state is already saved. Check the conversation before taking further action.
 
 For an executable example of the last two steps, see `tests/goals/goal-execution-progress.e2e.test.mjs`. It uses a controlled model response. The record definitions are in `packages/contracts/src/goal.ts` and `task.ts`; the client calls are in `packages/client-sdk/src/chat.ts`.
 

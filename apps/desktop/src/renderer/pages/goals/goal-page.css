@@ -261,6 +261,85 @@
 .goal-form-dialog.drawer {
   width: min(480px, calc(100vw - 32px));
 }
+dialog.drawer.content-dialog.completion-check[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(400px, var(--hh-dialog-available-width));
+  height: fit-content;
+}
+.content-dialog.completion-check > .detail-panel {
+  display: flex;
+  flex-direction: column;
+  height: auto;
+  padding: 22px 24px;
+}
+.completion-check .detail-head {
+  margin-bottom: 17px;
+}
+.completion-check .detail-head > span {
+  font-size: 18px;
+  font-weight: 600;
+}
+.completion-check .completion-content {
+  overflow: auto;
+  padding: 10px 0 18px;
+  overflow-wrap: anywhere;
+}
+.completion-content ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.completion-check .completion-content li {
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.65;
+}
+.completion-content li + li {
+  margin-top: 6px;
+}
+.completion-content p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 20px;
+}
+.completion-actions {
+  --hh-primary-background: var(--desktop-preset-blue);
+  --hh-primary-border: var(--desktop-preset-blue);
+  --hh-primary-foreground: var(--accent-foreground);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 9px;
+  border-top: 1px solid var(--border);
+  margin-top: 4px;
+  padding-top: 16px;
+}
+.completion-actions .button {
+  min-height: 34px;
+  height: auto;
+  padding: 6px 9px;
+  border: 0;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: normal;
+}
+.completion-actions .button:enabled {
+  cursor: pointer;
+}
+.completion-actions .button--ghost {
+  color: var(--muted);
+}
+[data-pointer-navigation] .completion-actions .button--ghost {
+  box-shadow: none;
+}
+.completion-actions .button--primary {
+  padding-inline: 14px;
+  background-color: var(--button-bg);
+  color: var(--button-fg);
+}
 .goal-detail-dialog.drawer {
   min-height: min(428px, calc(100dvh - 32px));
 }

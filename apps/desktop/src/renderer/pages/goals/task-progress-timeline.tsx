@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { GoalUpdateV2FeedItem, Task } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
 import { desktopLanguage, t, useDesktopLanguage } from '../../i18n/locale.js';
@@ -11,19 +11,21 @@ import {
   TaskConditions,
   TaskEditor,
   type TaskActions,
+  type TaskDrafts,
   type TaskSaveResult,
 } from './goal-task-editor.js';
 import { mergeUpdates } from './goal-updates-state.js';
 import {
   findScrollParent,
   GoalSourceIcon,
-  groupUpdatesByLocalDay,
   isForbiddenError,
   isNotFoundError,
   ProgressUpdateCard,
   useProgressOverlays,
   type ProgressFeedDelta,
 } from './goal-updates.js';
+import { assigneeLabel } from './task-status.js';
+import { MessageMarkdown } from '../chat/messages/message-markdown.js';
 import { TaskStatusChip } from './task-status-chip.js';
 import { taskUrgency } from './task-time.js';
 import './task-progress-timeline.css';
@@ -37,11 +39,34 @@ function isEditableElement(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 }
 
+export function TaskHistory({
+  task,
+  latestDelta,
+}: {
+  task: Task;
+  latestDelta?: ProgressFeedDelta | undefined;
+}) {
+  return (
+    <section className="item-history">
+      <h4>{t('desktop.items.updates')}</h4>
+      <TaskProgressTimeline
+        key={task.taskId}
+        taskId={task.taskId}
+        goalId={task.goalId ?? undefined}
+        latestDelta={latestDelta}
+        compact
+      />
+    </section>
+  );
+}
+
 export function TaskProgressTimeline({
+  compact = false,
   taskId,
   goalId,
   latestDelta,
 }: {
+  compact?: boolean;
   taskId: string;
   goalId?: string | undefined;
   latestDelta?: ProgressFeedDelta | undefined;
@@ -184,8 +209,6 @@ export function TaskProgressTimeline({
     void loadMore();
   };
 
-  const dayGroups = groupUpdatesByLocalDay(items);
-
   return (
     <div ref={rootRef} className="task-timeline-body" data-task-timeline-id={taskId}>
       {loading ? (
@@ -208,48 +231,35 @@ export function TaskProgressTimeline({
           )}
         </div>
       ) : items.length === 0 && !cursor ? (
-        <UiEmptyState
-          className="task-timeline-empty"
-          title={t('desktop.task.timelineEmpty')}
-          description={t('desktop.task.timelineEmptyDesc')}
-          media={<Icon name="progress-feed" />}
-        />
+        compact ? (
+          <p className="task-timeline-status">{t('desktop.task.timelineEmpty')}</p>
+        ) : (
+          <UiEmptyState
+            className="task-timeline-empty"
+            title={t('desktop.task.timelineEmpty')}
+            description={t('desktop.task.timelineEmptyDesc')}
+            media={<Icon name="progress-feed" />}
+          />
+        )
       ) : (
         <>
-          <div className="task-timeline-days">
-            {dayGroups.map((group) => (
-              <section
-                className="task-timeline-day"
-                key={group.dayKey}
-                data-day-key={group.dayKey}
-                aria-label={group.label}
+          <ol className="task-timeline-list">
+            {items.map((item) => (
+              <li
+                key={item.updateId}
+                className="task-timeline-entry"
+                data-update-id={item.updateId}
               >
-                <div className="update-day-divider task-timeline-day-divider">
-                  <span>{group.label}</span>
-                </div>
-                <ol className="task-timeline-list">
-                  {group.items.map((item) => (
-                    <li
-                      key={item.updateId}
-                      className={`task-timeline-entry is-${item.kind}`}
-                      data-update-id={item.updateId}
-                    >
-                      <span className="task-timeline-rail-col" aria-hidden="true">
-                        <span className={`task-timeline-node is-${item.kind}`} />
-                      </span>
-                      <ProgressUpdateCard
-                        item={item}
-                        timeId={timeId}
-                        variant="task"
-                        onOpenUpdate={openUpdate}
-                        onOpenAttachment={openAttachmentFromCard}
-                      />
-                    </li>
-                  ))}
-                </ol>
-              </section>
+                <ProgressUpdateCard
+                  item={item}
+                  timeId={timeId}
+                  variant="task"
+                  onOpenUpdate={openUpdate}
+                  onOpenAttachment={openAttachmentFromCard}
+                />
+              </li>
             ))}
-          </div>
+          </ol>
 
           {cursor ? (
             <div className="update-feed-footer">
@@ -286,9 +296,15 @@ export function TaskProgressTimeline({
 }
 
 export function GoalTaskDetailPanel({
+  drafts,
   task,
   tasks,
   goalTitle,
+  agentName,
+  onOpenGoal,
+  confirmation,
+  onComplete,
+  inline,
   actions,
   latestDelta,
   refreshError,
@@ -299,7 +315,13 @@ export function GoalTaskDetailPanel({
   task: Task;
   tasks: readonly Task[];
   goalTitle: string;
-  actions: TaskActions;
+  drafts?: TaskDrafts;
+  actions?: TaskActions | undefined;
+  agentName: string;
+  onOpenGoal?: (() => void) | undefined;
+  confirmation?: ReactNode;
+  onComplete?: (task: Task) => void;
+  inline?: boolean;
   latestDelta?: ProgressFeedDelta | undefined;
   refreshError?: string | undefined;
   onRetryRefresh?: (() => void) | undefined;
@@ -308,34 +330,54 @@ export function GoalTaskDetailPanel({
 }) {
   useDesktopLanguage();
   // A draft must keep the revision it was opened against, even when polling replaces the task.
-  const [editing, setEditing] = useState<Task>();
+  const [editing, setEditing] = useState(() => drafts?.get(task.taskId)?.original);
+  const detailRoot = useRef<HTMLDivElement>(null);
   const [feedback, setFeedback] = useState('');
 
-  useEffect(() => {
+  const stopEditing = useCallback(() => {
+    drafts?.delete(task.taskId);
     setEditing(undefined);
-    setFeedback('');
-  }, [task.taskId]);
+  }, [drafts, task.taskId]);
 
   // Keyboard navigation inside Layer 2:
   // - Escape while editing (when no dropdown/nested dialog is open) cancels inline editor instead of jumping to Layer 1.
   // - Alt+ArrowLeft returns to Goal Layer 1 only when focus is NOT in an editable input/textarea/select.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.defaultPrevented || detailRoot.current?.closest('[hidden]'))
+        return;
+      if (
+        event.key === 'Escape' &&
+        (document.querySelector('.task-revision-popover') ||
+          (event.target instanceof Element && event.target.closest('.task-revision-editor')))
+      )
+        return;
       const openDialogs = document.querySelectorAll('dialog[open]');
-      if (openDialogs.length > 1) return;
+      if (openDialogs.length > (inline ? 0 : 1)) return;
       if (editing) {
         if (event.key === 'Escape') {
           if (
             document.querySelector(
-              '[role="listbox"], [data-slot="popover"][data-open="true"], [data-slot="menu"]',
+              '[role="listbox"], .task-prerequisite-picker, [data-slot="popover"][data-open="true"], [data-slot="menu"]',
             )
           ) {
             return;
           }
           event.preventDefault();
           event.stopPropagation();
-          setEditing(undefined);
+          stopEditing();
         }
+        return;
+      }
+      if (
+        inline &&
+        event.key === 'Escape' &&
+        !document.querySelector(
+          '[role="listbox"], .task-prerequisite-picker, [data-slot="popover"][data-open="true"], [data-slot="menu"]',
+        )
+      ) {
+        event.preventDefault();
+        onBack();
         return;
       }
       if (event.altKey && !event.metaKey && !event.ctrlKey && event.key === 'ArrowLeft') {
@@ -346,8 +388,15 @@ export function GoalTaskDetailPanel({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [editing, onBack]);
+  }, [editing, onBack, inline, stopEditing]);
 
+  const editable = actions && task.state !== 'awaiting_confirmation';
+  const goalLabel = (
+    <>
+      <GoalSourceIcon />
+      <span>{goalTitle}</span>
+    </>
+  );
   const waiting = task.state === 'open' && task.blockedBy.length > 0;
   const urgency = taskUrgency(task);
   const createdMeta = task.createdAt
@@ -366,7 +415,13 @@ export function GoalTaskDetailPanel({
     : '';
 
   function handleSaved(result?: TaskSaveResult) {
-    setFeedback(t('desktop.goal.taskUpdated'));
+    setFeedback(
+      t(
+        result?.notificationWarnings?.length || result?.notificationUnconfirmed?.length
+          ? 'desktop.items.notifyFailed'
+          : 'desktop.goal.taskUpdated',
+      ),
+    );
     onChanged(result);
     if (result && 'status' in result && result.status === 'deleted') {
       onBack();
@@ -374,7 +429,7 @@ export function GoalTaskDetailPanel({
   }
 
   return (
-    <div className="goal-task-inline-detail" data-task-detail-id={task.taskId}>
+    <div ref={detailRoot} className="goal-task-inline-detail" data-task-detail-id={task.taskId}>
       <div className="goal-task-inline-meta">
         <div className="goal-task-inline-badges">
           <TaskStatusChip state={task.state} waiting={waiting} />
@@ -384,22 +439,43 @@ export function GoalTaskDetailPanel({
               {urgency.label}
             </span>
           )}
-          <span className="goal-task-inline-goal">
-            <GoalSourceIcon />
-            <span>{goalTitle}</span>
+          <span className="task-owner">
+            <span aria-hidden="true">
+              {task.worker === 'agent' ? (
+                Array.from(agentName.trim())[0] || <Icon name="person" />
+              ) : (
+                <Icon name="person" />
+              )}
+            </span>
+            {assigneeLabel(task.worker, agentName)}
           </span>
+          {task.goalId &&
+            (onOpenGoal ? (
+              <button type="button" className="goal-task-inline-goal" onClick={onOpenGoal}>
+                {goalLabel}
+              </button>
+            ) : (
+              <span className="goal-task-inline-goal">{goalLabel}</span>
+            ))}
         </div>
-        <button
-          type="button"
-          className="pill"
-          disabled={!!editing}
-          onClick={() => {
-            setEditing(task);
-            setFeedback('');
-          }}
-        >
-          {t('desktop.task.edit')}
-        </button>
+        {editable && (
+          <button
+            type="button"
+            className="pill"
+            disabled={!!editing}
+            onClick={() => {
+              setEditing(task);
+              setFeedback('');
+            }}
+          >
+            {t('desktop.task.edit')}
+          </button>
+        )}
+        {!editing && onComplete && (task.state === 'open' || task.state === 'in_progress') && (
+          <button type="button" className="pill primary" onClick={() => onComplete(task)}>
+            {t('desktop.items.complete')}
+          </button>
+        )}
       </div>
 
       {createdMeta && (
@@ -408,15 +484,16 @@ export function GoalTaskDetailPanel({
         </time>
       )}
 
-      {editing && (
+      {editing && editable && (
         <TaskEditor
           key={editing.taskId}
+          drafts={drafts}
           task={editing}
           tasks={tasks}
           actions={actions}
-          onCancel={() => setEditing(undefined)}
+          onCancel={stopEditing}
           onSaved={(result) => {
-            setEditing(undefined);
+            stopEditing();
             handleSaved(result);
           }}
         />
@@ -435,20 +512,37 @@ export function GoalTaskDetailPanel({
       )}
 
       <section className="goal-task-definition" aria-label={t('desktop.task.description')}>
-        {task.state === 'awaiting_confirmation' && (
-          <TaskConfirmationPanel
-            key={task.confirmation?.confirmationId}
-            task={task}
-            onResolved={(key) => {
-              setFeedback(t(key));
-              onChanged();
-            }}
-          />
-        )}
+        {task.state === 'awaiting_confirmation' &&
+          (confirmation ?? (
+            <TaskConfirmationPanel
+              key={task.confirmation?.confirmationId}
+              task={task}
+              onResolved={(key) => {
+                setFeedback(t(key));
+                onChanged();
+              }}
+            />
+          ))}
         <h4>{t('desktop.task.description')}</h4>
-        <p>{task.description || t('desktop.goal.noDescription')}</p>
-        <h4>{t('desktop.task.criteria')}</h4>
-        <TaskConditions task={task} actions={actions} onSaved={handleSaved} />
+        {task.description ? (
+          <MessageMarkdown text={task.description} />
+        ) : (
+          <p>{t('desktop.goal.noDescription')}</p>
+        )}
+        {(editable || task.doneWhen.length > 0) && (
+          <>
+            <h4>{t('desktop.task.criteria')}</h4>
+            {editable ? (
+              <TaskConditions task={task} actions={actions} onSaved={handleSaved} />
+            ) : (
+              <ul>
+                {task.doneWhen.map((condition, index) => (
+                  <li key={index}>{condition}</li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
         <h4>{t('desktop.task.dependencies')}</h4>
         {task.dependsOn.length ? (
           <ul>
