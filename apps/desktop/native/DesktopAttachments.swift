@@ -196,17 +196,18 @@ enum DesktopAttachmentFile {
     static func read(_ url: URL, root: URL) throws -> Data {
         try read(url, roots: [root])
     }
+    static func resolve(_ url: URL, within roots: [URL]) -> URL? {
+        let target = url.resolvingSymlinksInPath()
+        return roots.contains(where: { target.path.hasPrefix($0.resolvingSymlinksInPath().path + "/") }) ? target : nil
+    }
     static func read(_ url: URL, roots: [URL]) throws -> Data {
-        let path = url.resolvingSymlinksInPath().path
-        guard roots.contains(where: { path.hasPrefix($0.resolvingSymlinksInPath().path + "/") }) else {
-            throw BridgeError(code: "image_outside_workspace")
-        }
-        let attributes = try FileManager.default.attributesOfItem(atPath: path)
+        guard let target = resolve(url, within: roots) else { throw BridgeError(code: "image_outside_workspace") }
+        let attributes = try FileManager.default.attributesOfItem(atPath: target.path)
         guard attributes[.type] as? FileAttributeType == .typeRegular,
               let size = attributes[.size] as? Int, size <= limit else {
             throw BridgeError(code: "attachment_too_large")
         }
-        return try Data(contentsOf: URL(fileURLWithPath: path))
+        return try Data(contentsOf: target)
     }
     static func save(_ data: Data, name: String, root: URL) throws -> [String: String] {
         guard data.count <= limit else { throw BridgeError(code: "attachment_too_large") }

@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import type { ArtifactPreview, ChatMessage, ConversationArtifact } from '@hi-harness/contracts';
 import { ArtifactMenu } from './artifact-menu.js';
 import { IconButton, Drawer, Icon } from '../../../ui/components.js';
+import type { FileScope } from '../../../host/native-channels.js';
 import { FileReference, MessageMarkdown, type MessageLink } from '../messages/message-markdown.js';
 
 /** Prefer the Run's last reply; until one arrives, keep deliverables with its query. */
@@ -79,13 +80,15 @@ export function ArtifactCards({
 export function ArtifactPreviewContent({
   preview,
   title,
+  fileScope,
   onOpenImage,
 }: {
   preview: ArtifactPreview;
   title: string;
+  fileScope?: FileScope | undefined;
   onOpenImage?: () => void;
 }) {
-  if (preview.kind === 'markdown') return <MessageMarkdown text={preview.content} />;
+  if (preview.kind === 'markdown') return <MessageMarkdown text={preview.content} {...fileScope} />;
   if (preview.kind === 'text') return <pre className="artifact-text">{preview.content}</pre>;
   if (preview.kind === 'html')
     return (
@@ -184,6 +187,12 @@ export function ArtifactPreviewPanel({
 }) {
   const path = 'path' in artifact ? artifact.path : undefined;
   const web = 'webUrl' in artifact;
+  const fileScope =
+    !scopeFiles || web
+      ? undefined
+      : 'id' in artifact
+        ? { conversationId, artifactId: artifact.id }
+        : { conversationId, messageId: artifact.messageId };
   const [preview, setPreview] = useState<ArtifactPreview>();
   const [error, setError] = useState('');
   const [expandedImage, setExpandedImage] = useState(false);
@@ -269,7 +278,7 @@ export function ArtifactPreviewPanel({
           {path && (
             <div className="artifact-location message-markdown">
               {path.startsWith('/') || /^[a-z]:\//i.test(path) ? (
-                <FileReference path={path} conversationId={scopeFiles ? conversationId : undefined}>
+                <FileReference path={path} fileScope={fileScope}>
                   {t('desktop.artifacts.originalFile')}
                 </FileReference>
               ) : (
@@ -293,6 +302,7 @@ export function ArtifactPreviewPanel({
           ) : preview ? (
             <ArtifactPreviewContent
               preview={preview}
+              fileScope={fileScope}
               title={artifact.title}
               {...(openImage ? { onOpenImage: openImage } : {})}
             />

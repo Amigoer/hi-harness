@@ -74,11 +74,16 @@ test('message web previews isolate the page and keep an original link', () => {
   assert.doesNotMatch(html, /allow-scripts|allow-same-origin/);
 });
 
-test('the original file action keeps a sidechat scoped to its conversation', async (t) => {
+test('sidechat file actions keep their source in previews, nested Markdown and reply menus', async (t) => {
   const { window, document } = parseHTML('<html><body></body></html>');
   Object.assign(globalThis, {
     window,
     document,
+    innerWidth: 1024,
+    innerHeight: 720,
+    Element: window.Element,
+    HTMLElement: window.HTMLElement,
+    matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
     IS_REACT_ACT_ENVIRONMENT: true,
     ResizeObserver: class {
       observe() {}
@@ -91,7 +96,7 @@ test('the original file action keeps a sidechat scoped to its conversation', asy
       hh: {
         async postMessage(input: unknown) {
           calls.push(input);
-          return { kind: 'text', content: 'Report' };
+          return { kind: 'markdown', content: '[More](/project/more.md)' };
         },
       },
     },
@@ -118,6 +123,73 @@ test('the original file action keeps a sidechat scoped to its conversation', asy
     method: 'revealAuthorizedFile',
     identity: null,
     conversationId: 'sidechat',
+    messageId: 'native:1',
     path,
   });
+
+  await act(async () => {
+    document.querySelector<HTMLButtonElement>('[data-file-path="/project/more.md"]')!.click();
+  });
+  assert.deepEqual(calls.at(-1), {
+    method: 'revealAuthorizedFile',
+    identity: null,
+    conversationId: 'sidechat',
+    messageId: 'native:1',
+    path: '/project/more.md',
+  });
+  await act(async () => {
+    root.render(<ArtifactPreviewPanel scopeFiles conversationId="sidechat" artifact={artifact} />);
+  });
+  await act(async () => {
+    document.querySelector<HTMLButtonElement>('[data-file-path="/project/more.md"]')!.click();
+  });
+  assert.deepEqual(calls.at(-1), {
+    method: 'revealAuthorizedFile',
+    identity: null,
+    conversationId: 'sidechat',
+    artifactId: artifact.id,
+    path: '/project/more.md',
+  });
+
+  const { QuotableMessage } = await import('../messages/message-quote.js');
+  const message: ChatMessage = {
+    id: 'native:1',
+    role: 'assistant',
+    text: '[Report](/project/report.md)',
+    createdAt: artifact.createdAt,
+  };
+  await act(async () => {
+    root.render(
+      <QuotableMessage
+        conversationId="sidechat"
+        message={message}
+        enabled
+        agentName="Assistant"
+        onQuote={() => assert.fail()}
+        onJump={() => assert.fail()}
+      >
+        <button data-file-path={path}>Report</button>
+      </QuotableMessage>,
+    );
+  });
+  for (const [i, method] of ['openLocalFile', 'revealLocalFile'].entries()) {
+    await act(async () => {
+      document.querySelector('[data-file-path]')!.dispatchEvent(
+        Object.assign(new window.Event('contextmenu', { bubbles: true }), {
+          clientX: 80,
+          clientY: 120,
+        }),
+      );
+    });
+    await act(async () => {
+      document.querySelectorAll<HTMLButtonElement>('.message-context-menu button')[i]!.click();
+    });
+    assert.deepEqual(calls.at(-1), {
+      method,
+      identity: null,
+      conversationId: 'sidechat',
+      messageId: message.id,
+      path,
+    });
+  }
 });

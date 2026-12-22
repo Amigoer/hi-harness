@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   linkedArtifact,
   parseMarkdownBlocks,
+  parseMarkdownDocument,
   tokenizeInline,
   tableColumns,
   sameBlock,
@@ -114,5 +115,32 @@ test('native chat keeps nested formatting, line breaks, URLs and literal code di
       .map((t) => t.value)
       .join(''),
     '*raw*',
+  );
+});
+
+test('loose task paragraphs use one marker and keep literal brackets and nested blocks', () => {
+  const [list] = parseMarkdownBlocks('- [x] [x] literal\n\n  More details\n\n- [ ] **Next**');
+  assert.deepEqual(
+    list.items.map((item) => [item.marker, ...item.blocks.map((block) => block.text)]),
+    [
+      ['☑', '[x] literal', 'More details'],
+      ['☐', '**Next**'],
+    ],
+  );
+});
+
+test('reference definitions resolve throughout a single reply and stay out of the rendered blocks', () => {
+  const source =
+    '[Site][docs]\n\n> [Report][]\n\n[DOCS]: https://example.org/a\n[report]: <folder/report 1.pdf>';
+  const { blocks, links } = parseMarkdownDocument(source);
+  assert.equal(blocks.length, 2);
+  assert.deepEqual(tokenizeInline(blocks[0].text, links), [
+    { kind: 'link', label: 'Site', url: 'https://example.org/a' },
+  ]);
+  assert.equal(tokenizeInline(blocks[1].blocks[0].text, links)[0].path, 'folder/report 1.pdf');
+  assert.equal(tokenizeInline(blocks[0].text)[0].kind, 'text');
+  assert.equal(
+    tokenizeInline('[unsafe]', parseMarkdownDocument('[unsafe]: javascript:bad').links)[0].kind,
+    'text',
   );
 });

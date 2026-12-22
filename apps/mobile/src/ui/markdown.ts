@@ -1,4 +1,4 @@
-import { Lexer, Marked, type MarkedToken, type Token, type Tokens } from 'marked';
+import { Lexer, Marked, type Links, type MarkedToken, type Token, type Tokens } from 'marked';
 import markedCjkFriendly from 'marked-cjk-friendly';
 
 const markdown = new Marked({ gfm: true, breaks: true }, markedCjkFriendly());
@@ -85,6 +85,17 @@ function blocksFromTokens(tokens: Token[]): MarkdownBlock[] {
         blocks.push({ type: 'table', raw: token.raw, headers, rows, align: token.align });
         break;
       }
+      case 'paragraph': {
+        // In loose lists Marked puts the checkbox inside the first paragraph
+        // and includes its raw marker in the text. The list draws it separately.
+        const first = token.tokens[0];
+        blocks.push({
+          type: 'paragraph',
+          text: first?.type === 'checkbox' ? token.text.slice(first.raw.length) : token.text,
+        });
+        break;
+      }
+      case 'def':
       case 'space':
       case 'checkbox':
         break;
@@ -95,9 +106,17 @@ function blocksFromTokens(tokens: Token[]): MarkdownBlock[] {
   return blocks;
 }
 
+export function parseMarkdownDocument(source: string) {
+  // Keep definitions local to the reply for deferred inline rendering, including
+  // references that precede their definition or occur in nested blocks.
+  const lexer = new Lexer(markdown.defaults);
+  const blocks = blocksFromTokens(lexer.blockTokens(source.replace(/\r\n?/g, '\n')));
+  const links = lexer.tokens.links;
+  return { blocks, links: Object.keys(links).length ? links : undefined };
+}
+
 export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
-  // Tokenize inline content only when its native block renders, after splitting out images.
-  return blocksFromTokens(new Lexer().blockTokens(source.replace(/\r\n?/g, '\n')));
+  return parseMarkdownDocument(source).blocks;
 }
 
 type InlineToken =
@@ -173,8 +192,10 @@ function inlineTokens(tokens: Token[]): InlineToken[] {
   });
 }
 
-export function tokenizeInline(text: string): InlineToken[] {
-  return inlineTokens(Lexer.lexInline(text, markdown.defaults));
+export function tokenizeInline(text: string, links?: Links): InlineToken[] {
+  const lexer = new Lexer(markdown.defaults);
+  if (links) lexer.tokens.links = links;
+  return inlineTokens(lexer.inlineTokens(text));
 }
 
 export function tableColumns(headers: string[], rows: string[][], width: number) {

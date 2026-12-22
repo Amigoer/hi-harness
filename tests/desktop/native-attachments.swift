@@ -55,6 +55,11 @@ struct BridgeError: Error { let code: String }
         let link = root.appendingPathComponent("link.gif")
         try manager.createSymbolicLink(at: link, withDestinationURL: secret)
         rejects { _ = try DesktopAttachmentFile.read(link, root: root) }
+        let report = URL(fileURLWithPath: document["path"]!)
+        precondition(DesktopAttachmentFile.resolve(report, within: [root]) == report.resolvingSymlinksInPath())
+        precondition(DesktopAttachmentFile.resolve(report, within: []) == nil)
+        precondition(DesktopAttachmentFile.resolve(secret, within: [root]) == nil)
+        precondition(DesktopAttachmentFile.resolve(link, within: [root]) == nil)
         try manager.removeItem(at: root.appendingPathComponent(".hh-attachments"))
         try manager.createSymbolicLink(at: root.appendingPathComponent(".hh-attachments"), withDestinationURL: outside)
         rejects { _ = try DesktopAttachmentFile.save(gif, name: "escape.gif", root: root) }

@@ -378,9 +378,10 @@ export function QuotableMessage({
                     type="button"
                     role="menuitem"
                     onClick={() => {
-                      void attachmentRequest(method, { path: menu.file, conversationId }).catch(
-                        () => setFileError(t('desktop.quotes.openFailed')),
-                      );
+                      void attachmentRequest(method, {
+                        path: menu.file,
+                        ...(conversationId && { conversationId, messageId: message.id }),
+                      }).catch(() => setFileError(t('desktop.quotes.openFailed')));
                       setMenu(undefined);
                     }}
                   >

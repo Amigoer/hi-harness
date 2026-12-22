@@ -1138,6 +1138,9 @@ button .hh-loading {
 .message-markdown .footnotes ol {
   margin-bottom: 0;
 }
+.message-markdown :not(pre) > code {
+  white-space: pre-wrap;
+}
 .message-markdown code {
   font:
     12px/1.6 ui-monospace,

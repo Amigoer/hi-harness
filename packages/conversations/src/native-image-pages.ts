@@ -6,11 +6,20 @@ import {
 } from '@hi-harness/contracts';
 import type { RuntimeConversationOptions } from './chat-api.js';
 
-// Native providers have page cursors, not a by-message lookup. Remember only where to
-// re-read a message with a Markdown link or image, never its contents or an authorization decision.
+// Keep page hints, never message bodies or authorization decisions. A page of
+// link-heavy replies costs one slot, just like a page containing a single link.
+const maxPages = 128;
+const pageSize = 200;
+// A miss may cost at most eight provider requests, including a stale hint.
+const maxLookupPages = 8;
+type PageHint = { scope: string; cursor: string | undefined; limit: number; ids: Set<string> };
+
 export function createNativeImagePages(runtimes: RuntimeConversationOptions['runtimes']) {
-  const pages = new Map<string, { cursor?: string; limit: number }>();
-  const key = (context: RequestContext, view: ConversationView, id: string) =>
+  const pages = new Map<string, PageHint>();
+  // A whole conversation can be displaced by other open windows. Retain
+  // only its scoped identity for bounded recovery, never a path or text.
+  const displaced = new Set<string>();
+  const scopeKey = (context: RequestContext, view: ConversationView) =>
     JSON.stringify([
       dataScopeKey(context.scope),
       context.principalId,
@@ -18,50 +27,98 @@ export function createNativeImagePages(runtimes: RuntimeConversationOptions['run
       view.historySession?.profileId,
       view.historySession?.nativeSessionId,
       view.historySession?.nativeSessionVersion,
-      id,
     ]);
-  return {
-    remember(
-      context: RequestContext,
-      view: ConversationView,
-      page: RuntimeHistoryPage,
-      cursor: string | undefined,
-      limit: number,
+
+  function remember(
+    context: RequestContext,
+    view: ConversationView,
+    page: RuntimeHistoryPage,
+    cursor: string | undefined,
+    limit: number,
+  ) {
+    const ids = new Set<string>();
+    for (const message of page.messages) {
+      if (message.role === 'assistant' && message.text.includes('[')) ids.add(message.id);
+    }
+    if (!ids.size) return;
+    const scope = scopeKey(context, view);
+    const key = JSON.stringify([scope, cursor, limit]);
+    const previous = pages.get(key);
+    if (
+      previous &&
+      previous.ids.size === ids.size &&
+      [...ids].every((id) => previous.ids.has(id))
     ) {
-      for (const message of page.messages) {
-        if (message.role !== 'assistant' || !message.text.includes('[')) continue;
-        const id = key(context, view, message.id);
-        pages.delete(id);
-        if (pages.size >= 1024) pages.delete(pages.keys().next().value!);
-        pages.set(id, { ...(cursor && { cursor }), limit });
-      }
-    },
+      pages.delete(key);
+    } else if (previous || pages.size === maxPages) {
+      const oldest = previous ? key : pages.keys().next().value!;
+      const removed = pages.get(oldest)!;
+      pages.delete(oldest);
+      displaced.delete(removed.scope);
+      if (displaced.size === maxPages) displaced.delete(displaced.keys().next().value!);
+      displaced.add(removed.scope);
+    }
+    pages.set(key, { scope, cursor, limit, ids });
+  }
+
+  return {
+    remember,
     async read(context: RequestContext, view: ConversationView, id: string) {
       const session = view.historySession;
-      const location = pages.get(key(context, view, id));
-      if (!session || session.summaryOnly || !location) return null;
-      const page = await runtimes.readHistorySession(
-        context,
-        session.profileId,
-        session.nativeSessionId,
-        location.cursor,
-        location.limit,
-      );
-      if (
-        page.session.nativeSessionId !== session.nativeSessionId ||
-        page.session.nativeSessionVersion !== session.nativeSessionVersion
-      )
-        return null;
-      const message = page.messages.find((item) => item.id === id);
-      if (message?.role !== 'assistant') return null;
+      if (!session || session.summaryOnly || session.localTranscript) return null;
+      const scope = scopeKey(context, view);
+      let location: PageHint | undefined;
+      for (const page of pages.values()) {
+        if (page.scope !== scope) continue;
+        // A narrow read (e.g. file-roots) must not displace a wider visible page.
+        if (page.ids.has(id) && (!location || page.limit >= location.limit)) location = page;
+      }
+      if (!location && !displaced.has(scope)) return null;
       const kind = runtimes.list(context).find((p) => p.profileId === session.profileId)?.kind;
       if (!kind) return null;
-      return {
-        text: message.text,
-        conversation: view,
-        session: { kind, profileId: session.profileId, nativeSessionId: session.nativeSessionId },
-        ...(page.session.cwd && { root: page.session.cwd }),
-      };
+
+      // Appends can move a reply past the end of the newest page. On eviction
+      // restart at the head, but cap recovery work even for a missing message.
+      let cursor = location?.cursor;
+      let limit = location?.limit ?? pageSize;
+      const visited = new Set<string>();
+      for (let attempt = 0; attempt < maxLookupPages; attempt++) {
+        if (cursor) {
+          if (visited.has(cursor)) return null;
+          visited.add(cursor);
+        }
+        const page = await runtimes.readHistorySession(
+          context,
+          session.profileId,
+          session.nativeSessionId,
+          cursor,
+          limit,
+        );
+        if (
+          page.session.nativeSessionId !== session.nativeSessionId ||
+          page.session.nativeSessionVersion !== session.nativeSessionVersion
+        )
+          return null;
+        const message = page.messages.find((item) => item.id === id);
+        if (message) {
+          if (message.role !== 'assistant' || !message.text.includes('[')) return null;
+          if (!location || attempt) remember(context, view, page, cursor, limit);
+          return {
+            text: message.text,
+            conversation: view,
+            session: {
+              kind,
+              profileId: session.profileId,
+              nativeSessionId: session.nativeSessionId,
+            },
+            ...(page.session.cwd && { root: page.session.cwd }),
+          };
+        }
+        if (!page.nextCursor) return null;
+        cursor = page.nextCursor;
+        limit = pageSize;
+      }
+      return null;
     },
   };
 }

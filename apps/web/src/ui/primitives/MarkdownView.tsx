@@ -6,6 +6,7 @@ import remarkGfm from 'remark-gfm';
 import {
   chatInlineImagePath,
   isChatInlineImagePath,
+  numberFootnoteIdentifiers,
   splitChatInlineImages,
 } from '@hi-harness/client-sdk';
 import { View } from '../rn.js';
@@ -105,7 +106,7 @@ const MarkdownBody = memo(function MarkdownBody({ source }: { source: string }) 
   return (
     <div className="chat-markdown">
       <Markdown
-        remarkPlugins={[remarkGfm, remarkCjkFriendly, remarkBreaks]}
+        remarkPlugins={[remarkGfm, remarkCjkFriendly, remarkBreaks, numberFootnoteIdentifiers]}
         remarkRehypeOptions={{
           clobberPrefix: prefix,
           footnoteLabel: t('脚注', 'Footnotes'),

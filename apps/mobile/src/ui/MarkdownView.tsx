@@ -5,7 +5,7 @@ import { useTheme } from '../theme/theme';
 import { useLocale } from '../i18n/locale';
 import { MobileIcon } from './Icon';
 import {
-  parseMarkdownBlocks,
+  parseMarkdownDocument,
   sameBlock,
   tableColumns,
   tokenizeInline,
@@ -191,17 +191,20 @@ interface MarkdownProps {
 }
 
 export function MarkdownView({ content, compact = false, ...props }: MarkdownProps) {
-  const blocks = useMemo(() => parseMarkdownBlocks(content), [content]);
+  const { blocks, links } = useMemo(() => parseMarkdownDocument(content), [content]);
   return (
     <View style={[styles.container, compact && styles.compactContainer]}>
       {blocks.map((block, index) => (
-        <Block key={index} block={block} {...props} />
+        <Block key={index} block={block} links={links} {...props} />
       ))}
     </View>
   );
 }
 
-type BlockProps = Omit<MarkdownProps, 'content' | 'compact'> & { block: MarkdownBlock };
+type BlockProps = Omit<MarkdownProps, 'content' | 'compact'> & {
+  block: MarkdownBlock;
+  links: ReturnType<typeof parseMarkdownDocument>['links'];
+};
 const Block = memo(
   function Block({ block, ...props }: BlockProps) {
     const { renderImages, onFile, onLongPress } = props;
@@ -310,7 +313,7 @@ const Block = memo(
               block.level <= 2 && { fontFamily: editorialSerifFamily, fontWeight: '700' },
           ]}
         >
-          {renderTokens(tokenizeInline(text))}
+          {renderTokens(tokenizeInline(text, props.links))}
         </Text>
       );
     };
@@ -367,6 +370,7 @@ const Block = memo(
     return <View>{renderInline(block.text, theme.colors.ink, 15, 23)}</View>;
   },
   (prev, next) =>
+    prev.links === next.links &&
     prev.renderImages === next.renderImages &&
     prev.onFile === next.onFile &&
     prev.onLongPress === next.onLongPress &&

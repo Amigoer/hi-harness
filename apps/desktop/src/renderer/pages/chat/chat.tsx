@@ -3482,7 +3482,7 @@ export function ChatView({
               {message.source?.kind !== 'goal' && (
                 <div className={'bubble ' + message.role}>
                   <QuotableMessage
-                    conversationId={chat?.conversationId}
+                    conversationId={scopeFiles ? conversationId : undefined}
                     message={message}
                     agentName={agentName}
                     enabled={quoteEnabled}
@@ -3617,7 +3617,7 @@ export function ChatView({
               )}
               {artifactRows.has(message.id) && (
                 <ArtifactCards
-                  conversationId={chat?.conversationId}
+                  conversationId={scopeFiles ? conversationId : undefined}
                   artifacts={artifactRows.get(message.id)!}
                   onOpen={openArtifact}
                   onQuote={

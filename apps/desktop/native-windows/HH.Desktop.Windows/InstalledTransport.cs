@@ -97,7 +97,8 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
         // Web previews never use the authenticated application transport.
         if (e.Request.Method == "GET" && IsWebPreview(url) &&
             e.RequestedSourceKind == CoreWebView2WebResourceRequestSourceKinds.Document &&
-            e.ResourceContext == CoreWebView2WebResourceContext.Document &&
+            e.ResourceContext is (CoreWebView2WebResourceContext.Document or
+                CoreWebView2WebResourceContext.Stylesheet or CoreWebView2WebResourceContext.Image) &&
             DesktopActions.IsApplicationPage(core.Source, InstalledRuntime.Origin))
             return;
         bool own = url.Scheme == "https" && url.UserInfo.Length == 0 && url.Authority == InstalledRuntime.Origin.Authority;

@@ -1,6 +1,7 @@
 import { useResultToast } from '../../../ui/result-toast.js';
-import { chatInlineImagePath } from '@hi-harness/client-sdk';
+import { chatInlineImagePath, numberFootnoteIdentifiers } from '@hi-harness/client-sdk';
 import type { ChatMessage } from '@hi-harness/contracts';
+import type { FileScope } from '../../../host/native-channels.js';
 import type { ImageSource } from '../../../host/chat-client.js';
 import { desktopBridge, installedWindows, windowsRequest } from '../../../host/desktop-bridge.js';
 import { desktopIdentity } from '../../../host/account-client.js';
@@ -81,23 +82,6 @@ function htmlOptions(preview: boolean): NonNullable<Options['remarkRehypeOptions
         );
       },
     },
-  };
-}
-
-// GFM appends "-2", "-3", etc. to repeated reference IDs. Use numeric labels internally
-// so a user label such as "a-2" cannot collide with the second reference to "a".
-function numberFootnoteIdentifiers() {
-  return (tree: Root) => {
-    const ids = new Map<string, string>();
-    function numberReferences(node: Nodes) {
-      if (node.type === 'footnoteDefinition' || node.type === 'footnoteReference') {
-        const label = node.identifier;
-        if (!ids.has(label)) ids.set(label, String(ids.size + 1));
-        node.identifier = ids.get(label)!;
-      }
-      if ('children' in node) node.children.forEach(numberReferences);
-    }
-    numberReferences(tree);
   };
 }
 
@@ -201,20 +185,20 @@ function fileLinkPath(href: string) {
 export function FileReference({
   path,
   children,
-  conversationId,
+  fileScope,
   onPreview,
 }: {
   path: string;
   children: ReactNode;
   onPreview?: () => void;
-  conversationId?: string | undefined;
+  fileScope?: FileScope | undefined;
 }) {
   const native = typeof window !== 'undefined' && Boolean(desktopBridge());
   const { showToast, toast } = useResultToast();
   async function activate() {
     try {
       const { activateFileReference } = await import('../../../host/native-channels.js');
-      const result = await activateFileReference(path, conversationId);
+      const result = await activateFileReference(path, fileScope);
       if (result === 'copied') showToast(t('desktop.markdown.pathCopied'));
     } catch (error) {
       const code = error instanceof Error ? error.message : String(error);
@@ -256,14 +240,14 @@ export function FileReference({
         </>
       )}
       {toast}
-      {native && absolute && conversationId && (
+      {native && absolute && fileScope && (
         <button
           type="button"
           className="markdown-file-download"
           aria-label={t('desktop.markdown.downloadTitle', { name: String(path) })}
           onClick={() =>
             void import('../../../host/native-channels.js').then(({ downloadAuthorizedFile }) =>
-              downloadAuthorizedFile(conversationId, path).catch(() =>
+              downloadAuthorizedFile(fileScope, path).catch(() =>
                 showToast(t('desktop.markdown.downloadFailed'), 'danger'),
               ),
             )
@@ -405,7 +389,7 @@ const CodeBlockPre = memo(function CodeBlockPre({
 });
 
 function componentsFor(
-  conversationId: string | undefined,
+  fileScope: FileScope | undefined,
   chatPetImport: boolean,
   footnotePrefix: string,
   messageId: string | undefined,
@@ -463,7 +447,7 @@ function componentsFor(
           return (
             <FileReference
               path={path}
-              conversationId={conversationId}
+              fileScope={fileScope}
               onPreview={() => onPreview({ title: name, path, messageId, offset })}
             >
               {label}
@@ -474,7 +458,7 @@ function componentsFor(
       if (href && (href.startsWith('/') || windowsDrivePath.test(href))) {
         const path = fileLinkPath(href);
         return path ? (
-          <FileReference path={path} conversationId={conversationId}>
+          <FileReference path={path} fileScope={fileScope}>
             {label}
           </FileReference>
         ) : (
@@ -533,6 +517,7 @@ function componentsFor(
 export const MessageMarkdown = memo(function MessageMarkdown({
   text,
   conversationId,
+  artifactId,
   imageSource,
   assistantMessage = false,
   messageId,
@@ -541,6 +526,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
 }: {
   text: string;
   conversationId?: string | undefined;
+  artifactId?: string | undefined;
   imageSource?:
     | {
         conversationId: string;
@@ -549,7 +535,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
       }
     | undefined;
   assistantMessage?: boolean;
-  messageId?: string;
+  messageId?: string | undefined;
   onPreview?: (link: MessageLink) => void;
   renderImage?: ((src: string, alt: string) => ReactNode) | undefined;
 }) {
@@ -576,14 +562,18 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   const components = useMemo(
     () =>
       componentsFor(
-        conversationId,
+        conversationId && messageId
+          ? { conversationId, messageId }
+          : conversationId && artifactId
+            ? { conversationId, artifactId }
+            : undefined,
         chatPetImport,
         footnotePrefix,
         messageId,
         onPreview,
         renderImage,
       ),
-    [conversationId, chatPetImport, footnotePrefix, messageId, onPreview, renderImage],
+    [conversationId, artifactId, chatPetImport, footnotePrefix, messageId, onPreview, renderImage],
   );
   return (
     <InlineImages.Provider value={images}>

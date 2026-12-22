@@ -2764,6 +2764,11 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     return (await snapshot(context, id))!;
   }
   const chat: ChatService = traceServiceObject<ChatService>('conversation.chat', {
+    async fileRoot(context, id, source) {
+      if ('artifactId' in source)
+        return (await conversations.getArtifactSource(context, id, source.artifactId))?.fileRoot;
+      return (await chatImageSource(context, id, source.messageId))?.root;
+    },
     async forkSidechat(context, input) {
       const key = hash([
         'sidechat-fork',

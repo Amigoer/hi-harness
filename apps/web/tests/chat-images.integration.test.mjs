@@ -108,3 +108,19 @@ test('footnote navigation and accessible labels stay within each reply', () => {
   }
   assert.equal(html.match(/aria-describedby=/g)?.length, 2);
 });
+
+test('a repeated footnote reference cannot collide with a label ending in -2', () => {
+  const html = renderToStaticMarkup(
+    createElement(MessageBubble, {
+      role: 'assistant',
+      text: 'A[^a] B[^a] C[^a-2]\n\n[^a]: One\n[^a-2]: Two',
+    }),
+  );
+  const ids = Array.from(html.matchAll(/ id="([^"]+)"/g), (match) => match[1]);
+  assert.equal(ids.length, 6);
+  assert.equal(new Set(ids).size, ids.length);
+  const targets = Array.from(html.matchAll(/href="#([^"]+)"/g), (match) => match[1]);
+  assert.equal(targets.length, 6);
+  assert.deepEqual(targets.slice(3), ids.slice(0, 3));
+  assert.deepEqual(targets.slice(0, 3), [ids[4], ids[4], ids[5]]);
+});

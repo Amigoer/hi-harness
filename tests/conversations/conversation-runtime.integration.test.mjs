@@ -1464,6 +1464,52 @@ test('inherited inline images stay bound to the original reply across forks and 
     requestId: randomUUID(),
   });
   await side.restart();
+  const gateway = await startGateway(
+    { host: '127.0.0.1', port: 0 },
+    { conversations: side.chat, authenticate: async () => owner },
+  );
+  t.after(() => gateway.close());
+  const roots = (conversationId, query) =>
+    fetch(
+      gateway.url +
+        '/v1/chat/conversations/' +
+        conversationId +
+        '/file-roots?' +
+        new URLSearchParams(query),
+      {
+        headers: { authorization: 'Bearer test' },
+      },
+    );
+  for (const branch of [source, copy, nested]) {
+    const messageId = branch.messages.at(-1).id;
+    const response = await roots(branch.conversationId, { messageId });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { roots: [workspace] });
+    assert.deepEqual(
+      await (await roots(branch.conversationId, { messageId: branch.messages[0].id })).json(),
+      { roots: [] },
+    );
+  }
+  assert.equal(
+    (await roots(copy.conversationId, { messageId: copy.messages.at(-1).id, path: workspace }))
+      .status,
+    400,
+  );
+  assert.equal((await roots(copy.conversationId, { messageId: 'a', artifactId: 'b' })).status, 400);
+  const [artifact] = await side.conversations.presentArtifacts(
+    owner,
+    { artifacts: [{ type: 'doc', title: 'Report', path: join(workspace, 'report.md') }] },
+    {
+      callId: 'preview',
+      origin: { runId: 'example', conversationId: source.conversationId, artifactRoot: workspace },
+    },
+  );
+  assert.deepEqual(await (await roots(source.conversationId, { artifactId: artifact.id })).json(), {
+    roots: [workspace],
+  });
+  assert.deepEqual(await (await roots(copy.conversationId, { artifactId: artifact.id })).json(), {
+    roots: [],
+  });
   for (const branch of [copy, nested]) {
     const { conversationId, messages } = branch;
     const replyId = messages.at(-1).id;

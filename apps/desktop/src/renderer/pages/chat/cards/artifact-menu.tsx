@@ -210,6 +210,7 @@ export function ArtifactMenu({
                   <FileMenuItems
                     path={artifact.path}
                     conversationId={conversationId}
+                    artifactId={artifact.id}
                     onAddFile={onAddFile}
                     onDismiss={dismiss}
                     onError={onError}

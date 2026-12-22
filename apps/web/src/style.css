@@ -676,6 +676,9 @@ dd {
   color: var(--calloutBar);
   text-underline-offset: 3px;
 }
+.chat-markdown :not(pre) > code {
+  white-space: pre-wrap;
+}
 .chat-markdown code {
   font: 0.9em/1.6 var(--font-mono);
   padding: 2px 4px;

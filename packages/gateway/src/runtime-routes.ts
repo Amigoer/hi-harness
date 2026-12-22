@@ -1591,6 +1591,26 @@ export async function routeRuntime(
     return true;
   }
   if (parts.length === 4 && parts[3] === 'file-roots' && request.method === 'GET') {
+    if (directAccess) return false;
+    response.setHeader('Cache-Control', 'private, no-store');
+    if (url.search) {
+      const query = url.searchParams;
+      const messageId = query.get('messageId');
+      const artifactId = query.get('artifactId');
+      if (
+        query.size !== 1 ||
+        !(messageId || artifactId) ||
+        (messageId ?? artifactId)!.length > 4096
+      )
+        throw new ChannelError('invalid_input');
+      const root = await conversations.fileRoot?.(
+        context,
+        id,
+        messageId ? { messageId } : { artifactId: artifactId! },
+      );
+      send({ roots: root ? [root] : [] });
+      return true;
+    }
     const value = await conversations.get(context, id, 1);
     if (!value) {
       response.writeHead(404);

@@ -6,12 +6,14 @@ import { attachmentRequest } from '../attachments.js';
 export function FileMenuItems({
   path,
   conversationId,
+  artifactId,
   onAddFile,
   onDismiss,
   onError,
 }: {
   path: string;
   conversationId?: string | undefined;
+  artifactId: string;
   onAddFile?: ((path: string) => void) | undefined;
   onDismiss(): void;
   onError(message: string): void;
@@ -30,9 +32,10 @@ export function FileMenuItems({
           type="button"
           role="menuitem"
           onClick={() => {
-            void attachmentRequest(method, { path, conversationId }).catch(() =>
-              onError(t('desktop.files.openFailed')),
-            );
+            void attachmentRequest(method, {
+              path,
+              ...(conversationId && { conversationId, artifactId }),
+            }).catch(() => onError(t('desktop.files.openFailed')));
             onDismiss();
           }}
         >

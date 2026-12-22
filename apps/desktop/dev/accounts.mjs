@@ -500,11 +500,23 @@ export function desktopAccounts(
           let roots = [workspace];
           if (conversation !== null) {
             if (!/^[A-Za-z0-9_-]{1,200}$/.test(conversation)) throw error('invalid_request');
+            const action = url.pathname === '/windows-host/file';
+            const source = new URLSearchParams();
+            if (action) {
+              for (const key of ['messageId', 'artifactId']) {
+                const id = url.searchParams.get(key);
+                if (id) source.set(key, id);
+              }
+              if (source.size !== 1) throw error('invalid_request');
+            }
             const scoped = await upstream(
               identity,
-              '/v1/chat/conversations/' + conversation + '/file-roots',
+              '/v1/chat/conversations/' +
+                conversation +
+                '/file-roots' +
+                (action ? '?' + source : ''),
             );
-            roots = [workspace, ...scoped.roots];
+            roots = action ? scoped.roots : [workspace, ...scoped.roots];
           }
           checkIdentity();
           const value = await windowsAttachment(request, url, workspace, checkIdentity, roots);

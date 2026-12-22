@@ -183,8 +183,24 @@ test('Windows client bridge forwards Runtime, approval, task and Goal draft requ
     t.after(() => new Promise((resolve) => server.close(resolve)));
     return 'http://127.0.0.1:' + server.address().port;
   };
+  const workspace = await mkdtemp(join(tmpdir(), 'hh-file-action-'));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const project = join(workspace, 'project');
+  await mkdir(project);
+  const report = join(project, 'report.md');
+  const outside = join(workspace, 'outside.md');
+  await writeFile(report, '# Report');
+  await writeFile(outside, 'Outside');
   const gateway = await start(async (request, response) => {
     response.setHeader('content-type', 'application/json');
+    if (request.url === '/v1/me/workspace') return response.end(JSON.stringify({ workspace }));
+    if (request.url.startsWith('/v1/chat/conversations/side-1/file-roots')) {
+      const query = new URL(request.url, 'http://localhost').searchParams;
+      const allowed =
+        query.size === 1 &&
+        (query.get('messageId') === 'native:a+1' || query.get('artifactId') === 'artifact');
+      return response.end(JSON.stringify({ roots: allowed ? [project] : [] }));
+    }
     if (
       request.url === '/v1/harness-installations/opencode/setup' &&
       request.headers.authorization !== 'Bearer ' + identity.token
@@ -231,6 +247,20 @@ test('Windows client bridge forwards Runtime, approval, task and Goal draft requ
     cookie: 'hh_desktop_session=' + Buffer.from(json).toString('base64url'),
     'x-hh-identity': createHash('sha256').update(json).digest('hex'),
   };
+  const fileAction = (path, source) =>
+    fetch(
+      origin +
+        '/windows-host/file?' +
+        new URLSearchParams({ path, conversationId: 'side-1', ...source }),
+      { headers },
+    );
+  for (const source of [{ messageId: 'native:a+1' }, { artifactId: 'artifact' }]) {
+    const original = await fileAction(report, source);
+    assert.equal(original.status, 200);
+    assert.equal(await readFile(await original.json(), 'utf8'), '# Report');
+    assert.equal((await fileAction(outside, source)).status, 400);
+  }
+  assert.equal((await fileAction(report, { messageId: 'unrecognized' })).status, 400);
   if (process.platform === 'win32') {
     const development = await start((request, response) =>
       accounts.handler(

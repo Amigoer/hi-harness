@@ -412,6 +412,72 @@ test('an expanded desktop history reopens the first image and link using their p
   assert.deepEqual(calls, [['older-page', 1]]);
 });
 
+test('link-heavy pages survive narrow reads, appends and eviction by other conversations', async (t) => {
+  const calls = [];
+  const history = Array.from({ length: 1200 }, (_, i) => ({
+    id: String(i),
+    role: 'assistant',
+    text: '[Report](' + i + '.md)',
+  }));
+  const f = await fixture(t, {
+    async readHistorySession(_context, _profile, id, cursor, limit) {
+      assert.ok(limit > 0 && limit <= 200);
+      calls.push({ cursor, limit });
+      const end = cursor ? Number(cursor) : history.length;
+      const start = Math.max(0, end - limit);
+      return {
+        session: {
+          nativeSessionId: id,
+          nativeSessionVersion: 'v1',
+          title: 'History',
+          cwd: '/project',
+        },
+        messages: history.slice(start, end),
+        ...(start && { nextCursor: String(start) }),
+      };
+    },
+  });
+  const bind = async (nativeSessionId) => {
+    const { conversationId } = await f.bundle.conversations.bindConversation(owner, {
+      profileId: 'pi',
+      nativeSessionId,
+      nativeSessionVersion: 'v1',
+      title: 'History',
+    });
+    return conversationId;
+  };
+  const id = await bind('long');
+  const snapshot = await f.bundle.chat.get(owner, id, 1200);
+  assert.equal(snapshot.messages.length, 1200);
+  const read = async (n) =>
+    assert.equal((await f.bundle.chatImageSource(owner, id, 'native:' + n))?.text, history[n].text);
+  calls.length = 0;
+  for (const n of [0, 999, 1000, 1175, 1199]) await read(n);
+  assert.equal(calls.length, 5);
+  await f.bundle.chat.get(owner, id, 1);
+  history.push({ id: '1200', role: 'assistant', text: '[More](more.md)' });
+  calls.length = 0;
+  await read(1199);
+  assert.deepEqual(calls, [{ cursor: undefined, limit: 200 }]);
+  await read(1000);
+  assert.equal(calls.length, 3);
+  // Displace even the entire first conversation, not just a single reply.
+  const other = await bind('other');
+  for (let i = 1; i <= 130; i++)
+    await f.bundle.chat.get(owner, other, 1, {
+      paged: true,
+      source: 'native',
+      nativeCursor: String(i),
+    });
+  calls.length = 0;
+  await read(0);
+  assert.ok(calls.length <= 8);
+  assert.equal(
+    await f.bundle.chatImageSource({ ...owner, principalId: 'other' }, id, 'native:0'),
+    null,
+  );
+});
+
 test('restoring an unconfigured sidechat commits its native model or the available default without replacing an explicit choice', async (t) => {
   const profileId = 'codex';
   const defaultModel = { id: 'default-model' };

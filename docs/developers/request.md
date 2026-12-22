@@ -28,18 +28,22 @@ For runtimes that accept image blocks or image links, a turn can include up to e
 
 Desktop, Web and mobile render Markdown in assistant replies. They preserve line breaks in prose and support six heading levels, bold, italics, strikethrough, quotes, horizontal rules, nested lists, read-only task lists, aligned tables, HTTP(S) links and inline or fenced code. User messages keep their original formatting characters. Raw HTML does not run.
 
-For example, send this as the assistant reply to check numbering and task states. The first item starts at 3. The nested items show a checked and an unchecked box. The link opens the guide, and the inline code keeps its asterisks.
+For example, send this as the assistant reply to check numbering and task states. The first item starts at 3. The nested items show a checked and an unchecked box. The link opens the guide, and the inline code keeps its asterisks and both spaces.
 
 ```md
 3. Review **changes**
-   - [x] Read the [guide](https://example.org/guide)
-   - [ ] Check `**literal**`
+   - [x] Read the [guide][docs]
+
+   - [ ] Check `**literal  text**`
+
 4. Publish
+
+[docs]: https://example.org/guide
 ```
 
 ## Read a local image in an assistant reply
 
-On desktop, select a file link such as `[Report](weekly.md)` in a reply to preview the current file in the side panel. Relative paths start in the working directory of the original run. Absolute paths and local `file://` links must also stay within that directory. No artifact registration is needed. For imported conversations, the host must verify the working directory before it can preview a file. Leaving the conversation closes the preview. HTTP(S) links open in a sandboxed preview with scripts disabled. Choose **Open original link** for sites that require sign-in or block embedding.
+On desktop, select a file link such as `[Report](weekly.md)` in a reply to preview the current file in the side panel. Relative paths start in the working directory of the original run. Absolute paths and local `file://` links must also stay within that directory. No artifact registration is needed. For imported conversations, the host must verify the working directory before it can preview a file. In a sidechat, opening a file from a reply menu or a Markdown preview uses the original working directory, even after a fork. Leaving the conversation closes the preview. HTTP(S) links open in a sandboxed preview with scripts disabled. Choose **Open original link** for sites that require sign-in or block embedding.
 
 An assistant can place `![Diagram](<architecture diagram.png>)` between two paragraphs. The Runtime stores the original Markdown. Mobile and Web receive a reference such as `/v1/chat/conversations/c1/messages/m1/inline-images/0`. An inline illustration does not create an attachment or an artifact.
 

@@ -1047,10 +1047,14 @@ private final class DesktopTitlebarDragView: NSView {
               let path = me["workspace"] as? String, path.hasPrefix("/") else { throw BridgeError(code: "unavailable") }
         return URL(fileURLWithPath: path, isDirectory: true)
     }
-    private func authorizedFileRoots(_ conversationId: String) async throws -> [URL] {
-        guard conversationId.count <= 200,
+    private func authorizedFileRoots(_ input: [String: Any]) async throws -> [URL] {
+        let keys = ["messageId", "artifactId"].filter { input[$0] != nil }
+        guard keys.count == 1, let key = keys.first, let source = input[key] as? String,
+              !source.isEmpty, source.count <= 4096,
+              let encoded = source.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+              let conversationId = input["conversationId"] as? String, conversationId.count <= 200,
               conversationId.range(of: "^[A-Za-z0-9_-]{1,200}$", options: .regularExpression) != nil else { throw BridgeError(code: "invalid_request") }
-        guard let result = try await request("/v1/chat/conversations/\(conversationId)/file-roots") as? [String: Any],
+        guard let result = try await request("/v1/chat/conversations/\(conversationId)/file-roots?\(key)=\(encoded)") as? [String: Any],
               let values = result["roots"] as? [String], !values.isEmpty, values.count <= 16 else { throw BridgeError(code: "file_root_unavailable") }
         let roots = values.compactMap { value -> URL? in
             guard value.hasPrefix("/"), !value.hasPrefix("//"), value.count <= 4096,
@@ -1503,27 +1507,31 @@ private final class DesktopTitlebarDragView: NSView {
                 return try DesktopAttachmentFile.save(data, name: name, root: root)
             }
             return NSNull()
-        case "readWorkspaceImage", "downloadFile", "revealAuthorizedFile":
+        case "readWorkspaceImage", "downloadFile", "revealAuthorizedFile", "openLocalFile", "revealLocalFile":
             guard let path = input["path"] as? String, path.count <= 8192,
                   path.hasPrefix("/"), !path.hasPrefix("//"),
                   !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
             else { throw BridgeError(code: "invalid_request") }
             let revision = identity.revision
+            let url = URL(fileURLWithPath: path).standardizedFileURL
+            let local = method == "openLocalFile" || method == "revealLocalFile"
             let roots: [URL]
             if method == "readWorkspaceImage" {
                 roots = [try await attachmentRoot()]
-            } else if let conversationId = input["conversationId"] as? String {
-                roots = try await authorizedFileRoots(conversationId)
+            } else if local && input["conversationId"] == nil && input["messageId"] == nil && input["artifactId"] == nil {
+                roots = []
             } else {
-                throw BridgeError(code: "invalid_request")
+                roots = try await authorizedFileRoots(input)
             }
             guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
-            let url = URL(fileURLWithPath: path)
-            if method == "revealAuthorizedFile" {
-                let resolved = url.resolvingSymlinksInPath().path
-                guard roots.contains(where: { resolved.hasPrefix($0.resolvingSymlinksInPath().path + "/") }) else { throw BridgeError(code: "file_outside_workspace") }
-                guard FileManager.default.fileExists(atPath: resolved) else { throw BridgeError(code: "not_found") }
-                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: resolved)])
+            if local || method == "revealAuthorizedFile" {
+                guard let target = roots.isEmpty ? url : DesktopAttachmentFile.resolve(url, within: roots) else {
+                    throw BridgeError(code: "file_outside_workspace")
+                }
+                guard FileManager.default.fileExists(atPath: target.path) else { throw BridgeError(code: "not_found") }
+                if method == "openLocalFile" {
+                    guard NSWorkspace.shared.open(target) else { throw BridgeError(code: "open_failed") }
+                } else { NSWorkspace.shared.activateFileViewerSelecting([target]) }
                 return NSNull()
             }
             let data = try DesktopAttachmentFile.read(url, roots: roots)
@@ -1535,16 +1543,6 @@ private final class DesktopTitlebarDragView: NSView {
             guard await panel.beginSheetModal(for: window) == .OK, let destination = panel.url else { return ["cancelled": true] }
             try data.write(to: destination, options: .atomic)
             return ["cancelled": false]
-        case "revealLocalFile", "openLocalFile":
-            guard let path = input["path"] as? String, path.count <= 8192,
-                  path.hasPrefix("/"), !path.hasPrefix("//"),
-                  path.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { throw BridgeError(code: "invalid_request") }
-            let url = URL(fileURLWithPath: path).standardizedFileURL
-            guard FileManager.default.fileExists(atPath: url.path) else { throw BridgeError(code: "not_found") }
-            if method == "openLocalFile" {
-                guard NSWorkspace.shared.open(url) else { throw BridgeError(code: "open_failed") }
-            } else { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-            return NSNull()
         case "chatRequest":
             guard let path = input["path"] as? String,
                   let verb = input["verb"] as? String, ["GET", "POST"].contains(verb)
