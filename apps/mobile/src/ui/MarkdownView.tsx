@@ -236,11 +236,11 @@ const Block = memo(
               block.level <= 2 && { fontFamily: editorialSerifFamily, fontWeight: '700' },
           ]}
         >
-          {tokens.map((tok, index) => {
+          {tokens.map(function renderToken(tok, index): ReactNode {
             if (tok.kind === 'bold') {
               return (
                 <Text key={index} style={{ fontWeight: '600', color: theme.colors.inkStrong }}>
-                  {tok.value}
+                  {tok.children.map(renderToken)}
                 </Text>
               );
             }

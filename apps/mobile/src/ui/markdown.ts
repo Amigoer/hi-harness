@@ -161,7 +161,7 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
 
 type InlineToken =
   | { kind: 'text'; value: string }
-  | { kind: 'bold'; value: string }
+  | { kind: 'bold'; children: InlineToken[] }
   | { kind: 'italic'; value: string }
   | { kind: 'code'; value: string }
   | { kind: 'file'; label: string; path: string; filename: string }
@@ -224,7 +224,7 @@ export function tokenizeInline(text: string): InlineToken[] {
     if (raw.startsWith('`') && raw.endsWith('`')) {
       tokens.push({ kind: 'code', value: raw.slice(1, -1) });
     } else if (raw.startsWith('**') && raw.endsWith('**')) {
-      tokens.push({ kind: 'bold', value: raw.slice(2, -2) });
+      tokens.push({ kind: 'bold', children: tokenizeInline(raw.slice(2, -2)) });
     } else if (raw.startsWith('*') && raw.endsWith('*')) {
       tokens.push({ kind: 'italic', value: raw.slice(1, -1) });
     } else if (match[2] !== undefined && match[3] !== undefined) {
