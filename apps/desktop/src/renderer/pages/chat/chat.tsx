@@ -894,6 +894,7 @@ export function ChatView({
   goal,
   onOpenGoal,
   onOpenSidechat,
+  onOpenSidechatById,
   navigationGuard,
   goalState,
   initialChat,
@@ -914,6 +915,8 @@ export function ChatView({
   renderRuntimeSettings,
   modelSettingsRevision,
   attention,
+  companionDeliveryId,
+  readsPaused,
   onAttentionHandled,
   onStartupReadyChange,
   onLaunchContentReadyChange,
@@ -934,6 +937,7 @@ export function ChatView({
   goal?: { goalId: string; title: string };
   onOpenGoal?(): void;
   onOpenSidechat?(snapshot: ChatSnapshot): void;
+  onOpenSidechatById?(conversationId: string): Promise<void>;
   navigationGuard?: NavigationIntentGuard;
   goalState?: GoalSummary['state'];
   initialChat?: ChatSnapshot;
@@ -965,6 +969,8 @@ export function ChatView({
   renderRuntimeSettings?(selection: RuntimeSelection): ReactNode;
   modelSettingsRevision: number;
   attention?: AttentionNavigation | undefined;
+  companionDeliveryId?: string | undefined;
+  readsPaused?: boolean;
   onAttentionHandled?(target: AttentionNavigation): void;
   onStartupReadyChange?(ready: boolean): void;
   onLaunchContentReadyChange?(ready: boolean): void;
@@ -1674,7 +1680,8 @@ export function ChatView({
     }
   }, [messagesHidden, chat?.conversationId, lastMessage, seenMessages]);
   const persistedMessageIds = new Set(chat?.messages.map((message) => message.id));
-  const readMessage = useVisibleReceipts(scopeKey, !messagesHidden && !attention, {
+  const reading = !messagesHidden && !attention && !readsPaused;
+  const readMessage = useVisibleReceipts(scopeKey, reading, {
     kind: 'speak',
     conversationId: chat?.conversationId,
   });
@@ -1971,10 +1978,6 @@ export function ChatView({
     };
   }, [client, purpose, chat?.messages.length]);
 
-  async function drillDownSidechat(conversationId: string) {
-    const snap = await client.get(conversationId);
-    window.dispatchEvent(new CustomEvent('hh-open-sidechat', { detail: snap }));
-  }
   const openArtifact = useCallback(
     (artifact: ChatPreview) => {
       if (!conversationId) return;
@@ -2730,7 +2733,7 @@ export function ChatView({
     messageId?: string;
   }>();
   useEffect(() => {
-    if (!attention || hidden) return;
+    if (!attention || messagesHidden) return;
     let disposed = false;
     const target = attention;
     const locateReply = (view: ChatSnapshot) => {
@@ -2801,9 +2804,10 @@ export function ChatView({
     return () => {
       disposed = true;
     };
-  }, [attention, hidden, onAttentionHandled]);
+  }, [attention, messagesHidden, onAttentionHandled]);
   useEffect(() => {
-    if (hidden || !attentionFocus || attentionFocus.target !== attention) return;
+    if (messagesHidden || readsPaused || !attentionFocus || attentionFocus.target !== attention)
+      return;
     const { target, messageId } = attentionFocus;
     const frame = requestAnimationFrame(() => {
       if (messageId) {
@@ -2827,10 +2831,10 @@ export function ChatView({
       onAttentionHandled?.(target);
     });
     return () => cancelAnimationFrame(frame);
-  }, [attention, attentionFocus, hidden, onAttentionHandled]);
+  }, [attention, attentionFocus, messagesHidden, readsPaused, onAttentionHandled]);
   useEffect(() => {
     if (
-      !hidden &&
+      !messagesHidden &&
       attention &&
       (attention.kind === 'failed' || attention.kind === 'unknown') &&
       run &&
@@ -2838,15 +2842,16 @@ export function ChatView({
       run.conversationId === attention.conversationId
     )
       onAttentionHandled?.(attention);
-  }, [attention, hidden, onAttentionHandled, run]);
+  }, [attention, messagesHidden, onAttentionHandled, run]);
 
   useEffect(() => {
     const native = companionContextBridge();
-    if (!native || messagesHidden || attention || !chat?.conversationId) return;
+    if (!native || !reading || !chat?.conversationId) return;
     const send = (conversationId: string | null) => {
       void native
         .postMessage({
           method: 'companionContext',
+          deliveryId: companionDeliveryId,
           identity: desktopIdentity(),
           conversationId,
         })
@@ -2859,7 +2864,7 @@ export function ChatView({
       document.removeEventListener('visibilitychange', update);
       send(null);
     };
-  }, [messagesHidden, chat?.conversationId, attention]);
+  }, [reading, chat?.conversationId, companionDeliveryId]);
   const showWelcome =
     !openingMessage &&
     !openingItem &&
@@ -3657,11 +3662,13 @@ export function ChatView({
                               replyCreatedAt={message.createdAt}
                             />
                           ) : null}
-                          {purpose === 'main' && mainSidechatIndex.length > 0 ? (
+                          {purpose === 'main' &&
+                          onOpenSidechatById &&
+                          mainSidechatIndex.length > 0 ? (
                             <SidechatDrilldownLinks
                               text={message.text}
                               sidechats={mainSidechatIndex}
-                              onOpen={drillDownSidechat}
+                              onOpen={onOpenSidechatById}
                             />
                           ) : null}
                           {queryHints(message.id)}

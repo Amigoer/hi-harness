@@ -88,6 +88,32 @@ test(
   },
 );
 
+test(
+  'Windows pet routes captured clicks and expands the popup within the work area',
+  { skip: process.platform !== 'win32' },
+  async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'hh-windows-pet-popup-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    await copyFile('tests/desktop/windows-pet-popup.cs', join(dir, 'Program.cs'));
+    for (const file of ['PetPopupPress.cs', 'PetPresentation.cs', 'PetPopupLayout.cs'])
+      await copyFile('apps/desktop/native-windows/HH.Desktop.Windows/' + file, join(dir, file));
+    const project = join(dir, 'Check.csproj');
+    await writeFile(
+      project,
+      `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+</Project>`,
+    );
+    execFileSync('dotnet', ['run', '--project', project], { stdio: 'inherit', timeout: 90000 });
+  },
+);
+
 for (const [feature, description] of [
   ['Chat', 'submits to Main Chat once and isolates unconfirmed retries'],
   ['Bubble', 'respects notification channels and never replays or bypasses a claim'],
@@ -109,13 +135,18 @@ for (const [feature, description] of [
       'apps/desktop/native-windows/HH.Desktop.Windows/Pet' + feature + '.cs',
       join(dir, 'Pet' + feature + '.cs'),
     );
+    if (feature === 'Bubble')
+      await copyFile(
+        'apps/desktop/native-windows/HH.Desktop.Windows/PetPresentation.cs',
+        join(dir, 'PetPresentation.cs'),
+      );
     if (feature === 'Outputs' || feature === 'Bubble')
       await copyFile(
         'apps/desktop/native-windows/HH.Desktop.Windows/PetSnapshot.cs',
         join(dir, 'PetSnapshot.cs'),
       );
     if (feature === 'Outputs')
-      for (const source of ['PetAttention.cs', 'PetChat.cs'])
+      for (const source of ['PetAttention.cs', 'PetChat.cs', 'PetConversationContext.cs'])
         await copyFile(
           'apps/desktop/native-windows/HH.Desktop.Windows/' + source,
           join(dir, source),

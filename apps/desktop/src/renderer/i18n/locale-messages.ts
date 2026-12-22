@@ -1286,7 +1286,7 @@ export const zhCN = {
   'settings.petLibraryTools.desktopPetSize': '桌宠大小',
   'settings.petLibraryTools.petSize': '宠物大小',
   'settings.petLibraryTools.resetTo100': '恢复 100%',
-  'settings.petLibraryTools.automaticallyHideTheLabel': '自动隐藏下方文字',
+  'settings.petLibraryTools.automaticallyHideTheLabel': '隐藏桌宠下方的文字标签',
   'settings.petLibraryTools.theLabelSettingIsUnconfirmed':
     '文字显示设置未确认，请重新打开宠物页面核对。',
   'settings.petLibraryTools.dismissNotice': '关闭提示',
@@ -5436,7 +5436,7 @@ export const en = {
   'settings.petLibraryTools.desktopPetSize': 'Desktop pet size',
   'settings.petLibraryTools.petSize': 'Pet size',
   'settings.petLibraryTools.resetTo100': 'Reset to 100%',
-  'settings.petLibraryTools.automaticallyHideTheLabel': 'Show the pet label on hover only',
+  'settings.petLibraryTools.automaticallyHideTheLabel': 'Hide the label below the pet',
   'settings.petLibraryTools.theLabelSettingIsUnconfirmed':
     'The label setting is unconfirmed. Reopen Pet settings to check.',
   'settings.petLibraryTools.dismissNotice': 'Dismiss notice',
