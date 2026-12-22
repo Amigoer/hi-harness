@@ -1012,9 +1012,7 @@ export function Sidechats({
                   type="button"
                   className="icon-button sidechat-row-settle"
                   aria-label={t(settled ? 'desktop.sidechats.undo' : 'desktop.sidechats.settle')}
-                  data-ui-tooltip={t(
-                    settled ? 'desktop.sidechats.undo' : 'desktop.sidechats.settle',
-                  )}
+                  data-ui-tooltip={settled ? t('desktop.sidechats.undo') : undefined}
                   onClick={() =>
                     saveSettledOverrides({
                       ...settledOverrides,

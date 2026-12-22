@@ -5,6 +5,7 @@ import { createDesktopGoals } from './goals/desktop-goals.js';
 import { selectedHarnesses } from '@hi-harness/harness-adapter';
 import { createHarnessRuntime, runHarnessInference } from '@hi-harness/execution';
 import { renderDeviceEnvironment } from './device-environment.js';
+import { currentRuntimeName } from './current-runtime.js';
 import { observePreparation } from '@hi-harness/observability';
 import { createSubagentResults } from './conversations/subagent-results.js';
 import { createChatInlineImages } from './conversations/chat-inline-images.js';
@@ -832,8 +833,8 @@ export async function assembleRuntime(
         .render({ id, version, variables: {}, requestOutputAvailable })
         .then((value) => value.text);
     const [system, main, goal, goals, artifacts] = await Promise.all([
-      render('conversation.system', '1.28.0'),
-      render('conversation.main-rules', '1.23.0'),
+      render('conversation.system', '1.29.0'),
+      render('conversation.main-rules', '1.24.0'),
       render('conversation.goal-rules', '1.22.0'),
       integration?.registry?.policy('hh-goals')?.enabled === false
         ? ''
@@ -1024,10 +1025,6 @@ export async function assembleRuntime(
             ? integration?.localCodexTools?.skillWorkspace
             : undefined;
         const { additionalSkillWorkspace: _untrustedSource, ...baseInput } = input;
-        const pack = await compiler.compile(request, {
-          ...baseInput,
-          ...(additionalSkillWorkspace ? { additionalSkillWorkspace } : {}),
-        });
         const defaults =
           input.conversation.purpose === 'goal' ? config.sessions?.goal : config.sessions?.main;
         const specific = input.conversation.goalId
@@ -1036,12 +1033,23 @@ export async function assembleRuntime(
         const settings = (defaults || specific ? { ...defaults, ...specific } : undefined) as
           | RuntimeSessionConfiguration
           | undefined;
-        const runtime = { ...settings, ...pack.runtime };
         const nativeSidechat = input.conversation.purpose === 'history';
         const excludedTools = [
           ...(profileId ? (conversationIntegration?.excludedTools(profile?.kind) ?? []) : []),
           ...(!nativeSidechat ? ['present_artifacts'] : []),
         ];
+        // A profile can advertise the reader even when this session cannot use it.
+        // Apply the session policy before the event compiler replaces bodies with previews.
+        const eventPaging =
+          input.eventPaging === true &&
+          (settings?.toolNames === undefined || settings.toolNames.includes('events_search')) &&
+          !excludedTools.includes('events_search');
+        const pack = await compiler.compile(request, {
+          ...baseInput,
+          eventPaging,
+          ...(additionalSkillWorkspace ? { additionalSkillWorkspace } : {}),
+        });
+        const runtime = { ...settings, ...pack.runtime };
         if (profileId && excludedTools.length) {
           const tools =
             runtime.toolNames ??
@@ -1134,17 +1142,10 @@ export async function assembleRuntime(
             .join('\n\n');
         }
         const delegation = await createPromptService().render({
-          id: 'runtime.delegation-support',
-          version: '1.1.0',
+          id: 'runtime.delegation-guidance',
+          version: '1.0.0',
           variables: {
-            support:
-              profile?.kind === 'codex'
-                ? 'Codex persists subtask completion results, delivers them back to the owning conversation and wakes that conversation'
-                : runtimes
-                      .list(request)
-                      .some((item) => item.profileId === profileId && item.reportsChildSessions)
-                  ? 'OpenCode reports native subtask results to the owning conversation when the CLI advertises child session updates'
-                  : 'this runtime does not deliver native subtask results asynchronously, so do not end the parent turn expecting results to arrive automatically',
+            runtime: currentRuntimeName(profile?.kind),
           },
         });
         runtime.systemPrompt = [runtime.systemPrompt, delegation.text].filter(Boolean).join('\n');
