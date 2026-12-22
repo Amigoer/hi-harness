@@ -1244,6 +1244,8 @@ export function ChatView({
       setChat(next);
       localStorage.removeItem(unavailableKey);
       setRuntimeError('');
+      if (runtimeSwitch && next.purpose === 'history')
+        window.dispatchEvent(new Event('hh-sidechats-changed'));
       if (runtimeSwitch)
         setProfiles((current) => [
           ...current.filter((item) => item.profileId !== profile),
@@ -2459,7 +2461,12 @@ export function ChatView({
     if (!currentChat) return false;
     const target = selectableProfiles.find((p) => p.profileId === patch.profileId);
     const crossRuntime = patch.profileId !== currentChat.profileId;
-    if (crossRuntime && (historyKind || !target)) {
+    if (
+      crossRuntime &&
+      (!target ||
+        (currentChat.purpose === 'history' &&
+          !currentChat.sidechatRuntimeIds?.includes(patch.profileId)))
+    ) {
       reportError(t('desktop.chat.selectedAssistantUnavailable'));
       return false;
     }
@@ -2554,6 +2561,7 @@ export function ChatView({
         loadCatalog={directory.ensureCatalog}
         favorites={favorites}
         scope={purpose}
+        sidechatRuntimeIds={chat?.sidechatRuntimeIds}
         label={modelAccessibleLabel}
         placeholder={modelPlaceholder}
         selected={pickerModel}
