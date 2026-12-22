@@ -1,9 +1,20 @@
+import { Lexer, Marked, type MarkedToken, type Token, type Tokens } from 'marked';
+import markedCjkFriendly from 'marked-cjk-friendly';
+
+const markdown = new Marked({ gfm: true, breaks: true }, markedCjkFriendly());
+
 export type MarkdownBlock =
-  | { type: 'heading'; level: 1 | 2 | 3; text: string }
+  | { type: 'heading'; level: number; text: string }
   | { type: 'code'; language: string; code: string }
-  | { type: 'blockquote'; lines: string[] }
-  | { type: 'list'; ordered: boolean; items: string[] }
-  | { type: 'table'; headers: string[]; rows: string[][] }
+  | { type: 'blockquote'; raw: string; blocks: MarkdownBlock[] }
+  | { type: 'list'; raw: string; items: { marker: string; blocks: MarkdownBlock[] }[] }
+  | {
+      type: 'table';
+      raw: string;
+      headers: string[];
+      rows: string[][];
+      align: Tokens.Table['align'];
+    }
   | { type: 'hr' }
   | { type: 'paragraph'; text: string };
 
@@ -33,137 +44,65 @@ function splitRow(line: string) {
   return cells;
 }
 
-function tableHeader(line: string, separator?: string) {
-  if (!line.includes('|') || !separator?.includes('|') || !/^[\s|:-]+$/.test(separator)) return;
-  const headers = splitRow(line);
-  const rules = splitRow(separator);
-  if (headers.length && headers.length === rules.length && rules.every((r) => /^:?-+:?$/.test(r)))
-    return headers;
-}
-
-export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
-  const lines = source.replace(/\r\n/g, '\n').split('\n');
+function blocksFromTokens(tokens: Token[]): MarkdownBlock[] {
   const blocks: MarkdownBlock[] = [];
-  let i = 0;
-
-  while (i < lines.length) {
-    const line = lines[i] ?? '';
-    const trimmed = line.trim();
-
-    if (!trimmed) {
-      i++;
-      continue;
-    }
-
-    // Fenced code block
-    const fence = /^(`{3,}|~{3,})/.exec(trimmed)?.[0];
-    if (fence) {
-      const language = trimmed.slice(fence.length).trim();
-      const codeLines: string[] = [];
-      i++;
-      while (i < lines.length && !(lines[i] ?? '').trim().startsWith(fence)) {
-        codeLines.push(lines[i] ?? '');
-        i++;
-      }
-      if (i < lines.length) i++;
-      blocks.push({ type: 'code', language, code: codeLines.join('\n') });
-      continue;
-    }
-
-    // Horizontal rule
-    if (/^([-*_])\1{2,}$/.test(trimmed)) {
-      blocks.push({ type: 'hr' });
-      i++;
-      continue;
-    }
-
-    // Heading
-    const headingMatch = /^(#{1,3})\s+(.*)$/.exec(trimmed);
-    if (headingMatch) {
-      const level = Math.min(3, (headingMatch[1] ?? '#').length) as 1 | 2 | 3;
-      blocks.push({ type: 'heading', level, text: (headingMatch[2] ?? '').trim() });
-      i++;
-      continue;
-    }
-
-    // Blockquote
-    if (trimmed.startsWith('>')) {
-      const quoteLines: string[] = [];
-      while (i < lines.length && (lines[i] ?? '').trim().startsWith('>')) {
-        quoteLines.push((lines[i] ?? '').trim().replace(/^>\s?/, ''));
-        i++;
-      }
-      blocks.push({ type: 'blockquote', lines: quoteLines });
-      continue;
-    }
-
-    const headers = tableHeader(trimmed, lines[i + 1]);
-    if (headers) {
-      i += 2;
-      const rows: string[][] = [];
-      while (i < lines.length && (lines[i] ?? '').includes('|') && (lines[i] ?? '').trim()) {
-        const cells = splitRow(lines[i] ?? '');
-        rows.push(headers.map((_, column) => cells[column] ?? ''));
-        i++;
-      }
-      blocks.push({ type: 'table', headers, rows });
-      continue;
-    }
-
-    // Unordered list
-    if (/^[-*+]\s+/.test(trimmed)) {
-      const items: string[] = [];
-      while (i < lines.length && /^[-*+]\s+/.test((lines[i] ?? '').trim())) {
-        items.push((lines[i] ?? '').trim().replace(/^[-*+]\s+/, ''));
-        i++;
-      }
-      blocks.push({ type: 'list', ordered: false, items });
-      continue;
-    }
-
-    // Ordered list
-    if (/^\d+\.\s+/.test(trimmed)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\d+\.\s+/.test((lines[i] ?? '').trim())) {
-        items.push((lines[i] ?? '').trim().replace(/^\d+\.\s+/, ''));
-        i++;
-      }
-      blocks.push({ type: 'list', ordered: true, items });
-      continue;
-    }
-
-    // Paragraph (join contiguous plain lines)
-    const paraLines: string[] = [line];
-    i++;
-    while (i < lines.length) {
-      const next = (lines[i] ?? '').trim();
-      if (
-        !next ||
-        tableHeader(next, lines[i + 1]) ||
-        next.startsWith('```') ||
-        next.startsWith('~~~') ||
-        next.startsWith('>') ||
-        /^#{1,3}\s+/.test(next) ||
-        /^[-*+]\s+/.test(next) ||
-        /^\d+\.\s+/.test(next) ||
-        /^([-*_])\1{2,}$/.test(next)
-      ) {
+  for (const token of tokens as MarkedToken[]) {
+    switch (token.type) {
+      case 'heading':
+        blocks.push({ type: 'heading', level: token.depth, text: token.text });
+        break;
+      case 'code':
+        blocks.push({ type: 'code', language: token.lang ?? '', code: token.text });
+        break;
+      case 'hr':
+        blocks.push({ type: 'hr' });
+        break;
+      case 'blockquote':
+        blocks.push({ type: 'blockquote', raw: token.raw, blocks: blocksFromTokens(token.tokens) });
+        break;
+      case 'list': {
+        const items = token.items.map((item, i) => ({
+          marker: item.task
+            ? item.checked
+              ? '☑'
+              : '☐'
+            : token.ordered
+              ? Number(token.start) + i + '.'
+              : '•',
+          blocks: blocksFromTokens(item.tokens),
+        }));
+        blocks.push({ type: 'list', raw: token.raw, items });
         break;
       }
-      paraLines.push(lines[i] ?? '');
-      i++;
+      case 'table': {
+        // GFM splits unescaped pipes in code spans. Preserve those cells in chat tables.
+        const [first, , ...lines] = token.raw.trimEnd().split('\n');
+        const headers = splitRow(first!);
+        const rows = lines.map((line) => {
+          const cells = splitRow(line);
+          return headers.map((_, column) => cells[column] ?? '');
+        });
+        blocks.push({ type: 'table', raw: token.raw, headers, rows, align: token.align });
+        break;
+      }
+      case 'space':
+      case 'checkbox':
+        break;
+      default:
+        blocks.push({ type: 'paragraph', text: 'text' in token ? token.text : token.raw });
     }
-    blocks.push({ type: 'paragraph', text: paraLines.join('\n') });
   }
-
   return blocks;
 }
 
+export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
+  // Tokenize inline content only when its native block renders, after splitting out images.
+  return blocksFromTokens(new Lexer().blockTokens(source.replace(/\r\n?/g, '\n')));
+}
+
 type InlineToken =
-  | { kind: 'text'; value: string }
-  | { kind: 'bold'; value: string }
-  | { kind: 'italic'; value: string }
-  | { kind: 'code'; value: string }
+  | { kind: 'text' | 'code'; value: string }
+  | { kind: 'bold' | 'italic' | 'strike'; children: InlineToken[] }
   | { kind: 'file'; label: string; path: string; filename: string }
   | { kind: 'link'; label: string; url: string };
 
@@ -210,34 +149,32 @@ export function linkedArtifact<T extends { path?: string | undefined }>(
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+function inlineTokens(tokens: Token[]): InlineToken[] {
+  return (tokens as MarkedToken[]).map((token): InlineToken => {
+    switch (token.type) {
+      case 'strong':
+      case 'em':
+      case 'del':
+        return {
+          kind: token.type === 'strong' ? 'bold' : token.type === 'em' ? 'italic' : 'strike',
+          children: inlineTokens(token.tokens),
+        };
+      case 'codespan':
+        return { kind: 'code', value: token.text };
+      case 'link':
+        return linkToken(token.text, token.href);
+      case 'br':
+        return { kind: 'text', value: '\n' };
+      case 'html':
+        return { kind: 'text', value: /^<br\s*\/?>$/i.test(token.raw) ? '\n' : token.raw };
+      default:
+        return { kind: 'text', value: 'text' in token ? token.text : token.raw };
+    }
+  });
+}
+
 export function tokenizeInline(text: string): InlineToken[] {
-  const tokens: InlineToken[] = [];
-  const pattern =
-    /(`[^`]+`|\*\*[^*]+\*\*|\*[^*\n]+\*|\[((?:\\.|[^\]\\\n])*)\]\(((?:\\.|[^()\\\n]|\([^()\n]*\))*)\))/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      tokens.push({ kind: 'text', value: text.slice(lastIndex, match.index) });
-    }
-    const raw = match[0];
-    if (raw.startsWith('`') && raw.endsWith('`')) {
-      tokens.push({ kind: 'code', value: raw.slice(1, -1) });
-    } else if (raw.startsWith('**') && raw.endsWith('**')) {
-      tokens.push({ kind: 'bold', value: raw.slice(2, -2) });
-    } else if (raw.startsWith('*') && raw.endsWith('*')) {
-      tokens.push({ kind: 'italic', value: raw.slice(1, -1) });
-    } else if (match[2] !== undefined && match[3] !== undefined) {
-      tokens.push(linkToken(match[2].replace(/\\([\[\]])/g, '$1'), match[3]));
-    } else {
-      tokens.push({ kind: 'text', value: raw });
-    }
-    lastIndex = pattern.lastIndex;
-  }
-  if (lastIndex < text.length) {
-    tokens.push({ kind: 'text', value: text.slice(lastIndex) });
-  }
-  return tokens;
+  return inlineTokens(Lexer.lexInline(text, markdown.defaults));
 }
 
 export function tableColumns(headers: string[], rows: string[][], width: number) {
@@ -246,10 +183,6 @@ export function tableColumns(headers: string[], rows: string[][], width: number)
   );
   const extra = Math.max(0, width - 2 - minimums.reduce((sum, min) => sum + min, 0));
   return minimums.map((min) => min + extra / headers.length);
-}
-
-function equalCells(a: string[], b: string[]) {
-  return a.length === b.length && a.every((value, i) => value === b[i]);
 }
 
 // The last streamed block can change as its closing delimiter arrives.
@@ -265,15 +198,8 @@ export function sameBlock(a: MarkdownBlock, b: MarkdownBlock) {
     case 'paragraph':
       return b.type === 'paragraph' && a.text === b.text;
     case 'blockquote':
-      return b.type === 'blockquote' && equalCells(a.lines, b.lines);
     case 'list':
-      return b.type === 'list' && a.ordered === b.ordered && equalCells(a.items, b.items);
     case 'table':
-      return (
-        b.type === 'table' &&
-        equalCells(a.headers, b.headers) &&
-        a.rows.length === b.rows.length &&
-        a.rows.every((row, i) => equalCells(row, b.rows[i]!))
-      );
+      return b.type === a.type && a.raw === b.raw;
   }
 }

@@ -298,3 +298,41 @@ test('a price before wrapped math preserves Markdown emphasis and parentheses', 
   assert.match(html, /<annotation encoding="application\/x-tex">x\^2<\/annotation>/);
   assert.match(html, /<\/strong>\)<\/p>/);
 });
+
+test('chat preserves prose line breaks, list numbering and GFM formatting without changing code', () => {
+  const text = [
+    '###### Details',
+    '',
+    '~~_old_~~',
+    'next  ',
+    'last',
+    '',
+    '3. start',
+    '   - nested',
+    '4. [x] done',
+    '5. finish',
+    '',
+    '> quoted',
+    '> line',
+    '',
+    '---',
+    '',
+    '| A | B |',
+    '|:--|--:|',
+    '| 1 | 2 |',
+    '',
+    '```',
+    'one',
+    '**two**',
+    '```',
+  ].join('\n');
+  const html = renderToStaticMarkup(<MessageMarkdown text={text} assistantMessage />);
+  assert.match(html, /<h6>Details<\/h6>/);
+  assert.match(html, /<del><em>old<\/em><\/del><br\/>\s*next<br\/>\s*last/);
+  assert.match(html, /<ol start="3" class="contains-task-list">\s*<li>start\s*<ul>/);
+  assert.match(html, /<li>finish<\/li>/);
+  assert.match(html, /<blockquote>\s*<p>quoted<br\/>\s*line<\/p>\s*<\/blockquote>\s*<hr\/>/);
+  assert.match(html, /<td style="text-align:right">2<\/td>/);
+  assert.match(html, /<pre><code>one\n\*\*two\*\*/);
+  assert.doesNotMatch(renderToStaticMarkup(<MessageMarkdown text={'ordinary\ndocument'} />), /<br/);
+});

@@ -24,6 +24,19 @@ The Gateway resolves uploaded attachment IDs on the Runtime host. The conversati
 
 For runtimes that accept image blocks or image links, a turn can include up to eight distinct images of up to 20 MiB each. Inline images have a combined limit of 40 MiB before Base64 encoding. If preparation rejects a new image, correct the attachment and send again. When delivery is uncertain, retrying the same message ID checks the original execution without replaying it.
 
+## Format an assistant reply
+
+Desktop, Web and mobile render Markdown in assistant replies. They preserve line breaks in prose and support six heading levels, bold, italics, strikethrough, quotes, horizontal rules, nested lists, read-only task lists, aligned tables, HTTP(S) links and inline or fenced code. User messages keep their original formatting characters. Raw HTML does not run.
+
+For example, send this as the assistant reply to check numbering and task states. The first item starts at 3. The nested items show a checked and an unchecked box. The link opens the guide, and the inline code keeps its asterisks.
+
+```md
+3. Review **changes**
+   - [x] Read the [guide](https://example.org/guide)
+   - [ ] Check `**literal**`
+4. Publish
+```
+
 ## Read a local image in an assistant reply
 
 An assistant can place `![Diagram](<architecture diagram.png>)` between two paragraphs. The Runtime stores the original Markdown. Mobile and Web receive a reference such as `/v1/chat/conversations/c1/messages/m1/inline-images/0`. An inline illustration does not create an attachment or an artifact.

@@ -13,6 +13,7 @@ test('tables interrupt prose, keep escaped and inline pipes, and align missing c
     'Results\r\n| Item | Reply |\n|:---|---:|\n|A\\|B|`a|b`|\n|short|',
   );
   assert.equal(text.text, 'Results');
+  assert.deepEqual(table.align, ['left', 'right']);
   assert.deepEqual(table.headers, ['Item', 'Reply']);
   assert.deepEqual(table.rows, [
     ['A|B', '`a|b`'],
@@ -72,4 +73,46 @@ test('file preview requires an exact, unambiguous conversation artifact path', (
   assert.equal(linkedArtifact(pdf.path, [pdf, { ...pdf, id: 'other' }]), undefined);
   assert.equal(linkedArtifact('week.pdf', [pdf]), undefined);
   assert.equal(linkedArtifact('../reports/week.pdf', [pdf]), undefined);
+});
+
+test('native chat renders heading levels, nested quotes, list numbers and task states', () => {
+  const [heading, subtitle, quote, rule, list] = parseMarkdownBlocks(
+    'Title\n===\n\n###### Details\n\n> first\n> > second\n\n---\n\n3. Start\n   - [x] done\n   - [ ] todo\n4. Finish',
+  );
+  assert.deepEqual(heading, { type: 'heading', level: 1, text: 'Title' });
+  assert.deepEqual(subtitle, { type: 'heading', level: 6, text: 'Details' });
+  assert.equal(quote.blocks[1].type, 'blockquote');
+  assert.equal(quote.blocks[1].blocks[0].text, 'second');
+  assert.equal(rule.type, 'hr');
+  assert.deepEqual(
+    list.items.map((item) => item.marker),
+    ['3.', '4.'],
+  );
+  const nested = list.items[0].blocks[1];
+  assert.deepEqual(
+    nested.items.map((item) => item.marker),
+    ['☑', '☐'],
+  );
+  assert.equal(nested.items[0].blocks[0].text, 'done');
+  assert.ok(!sameBlock(nested, parseMarkdownBlocks('- [ ] done\n- [ ] todo')[0]));
+});
+
+test('native chat keeps nested formatting, line breaks, URLs and literal code distinct', () => {
+  const tokens = tokenizeInline(
+    '看**“中文”**。~~_old_~~\nhttps://example.org\n`~~code~~`<br/>foo_bar_baz',
+  );
+  assert.deepEqual(tokens[1], { kind: 'bold', children: [{ kind: 'text', value: '“中文”' }] });
+  assert.equal(tokens[3].kind, 'strike');
+  assert.equal(tokens[3].children[0].kind, 'italic');
+  assert.equal(tokens[4].value, '\n');
+  assert.equal(tokens[5].url, 'https://example.org');
+  assert.deepEqual(tokens[7], { kind: 'code', value: '~~code~~' });
+  assert.equal(tokens[8].value, '\n');
+  assert.equal(tokens[9].value, 'foo_bar_baz');
+  assert.equal(
+    tokenizeInline('\\*raw\\*')
+      .map((t) => t.value)
+      .join(''),
+    '*raw*',
+  );
 });

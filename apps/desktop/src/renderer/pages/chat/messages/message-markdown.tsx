@@ -21,6 +21,7 @@ import {
   type ReactNode,
 } from 'react';
 import rehypeKatex from 'rehype-katex';
+import remarkBreaks from 'remark-breaks';
 import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -450,6 +451,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   const chatPetImport =
     assistantMessage && typeof window !== 'undefined' && window.__hhChatPetImport === true;
   const plugins: NonNullable<Options['remarkPlugins']> = [remarkGfm, remarkCjkFriendly];
+  if (assistantMessage && text.includes('\n')) plugins.push(remarkBreaks);
   const hasMath = text.includes('$');
   if (hasMath) plugins.push([normalizeMath, text]);
   if (text.includes('[^')) plugins.push(numberFootnoteIdentifiers);
