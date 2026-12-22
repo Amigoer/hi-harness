@@ -61,6 +61,16 @@ Find the same `conversationId` in `GET /v1/chat/sidechats`. The managed row has 
 
 The sidechat list excludes native Codex sessions outside hi harness. Opening the list does not scan the Codex history directory.
 
+## Preview an idea
+
+For a prompt, the desktop can request a preview with the same locale and validated selection used for starting the idea. For example, a built-in idea that takes no parameters accepts this call.
+
+```ts
+const { draft } = await client.previewIdea(idea, crypto.randomUUID(), {}, 'en');
+```
+
+This sets `previewOnly: true` on the idea start request. The host returns the prepared text without sending a chat message, creating follow-up records or consuming a memory suggestion. The desktop sends the displayed text only on an explicit send action. Navigation shortcuts use their registered destinations. A plugin with a selector keeps its own selection flow.
+
 ## Create and identify a goal
 
 The client SDK’s `followGoal` sends `POST /v1/goals`. Send the user’s goal definition. The gateway binds the account and assistant from the authenticated request.
