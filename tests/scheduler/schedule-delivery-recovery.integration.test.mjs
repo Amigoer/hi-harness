@@ -90,6 +90,27 @@ async function fixture(t, extra = {}) {
   };
 }
 
+test('an edit made during target validation wins over the stale retarget', async (t) => {
+  const f = await fixture(t, {
+    async validateTarget() {
+      await f.scheduler.update(context, plan.scheduleId, plan.version, {
+        instruction: 'Newer instruction',
+      });
+    },
+  });
+  const plan = await f.scheduler.create(context, { ...fields, operationId: 'retarget' });
+  await assert.rejects(
+    f.scheduler.update(context, plan.scheduleId, plan.version, {
+      target: { type: 'goal_session', id: 'goal-session' },
+    }),
+    { code: 'conflict' },
+  );
+  f.advance(10_000);
+  await f.scheduler.processDue(context);
+  assert.equal(f.deliveries[0].instruction, 'Newer instruction');
+  assert.deepEqual(f.deliveries[0].target, plan.target);
+});
+
 test('unknown delivery freezes target, policy, version and body across edit and restart', async (t) => {
   const attempts = [];
   const f = await fixture(t, {
