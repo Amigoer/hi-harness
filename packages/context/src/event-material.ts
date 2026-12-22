@@ -1,0 +1,100 @@
+import type { DecidedEventsBatch } from '@hi-harness/contracts';
+import { eventIdFromRequestId } from '@hi-harness/contracts/event-id';
+
+type Batch = DecidedEventsBatch & { summary?: string };
+
+// One allowance for the entire turn, including held deliveries. This bounds source
+// material in UTF-16 units, not the native session, tool schemas or host instructions.
+const eventMaterialLimit = 24_576;
+const previewLimit = 2_048;
+
+export function goalEventMaterial(batch: Batch): string {
+  const events = batch.events.map(({ event }) => ({
+    eventId: eventIdFromRequestId(event.request_id),
+    body: event.body,
+  }));
+  return JSON.stringify(batch.summary ? { summary: batch.summary, events } : events);
+}
+
+function edges(text: string, count: number) {
+  let left = Math.ceil(count / 2);
+  let right = text.length - Math.floor(count / 2);
+  if (left && text.codePointAt(left - 1)! > 0xffff) left--;
+  if (right && text.codePointAt(right - 1)! > 0xffff) right++;
+  return { head: text.slice(0, left), tail: text.slice(right) };
+}
+
+// Count escaped JSON, including quotes, newlines and control characters.
+function fit(body: unknown, text: string, allowance: number) {
+  if (allowance < 9) return {};
+  if (
+    text.length + 8 <= allowance &&
+    (typeof body !== 'string' || JSON.stringify(body).length + 8 <= allowance)
+  )
+    return { body };
+  if (allowance < 22) return {};
+  let count = Math.min(text.length, allowance, previewLimit);
+  while (count > 0) {
+    const part = edges(text, count);
+    const size = JSON.stringify(part).length - 1;
+    if (size <= allowance) return part;
+    count = Math.min(count - 1, Math.floor((count * allowance) / size));
+  }
+  return {};
+}
+
+export function renderEventBatches(batches: readonly Batch[], goal: boolean) {
+  let remaining = eventMaterialLimit;
+  const original: string[] = [];
+  for (const batch of batches) {
+    // Avoid materializing the common oversized plain-text case even once.
+    if (
+      batch.events.some(
+        ({ event }) =>
+          (typeof event.body === 'string' && event.body.length > remaining) ||
+          (!goal && typeof event.context === 'string' && event.context.length > remaining),
+      )
+    )
+      break;
+    const raw = goal ? goalEventMaterial(batch) : JSON.stringify(batch);
+    remaining -= raw.length;
+    if (remaining < 0) break;
+    original.push(raw);
+  }
+  if (original.length === batches.length) return { partial: false, texts: original };
+
+  // Keep room for actual text in dense deliveries instead of repeating source labels.
+  const includeSource = !goal && batches.reduce((n, b) => n + b.events.length, 0) <= 64;
+  const index = batches.map((batch) => ({
+    ...(goal ? { summary: batch.summary } : { batch_id: batch.batch_id }),
+    partial: true,
+    read: { tool: 'events_search', input: { eventId: '<eventId>', page: { offset: 0 } } },
+    events: batch.events.map(({ event, decision_result }) => ({
+      eventId: eventIdFromRequestId(event.request_id),
+      ...(goal ? {} : { tag: decision_result.tag }),
+      ...(includeSource && JSON.stringify(event.client.app).length <= 66
+        ? { app: event.client.app, timestamp: event.timestamp }
+        : {}),
+    })),
+  }));
+  // IDs, routing order and host handoff summaries are never discarded. For very
+  // large queues this minimum index can itself exceed the preview allowance.
+  remaining =
+    eventMaterialLimit - index.reduce((sum, item) => sum + JSON.stringify(item).length, 0);
+  const entries = batches.flatMap((batch, i) =>
+    batch.events.map(({ event }, j) => ({
+      row: index[i]!.events[j]!,
+      body: event.body,
+      text: typeof event.body === 'string' ? event.body : JSON.stringify(event.body),
+    })),
+  );
+  // Allocate shortest first but keep the original delivery order in the rendered index.
+  entries.sort((a, b) => a.text.length - b.text.length);
+  for (const [i, entry] of entries.entries()) {
+    if (remaining <= 0) break;
+    const extra = fit(entry.body, entry.text, Math.floor(remaining / (entries.length - i)));
+    remaining -= Math.max(0, JSON.stringify(extra).length - 1);
+    Object.assign(entry.row, extra);
+  }
+  return { partial: true, texts: index.map((item) => JSON.stringify(item)) };
+}

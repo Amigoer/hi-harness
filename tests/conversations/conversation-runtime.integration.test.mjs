@@ -18,6 +18,8 @@ import {
   createGatewayClient,
 } from '../../packages/client-sdk/dist/index.js';
 import { ApplicationError, ChannelError } from '../../packages/contracts/dist/index.js';
+import { withEventContext } from '../../apps/runtime-service/dist/bootstrap/events/event-routing.js';
+import { eventSearchTool } from '../../packages/tools/dist/index.js';
 import { compileConversationContext } from '../../packages/context/dist/index.js';
 import { createHarnessRuntime } from '../../packages/execution/dist/index.js';
 import { attachmentMarkdown } from '../../packages/contracts/dist/chat-attachment.js';
@@ -1148,6 +1150,75 @@ test('idempotent duplicate retry keeps unconfirmed receipt when reconcile fails 
   assert.equal(recovered.turn.state, 'succeeded');
   assert.equal(recovered.turn.outcomeUnconfirmed, undefined);
   assert.equal(before.calls.length, 1);
+});
+
+test('event previews reach the adapter only with a page-capable host tool', async (t) => {
+  const workspace = await directory(t);
+  const storage = await openSqliteStorage({ dataRoot: workspace });
+  const runtimes = fakeRuntimes();
+  let tools = [];
+  runtimes.definition = async () => ({ systemPrompt: '', version: '3', tools });
+  let batch;
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+    context: withEventContext(() => ({ getDelivery: async () => ({ batch }) }), {
+      compile: (ctx, input) =>
+        compileConversationContext(ctx, {
+          ...input,
+          agentDefinition: { scope: ctx.scope, name: 'Assistant', workspace },
+        }),
+    }),
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversationId } = await bundle.conversations.main(owner);
+  const timestamp = new Date().toISOString();
+  batch = {
+    batch_id: 'test',
+    events: [
+      {
+        event: {
+          request_id: 'event',
+          timestamp,
+          client: { app: 'mail', os: 'linux', detail: {} },
+          body: 'a'.repeat(30000) + 'HIDDEN' + 'b'.repeat(30000) + 'DEADLINE',
+        },
+        receive_timestamp: timestamp,
+        decision_result: { target: { type: 'main_session', id: conversationId }, tag: 'do' },
+      },
+    ],
+  };
+  for (const reader of [
+    eventSearchTool,
+    {
+      ...eventSearchTool,
+      inputSchema: { type: 'object', properties: { eventId: { type: 'string' } } },
+    },
+    undefined,
+  ]) {
+    tools = reader ? [reader] : [];
+    const { turn } = await bundle.conversations.enqueueBackground(owner, {
+      conversationId,
+      clientMessageId: randomUUID(),
+      text: 'summary',
+      trigger: { kind: 'event', sourceId: 'test', summary: 'summary' },
+      policy: { sessionPolicy: 'reuse' },
+    });
+    await eventually(async () =>
+      (await bundle.conversations.snapshot(owner)).turns.some(
+        (item) => item.turnId === turn.turnId && item.state === 'succeeded',
+      ),
+    );
+    const sent = runtimes.calls.at(-1).context.instruction;
+    assert.match(sent, /DEADLINE/);
+    assert.equal(sent.includes('HIDDEN'), reader !== eventSearchTool);
+    assert.equal(sent.includes('"partial":true'), reader === eventSearchTool);
+  }
 });
 
 test('reuse background turns continue without re-injecting prompt and keep first human turn full', async (t) => {
