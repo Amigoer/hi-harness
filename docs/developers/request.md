@@ -85,6 +85,23 @@ The client SDK’s `followGoal` sends `POST /v1/goals`. Send the user’s goal d
 
 The response is a `Goal`. Retain its `goalId` for goal queries and its `revision` for guarded edits. `goalSessionId` identifies the goal’s execution context; `homeConversationId` identifies the home conversation. Let the service assign both.
 
+## Save a manual goal edit
+
+Goal titles are limited to 120 characters. For an active or paused goal, read `GET /v1/goals/{goalId}` when opening the editor. Send the complete form to `POST /v1/goals/{goalId}/edit` with the revision you read. Use an empty array to clear the rules. Pause, resume and end remain separate actions.
+
+```json
+{
+  "title": "Friday release",
+  "description": "Review the remaining checks and flag any release risk.",
+  "rules": ["Wait for test results before approving the release."],
+  "expectedRevision": 3
+}
+```
+
+A changed form advances the revision once. On HTTP 409, keep the draft and fetch the latest goal before reconciling changes. A rejected or unchanged form sends no edit event.
+
+The service delivers the changes as platform context to Main and the owning goal conversation with `wake: next`. Saving does not start a run. A successful response with a nonempty `notificationUnconfirmed` lists the destinations whose delivery is uncertain. Keep the saved revision and avoid resubmitting the edit.
+
 ## Know which record to read
 
 | Record   | Fields that identify it                                               | What a client can conclude                                                             |
@@ -97,12 +114,25 @@ The response is a `Goal`. Retain its `goalId` for goal queries and its `revision
 
 1. Read open work through `GET /v1/goals/{goalId}/tasks`. Use each task’s own revision when editing it.
 2. The goal conversation can ask its executor to read those tasks and publish progress. A normal chat reply and a saved progress record are distinct results.
-3. Read `GET /v1/goals/{goalId}/progress` and match `subject.id` to the goal. The Updates view projects those records into display entries, including the goal title when available.
+3. Read `GET /v1/goals/{goalId}/progress` and match `subject.id` to the goal. Progress groups records by day and shows goal and task names when available. Select either name to open the corresponding entry in Goals.
+
+Tasks opens on work that needs your attention. Each status group loads its own pages in a single scrolling list. Select a status to scroll to the group. The selected status follows the list as you scroll. Select a row to open its details and select it again to return to the list. Confirm a proposal or request changes from either view. Both send the original confirmation ID and expected task revision to `POST /v1/tasks/{taskId}/confirm`. If delivery is uncertain, retry the same reply. For other tasks linked to a goal, Edit uses the same revision-checked task endpoint as Goals.
+
+Send task fields and the full list of completion criteria together to `POST /v1/goals/{goalId}/tasks`. For example, use `{"action":"update","taskId":"task-1","expectedRevision":3,"patch":{"description":"Check release notes","doneWhen":{"set":["Record the result"]}}}`. An empty array clears the criteria. A successful change advances the revision once. A version conflict leaves every field unchanged.
+
+To change a task’s state, send `{"state":"done","expectedRevision":3}` to `POST /v1/tasks/{taskId}/state`. For a goal task, Main and the owning goal conversation receive the change. A task with a `conversationId` sends it only to that conversation. Both paths use `wake: next`. A delivery warning in `notificationWarnings` means the state is already saved. Check the conversation before taking further action.
 
 For an executable example of the last two steps, see `tests/goals/goal-execution-progress.e2e.test.mjs`. It uses a controlled model response. The record definitions are in `packages/contracts/src/goal.ts` and `task.ts`; the client calls are in `packages/client-sdk/src/chat.ts`.
 
+Send task fields and the full list of completion criteria together to `POST /v1/goals/{goalId}/tasks`. For example, use `{"action":"update","taskId":"task-1","expectedRevision":3,"patch":{"description":"Check release notes","doneWhen":{"set":["Record the result"]}}}`. An empty array clears the criteria. A successful change advances the revision once. A version conflict leaves every field unchanged.
+
+### Review scheduled runs
+
+To review a goal schedule, call `GET /v1/schedules/{scheduleId}/runs`. A page includes up to ten occurrences from the currently targeted goal conversation, newest first. URL-encode the returned `nextCursor` as `cursor` for the same schedule. Each occurrence shows its original input and recorded execution state. A trigger without a confirmed result does not count as success. This read never dispatches a run.
+
 ### Read progress by scope
 
+- Add `goalId` to filter before pagination. For example, `client.goalUpdatesFeedV2({ goalId, limit: 30 })` returns only that goal’s updates. Keep the same filter for older pages and incremental requests. Reset both cursor and sequence when switching goals.
 - Use `GET /v1/goals/{goalId}/progress?scope=goal_only&limit=20` for overall updates. Only display the page as goal-wide when `scopeApplied` is `goal_only`. Older runtimes can ignore the filter. Omitting the scope returns mixed history. If `hasLegacy` is true, request `scope=legacy_only` separately for the read-only archive.
 - Use `GET /v1/tasks/{taskId}/progress?goalId={goalId}&limit=20` for a single task. Keep filters fixed and return the opaque `nextCursor` unchanged as `cursor`. Sort formal updates by descending recording time, then by descending sequence for ties.
 - For the global feed, start with `GET /v1/goal-updates/v2/feed?tz=Asia%2FShanghai&days=2&limit=30`. Use `afterSeq` with the last processed `latestSeq` for new writes, including backdated entries. Deliver each successful batch to open timelines even if a later request fails. History pagination must not move this watermark.
@@ -122,6 +152,30 @@ A Goal agent calls `goals_publish_progress` with its `goalId` and a standalone `
 ```
 
 Use authorized workspace files. References depend on the original files remaining available. Read details from `GET /v1/goal-updates/v2/items/{progressId}` and use the returned attachment reference for `GET /v1/goal-updates/v2/items/{progressId}/attachments/{ref}/preview`. The daily count in the receipt is informational. A routine check with no useful change does not require a publication.
+
+### Edit a goal schedule
+
+Send `POST /v1/schedules/{scheduleId}/edit` with the stored version, for example `{"expectedVersion":1,"patch":{"state":"paused"}}`. The patch accepts `instruction`, `rule`, `timezone` and `state` (active or paused). Saving preserves the destination and does not trigger a run. Check for notification warnings before retrying.
+
+A change to the time zone alone also notifies Main and the owning goal conversation. Previews, unchanged values and rejected edits send no notification.
+
+To preview daily runs at 11:30 and 18:15 in Shanghai, send the following body to the same endpoint.
+
+```json
+{
+  "expectedVersion": 1,
+  "preview": {
+    "rule": {
+      "kind": "cron",
+      "expression": "30 11 * * *",
+      "additionalExpressions": ["15 18 * * *"]
+    },
+    "timezone": "Asia/Shanghai"
+  }
+}
+```
+
+The response contains `upcoming` with up to three UTC timestamps. A preview changes neither the schedule nor its conversations. Replace `preview` with `patch` to save. The two fields are mutually exclusive. The optional `additionalExpressions` array accepts up to 59 more cron expressions. Matching instants trigger only once.
 
 ## Switch a sidechat Runtime
 
