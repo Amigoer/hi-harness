@@ -803,6 +803,17 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       ),
     pluginUi: (platform: PluginPlatform) =>
       request<PluginUiSnapshot>('/v1/plugins/ui?platform=' + platform + '&uiApiVersion=1'),
+    previewIdea: (
+      idea: Pick<import('@hi-harness/contracts').IdeaView, 'pluginId' | 'id' | 'activationId'>,
+      requestId: string,
+      selection: JsonValue,
+      locale: IdeaLocale,
+    ) =>
+      request<{ draft: string }>(
+        `/v1/plugins/${encodeURIComponent(idea.pluginId)}/ideas/${encodeURIComponent(idea.id)}/start`,
+        'POST',
+        { activationId: idea.activationId, requestId, selection, locale, previewOnly: true },
+      ),
     startIdea: (
       idea: Pick<import('@hi-harness/contracts').IdeaView, 'pluginId' | 'id' | 'activationId'>,
       requestId: string,
