@@ -183,7 +183,19 @@
   min-width: 0;
   padding: 10px 0;
 }
-.sidechat-current-heading > span:first-child {
+.sidechat-current-heading:has(> .sidechat-runtime-label) {
+  gap: 8px;
+  padding: 4px 6px;
+  margin-block: 6px;
+  border-radius: var(--radius-2xl);
+  background-color: transparent;
+  backdrop-filter: blur(8px);
+}
+.sidechat-current-heading .sidechat-breadcrumb-project {
+  min-width: 0;
+}
+.sidechat-current-heading .sidechat-breadcrumb-project > span:last-child,
+.sidechat-current-heading > .sidechat-breadcrumb-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
