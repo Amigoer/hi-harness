@@ -316,6 +316,12 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         '/v1/model-usage/prompts/' + encodeURIComponent(id),
       ),
     listDebugTraces: () => request<unknown>('/v1/debug/traces'),
+    previewMessageFile: (conversationId: string, messageId: string, offset: number) =>
+      request<import('@hi-harness/contracts').ArtifactPreview>(
+        path(conversationId) + '/preview-file',
+        'POST',
+        { messageId, offset },
+      ),
     previewArtifact: (conversationId: string, artifactId: string) =>
       request<import('@hi-harness/contracts').ArtifactPreview>(
         `/v1/conversations/${encodeURIComponent(conversationId)}/artifacts/${encodeURIComponent(artifactId)}/preview`,
