@@ -190,6 +190,31 @@ export function scanProgressInlineImages(
   return scanInlineImages(markdown, 'progress', parsed);
 }
 
+/** Resolve the selected Markdown link from the stored reply, never from a client path. */
+export function chatFileLinkAt(markdown: string, offset: number): string | undefined {
+  const definitions = new Map<string, string>();
+  let link: MdastNode | undefined;
+  function visit(node: MdastNode) {
+    if (
+      node.type === 'definition' &&
+      node.identifier &&
+      node.url &&
+      !definitions.has(node.identifier)
+    )
+      definitions.set(node.identifier, node.url);
+    if (
+      (node.type === 'link' || node.type === 'linkReference') &&
+      node.position?.start?.offset === offset
+    )
+      link = node;
+    node.children?.forEach(visit);
+  }
+  visit(parseMdast(markdown));
+  const target = link?.url ?? (link?.identifier && definitions.get(link.identifier));
+  if (!target || target.startsWith('#') || target.startsWith('?')) return;
+  return classifyImageTarget(target).candidates[0];
+}
+
 export function scanChatInlineImages(markdown: string): ProgressMarkdownScan {
   if (!markdown.includes('![')) return { localImages: [], unsafeSpans: [], localDefinitions: [] };
   return scanInlineImages(

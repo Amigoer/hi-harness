@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatMessage, ConversationArtifact } from '@hi-harness/contracts';
-import { ArtifactPreviewContent, artifactsByMessage } from './artifact-cards.js';
+import {
+  ArtifactPreviewPanel,
+  ArtifactPreviewContent,
+  artifactsByMessage,
+} from './artifact-cards.js';
 
 const artifact: ConversationArtifact = {
   id: 'artifact',
@@ -51,5 +55,18 @@ test('HTML previews isolate the document from the desktop host', () => {
   );
   assert.match(html, /sandbox=""/);
   assert.match(html, /Content-Security-Policy/);
+  assert.doesNotMatch(html, /allow-scripts|allow-same-origin/);
+});
+
+test('message web previews isolate the page and keep an original link', () => {
+  const html = renderToStaticMarkup(
+    <ArtifactPreviewPanel
+      conversationId="chat"
+      artifact={{ webUrl: 'https://example.com/', title: 'Example' }}
+    />,
+  );
+  assert.match(html, /<iframe[^>]*sandbox=""/);
+  assert.match(html, /referrerPolicy="no-referrer"/i);
+  assert.match(html, /href="https:\/\/example.com\/"/);
   assert.doesNotMatch(html, /allow-scripts|allow-same-origin/);
 });

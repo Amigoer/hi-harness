@@ -285,6 +285,7 @@ test('inline images are bound to the visible assistant message and its original 
     await mkdir(join(file, '..'), { recursive: true });
     await writeFile(file, png);
   }
+  await writeFile(join(workspace, '周报 A.md'), '# Summary');
   const original = [
     '![diagram](diagram.png)',
     '![generated](<' + generated.replaceAll('\\', '/') + '>)',
@@ -296,6 +297,13 @@ test('inline images are bound to the visible assistant message and its original 
     '`![example](diagram.png)`',
     '![File](' + localURL + ')',
     '[Location](' + localURL + ')',
+    '[周报](周报%20A.md#summary)',
+    '[详情][report]',
+    '[report]: <周报 A.md>',
+    '[Outside](../outside.png)',
+    '[Symlink](linked/outside.png)',
+    '[Website](https://example.com/)',
+    '`[Example](diagram.png)`',
     '![outside](' + pathToFileURL(join(dataRoot, 'outside.png')).href + ')',
     '![network](file://other/share.png)',
     '![invalid](file:///work/%xx.png)',
@@ -323,7 +331,12 @@ test('inline images are bound to the visible assistant message and its original 
     await assert.rejects(read(index), { code: 'not_found' });
   const gateway = await startGateway(
     { host: '127.0.0.1', port: 0 },
-    { conversations: bundle.chat, chatInlineImages: images, authenticate: async () => owner },
+    {
+      conversations: bundle.chat,
+      chatInlineImages: images,
+      previewMessageFile: images.previewMessageFile,
+      authenticate: async () => owner,
+    },
   );
   t.after(() => gateway.close());
   const get = (path) => fetch(gateway.url + path, { headers: { authorization: 'Bearer test' } });
@@ -342,6 +355,28 @@ test('inline images are bound to the visible assistant message and its original 
     messages.find((message) => message.id === user.messageId).inlineFileImages,
     undefined,
   );
+  const filePreview = (label, fields = {}) =>
+    fetch(gateway.url + '/v1/chat/conversations/' + conversationId + '/preview-file', {
+      method: 'POST',
+      headers: { authorization: 'Bearer test', 'content-type': 'application/json' },
+      body: JSON.stringify({ messageId, offset: original.indexOf('[' + label + ']'), ...fields }),
+    });
+  for (const label of ['周报', '详情']) {
+    const response = await filePreview(label);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(await response.json(), { kind: 'markdown', content: '# Summary' });
+  }
+  assert.equal((await (await filePreview('Location')).json()).kind, 'image');
+  for (const label of ['diagram', 'Outside', 'Symlink', 'Website', 'Example']) {
+    assert.equal((await (await filePreview(label)).json()).kind, 'unavailable', label);
+  }
+  assert.equal(
+    (await (await filePreview('周报', { messageId: user.messageId })).json()).kind,
+    'unavailable',
+  );
+  assert.equal((await filePreview('周报', { path: 'diagram.png' })).status, 400);
+  assert.equal((await filePreview('周报', { offset: -1 })).status, 400);
   const preview = await get(
     chatInlineImagePath(conversationId, messageId, reply.inlineFileImages[2].index),
   );

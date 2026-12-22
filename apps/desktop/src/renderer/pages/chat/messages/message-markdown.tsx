@@ -172,13 +172,36 @@ export const MessagePreview = memo(function MessagePreview({ text }: { text: str
   );
 });
 
+export type MessageLink =
+  | { title: string; webUrl: string }
+  | { title: string; messageId: string; offset: number; path: string };
+
+function fileLinkPath(href: string) {
+  if (!href || /^[?#]/.test(href) || href.startsWith('//')) return;
+  try {
+    let value = href.split(/[?#]/, 1)[0]!;
+    if (/^file:/i.test(value)) {
+      if (!/^file:\/\/(?:localhost)?\/(?!\/)/i.test(value)) return;
+      value = new URL(value).pathname.replace(/^\/([A-Za-z]:\/)/, '$1');
+    } else if (!windowsDrivePath.test(value) && /^[a-z][a-z0-9+.-]*:/i.test(value)) return;
+    const path = decodeURIComponent(value);
+    if (!path || path.startsWith('//') || /[\\\u0000-\u001f\u007f]/.test(path)) return;
+    return path;
+  } catch {
+    // Malformed destinations remain plain text.
+    return;
+  }
+}
+
 export function FileReference({
   path,
   children,
   conversationId,
+  onPreview,
 }: {
   path: string;
   children: ReactNode;
+  onPreview?: () => void;
   conversationId?: string | undefined;
 }) {
   const native = typeof window !== 'undefined' && Boolean(desktopBridge());
@@ -200,32 +223,35 @@ export function FileReference({
       );
     }
   }
-  const action = installedWindows()
-    ? t('desktop.markdown.revealInExplorer')
-    : native
-      ? t('desktop.markdown.revealInFinder')
-      : t('desktop.markdown.copyPath');
+  const absolute = path.startsWith('/') || windowsDrivePath.test(path);
+  const action = onPreview
+    ? t('desktop.artifacts.previewAction')
+    : installedWindows()
+      ? t('desktop.markdown.revealInExplorer')
+      : native
+        ? t('desktop.markdown.revealInFinder')
+        : t('desktop.markdown.copyPath');
   return (
     <span>
       <button
         type="button"
         className="markdown-file-link"
-        data-file-path={path}
+        data-file-path={absolute ? path : undefined}
         data-ui-tooltip={`${action}：${path}`}
         aria-label={`${action}：${path}`}
-        onClick={() => void activate()}
+        onClick={onPreview ?? (() => void activate())}
       >
         <Icon name="file" />
         <span className="markdown-file-link-label">{children}</span>
       </button>
-      {!native && (
+      {!native && !onPreview && (
         <>
           {' '}
           <code>{path}</code>
         </>
       )}
       {toast}
-      {native && conversationId && (
+      {native && absolute && conversationId && (
         <button
           type="button"
           className="markdown-file-download"
@@ -332,6 +358,8 @@ function componentsFor(
   conversationId: string | undefined,
   chatPetImport: boolean,
   footnotePrefix: string,
+  messageId: string | undefined,
+  onPreview: ((link: MessageLink) => void) | undefined,
   renderImage?: (src: string, alt: string) => ReactNode,
 ): Components {
   const components: Components = {
@@ -377,22 +405,31 @@ function componentsFor(
           );
         return <a href={href}>{label}</a>;
       }
-      if (
-        href &&
-        ((href.startsWith('/') && !href.startsWith('//')) || windowsDrivePath.test(href))
-      ) {
-        try {
-          const path = decodeURIComponent(href);
-          if (!path.startsWith('//') && !/[\u0000-\u001f\u007f]/.test(path))
-            return (
-              <FileReference key={path} path={path} conversationId={conversationId}>
-                {label}
-              </FileReference>
-            );
-        } catch {
-          // A malformed URL is rendered as text, like other unsupported links.
+      const offset = node?.position?.start.offset;
+      if (href && messageId && onPreview && offset !== undefined) {
+        const path = fileLinkPath(href);
+        if (path) {
+          const name = path.split('/').pop() || path;
+          return (
+            <FileReference
+              path={path}
+              conversationId={conversationId}
+              onPreview={() => onPreview({ title: name, path, messageId, offset })}
+            >
+              {label}
+            </FileReference>
+          );
         }
-        return <>{children}</>;
+      }
+      if (href && (href.startsWith('/') || windowsDrivePath.test(href))) {
+        const path = fileLinkPath(href);
+        return path ? (
+          <FileReference path={path} conversationId={conversationId}>
+            {label}
+          </FileReference>
+        ) : (
+          <>{children}</>
+        );
       }
       let url: URL;
       try {
@@ -400,8 +437,22 @@ function componentsFor(
       } catch {
         return <>{children}</>;
       }
+      if (url.username || url.password) return <>{children}</>;
       return url.protocol === 'http:' || url.protocol === 'https:' ? (
-        <a href={url.href} data-ui-tooltip={title} rel="noreferrer">
+        <a
+          href={url.href}
+          data-ui-tooltip={title ?? url.href}
+          rel="noreferrer"
+          onClick={
+            onPreview
+              ? (event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  event.preventDefault();
+                  onPreview({ title: textOfChildren(children) || url.hostname, webUrl: url.href });
+                }
+              : undefined
+          }
+        >
           {label}
         </a>
       ) : (
@@ -434,6 +485,8 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   conversationId,
   imageSource,
   assistantMessage = false,
+  messageId,
+  onPreview,
   renderImage,
 }: {
   text: string;
@@ -446,6 +499,8 @@ export const MessageMarkdown = memo(function MessageMarkdown({
       }
     | undefined;
   assistantMessage?: boolean;
+  messageId?: string;
+  onPreview?: (link: MessageLink) => void;
   renderImage?: ((src: string, alt: string) => ReactNode) | undefined;
 }) {
   const chatPetImport =
@@ -469,8 +524,16 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   }
   // A new renderer is a new React component type and would remount images on every refresh.
   const components = useMemo(
-    () => componentsFor(conversationId, chatPetImport, footnotePrefix, renderImage),
-    [conversationId, chatPetImport, footnotePrefix, renderImage],
+    () =>
+      componentsFor(
+        conversationId,
+        chatPetImport,
+        footnotePrefix,
+        messageId,
+        onPreview,
+        renderImage,
+      ),
+    [conversationId, chatPetImport, footnotePrefix, messageId, onPreview, renderImage],
   );
   return (
     <InlineImages.Provider value={images}>
@@ -494,6 +557,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
           urlTransform={(url, key) => {
             // Only the custom image component consumes this key. Prose cannot supply a read route.
             if (key === 'src' && images) return imageTarget(url);
+            if (onPreview && key === 'href' && /^file:\/\//i.test(url)) return url;
             return (chatPetImport && key === 'href' && localPetImport.test(url)) ||
               windowsDrivePath.test(url)
               ? url

@@ -7,7 +7,7 @@ import {
 import type { RuntimeConversationOptions } from './chat-api.js';
 
 // Native providers have page cursors, not a by-message lookup. Remember only where to
-// re-read an image-bearing message, never its contents or an authorization decision.
+// re-read an message with a Markdown link or image, never its contents or an authorization decision.
 export function createNativeImagePages(runtimes: RuntimeConversationOptions['runtimes']) {
   const pages = new Map<string, { cursor?: string; limit?: number }>();
   const key = (context: RequestContext, view: ConversationView, id: string) =>
@@ -29,7 +29,7 @@ export function createNativeImagePages(runtimes: RuntimeConversationOptions['run
       limit?: number,
     ) {
       for (const message of page.messages) {
-        if (message.role !== 'assistant' || !message.text.includes('![')) continue;
+        if (message.role !== 'assistant' || !message.text.includes('[')) continue;
         const id = key(context, view, message.id);
         // A full desktop refresh must not displace a more precise historical cursor.
         if (!limit && pages.get(id)?.limit) continue;
@@ -48,7 +48,7 @@ export function createNativeImagePages(runtimes: RuntimeConversationOptions['run
         session.nativeSessionId,
         location.cursor,
         // Omitting a limit asks some providers for the entire transcript. Even if
-        // the original view was unpaged, never repeat that scan for one image.
+        // the original view was unpaged, never repeat that scan for one link or image.
         location.limit ?? 200,
       );
       if (

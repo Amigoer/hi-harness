@@ -776,6 +776,10 @@ export function desktopAccounts(
             !chatImageRequest(request.method, target) &&
             !browserRoute &&
             !(request.method === 'POST' && target === '/v1/chat/references/projects') &&
+            !(
+              request.method === 'POST' &&
+              /^\/v1\/chat\/conversations\/[a-zA-Z0-9_-]+\/preview-file$/.test(target)
+            ) &&
             !receiptRoute &&
             !approvalLookup &&
             !goalDraftRoute &&

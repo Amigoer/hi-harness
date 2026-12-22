@@ -286,6 +286,7 @@ test('inline image reads recheck one native history page and its session identit
         messages: [
           { id: 'one', role: 'assistant', text: '![image](' + id + '.png)' },
           { id: 'two', role: 'user', text: '![image](user.png)' },
+          { id: 'three', role: 'assistant', text: '[Report](report.md)' },
         ],
         nextCursor: 'deeper',
       };
@@ -318,9 +319,12 @@ test('inline image reads recheck one native history page and its session identit
     null,
   );
   assert.equal(calls.length, 1);
+  const report = await f.bundle.chatImageSource(owner, first, 'native:three');
+  assert.equal(report.text, '[Report](report.md)');
+  assert.equal(report.root, '/project');
   version = 'v2';
   assert.equal(await f.bundle.chatImageSource(owner, first, 'native:one'), null);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
 });
 
 test('restoring an unconfigured sidechat commits its native model or the available default without replacing an explicit choice', async (t) => {

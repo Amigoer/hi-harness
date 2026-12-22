@@ -48,8 +48,14 @@ import {
   savePastedFiles,
   type Attachment,
 } from './attachments.js';
-import { ArtifactCards, ArtifactPreviewPanel, artifactsByMessage } from './cards/artifact-cards.js';
-import type { ConversationArtifact, PreparedSessionReference } from '@hi-harness/contracts';
+import {
+  ArtifactCards,
+  ArtifactPreviewPanel,
+  artifactsByMessage,
+  chatPreviewKey,
+  type ChatPreview,
+} from './cards/artifact-cards.js';
+import type { PreparedSessionReference } from '@hi-harness/contracts';
 import './cards/artifacts.css';
 import './chat-layout.css';
 import {
@@ -977,7 +983,7 @@ export function ChatView({
     [runsOpen, setRunsOpen] = useState(false),
     [stopping, setStopping] = useState(false),
     [panelTab, setPanelTab] = useState<'runs' | 'schedules' | 'archive'>('runs'),
-    [selectedArtifact, setSelectedArtifact] = useState<ConversationArtifact>(),
+    [selectedArtifact, setSelectedArtifact] = useState<ChatPreview>(),
     [allRuns, setAllRuns] = useState(false),
     [visibleRunCount, setVisibleRunCount] = useState(30),
     [runId, setRunId] = useState(''),
@@ -1892,12 +1898,12 @@ export function ChatView({
     const snap = await client.get(conversationId);
     window.dispatchEvent(new CustomEvent('hh-open-sidechat', { detail: snap }));
   }
-  const openArtifact = (artifact: ConversationArtifact) => {
+  const openArtifact = useCallback((artifact: ChatPreview) => {
     artifactOpener.current = document.activeElement as HTMLElement | null;
     setRunsOpen(false);
     setSelectedArtifact(artifact);
     requestAnimationFrame(() => artifactClose.current?.focus());
-  };
+  }, []);
   const closeArtifact = () => {
     setSelectedArtifact(undefined);
     requestAnimationFrame(() => {
@@ -3516,6 +3522,7 @@ export function ChatView({
                   >
                     {message.role === 'assistant' ? (
                       <MessageMarkdown
+                        key={desktopLanguage()}
                         text={message.text}
                         conversationId={chat?.fileRoots?.length ? chat.conversationId : undefined}
                         imageSource={
@@ -3528,6 +3535,8 @@ export function ChatView({
                             : undefined
                         }
                         assistantMessage
+                        messageId={message.id}
+                        onPreview={openArtifact}
                       />
                     ) : message.cardResponse ? (
                       <UserMessageText
@@ -4063,7 +4072,7 @@ export function ChatView({
           }}
         >
           <header className="chat-artifact-header">
-            <Icon name="file" />
+            <Icon name={'webUrl' in selectedArtifact ? 'globe' : 'file'} />
             <strong data-ui-tooltip={selectedArtifact.title}>{selectedArtifact.title}</strong>
             <button
               ref={artifactClose}
@@ -4076,7 +4085,7 @@ export function ChatView({
             </button>
           </header>
           <ArtifactPreviewPanel
-            key={chat.conversationId + ':' + selectedArtifact.id}
+            key={chat.conversationId + ':' + chatPreviewKey(selectedArtifact)}
             conversationId={chat.conversationId}
             artifact={selectedArtifact}
           />

@@ -1495,6 +1495,23 @@ export async function routeRuntime(
   }
   if (parts[0] !== 'v1' || parts[1] !== 'conversations' || !parts[2]) return false;
   const id = parts[2];
+  if (parts.length === 4 && parts[3] === 'preview-file' && request.method === 'POST') {
+    if (directAccess || !services.previewMessageFile) return false;
+    const v = await input();
+    if (
+      Object.keys(v).length !== 2 ||
+      typeof v.offset !== 'number' ||
+      !Number.isSafeInteger(v.offset) ||
+      v.offset < 0 ||
+      url.search
+    )
+      throw new ChannelError('invalid_input');
+    const messageId = text(v.messageId);
+    if (messageId.length > 4096) throw new ChannelError('invalid_input');
+    response.setHeader('Cache-Control', 'private, no-store');
+    send(await services.previewMessageFile(context, id, messageId, v.offset));
+    return true;
+  }
   if (parts.length === 4 && parts[3] === 'runtime' && request.method === 'POST') {
     const v = await input();
     if (Object.keys(v).some((k) => !['profileId', 'model', 'permission'].includes(k)))

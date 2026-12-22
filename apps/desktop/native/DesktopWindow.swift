@@ -728,6 +728,15 @@ private final class DesktopTitlebarDragView: NSView {
                 return
             }
         }
+        // Only the trusted chat page can initiate a sandboxed web preview.
+        if webView === self.webView, navigationAction.targetFrame?.isMainFrame == false,
+           navigationAction.navigationType == .other, navigationAction.sourceFrame.isMainFrame,
+           location.allows(navigationAction.sourceFrame.request.url),
+           let url, url.scheme == "https" || url.scheme == "http",
+           url.host?.isEmpty == false, url.user == nil, url.password == nil {
+            decisionHandler(.allow)
+            return
+        }
         decisionHandler(location.allowsNavigation(url, isMainFrame: navigationAction.targetFrame?.isMainFrame != false) ? .allow : .cancel)
     }
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
@@ -1553,6 +1562,7 @@ private final class DesktopTitlebarDragView: NSView {
             guard DesktopLocation.allowsSkillRoute(verb: verb, path: path) ||
                   DesktopLocation.allowsGoalUpdatesV2Route(verb: verb, path: path) ||
                   (path.count < 600 && (
+                      (verb == "POST" && path.range(of: #"\A/v1/chat/conversations/[a-zA-Z0-9_-]+/preview-file\z"#, options: .regularExpression) != nil) ||
                       (verb == "POST" && (path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")) ||
                       ((verb == "GET" || verb == "POST") && path == "/v1/devices/push/settings") ||
                       (verb == "POST" && path == "/v1/devices/push/settings/test") ||

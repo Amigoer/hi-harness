@@ -336,3 +336,29 @@ test('chat preserves prose line breaks, list numbering and GFM formatting withou
   assert.match(html, /<pre><code>one\n\*\*two\*\*/);
   assert.doesNotMatch(renderToStaticMarkup(<MessageMarkdown text={'ordinary\ndocument'} />), /<br/);
 });
+
+test('assistant preview links support local Markdown targets and reject unsafe destinations', () => {
+  const html = renderToStaticMarkup(
+    <MessageMarkdown
+      assistantMessage
+      messageId="reply"
+      onPreview={() => assert.fail()}
+      text={[
+        '[Absolute](/work/report.md#title)',
+        '[Relative](docs/weekly%20report.md)',
+        '[URL](file:///work/detail.csv)',
+        '[Web](https://example.com/)',
+        '[Network](file://server/remote.md)',
+        '[Credential](https://someone:secret@example.com/)',
+        '[Unsafe](javascript:alert%281%29)',
+        '`[Code](docs/code.md)`',
+      ].join(' ')}
+    />,
+  );
+  assert.equal(html.match(/class="markdown-file-link"/g)?.length, 3);
+  assert.match(html, /data-file-path="\/work\/report.md"/);
+  assert.match(html, /docs\/weekly report.md/);
+  assert.match(html, /data-file-path="\/work\/detail.csv"/);
+  assert.match(html, /href="https:\/\/example.com\/"/);
+  assert.doesNotMatch(html, /secret|javascript:|file:|remote.md/);
+});
