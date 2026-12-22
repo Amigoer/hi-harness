@@ -424,9 +424,11 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
         const doneWhen = patch.doneWhen
           ? applyStringListEdits(current.doneWhen, patch.doneWhen)
           : current.doneWhen;
-        const rules = patch.rules
-          ? applyStringListEdits(current.rules, patch.rules)
-          : current.rules;
+        const rules = !patch.rules
+          ? current.rules
+          : 'set' in patch.rules
+            ? patch.rules.set
+            : applyStringListEdits(current.rules, patch.rules);
         if (!doneWhen || !rules) return { status: 'invalid_item_number' };
 
         const domain = patch.domain === undefined ? current.domain : patch.domain;

@@ -10,14 +10,8 @@ import { Icon, IconButton } from '../../ui/components.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { UiSelect } from '../../ui/ui-select.js';
 import { PetAvatar } from '../pets/pet-avatar.js';
-import {
-  taskFields,
-  taskInput,
-  taskEditFailure,
-  type TaskActions,
-  type TaskFields,
-  type TaskSaveResult,
-} from './goal-task-editor.js';
+import { taskFields, taskInput, taskEditFailure, type TaskFields } from './task-fields.js';
+import type { TaskActions, TaskSaveResult } from './goal-task-editor.js';
 import { TaskDependencies } from './task-dependencies.js';
 import { taskStatusLabel, orderedGoalTasks } from './task-status.js';
 import { WorkspaceTime } from './workspace-time.js';

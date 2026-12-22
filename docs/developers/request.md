@@ -24,7 +24,26 @@ The Gateway resolves uploaded attachment IDs on the Runtime host. The conversati
 
 For runtimes that accept image blocks or image links, a turn can include up to eight distinct images of up to 20 MiB each. Inline images have a combined limit of 40 MiB before Base64 encoding. If preparation rejects a new image, correct the attachment and send again. When delivery is uncertain, retrying the same message ID checks the original execution without replaying it.
 
+## Format an assistant reply
+
+Desktop, Web and mobile render Markdown in assistant replies. They preserve line breaks in prose and support six heading levels, bold, italics, strikethrough, quotes, horizontal rules, nested lists, read-only task lists, aligned tables, HTTP(S) links and inline or fenced code. On mobile, link labels support inline formatting, and an escaped pipe in a table code span displays as a single pipe. User messages keep their original formatting characters. Raw HTML does not run.
+
+For example, send this as the assistant reply to check numbering and task states. The first item starts at 3. The last item shows both the number 4 and an unchecked box. The nested items show a checked and an unchecked box. The link opens the guide, and the inline code keeps its asterisks and both spaces.
+
+```md
+3. Review **changes**
+   - [x] Read the [guide][docs]
+
+   - [ ] Check `**literal  text**`
+
+4. [ ] Publish
+
+[docs]: https://example.org/guide
+```
+
 ## Read a local image in an assistant reply
+
+On desktop, select a file link such as `[Report](weekly.md)` in a reply to preview the current file in the side panel. Relative paths start in the working directory of the original run. Absolute paths and local `file://` links must also stay within that directory. Windows drive paths accept both forward slashes and backslashes. No artifact registration is needed. For imported conversations, the host must verify the working directory before it can preview a file. In Main, Goals and sidechats, opening a file, revealing it, downloading it or adding it to a draft uses the original working directory, even after a fork. Links in run details use that run’s directory. History previews also support standalone links such as `<file:///project/report.md>`. They recheck whether the reply is visible. For locally saved sidechat files, access through a message, artifact or run requires the same principal and delegation as the original run. For an uploaded file in a user message, the desktop checks the attachment ID within the current workspace when you open it or show it in its folder. Leaving the conversation closes the preview. HTTP(S) links open in a sandboxed preview with scripts disabled. Choose **Open original link** for sites that require sign-in or block embedding.
 
 An assistant can place `![Diagram](<architecture diagram.png>)` between two paragraphs. The Runtime stores the original Markdown. Mobile and Web receive a reference such as `/v1/chat/conversations/c1/messages/m1/inline-images/0`. An inline illustration does not create an attachment or an artifact.
 
@@ -42,6 +61,16 @@ Find the same `conversationId` in `GET /v1/chat/sidechats`. The managed row has 
 
 The sidechat list excludes native Codex sessions outside hi harness. Opening the list does not scan the Codex history directory.
 
+## Preview an idea
+
+For a prompt, the desktop can request a preview with the same locale and validated selection used for starting the idea. For example, a built-in idea that takes no parameters accepts this call.
+
+```ts
+const { draft } = await client.previewIdea(idea, crypto.randomUUID(), {}, 'en');
+```
+
+This sets `previewOnly: true` on the idea start request. The host returns the prepared text without sending a chat message, creating follow-up records or consuming a memory suggestion. The desktop sends the displayed text only on an explicit send action. Navigation shortcuts use their registered destinations. A plugin with a selector keeps its own selection flow.
+
 ## Create and identify a goal
 
 The client SDK’s `followGoal` sends `POST /v1/goals`. Send the user’s goal definition. The gateway binds the account and assistant from the authenticated request.
@@ -55,6 +84,23 @@ The client SDK’s `followGoal` sends `POST /v1/goals`. Send the user’s goal d
 ```
 
 The response is a `Goal`. Retain its `goalId` for goal queries and its `revision` for guarded edits. `goalSessionId` identifies the goal’s execution context; `homeConversationId` identifies the home conversation. Let the service assign both.
+
+## Save a manual goal edit
+
+Goal titles are limited to 120 characters. For an active or paused goal, read `GET /v1/goals/{goalId}` when opening the editor. Send the complete form to `POST /v1/goals/{goalId}/edit` with the revision you read. Use an empty array to clear the rules. Pause, resume and end remain separate actions.
+
+```json
+{
+  "title": "Friday release",
+  "description": "Review the remaining checks and flag any release risk.",
+  "rules": ["Wait for test results before approving the release."],
+  "expectedRevision": 3
+}
+```
+
+A changed form advances the revision once. On HTTP 409, keep the draft and fetch the latest goal before reconciling changes. A rejected or unchanged form sends no edit event.
+
+The service delivers the changes as platform context to Main and the owning goal conversation with `wake: next`. Saving does not start a run. A successful response with a nonempty `notificationUnconfirmed` lists the destinations whose delivery is uncertain. Keep the saved revision and avoid resubmitting the edit.
 
 ## Know which record to read
 
@@ -78,6 +124,12 @@ To change a task’s state, send `{"state":"done","expectedRevision":3}` to `POS
 
 For an executable example of the last two steps, see `tests/goals/goal-execution-progress.e2e.test.mjs`. It uses a controlled model response. The record definitions are in `packages/contracts/src/goal.ts` and `task.ts`; the client calls are in `packages/client-sdk/src/chat.ts`.
 
+Send task fields and the full list of completion criteria together to `POST /v1/goals/{goalId}/tasks`. For example, use `{"action":"update","taskId":"task-1","expectedRevision":3,"patch":{"description":"Check release notes","doneWhen":{"set":["Record the result"]}}}`. An empty array clears the criteria. A successful change advances the revision once. A version conflict leaves every field unchanged.
+
+### Review scheduled runs
+
+To review a goal schedule, call `GET /v1/schedules/{scheduleId}/runs`. A page includes up to ten occurrences from the currently targeted goal conversation, newest first. URL-encode the returned `nextCursor` as `cursor` for the same schedule. Each occurrence shows its original input and recorded execution state. A trigger without a confirmed result does not count as success. This read never dispatches a run.
+
 ### Read progress by scope
 
 - Add `goalId` to filter before pagination. For example, `client.goalUpdatesFeedV2({ goalId, limit: 30 })` returns only that goal’s updates. Keep the same filter for older pages and incremental requests. Reset both cursor and sequence when switching goals.
@@ -100,6 +152,30 @@ A Goal agent calls `goals_publish_progress` with its `goalId` and a standalone `
 ```
 
 Use authorized workspace files. References depend on the original files remaining available. Read details from `GET /v1/goal-updates/v2/items/{progressId}` and use the returned attachment reference for `GET /v1/goal-updates/v2/items/{progressId}/attachments/{ref}/preview`. The daily count in the receipt is informational. A routine check with no useful change does not require a publication.
+
+### Edit a goal schedule
+
+Send `POST /v1/schedules/{scheduleId}/edit` with the stored version, for example `{"expectedVersion":1,"patch":{"state":"paused"}}`. The patch accepts `instruction`, `rule`, `timezone` and `state` (active or paused). Saving preserves the destination and does not trigger a run. Check for notification warnings before retrying.
+
+A change to the time zone alone also notifies Main and the owning goal conversation. Previews, unchanged values and rejected edits send no notification.
+
+To preview daily runs at 11:30 and 18:15 in Shanghai, send the following body to the same endpoint.
+
+```json
+{
+  "expectedVersion": 1,
+  "preview": {
+    "rule": {
+      "kind": "cron",
+      "expression": "30 11 * * *",
+      "additionalExpressions": ["15 18 * * *"]
+    },
+    "timezone": "Asia/Shanghai"
+  }
+}
+```
+
+The response contains `upcoming` with up to three UTC timestamps. A preview changes neither the schedule nor its conversations. Replace `preview` with `patch` to save. The two fields are mutually exclusive. The optional `additionalExpressions` array accepts up to 59 more cron expressions. Matching instants trigger only once.
 
 ## Switch a sidechat Runtime
 

@@ -228,6 +228,7 @@ export type ConversationRowQuery =
       messageIds?: readonly string[];
       runIds?: readonly string[];
       clientMessageId?: string;
+      schedule?: { id: string; before?: string };
       /** Include matching message/run IDs, nonterminal turns and the conversation's latest turn. */
       windowMessageIds?: readonly string[];
       from?: string;
@@ -389,7 +390,10 @@ export interface UpdateStoredGoalInput {
   requireCompletionEvidence?: true;
   goalId: string;
   expectedRevision: number;
-  patch: GoalPatch;
+  patch: Omit<GoalPatch, 'rules'> & {
+    /** A revision-checked form can replace the whole list in one transaction. */
+    rules?: NonNullable<GoalPatch['rules']> | { set: readonly string[] };
+  };
 }
 
 export type GoalUpdateResult =

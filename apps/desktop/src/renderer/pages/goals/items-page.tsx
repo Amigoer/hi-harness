@@ -63,6 +63,8 @@ export function ItemsPage({
   goals,
   scopeKey,
   onOpenGoal,
+  goalDetailOpen,
+  goalDetailError,
   onCompose,
   latestDelta,
   active,
@@ -72,6 +74,8 @@ export function ItemsPage({
   versions?: { goalsVersion: string; tasksVersion: string } | undefined;
   scopeKey: string;
   onOpenGoal(goalId: string): void;
+  goalDetailOpen: boolean;
+  goalDetailError: string;
   onCompose(text: string, goalId: Task['goalId']): void;
   latestDelta?: ProgressFeedDelta | undefined;
   active: boolean;
@@ -102,7 +106,8 @@ export function ItemsPage({
   const save = useRef({ active: false });
   const itemsBody = useRef<HTMLDivElement>(null);
   const activeFilterButton = useRef<HTMLButtonElement>(null);
-  const reading = active && savingIds.length === 0;
+  const visible = active && !goalDetailOpen;
+  const reading = visible && savingIds.length === 0;
   const readTask = useVisibleReceipts(scopeKey, reading, { kind: 'todo' });
   const readCounts = useCallback(() => client.taskCounts(), [scopeKey]);
   const totals = useGoalPages(readCounts, versions?.tasksVersion, active);
@@ -268,7 +273,7 @@ export function ItemsPage({
   useLayoutEffect(() => {
     const position = returnPosition.current;
     const pane = itemsBody.current;
-    if (!active || !position || !pane || restoringPages) return;
+    if (!visible || !position || !pane || restoringPages) return;
     returnPosition.current = undefined;
     pane.scrollTop = position.scroll;
     const row = pane.querySelector<HTMLElement>(
@@ -285,7 +290,7 @@ export function ItemsPage({
       ? detail?.closest('.item-detail-pane, .item-dialog')?.querySelector<HTMLElement>('.item-link')
       : row?.querySelector<HTMLElement>('.item-link');
     (trigger ?? opener.current ?? activeFilterButton.current)?.focus({ preventScroll: true });
-  }, [active, restoringPages, selectedId, allItems]);
+  }, [visible, restoringPages, selectedId, allItems]);
 
   function goalLink(item: Task, detail = false) {
     const goalId = item.goalId;
@@ -320,7 +325,7 @@ export function ItemsPage({
     const target = opener.current;
     (target?.isConnected ? target : activeFilterButton.current)?.focus({ preventScroll: true });
   }
-  const visibleTask = active ? selected?.taskId : undefined;
+  const visibleTask = visible ? selected?.taskId : undefined;
   useEffect(() => {
     if (!visibleTask) return;
     const native = companionContextBridge();
@@ -707,6 +712,7 @@ export function ItemsPage({
               tabIndex={0}
               onScroll={(event) => followScroll(event.currentTarget)}
             >
+              {goalDetailError && <FeedbackToast tone="danger">{goalDetailError}</FeedbackToast>}
               {notice && (
                 <FeedbackToast
                   event={notice}

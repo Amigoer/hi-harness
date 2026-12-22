@@ -737,6 +737,15 @@ private final class DesktopTitlebarDragView: NSView {
                 return
             }
         }
+        // Only the trusted chat page can initiate a sandboxed web preview.
+        if webView === self.webView, navigationAction.targetFrame?.isMainFrame == false,
+           navigationAction.navigationType == .other, navigationAction.sourceFrame.isMainFrame,
+           location.allows(navigationAction.sourceFrame.request.url),
+           let url, url.scheme == "https" || url.scheme == "http",
+           url.host?.isEmpty == false, url.user == nil, url.password == nil {
+            decisionHandler(.allow)
+            return
+        }
         decisionHandler(location.allowsNavigation(url, isMainFrame: navigationAction.targetFrame?.isMainFrame != false) ? .allow : .cancel)
     }
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
@@ -1047,10 +1056,14 @@ private final class DesktopTitlebarDragView: NSView {
               let path = me["workspace"] as? String, path.hasPrefix("/") else { throw BridgeError(code: "unavailable") }
         return URL(fileURLWithPath: path, isDirectory: true)
     }
-    private func authorizedFileRoots(_ conversationId: String) async throws -> [URL] {
-        guard conversationId.count <= 200,
+    private func authorizedFileRoots(_ input: [String: Any]) async throws -> [URL] {
+        let keys = ["messageId", "artifactId", "runId"].filter { input[$0] != nil }
+        guard keys.count == 1, let key = keys.first, let source = input[key] as? String,
+              !source.isEmpty, source.count <= 4096,
+              let encoded = source.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+              let conversationId = input["conversationId"] as? String, conversationId.count <= 200,
               conversationId.range(of: "^[A-Za-z0-9_-]{1,200}$", options: .regularExpression) != nil else { throw BridgeError(code: "invalid_request") }
-        guard let result = try await request("/v1/chat/conversations/\(conversationId)/file-roots") as? [String: Any],
+        guard let result = try await request("/v1/chat/conversations/\(conversationId)/file-roots?\(key)=\(encoded)") as? [String: Any],
               let values = result["roots"] as? [String], !values.isEmpty, values.count <= 16 else { throw BridgeError(code: "file_root_unavailable") }
         let roots = values.compactMap { value -> URL? in
             guard value.hasPrefix("/"), !value.hasPrefix("//"), value.count <= 4096,
@@ -1059,6 +1072,20 @@ private final class DesktopTitlebarDragView: NSView {
         }
         guard roots.count == values.count else { throw BridgeError(code: "invalid_response") }
         return roots
+    }
+    private func authorizedChatFile(_ url: URL, input: [String: Any]) async throws -> URL {
+        if let id = input["attachmentId"] as? String {
+            let workspace = try await attachmentRoot()
+            guard input["conversationId"] == nil, input["messageId"] == nil, input["artifactId"] == nil, input["runId"] == nil,
+                  let file = DesktopAttachmentFile.resolveAttachment(url, id: id, workspace: workspace)
+            else { throw BridgeError(code: "file_outside_workspace") }
+            return file
+        }
+        let roots = try await authorizedFileRoots(input)
+        guard let file = DesktopAttachmentFile.resolve(url, within: roots) else {
+            throw BridgeError(code: "file_outside_workspace")
+        }
+        return file
     }
     private func importAttachments(_ urls: [URL], root: URL) throws -> [[String: String]] {
         guard urls.count <= 8 else { throw BridgeError(code: "too_many_attachments") }
@@ -1489,7 +1516,10 @@ private final class DesktopTitlebarDragView: NSView {
                 guard let path = input["path"] as? String, path.count <= 8192,
                       path.hasPrefix("/"), !path.hasPrefix("//"),
                       path.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { throw BridgeError(code: "invalid_request") }
-                return try importAttachments([URL(fileURLWithPath: path)], root: root)
+                let source = try await authorizedChatFile(URL(fileURLWithPath: path).standardizedFileURL, input: input)
+                guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
+                let data = try DesktopAttachmentFile.readResolved(source)
+                return [try DesktopAttachmentFile.save(data, name: source.lastPathComponent, root: root)]
             }
             if method == "pasteGif" {
                 guard let data = NSPasteboard.general.data(forType: NSPasteboard.PasteboardType("com.compuserve.gif")) else { return NSNull() }
@@ -1503,29 +1533,31 @@ private final class DesktopTitlebarDragView: NSView {
                 return try DesktopAttachmentFile.save(data, name: name, root: root)
             }
             return NSNull()
-        case "readWorkspaceImage", "downloadFile", "revealAuthorizedFile":
+        case "readWorkspaceImage", "downloadFile", "revealAuthorizedFile", "openLocalFile", "revealLocalFile":
             guard let path = input["path"] as? String, path.count <= 8192,
                   path.hasPrefix("/"), !path.hasPrefix("//"),
                   !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
             else { throw BridgeError(code: "invalid_request") }
             let revision = identity.revision
-            let roots: [URL]
-            if method == "readWorkspaceImage" {
-                roots = [try await attachmentRoot()]
-            } else if let conversationId = input["conversationId"] as? String {
-                roots = try await authorizedFileRoots(conversationId)
-            } else {
-                throw BridgeError(code: "invalid_request")
-            }
-            guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
-            let url = URL(fileURLWithPath: path)
-            if method == "revealAuthorizedFile" {
-                let resolved = url.resolvingSymlinksInPath().path
-                guard roots.contains(where: { resolved.hasPrefix($0.resolvingSymlinksInPath().path + "/") }) else { throw BridgeError(code: "file_outside_workspace") }
-                guard FileManager.default.fileExists(atPath: resolved) else { throw BridgeError(code: "not_found") }
-                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: resolved)])
+            let url = URL(fileURLWithPath: path).standardizedFileURL
+            let local = method == "openLocalFile" || method == "revealLocalFile"
+            if local || method == "revealAuthorizedFile" {
+                let target: URL
+                if local && ["conversationId", "messageId", "artifactId", "runId", "attachmentId"].allSatisfy({ input[$0] == nil }) {
+                    // Non-chat actions such as revealing a configured extension folder.
+                    target = url
+                } else {
+                    target = try await authorizedChatFile(url, input: input)
+                }
+                guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
+                guard FileManager.default.fileExists(atPath: target.path) else { throw BridgeError(code: "not_found") }
+                if method == "openLocalFile" {
+                    guard NSWorkspace.shared.open(target) else { throw BridgeError(code: "open_failed") }
+                } else { NSWorkspace.shared.activateFileViewerSelecting([target]) }
                 return NSNull()
             }
+            let roots = method == "readWorkspaceImage" ? [try await attachmentRoot()] : try await authorizedFileRoots(input)
+            guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
             let data = try DesktopAttachmentFile.read(url, roots: roots)
             if method == "readWorkspaceImage" {
                 return try DesktopAttachmentFile.imageSource(data)
@@ -1535,16 +1567,6 @@ private final class DesktopTitlebarDragView: NSView {
             guard await panel.beginSheetModal(for: window) == .OK, let destination = panel.url else { return ["cancelled": true] }
             try data.write(to: destination, options: .atomic)
             return ["cancelled": false]
-        case "revealLocalFile", "openLocalFile":
-            guard let path = input["path"] as? String, path.count <= 8192,
-                  path.hasPrefix("/"), !path.hasPrefix("//"),
-                  path.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { throw BridgeError(code: "invalid_request") }
-            let url = URL(fileURLWithPath: path).standardizedFileURL
-            guard FileManager.default.fileExists(atPath: url.path) else { throw BridgeError(code: "not_found") }
-            if method == "openLocalFile" {
-                guard NSWorkspace.shared.open(url) else { throw BridgeError(code: "open_failed") }
-            } else { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-            return NSNull()
         case "chatRequest":
             guard let path = input["path"] as? String,
                   let verb = input["verb"] as? String, ["GET", "POST"].contains(verb)
@@ -1562,6 +1584,8 @@ private final class DesktopTitlebarDragView: NSView {
             guard DesktopLocation.allowsSkillRoute(verb: verb, path: path) ||
                   DesktopLocation.allowsGoalUpdatesV2Route(verb: verb, path: path) ||
                   (path.count < 600 && (
+                      (verb == "POST" && path.range(of: #"\A/v1/chat/conversations/[a-zA-Z0-9_-]+/preview-file\z"#, options: .regularExpression) != nil) ||
+                      (verb == "POST" && path.range(of: #"^/v1/goals/[a-zA-Z0-9_-]+/edit$"#, options: .regularExpression) != nil) ||
                       (verb == "POST" && (path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")) ||
                       ((verb == "GET" || verb == "POST") && path == "/v1/devices/push/settings") ||
                       (verb == "POST" && path == "/v1/devices/push/settings/test") ||
@@ -1571,7 +1595,7 @@ private final class DesktopTitlebarDragView: NSView {
                       (verb == "POST" && path.range(of: #"^/v1/harness-installations/(pi|codex|openclaw|opencode|antigravity|gemini|claude-code|dsh)/install/cancel$"#, options: .regularExpression) != nil) ||
                       (verb == "POST" && (path == "/v1/direct-access/settings" || path == "/v1/devices/pairing" || path == "/v1/devices/pairing/clear" || path.range(of: #"^/v1/devices/[a-zA-Z0-9_-]{1,128}/(?:revoke|rename)$"#, options: .regularExpression) != nil)) ||
                       path == "/v1/sidechat-title/settings" || path == "/v1/browser/pairing" || (verb == "POST" && path == "/v1/browser/revoke") ||
-                      path.range(of: #"^/v1/(outputs/(?:settings|review-models)|notifications/voice-call/(?:providers|settings|verify/(?:start|confirm)|test|records(?:/[a-zA-Z0-9_-]+(?:/cancel)?|\?(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)(?:&(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)){0,3})?|watches(?:/[a-zA-Z0-9_-]+/cancel)?)|debug/traces|memory-store/(?:status|maintenance|embedding/settings|graph/(?:retry|settings)|recent/(?:ingest|recall|list|jsonl/(?:import|recall|delete)|windows/(?:claim|finish)))|memories(?:/(?:recall|list|graph)|/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:/delete|/conflicts)?)?|diagnostics/upload|themes(?:/current|/apply|/[a-z][a-z0-9-]{0,63}/delete)?|pets(?:\?petApiVersion=1|/[a-z][a-z0-9-]{0,63}/delete)|plugins(?:/catalog|/ui\?platform=desktop&uiApiVersion=1|/[a-z][a-z0-9-]{0,63}/(?:config|enable|disable|ideas/[a-z][a-z0-9-]{0,63}/(?:start|status)|http(?:/[a-zA-Z0-9_-]+)+))?|agents(?:/[a-zA-Z0-9_-]+/name)?|me(?:/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:/catalog|/[a-zA-Z0-9_-]+/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization/[a-zA-Z0-9_-]+|tasks/counts|goals/[a-zA-Z0-9_-]+/tasks/counts|goals-tasks/version|goal-updates(?:\?(?:cursor=[a-zA-Z0-9_-]+(?:&notified=true)?|notified=true))?|decision-settings(?:/(providers|test|ollama-models))?|background-budget|model-usage/(?:operations|prompt-settings|prompts/[a-f0-9-]{36})|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:/(?:discover-gpt|import-gpt|[a-f0-9-]{36}/delete))?|model-providers(?:/[a-z][a-z0-9-]{0,63}/models)?|harness-installations(?:/codex(?:\?view=selected|/(?:select|update))?|/(?:pi|codex|openclaw|opencode|antigravity|gemini)/(?:install|connect|status)|/opencode/setup|/claude-code/(?:install|status)|/dsh/(?:install|status|setup|configure(?:/cancel)?)|/(?:gemini|antigravity)/(?:setup|configure))?|runtime-profiles(?:/codex/default-connection|/[a-zA-Z0-9_-]+/(?:models|sidechat-permission)|\?view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?|\?kind=codex&view=selection|\?kind=(?:pi|codex|openclaw|opencode|claude-code|antigravity|gemini|dsh)(?:&view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?)?|computer-use/apps(?:/[a-f0-9]{64}/revoke)?|conversations/[a-zA-Z0-9_-]+/artifacts(?:/[a-f0-9-]{36}/preview)?|chat/sidechats|chat/history-sources|chat/history-sessions(?:/(?:create|resume)|\?profileId=[a-zA-Z0-9_-]{1,100}(?:&(?:cursor|query|limit)=[^&#\s]{0,512}){0,3})|chat/references(?:/(list|prepare|projects|[a-f0-9]{64}))?|chat/memory/(agent|user)|chat/memory-documents(?:\?[^|)]+)?(?:/[^|)]+)?|events/(?:batches/[a-zA-Z0-9_-]+|[a-f0-9]{64}(?:/request(?:\?batchId=[a-zA-Z0-9_-]{1,200})?)?)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|tasks(?:/[a-zA-Z0-9_-]+(?:/(?:complete|confirm|state))?|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)|goals(?:/[a-zA-Z0-9_-]+(?:/(tasks|progress|conversation|state|rules|edit-draft|attention))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|chat/conversations(?:/[a-zA-Z0-9_-]+(?:/(messages(?:\?response=receipt)?|steer|card-response|interrupt|reconcile|runtime|approvals|user-input|runs/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$"#, options: .regularExpression) != nil
+                      path.range(of: #"^/v1/(outputs/(?:settings|review-models)|notifications/voice-call/(?:providers|settings|verify/(?:start|confirm)|test|records(?:/[a-zA-Z0-9_-]+(?:/cancel)?|\?(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)(?:&(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)){0,3})?|watches(?:/[a-zA-Z0-9_-]+/cancel)?)|debug/traces|memory-store/(?:status|maintenance|embedding/settings|graph/(?:retry|settings)|recent/(?:ingest|recall|list|jsonl/(?:import|recall|delete)|windows/(?:claim|finish)))|memories(?:/(?:recall|list|graph)|/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:/delete|/conflicts)?)?|diagnostics/upload|themes(?:/current|/apply|/[a-z][a-z0-9-]{0,63}/delete)?|pets(?:\?petApiVersion=1|/[a-z][a-z0-9-]{0,63}/delete)|plugins(?:/catalog|/ui\?platform=desktop&uiApiVersion=1|/[a-z][a-z0-9-]{0,63}/(?:config|enable|disable|ideas/[a-z][a-z0-9-]{0,63}/(?:start|status)|http(?:/[a-zA-Z0-9_-]+)+))?|agents(?:/[a-zA-Z0-9_-]+/name)?|me(?:/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:/catalog|/[a-zA-Z0-9_-]+/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization/[a-zA-Z0-9_-]+|tasks/counts|goals/[a-zA-Z0-9_-]+/tasks/counts|goals-tasks/version|goal-updates(?:\?(?:cursor=[a-zA-Z0-9_-]+(?:&notified=true)?|notified=true))?|decision-settings(?:/(providers|test|ollama-models))?|background-budget|model-usage/(?:operations|prompt-settings|prompts/[a-f0-9-]{36})|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:/(?:discover-gpt|import-gpt|[a-f0-9-]{36}/delete))?|model-providers(?:/[a-z][a-z0-9-]{0,63}/models)?|harness-installations(?:/codex(?:\?view=selected|/(?:select|update))?|/(?:pi|codex|openclaw|opencode|antigravity|gemini)/(?:install|connect|status)|/opencode/setup|/claude-code/(?:install|status)|/dsh/(?:install|status|setup|configure(?:/cancel)?)|/(?:gemini|antigravity)/(?:setup|configure))?|runtime-profiles(?:/codex/default-connection|/[a-zA-Z0-9_-]+/(?:models|sidechat-permission)|\?view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?|\?kind=codex&view=selection|\?kind=(?:pi|codex|openclaw|opencode|claude-code|antigravity|gemini|dsh)(?:&view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?)?|computer-use/apps(?:/[a-f0-9]{64}/revoke)?|conversations/[a-zA-Z0-9_-]+/artifacts(?:/[a-f0-9-]{36}/preview)?|chat/sidechats|chat/history-sources|chat/history-sessions(?:/(?:create|resume)|\?profileId=[a-zA-Z0-9_-]{1,100}(?:&(?:cursor|query|limit)=[^&#\s]{0,512}){0,3})|chat/references(?:/(list|prepare|projects|[a-f0-9]{64}))?|chat/memory/(agent|user)|chat/memory-documents(?:\?[^|)]+)?(?:/[^|)]+)?|events/(?:batches/[a-zA-Z0-9_-]+|[a-f0-9]{64}(?:/request(?:\?batchId=[a-zA-Z0-9_-]{1,200})?)?)|schedules/[a-zA-Z0-9_-]+/runs(?:\?cursor=[a-zA-Z0-9%_.~-]+)?|schedules/[a-zA-Z0-9_-]+/edit|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|tasks(?:/[a-zA-Z0-9_-]+(?:/(?:complete|confirm|state))?|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)|goals(?:/[a-zA-Z0-9_-]+(?:/(tasks|progress|conversation|state|rules|edit-draft|attention))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|chat/conversations(?:/[a-zA-Z0-9_-]+(?:/(messages(?:\?response=receipt)?|steer|card-response|interrupt|reconcile|runtime|approvals|user-input|runs/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$"#, options: .regularExpression) != nil
                   )) else { throw BridgeError(code: "invalid_request") }
             if verb == "GET", path == "/v1/harness-installations",
                try identity.current()?.local == true, let scan = onboardingInstallationsScan {

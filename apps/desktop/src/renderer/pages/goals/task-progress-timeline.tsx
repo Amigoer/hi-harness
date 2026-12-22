@@ -1,3 +1,4 @@
+import { deliveryWarning } from './goal-detail.js';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { GoalUpdateV2FeedItem, Task } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
@@ -350,13 +351,7 @@ export function GoalTaskDetailPanel({
           onBack={onBack}
           drafts={drafts.current}
           onSaved={(result) => {
-            setFeedback(
-              t(
-                result.notificationWarnings?.length || result.notificationUnconfirmed?.length
-                  ? 'desktop.items.notifyFailed'
-                  : 'desktop.goal.taskUpdated',
-              ),
-            );
+            setFeedback(deliveryWarning(result) || t('desktop.goal.taskUpdated'));
             onChanged(result);
           }}
           renderLayout={(sheet, controls) => (

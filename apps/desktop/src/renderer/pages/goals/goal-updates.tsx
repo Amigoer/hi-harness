@@ -865,8 +865,13 @@ function useProgressFeed(key: string, goalId: string | undefined) {
   };
 }
 
-export function useGoalUpdates(scope: DataScope, isOpen: boolean, goalId = '') {
+export function useGoalUpdates(scope: DataScope, isOpen: boolean) {
   const key = 'hh:goal-updates-read:v1:' + dataScopeKey(scope);
+  const [filter, setFilter] = useState<{ key: string; goalId: string }>();
+  const goalId = isOpen && filter?.key === key ? filter.goalId : '';
+  useEffect(() => {
+    if (!isOpen || filter?.key !== key) setFilter(undefined);
+  }, [isOpen, filter, key]);
   // The global stream owns unread state and detail deltas. A filter has its own
   // cursor and is subscribed only while that filter is displayed.
   const all = useProgressFeed(key, '');
@@ -898,6 +903,8 @@ export function useGoalUpdates(scope: DataScope, isOpen: boolean, goalId = '') {
 
   return {
     ...(goalId ? filtered : all),
+    goalId,
+    filterByGoal: (id: string) => setFilter(id ? { key, goalId: id } : undefined),
     latestDelta: all.latestDelta,
     isLegacyMode: all.isLegacyMode,
     readProgress,
@@ -1671,6 +1678,9 @@ export function GoalUpdatesPanel({
 }) {
   useDesktopLanguage();
   const { items, cursor, loading, loadingMore, error, moreError, more } = feed;
+  function openTask(goalId: string, taskId: string, title: string) {
+    if (onGoal(goalId)) onTask(goalId, taskId, title);
+  }
   const [hasLoadedOlder, setHasLoadedOlder] = useState(false);
   const feedRef = useRef<HTMLDivElement>(null);
   const prevScrollTopRef = useRef(0);
@@ -1687,7 +1697,7 @@ export function GoalUpdatesPanel({
   const { openUpdate, openAttachmentFromCard, openGoal, goalError, overlays } = useProgressOverlays(
     {
       onGoal,
-      onTask,
+      onTask: openTask,
       isLegacyMode: feed.isLegacyMode,
       getLegacyDetail: feed.getLegacyDetail,
     },
@@ -1827,7 +1837,7 @@ export function GoalUpdatesPanel({
                     variant="feed"
                     onOpenUpdate={openUpdate}
                     onOpenGoal={openGoal}
-                    onOpenTask={onTask}
+                    onOpenTask={openTask}
                     onOpenAttachment={openAttachmentFromCard}
                   />
                 ))}

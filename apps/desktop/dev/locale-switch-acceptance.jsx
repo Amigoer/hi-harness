@@ -5,6 +5,7 @@ import {
 } from './dsh-reference-acceptance.jsx';
 import { configureAntigravity, verifyAntigravity } from './antigravity-acceptance.js';
 import { configureOpenCodeChat, verifyOpenCodeModelPicker } from './opencode-model-acceptance.js';
+import { ScheduleRuns } from '../src/renderer/pages/schedules/schedule-runs.js';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { client, runtimeConnection } from '../src/renderer/host/chat-client.js';
@@ -298,12 +299,32 @@ if (screen === 'onboarding') {
 const referenceChat =
   mode === 'antigravity'
     ? configureAntigravity(screen)
-    : screen === 'references'
+    : screen === 'references' || screen === 'preview'
       ? configureDshReferenceChat(mode)
       : screen === 'opencode-chat'
         ? configureOpenCodeChat()
         : null;
+if (screen === 'preview') {
+  referenceChat.messages.push({
+    role: 'assistant',
+    id: 'report',
+    text: '[Report](report.md)',
+    createdAt: '2026-11-01T00:00:00Z',
+  });
+  client.previewMessageFile = async () => ({ kind: 'text', content: 'Report contents' });
+}
+const lastFiredAt = '2026-04-02T12:00:00Z';
+let complete = false;
+client.goalScheduleRuns = async (_id, cursor) =>
+  cursor
+    ? { items: [{ plannedAt: '2026-04-01T12:00:00Z', state: 'failed' }] }
+    : {
+        items: [{ plannedAt: lastFiredAt, state: complete ? 'succeeded' : 'running' }],
+        nextCursor: 'older',
+      };
+
 function App() {
+  const [hidden, setHidden] = useState(false);
   const language = useDesktopLanguage();
   const [countSlot, setCountSlot] = useState(null);
   const [currentProfileId, setCurrentProfileId] = useState('pi');
@@ -319,8 +340,20 @@ function App() {
       >
         {language === 'en' ? '简体中文' : 'English'}
       </button>
-      {referenceChat ? (
-        <DshReferenceChat chat={referenceChat} />
+      {screen === 'runs' ? (
+        <ScheduleRuns
+          schedule={{ scheduleId: 'job', timezone: 'UTC', lastFiredAt }}
+          formatTime={(time) => time}
+        />
+      ) : referenceChat ? (
+        <>
+          {screen === 'preview' && (
+            <button data-toggle-chat aria-pressed={hidden} onClick={() => setHidden(!hidden)}>
+              Toggle chat
+            </button>
+          )}
+          <DshReferenceChat chat={referenceChat} hidden={hidden} />
+        </>
       ) : screen === 'tasks' ? (
         <ItemsPage
           agentName="Nova"
@@ -813,6 +846,37 @@ async function verifyInstallRetry() {
 }
 
 async function verify() {
+  if (screen === 'runs') {
+    await waitFor(() => root.querySelector('[data-state="running"]'));
+    root.querySelector('details').open = true;
+    root.querySelector('.schedule-runs button').click();
+    await waitFor(() => root.querySelector('[data-state="failed"]'));
+    complete = true;
+    await new Promise((resolve) => setTimeout(resolve, 5100));
+    await waitFor(() => root.querySelector('[data-state="succeeded"]'));
+    assert(
+      root.querySelector('details').open &&
+        root.querySelectorAll('details').length === 2 &&
+        root.querySelector('[data-state="failed"]'),
+      'Older or expanded run lost',
+    );
+    return;
+  }
+  if (screen === 'preview') {
+    const panel = () => root.querySelector('.artifact-preview');
+    const toggle = await waitFor(() => root.querySelector('[data-toggle-chat]'));
+    (await waitFor(() => item('button.markdown-file-link', 'Report'))).click();
+    await waitFor(() => panel()?.textContent.includes('Report contents'));
+    assert(panel().getAttribute('aria-label') === '内容预览', 'Missing Chinese preview label');
+    await changeLanguage('en');
+    await waitFor(() => panel()?.getAttribute('aria-label') === 'Content preview');
+    toggle.click();
+    await waitFor(() => toggle.getAttribute('aria-pressed') === 'true' && !panel());
+    toggle.click();
+    await waitFor(() => toggle.getAttribute('aria-pressed') === 'false');
+    assert(!panel(), 'The previous preview reopened when Main became visible');
+    return;
+  }
   if (screen === 'onboarding') {
     (await waitFor(() => root.querySelector('button.gd-more'))).click();
     const row = () => root.querySelector('.gd-item[data-id="claude-code"]');

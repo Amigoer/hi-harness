@@ -4,7 +4,7 @@ import { t } from '../../i18n/locale.js';
 import { DateInput, TimeInput } from '../../ui/date-input.js';
 import { Icon } from '../../ui/components.js';
 import { formatDayDividerLabel } from './goal-updates.js';
-import type { TaskFields } from './goal-task-editor.js';
+import type { TaskFields } from './task-fields.js';
 
 type Parts = TaskFields['dueAt'];
 

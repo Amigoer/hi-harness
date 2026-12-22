@@ -3,7 +3,8 @@ import { t } from '../../i18n/locale.js';
 import { useState } from 'react';
 import type { Task, TaskTimeInput } from '@hi-harness/contracts';
 import type { GoalEditResult, TaskPatchInput } from '@hi-harness/client-sdk';
-import { taskTimeChanges, taskTimeParts } from './task-time.js';
+import { taskEditFailure } from './task-fields.js';
+import { WorkspaceTaskSheet, type WorkspaceDrafts } from './workspace-task-sheet.js';
 import { TextArea } from '@heroui/react/textarea';
 
 export type TaskSaveResult = GoalEditResult<Task> | GoalEditResult<{ status: 'deleted' }>;
@@ -20,33 +21,37 @@ export interface TaskActions {
   update(task: Task, patch: TaskPatchInput): Promise<GoalEditResult<Task>>;
   remove(task: Task): Promise<GoalEditResult<{ status: 'deleted' }>>;
 }
-export function taskEditFailure(error: unknown) {
-  const code = error instanceof Error ? error.message : '';
-  if (code === 'conflict') return t('desktop.task.changed');
-  if (code === 'invalid_dependency') return t('desktop.task.dependencyCycle');
-  return t('desktop.task.updateUnconfirmed');
-}
-export function taskFields(task?: Task) {
-  return {
-    title: task?.title ?? '',
-    description: task?.description ?? '',
-    state: task?.state ?? 'open',
-    worker: task?.worker ?? ('' as const),
-    dependsOn: task?.dependsOn ?? [],
-    checkAt: taskTimeParts(task?.checkAt ?? null),
-    dueAt: taskTimeParts(task?.dueAt ?? null),
-  };
-}
-export type TaskFields = ReturnType<typeof taskFields>;
-export function taskInput(task: Task | undefined, fields: TaskFields) {
-  if (!fields.worker) throw new Error('missing_assignee');
-  return {
-    worker: fields.worker,
-    title: fields.title.trim(),
-    description: fields.description.trim(),
-    dependsOn: fields.dependsOn,
-    ...taskTimeChanges(task, fields),
-  };
+
+export function TaskEditor({
+  agentName = t('desktop.task.assigneeAgent'),
+  onCancel,
+  ...props
+}: {
+  agentName?: string;
+  task: Task | undefined;
+  tasks: readonly Task[];
+  actions: TaskActions;
+  onSaved(result: TaskSaveResult): void;
+  onCancel(): void;
+}) {
+  const [drafts] = useState<WorkspaceDrafts>(() => new Map());
+  return (
+    <WorkspaceTaskSheet
+      {...props}
+      agentName={agentName}
+      drafts={drafts}
+      startEditing
+      readOnly={false}
+      onBack={onCancel}
+      onCancel={onCancel}
+      renderLayout={(sheet, controls) => (
+        <div className="workspace-item">
+          {sheet}
+          {controls}
+        </div>
+      )}
+    />
+  );
 }
 /** Each criteria edit uses the existing one-operation, revision-bound list contract. */
 export function TaskConditions({
