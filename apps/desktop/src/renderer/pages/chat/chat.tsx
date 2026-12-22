@@ -3788,12 +3788,17 @@ export function ChatView({
           const computerUseApp = computerUseDetails?.appName;
           return (
             <div
-              className="runtime-approval"
+              className={
+                pending.kind === 'resource'
+                  ? 'runtime-approval resource-approval'
+                  : 'runtime-approval'
+              }
               key={pending.id}
               data-chat-approval={pending.id}
               tabIndex={-1}
             >
               <strong>
+                {pending.kind === 'resource' && <Icon name="shield-alert" />}
                 {computerUseApp
                   ? t('desktop.chat.allowCodexApp', { app: String(computerUseApp) })
                   : {
