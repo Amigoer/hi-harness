@@ -39,7 +39,12 @@ export function createChatInlineImages(
       if (!source) return unavailable;
       const history = source.conversation.purpose === 'history';
       if (history && (!source.root || !isAbsolute(source.root))) return unavailable;
-      const text = history ? stripSidechatSystemText(source.text) : source.text;
+      // A resumed Main or Goal transcript keeps its original authorization scope,
+      // but the offset belongs to the sidechat's displayed text.
+      const text =
+        history || messageId.startsWith('native:')
+          ? stripSidechatSystemText(source.text)
+          : source.text;
       const candidate = chatFileLinkAt(text, offset);
       if (!candidate || /(?:^|[\\/])(?:\.hh-attachments|generated_images)[\\/]/i.test(candidate))
         return unavailable;

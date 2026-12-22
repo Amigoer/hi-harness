@@ -5,6 +5,12 @@ import type { StorageService } from '@hi-harness/storage';
 
 const collection = 'conversation-link-locations';
 const maxLookupPages = 8;
+const maxCursorRestarts = 2;
+
+function hasLink(text: string) {
+  return text.includes('[') || /<file:/i.test(text);
+}
+
 type Page = RuntimeHistoryPage & { transcriptConversationId?: string };
 type Location = { cursor?: string; limit: number; transcriptConversationId?: string };
 
@@ -46,7 +52,7 @@ export function createNativeImagePages(
     limit: number,
   ) {
     const ids = page.messages
-      .filter((m) => m.role === 'assistant' && m.text.includes('['))
+      .filter((m) => m.role === 'assistant' && hasLink(m.text))
       .map((m) => locationKey(context, view, m.id));
     if (!ids.length) return;
     const value: Location = {
@@ -86,7 +92,9 @@ export function createNativeImagePages(
       if (!location) return null;
       let { cursor, limit } = location;
       const visited = new Set<string>();
-      for (let attempt = 0; attempt < maxLookupPages; attempt++) {
+      let restarts = 0;
+      let remaining = maxLookupPages;
+      while (remaining-- > 0) {
         if (cursor) {
           if (visited.has(cursor)) return null;
           visited.add(cursor);
@@ -102,18 +110,21 @@ export function createNativeImagePages(
             limit,
           );
         } catch (error) {
-          // OpenCode binds cursors to the session's last update. An append
-          // invalidates them. Restart once, counting the failed read as well.
+          // An append invalidates every OpenCode cursor for the previous revision.
           if (
-            attempt !== 0 ||
             !cursor ||
             kind !== 'opencode' ||
             !(error instanceof WorkspaceError) ||
             error.code !== 'rejected'
           )
             throw error;
+          if (restarts === maxCursorRestarts) return null;
+          restarts++;
+          visited.clear();
           cursor = undefined;
           limit = 200;
+          // Allow one spill page for replies displaced by the append.
+          remaining = maxLookupPages + 1;
           continue;
         }
         if (
@@ -124,8 +135,9 @@ export function createNativeImagePages(
           return null;
         const message = page.messages.find((item) => item.id === id);
         if (message) {
-          if (message.role !== 'assistant' || !message.text.includes('[')) return null;
-          if (attempt) await remember(context, view, page, cursor, limit);
+          if (message.role !== 'assistant' || !hasLink(message.text)) return null;
+          if (restarts || cursor !== location.cursor)
+            await remember(context, view, page, cursor, limit);
           return {
             text: message.text,
             transcriptConversationId: page.transcriptConversationId,

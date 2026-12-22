@@ -1508,7 +1508,7 @@ test('inherited inline images stay bound to the original reply across forks and 
     { artifacts: [{ type: 'doc', title: 'Report', path: join(workspace, 'report.md') }] },
     {
       callId: 'preview',
-      origin: { runId: 'example', conversationId: source.conversationId, artifactRoot: workspace },
+      origin: { runId, conversationId: source.conversationId, artifactRoot: workspace },
     },
   );
   assert.deepEqual(await (await roots(source.conversationId, { artifactId: artifact.id })).json(), {
@@ -2062,7 +2062,7 @@ test('the live session decides which target models can switch before saving the 
   ]);
 });
 
-async function transcriptFixture(t, runtimes, readReference) {
+async function transcriptFixture(t, runtimes, readReference, workspace) {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   const profileId = 'opencode';
   runtimes.list = () => [
@@ -2083,13 +2083,72 @@ async function transcriptFixture(t, runtimes, readReference) {
       { readTranscript: (nativeId) => read(profileId, nativeId) },
     ),
   ];
-  const bundle = createRuntimeConversationService({ storage, runtimes, pollIntervalMs: 10 });
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    pollIntervalMs: 10,
+    ...(workspace && {
+      context: {
+        async compile(context, input) {
+          return { ...(await compileConversationContext(context, input)), artifactRoot: workspace };
+        },
+      },
+    }),
+  });
   t.after(async () => {
     await bundle.close();
     await storage.close();
   });
   return { bundle, profileId };
 }
+
+test('locally saved OpenCode sidechat files require the same delegation for message, artifact and run', async (t) => {
+  const workspace = await directory(t);
+  const runtimes = fakeRuntimes({ answer: '[Report](report.md)' });
+  const session = {
+    nativeSessionId: 'imported',
+    nativeSessionVersion: 'imported',
+    title: 'Imported',
+  };
+  runtimes.readHistorySession = async () => ({ session, messages: [] });
+  const { bundle, profileId } = await transcriptFixture(
+    t,
+    runtimes,
+    () => assert.fail(),
+    workspace,
+  );
+  const { conversationId } = await bundle.chat.resumeHistorySession(owner, profileId, session);
+  await bundle.chat.append(owner, { conversationId, clientMessageId: randomUUID(), text: 'ask' });
+  const snap = await eventually(async () => {
+    const view = await bundle.chat.get(owner, conversationId);
+    return view.status === 'succeeded' && view;
+  });
+  const { runId } = snap;
+  const messageId = snap.messages.at(-1).id;
+  assert.ok(!messageId.startsWith('native:'));
+  const [artifact] = await bundle.conversations.presentArtifacts(
+    owner,
+    { artifacts: [{ type: 'doc', title: 'Report', path: join(workspace, 'report.md') }] },
+    { callId: 'report', origin: { conversationId, runId, artifactRoot: workspace } },
+  );
+  const delegated = { ...owner, delegationRef: 'other' };
+  for (const source of [{ messageId }, { artifactId: artifact.id }, { runId }]) {
+    assert.equal(await bundle.chat.fileRoot(owner, conversationId, source), workspace);
+    await assert.rejects(bundle.chat.fileRoot(delegated, conversationId, source), {
+      code: 'forbidden',
+    });
+  }
+  await assert.rejects(
+    bundle.conversations.previewArtifact(delegated, conversationId, artifact.id),
+    { code: 'forbidden' },
+  );
+  const files = createChatInlineImages(bundle.chatImageSource, async () =>
+    assert.fail('File resolution must not start'),
+  );
+  await assert.rejects(files.previewMessageFile(delegated, conversationId, messageId, 0), {
+    code: 'forbidden',
+  });
+});
 
 test('OpenCode previews from Main re-read the saved transcript and original run', async (t) => {
   const runtimes = fakeRuntimes();
@@ -2106,13 +2165,17 @@ test('OpenCode previews from Main re-read the saved transcript and original run'
     const m = await bundle.chat.get(owner, main.conversationId);
     return m.status === 'succeeded' && m;
   });
+  const workspace = await directory(t);
+  const files = createChatInlineImages(bundle.chatImageSource, async () => ({ root: workspace }));
+  const prefix = '<system-reminder/>\n\n';
   const ids = [];
   for (const key of ['first', 'second']) {
+    await writeFile(join(workspace, key + '.md'), '# Verified');
     const { messageId } = await bundle.conversations.appendExternalMessage(owner, {
       conversationId: main.conversationId,
       messageKey: key,
       sourceRef: 'speak:' + main.conversationId + ':' + snap.runId,
-      text: '[Report](' + key + '.md)',
+      text: prefix + '[Report](' + key + '.md)',
     });
     ids.push(messageId);
   }
@@ -2136,6 +2199,15 @@ test('OpenCode previews from Main re-read the saved transcript and original run'
     const source = await bundle.chatImageSource(owner, side.conversationId, link.id);
     assert.deepEqual(source, await bundle.chatImageSource(owner, main.conversationId, id));
     assert.equal(source.text, link.text);
+    const expected = { kind: 'markdown', content: '# Verified' };
+    assert.deepEqual(
+      await files.previewMessageFile(owner, side.conversationId, link.id, 0),
+      expected,
+    );
+    assert.deepEqual(
+      await files.previewMessageFile(owner, main.conversationId, id, prefix.length),
+      expected,
+    );
   }
 });
 

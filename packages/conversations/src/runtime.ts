@@ -2600,9 +2600,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       }
       const result = await readRun(tx, context, runId);
       if (!result) return null;
+      if (view.purpose === 'history') await requireSidechatOwner(tx, context, { runId });
       if (inherited) {
         // Even a nested fork uses the original run's workspace and generated-image thread.
-        await requireSidechatOwner(tx, context, { runId });
         const origin = await tx.get<ConversationView>(
           'conversation-views',
           result.detail.run.conversationId,

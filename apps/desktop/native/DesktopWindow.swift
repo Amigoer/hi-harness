@@ -1509,7 +1509,8 @@ private final class DesktopTitlebarDragView: NSView {
                       path.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { throw BridgeError(code: "invalid_request") }
                 let source = try await authorizedChatFile(URL(fileURLWithPath: path).standardizedFileURL, input: input)
                 guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
-                return try importAttachments([source], root: root)
+                let data = try DesktopAttachmentFile.readResolved(source)
+                return [try DesktopAttachmentFile.save(data, name: source.lastPathComponent, root: root)]
             }
             if method == "pasteGif" {
                 guard let data = NSPasteboard.general.data(forType: NSPasteboard.PasteboardType("com.compuserve.gif")) else { return NSNull() }

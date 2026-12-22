@@ -3,6 +3,7 @@ import test from 'node:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createRuntimeConversationService } from '../../packages/conversations/dist/index.js';
 import { startGateway } from '../../packages/gateway/dist/index.js';
@@ -341,7 +342,17 @@ test('file previews use the visible sidechat Markdown and only a verified histor
   const text = prefix + visible.replace(' 🗂️ ', ' 🗂️ <!--serverRequestId=x-->');
   const f = await fixture(t, {
     async readHistorySession() {
-      return { session, messages: [{ id: 'report', role: 'assistant', text }] };
+      return {
+        session,
+        messages: [
+          { id: 'report', role: 'assistant', text },
+          {
+            id: 'auto',
+            role: 'assistant',
+            text: '<' + pathToFileURL(join(trusted, 'report.md')).href + '>',
+          },
+        ],
+      };
     },
   });
   const { conversationId } = await f.bundle.conversations.bindConversation(owner, {
@@ -359,6 +370,10 @@ test('file previews use the visible sidechat Markdown and only a verified histor
   session.cwd = trusted;
   assert.deepEqual((await f.bundle.chat.get(owner, conversationId)).fileRoots, [trusted]);
   assert.deepEqual(await preview(0), { kind: 'markdown', content: '# Verified' });
+  assert.deepEqual(await files.previewMessageFile(owner, conversationId, 'native:auto', 0), {
+    kind: 'markdown',
+    content: '# Verified',
+  });
   assert.deepEqual(await preview(visible.indexOf('[Second]')), {
     kind: 'markdown',
     content: '# Second',
@@ -530,6 +545,69 @@ test('OpenCode preview retries a stale page from the head within the lookup budg
   );
   assert.equal(calls.length, 0);
 });
+
+for (const count of [1400, 1600]) {
+  test(
+    'OpenCode recovers the oldest of ' +
+      count +
+      ' replies after appends and bounds repeated invalidation',
+    async (t) => {
+      const { WorkspaceError } = await import('../../packages/harness-adapter/dist/index.js');
+      const session = {
+        nativeSessionId: 'ext',
+        nativeSessionVersion: 'ext',
+        title: 'Imported',
+        cwd: '/project',
+      };
+      let total = count;
+      let invalidateHead = false;
+      let calls = 0;
+      const f = await fixture(t, {
+        listProfiles: [{ kind: 'opencode', profileId: 'opencode', hostId: 'test' }],
+        async readHistorySession(_context, _profile, _id, cursor, limit) {
+          calls++;
+          const [revision, end] = cursor ? cursor.split(':').map(Number) : [total, total];
+          if (revision !== total)
+            throw new WorkspaceError('rejected', 'Invalid or stale OpenCode history cursor');
+          const start = Math.max(0, end - limit);
+          const page = {
+            session,
+            messages: Array.from({ length: end - start }, (_, i) => ({
+              id: String(start + i),
+              role: 'assistant',
+              text: start + i === 0 ? '[Report](report.md)' : 'reply',
+            })),
+            ...(start && { nextCursor: revision + ':' + start }),
+          };
+          if (!cursor && invalidateHead) {
+            total++;
+            if (invalidateHead === 'once') invalidateHead = false;
+          }
+          return page;
+        },
+      });
+      const { conversationId } = await f.bundle.conversations.bindConversation(owner, {
+        ...session,
+        profileId: 'opencode',
+      });
+      await f.bundle.chat.get(owner, conversationId, count);
+      const read = () => f.bundle.chatImageSource(owner, conversationId, 'native:0');
+      for (const race of [false, 'once']) {
+        total++;
+        invalidateHead = race;
+        assert.equal((await read()).text, '[Report](report.md)');
+        calls = 0;
+        assert.equal((await read()).root, session.cwd);
+        assert.equal(calls, 1);
+      }
+      total++;
+      invalidateHead = true;
+      calls = 0;
+      assert.equal(await read(), null);
+      assert.equal(calls, 5);
+    },
+  );
+}
 
 test('restoring an unconfigured sidechat commits its native model or the available default without replacing an explicit choice', async (t) => {
   const profileId = 'codex';
