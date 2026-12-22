@@ -58,6 +58,7 @@ import {
   IdeaDialog,
   IdeasPanel,
   InspirationMenu,
+  compareGalleryIdeas,
   ideaGroupFor,
   ideaGroupOrder,
   ideaGroupTitle,
@@ -1407,15 +1408,20 @@ function PersonalAgentApp({
     scrollTop: number;
     seq: number;
   }>();
-  const [selection, setSelectedIdea] = useState<IdeaView>();
+  const [selection, setSelectedIdea] = useState<{
+    idea: IdeaView;
+    scope: string;
+    reviewOnly?: boolean;
+  }>();
   const [pendingIdeaKey, setPendingIdeaKey] = useState('');
   const [ideaStartError, setIdeaStartError] = useState('');
   const ideaStartSeq = useRef(0);
   const selectedIdea = ui.ideas.find(
     (idea) =>
-      idea.pluginId === selection?.pluginId &&
-      idea.id === selection.id &&
-      idea.activationId === selection.activationId,
+      selection?.scope === connectionScope &&
+      idea.pluginId === selection.idea.pluginId &&
+      idea.id === selection.idea.id &&
+      idea.activationId === selection.idea.activationId,
   );
   const manualGoal = ui.ideas.find(
     (idea) => idea.placements.includes('create') && idea.form === 'goal',
@@ -1682,7 +1688,7 @@ function PersonalAgentApp({
     }
     if (ideaOpensDialog(idea)) {
       close?.();
-      setSelectedIdea(idea);
+      setSelectedIdea({ idea, scope: connectionScope, reviewOnly: true });
       return;
     }
     const key = idea.pluginId + ':' + idea.id + ':' + idea.activationId;
@@ -1741,7 +1747,10 @@ function PersonalAgentApp({
         placement={placement}
         agentName={agentName}
         busy={pendingIdeaKey === key}
-        onChoose={() => void activateIdea(idea, close)}
+        onChoose={() => {
+          if (placement === 'inspiration') void activateIdea(idea, close);
+          else setSelectedIdea({ idea, scope: connectionScope });
+        }}
       />
     );
   }
@@ -1749,9 +1758,10 @@ function PersonalAgentApp({
     const locale = desktopLanguage();
     const selectors = composePluginUi('ideas.selector', 'slot', [], ui.items, locale).items;
     const options = sortedIdeas(placement);
+    if (placement === 'ideas') options.sort(compareGalleryIdeas);
     return ideaGroupOrder
       .map((groupId) => {
-        const items = options.filter((idea) => ideaGroupFor(idea) === groupId);
+        const items = options.filter((idea) => ideaGroupFor(idea, placement) === groupId);
         return {
           id: groupId,
           count: items.length,
@@ -2386,9 +2396,7 @@ function PersonalAgentApp({
           }
           onCreate={
             manualGoal
-              ? () => {
-                  setSelectedIdea(manualGoal);
-                }
+              ? () => setSelectedIdea({ idea: manualGoal, scope: connectionScope })
               : undefined
           }
           unreadIds={unread.goalIds}
@@ -2404,7 +2412,6 @@ function PersonalAgentApp({
       )}
       {page === 'ideas' && (
         <IdeasPanel
-          agentName={agentName}
           groups={groupedIdeaSections('ideas')}
           extra={featureOptions('ideas.options')}
           error={ideaStartError}
@@ -2790,6 +2797,25 @@ function PersonalAgentApp({
             idea={selectedIdea}
             agentName={agentName}
             onClose={() => setSelectedIdea(undefined)}
+            direct={
+              selection?.reviewOnly
+                ? undefined
+                : {
+                    onOpen(target) {
+                      setSelectedIdea(undefined);
+                      navigate(target);
+                    },
+                    onCreated(created) {
+                      setSelectedIdea(undefined);
+                      navigate('goals');
+                      setGoals((list) => [
+                        created,
+                        ...list.filter((item) => item.goalId !== created.goalId),
+                      ]);
+                      setSelectedId(created.goalId);
+                    },
+                  }
+            }
             onCompose={(text) => {
               setSelectedIdea(undefined);
               composeMainDraft(text);
