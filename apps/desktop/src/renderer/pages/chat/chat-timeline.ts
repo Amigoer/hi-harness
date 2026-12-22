@@ -198,7 +198,7 @@ export function chatTimeline(
       ),
     });
   }
-  return { rows, firstReplyByRun, mergedRuns };
+  return { rows, mergedRuns };
 }
 
 export function sidechatRunPresentation(

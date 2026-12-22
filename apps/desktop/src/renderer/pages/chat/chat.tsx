@@ -34,11 +34,10 @@ import { LoadingLabel, LoadingSpinner } from '../../ui/loading.js';
 import { GoalStatusChip } from '../goals/goal-status-chip.js';
 import { Chip } from '@heroui/react/chip';
 import './attachments.css';
-import { RunProgressBubble } from './run-progress-bubble.js';
 import { ManagedSidechatRunSummary, SidechatDrilldownLinks } from './sidechat-run-summary.js';
 import { projectMonogram, projectTone } from './project-picker.js';
 import { runtimeIcons } from '../harnesses/harness-settings.js';
-import { currentRunProgress, progressLabel, runToolLabel } from './run-progress.js';
+import { currentRunProgress, runToolLabel } from './run-progress.js';
 import { toolFailure, runToolNotice } from '../diagnostics/tool-diagnostics.js';
 import { attachmentImage, ChatImage } from './chat-image.js';
 import {
@@ -215,16 +214,6 @@ const antigravityPermissionLabels = {
     hint: 'desktop.chat.antigravityAcceptEditsHint',
   },
   full: { ...permissionLabels.full, hint: 'desktop.chat.antigravityFullHint' },
-} as const;
-const labels = {
-  queued: 'desktop.chat.waiting',
-  starting: 'desktop.chat.preparing',
-  running: 'desktop.chat.processing',
-  awaiting_approval: 'desktop.chat.waitingApproval',
-  succeeded: 'desktop.chat.finished',
-  failed: 'desktop.chat.runFailed',
-  cancelled: 'desktop.chat.stopped',
-  unknown_outcome: 'desktop.chat.incompleteOutcome',
 } as const;
 const failureMessages: Record<RuntimeFailureReason, MessageKey> = {
   model_quota_exhausted: 'desktop.chat.quota',
@@ -1636,19 +1625,15 @@ export function ChatView({
     const displayed = [...messages, ...extra.map((item) => item.message)];
     return historyKind ? sidechatDisplayMessages(displayed) : displayed;
   }, [chat?.conversationId, chat?.messages, historyKind, submittedMessages]);
-  const { rows, firstReplyByRun, mergedRuns } = useMemo(
+  const { rows, mergedRuns } = useMemo(
     () => chatTimeline(displayMessages, chat?.runs ?? [], purpose),
     [displayMessages, chat?.runs, purpose],
   );
-  const replyVisible = chat?.runId !== undefined && firstReplyByRun.has(chat.runId);
   const {
     sequence: latestSequence,
-    activity,
+    retrying,
     ended,
-  } = useMemo(
-    () => currentRunProgress(chat?.events, chat?.runId, replyVisible),
-    [chat?.events, chat?.runId, replyVisible],
-  );
+  } = useMemo(() => currentRunProgress(chat?.events, chat?.runId), [chat?.events, chat?.runId]);
   const toolNotice = chat && runToolNotice(chat, runToolLabel);
   const currentRun = chat?.runs?.find((run) => run.runId === chat.runId);
   const { sidechatRunRows, failedTools } = sidechatRunPresentation(
@@ -1685,6 +1670,22 @@ export function ChatView({
     [displayMessages, chat?.runs, purpose],
   );
   const turnIds = new Set(turns.map((turn) => turn.id));
+  const waitingForFirstReply =
+    purpose === 'main' &&
+    (chat?.status === 'starting' || chat?.status === 'running') &&
+    !stopping &&
+    !ended &&
+    !currentRun?.endedAt &&
+    !chat.userInputRequests?.length &&
+    (currentRun?.trigger.kind === 'human' ||
+      (chat.turnMessageId && turnIds.has(chat.turnMessageId))) &&
+    !rows.some(
+      ({ message }) =>
+        message.role === 'assistant' &&
+        chat.runId &&
+        (message.source?.runId ?? message.runId) === chat.runId &&
+        message.text.trim(),
+    );
   const runTitle = (r: ConversationRunSummary) =>
     r.trigger.kind !== 'human'
       ? Object.hasOwn(triggerTitles, r.trigger.kind)
@@ -2577,21 +2578,16 @@ export function ChatView({
   const backgroundPause =
     chat?.backgroundPause ??
     (chat?.backgroundPauseReason ? { reason: chat.backgroundPauseReason } : undefined);
-  function loadingStatus() {
-    if (chat?.status === 'queued') return t(stopping ? 'desktop.chat.stopping' : labels.queued);
-    if (!active(chat) || ended || currentRun?.endedAt) return;
-    if (stopping) return t('desktop.chat.stopping');
-    if (chat.userInputRequests?.length) return t('desktop.chat.waitingForAnswer');
-    if (chat.status === 'awaiting_approval') return t(labels.awaiting_approval);
+  function composerPlaceholder() {
+    if (chat?.writerBlocked) return t('desktop.chat.waitForCodex');
+    if (chat?.status === 'queued' && !backgroundPause) return t('desktop.chat.waiting');
+    if (!active(chat) || ended || currentRun?.endedAt || stopping) return;
+    if (chat.userInputRequests?.length || chat.status === 'awaiting_approval') return;
     if (connectionState === 'offline') return t('desktop.chat.waitingForSync');
-    if (activity?.type === 'retrying') return t('desktop.chat.modelRetry');
-    if (chat.status === 'running')
-      return progressLabel(activity, { replyVisible, slow: slowProgress });
+    if (retrying) return t('desktop.chat.modelRetry');
     if (slowProgress) return t('desktop.chat.noNewProgress');
-    return t(labels[chat.status]);
+    if (chat.status === 'starting') return t('desktop.chat.preparing');
   }
-  const loadingLabel = loadingStatus();
-  const progressRunId = active(chat) ? chat.runId : undefined;
   const messageList = useRef<ChatMessagesHandle>(null);
   const [composerActions, setComposerActions] = useState<HTMLDivElement | null>(null);
   const chatSection = useRef<HTMLElement>(null);
@@ -2751,7 +2747,8 @@ export function ChatView({
     !openingMessage &&
     !openingItem &&
     !rows.length &&
-    !loadingLabel &&
+    chat?.status !== 'queued' &&
+    !active(chat) &&
     chat?.status !== 'failed' &&
     chat?.status !== 'unknown_outcome';
   function closeRuns() {
@@ -3610,6 +3607,13 @@ export function ChatView({
             </div>
           );
         })}
+        {waitingForFirstReply && (
+          <div className="chat-reply-dots" role="status" aria-label={t('desktop.chat.running')}>
+            <span />
+            <span />
+            <span />
+          </div>
+        )}
         {openingItem && openingKey && pluginChat && chat && (
           <PluginSurface
             key={openingKey + openingItem.plugin!.activationId + chat.conversationId}
@@ -3629,13 +3633,6 @@ export function ChatView({
                 setOpeningDone(openingKey);
               },
             }}
-          />
-        )}
-        {chat && loadingLabel && !(chat.status === 'queued' && backgroundPause) && (
-          <RunProgressBubble
-            key={JSON.stringify([chat.conversationId, chat.runId, desktopLanguage()])}
-            label={loadingLabel}
-            {...(progressRunId && { onOpen: () => openRun(progressRunId) })}
           />
         )}
         {chat?.status === 'cancelled' && (
@@ -3665,7 +3662,7 @@ export function ChatView({
                     : undefined
                   : chat.status === 'failed'
                     ? t('desktop.chat.runFailedHint')
-                    : t(labels.unknown_outcome)}
+                    : t('desktop.chat.incompleteOutcome')}
               </strong>
               {toolNotice && <span>{toolNotice}</span>}
               {chat.runId && (
@@ -3856,7 +3853,7 @@ export function ChatView({
                 onPreview={sessionRefs.preview}
                 {...sessionRefs.inputProps}
                 aria-describedby={chat?.writerBlocked ? writerStatusId : undefined}
-                placeholder={chat?.writerBlocked ? t('desktop.chat.waitForCodex') : undefined}
+                placeholder={composerPlaceholder()}
                 onPaste={(event) => {
                   const files = Array.from(event.clipboardData.files);
                   if (!files.length) {
