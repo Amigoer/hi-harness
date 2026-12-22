@@ -892,7 +892,7 @@ async function verify() {
       await verifyToast(
         failTask,
         /Couldn’t confirm task updates \(1\)/,
-        /有 1 项任务未确认更新结果/,
+        /有 1 个事项的更新结果尚未确认/,
       );
       return;
     }
