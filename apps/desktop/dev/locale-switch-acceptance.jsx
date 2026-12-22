@@ -49,6 +49,16 @@ tasks[2].confirmation = {
   nextAction: '交给原任务继续处理。',
 };
 const mode = new URLSearchParams(location.search).get('case');
+if (mode === 'edit') {
+  Object.assign(tasks[0], {
+    goalId: 'goal',
+    description: '**Notes**',
+    dependsOn: ['missing-internal-id'],
+    doneWhen: ['Check', 'Record'],
+  });
+  client.goal = async () => ({ title: 'Goal' });
+  client.tasks = async () => ({ items: [tasks[0]] });
+}
 const taskRows = mode === 'empty' ? [] : tasks;
 const taskGroups = {
   needs_me: { awaiting_confirmation: [2], open: [0], in_progress: [1] },
@@ -875,6 +885,45 @@ async function verify() {
       text(),
       /Needs my attention[\s\S]*Assigned to me[\s\S]*Assigned to Nova[\s\S]*All[\s\S]*To do/,
     );
+    if (mode === 'edit') {
+      const edits = [];
+      client.updateTask = async (goalId, id, patch, revision) => {
+        edits.push({ goalId, id, patch, revision });
+        return { ...tasks[0], ...patch, doneWhen: patch.doneWhen.set, revision: revision + 1 };
+      };
+      const pane = await openItem('用户写的任务');
+      await waitFor(() => pane.querySelector('.item-description strong'));
+      assert(!pane.innerText.includes('missing-internal-id'), 'Unknown prerequisite leaked an ID');
+      pane.querySelector('.sheet-actions button').click();
+      await waitFor(() => pane.querySelector('.sheet-delete'));
+      const date = pane.querySelector('.sheet-date');
+      date.click();
+      const find = (selector) => document.querySelector('.sheet-time-picker ' + selector);
+      (await waitFor(() => find('.hh-date-input-trigger'))).click();
+      const day = await waitFor(() =>
+        find('.flatpickr-day:not(.flatpickr-disabled):not(.prevMonthDay)'),
+      );
+      day.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      day.click();
+      (await waitFor(() => find('.sheet-save:enabled'))).click();
+      await waitFor(
+        () => !find('.sheet-save') && pane.querySelector('.sheet-actions .sheet-save:enabled'),
+      );
+      pane.querySelector('.task-criteria-line button').click();
+      await waitFor(() => pane.querySelectorAll('.task-criteria-line').length === 1);
+      await changeLanguage('zh-CN');
+      assert(pane.querySelectorAll('.task-criteria-line').length === 1, 'Lost the criteria draft');
+      pane.querySelector('.sheet-actions .sheet-save').click();
+      await waitFor(() => edits.length);
+      assert(
+        edits.length === 1 &&
+          edits[0].revision === 1 &&
+          edits[0].patch.dueAt &&
+          edits[0].patch.doneWhen.set.join() === 'Record',
+        'Expected one revision for time and criteria',
+      );
+      return;
+    }
     if (mode === 'toast') {
       await verifyToast(
         failTask,

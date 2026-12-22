@@ -57,7 +57,7 @@ export function TaskDependencies({
                     const candidate = candidates.get(id);
                     return (
                       <span key={id} className="prerequisite-row" data-state={candidate?.state}>
-                        <span>{candidate?.title ?? id}</span>
+                        <span>{candidate?.title ?? t('desktop.task.unavailableDependency')}</span>
                         {candidate && <TaskStatusChip state={candidate.state} />}
                       </span>
                     );
@@ -95,7 +95,7 @@ export function TaskDependencies({
                       <Checkbox.Control>
                         <Checkbox.Indicator />
                       </Checkbox.Control>
-                      <Label>{candidate?.title ?? id}</Label>
+                      <Label>{candidate?.title ?? t('desktop.task.unavailableDependency')}</Label>
                       {candidate && <TaskStatusChip state={candidate.state} />}
                     </Checkbox.Content>
                   </Checkbox>

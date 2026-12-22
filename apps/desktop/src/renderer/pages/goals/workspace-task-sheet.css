@@ -6,6 +6,76 @@
   line-height: 24px;
   min-width: 0;
 }
+.workspace-sheet textarea {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  border-radius: 0;
+  padding: 0;
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  resize: none;
+  box-shadow: none;
+  outline: none;
+  field-sizing: content;
+  display: block;
+  min-height: calc(1lh + 2px);
+  max-height: calc(8lh + 10px);
+}
+.workspace-sheet textarea:hover:not(:focus, :disabled, :read-only) {
+  border-bottom-color: var(--border);
+}
+.workspace-sheet textarea:focus {
+  border-bottom-color: var(--accent);
+}
+.sheet-writing .goal-add-task {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+}
+.sheet-writing .goal-add-task:hover {
+  color: var(--ink);
+}
+.sheet-writing .goal-add-task svg {
+  width: 15px;
+  height: 15px;
+}
+.sheet-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.sheet-actions button {
+  color: var(--muted);
+  padding: 0 10px;
+  height: 34px;
+  border-radius: 99px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.sheet-actions button:hover:not(:disabled) {
+  background: var(--hover);
+}
+.sheet-actions button.sheet-save {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  padding-inline: 14px;
+  font-weight: 500;
+}
+.sheet-actions button.sheet-save:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+.sheet-actions button:disabled {
+  opacity: 0.48;
+}
+.sheet-actions button svg {
+  width: 15px;
+  height: 15px;
+}
 .sheet-nav,
 .sheet-pager {
   display: flex;
@@ -62,7 +132,6 @@
 }
 .workspace-sheet textarea.sheet-title {
   font-size: 20px;
-  letter-spacing: -0.015em;
   font-weight: 680;
   line-height: 1.42;
   padding: 5px 0 4px;

@@ -498,7 +498,7 @@ dialog.drawer.content-dialog.progress-image-dialog[open] {
     background-color 140ms var(--ease-out);
 }
 
-:is(.dark, [data-theme='dark']) .update-goal-chip {
+:where(.dark, [data-theme='dark']) .update-goal-chip {
   background: color-mix(in srgb, var(--foreground) 10%, transparent);
   color: color-mix(in srgb, var(--foreground) 82%, transparent);
 }
@@ -525,7 +525,7 @@ dialog.drawer.content-dialog.progress-image-dialog[open] {
   background: color-mix(in srgb, var(--foreground) 9.5%, transparent);
 }
 
-:is(.dark, [data-theme='dark']) .update-goal-chip:hover {
+:where(.dark, [data-theme='dark']) .update-goal-chip:hover {
   background: color-mix(in srgb, var(--foreground) 15%, transparent);
 }
 

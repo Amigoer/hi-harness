@@ -49,6 +49,7 @@ export function WorkspaceTime({
               sideOffset={5}
               collisionPadding={12}
               className="sheet-time-picker"
+              data-picker-root=""
               aria-label={label}
             >
               <strong>{label}</strong>

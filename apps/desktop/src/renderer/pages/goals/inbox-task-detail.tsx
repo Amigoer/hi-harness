@@ -132,7 +132,7 @@ export function InboxTaskDetail({
         onSelect={onSelect}
         onComplete={onComplete}
         onCompose={onCompose}
-        renderInInbox={layout}
+        renderLayout={layout}
       />
     );
 

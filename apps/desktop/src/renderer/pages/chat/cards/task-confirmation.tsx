@@ -208,14 +208,7 @@ export function TaskConfirmationPanel({
       </div>
     );
   return (
-    <section
-      className="task-confirmation"
-      data-reveal-on-hover={
-        (summaryShown && !request.inputPrompt && !revising && !feedback && !busy && !attempt) ||
-        undefined
-      }
-      aria-label={t('desktop.task.awaiting')}
-    >
+    <section className="task-confirmation" aria-label={t('desktop.task.awaiting')}>
       {!summaryShown && (
         <>
           <h3>{request.question}</h3>

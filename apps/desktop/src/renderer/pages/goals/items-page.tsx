@@ -221,6 +221,10 @@ export function ItemsPage({
   );
   const checked = actionable.filter((item) => checkedIds.has(item.taskId));
   const [selectedDetail, setSelectedDetail] = useState<Task>();
+  const currentSelection = useRef(selectedId);
+  useLayoutEffect(() => {
+    currentSelection.current = selectedId;
+  }, [selectedId]);
   useEffect(() => {
     if (!active || !selectedId) return;
     let live = true;
@@ -258,10 +262,13 @@ export function ItemsPage({
       savedScroll.current = undefined;
     }
   }, [selectedId, compact]);
+  const restoringPages =
+    totals.loading ||
+    choices.some(({ state, count }) => count !== 0 && pages[state].loading && !pages[state].failed);
   useLayoutEffect(() => {
     const position = returnPosition.current;
     const pane = itemsBody.current;
-    if (!active || !position || !pane) return;
+    if (!active || !position || !pane || restoringPages) return;
     returnPosition.current = undefined;
     pane.scrollTop = position.scroll;
     const row = pane.querySelector<HTMLElement>(
@@ -278,7 +285,7 @@ export function ItemsPage({
       ? detail?.closest('.item-detail-pane, .item-dialog')?.querySelector<HTMLElement>('.item-link')
       : row?.querySelector<HTMLElement>('.item-link');
     (trigger ?? opener.current ?? activeFilterButton.current)?.focus({ preventScroll: true });
-  }, [active]);
+  }, [active, restoringPages, selectedId, allItems]);
 
   function goalLink(item: Task, detail = false) {
     const goalId = item.goalId;
@@ -531,11 +538,14 @@ export function ItemsPage({
       drafts={drafts}
       origin={goalLink(selected, true)}
       confirmation={confirmation(selected)}
-      onClose={closeDetail}
+      onClose={() => {
+        if (currentSelection.current === selected.taskId) closeDetail();
+      }}
       onSelect={(task) => setSelectedId(task.taskId)}
       onComplete={(task) => setCompleting([task])}
       onSaved={(result) => {
-        if ('revision' in result) setSelectedDetail(result);
+        if ('revision' in result && currentSelection.current === result.taskId)
+          setSelectedDetail(result);
         setNotice({
           key:
             result.notificationWarnings?.length || result.notificationUnconfirmed?.length

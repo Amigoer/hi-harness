@@ -579,11 +579,9 @@ export interface ProgressFeedDelta {
   items: readonly GoalUpdateV2FeedItem[];
 }
 
-export function useGoalUpdates(scope: DataScope, isOpen: boolean, goalId = '') {
+function useProgressFeed(key: string, goalId: string | undefined) {
   const filter = goalId ? { goalId } : {};
   const generation = useRef(0);
-  const key = 'hh:goal-updates-read:v1:' + dataScopeKey(scope);
-  const [readIds, setReadIds] = useState(() => readUpdateIds(key));
   const [items, setItems] = useState<GoalUpdateV2FeedItem[]>([]);
   const [latestDelta, setLatestDelta] = useState<ProgressFeedDelta>();
   const [cursor, setCursor] = useState<string>();
@@ -602,16 +600,8 @@ export function useGoalUpdates(scope: DataScope, isOpen: boolean, goalId = '') {
   const legacyModeRef = useRef(false);
   const legacyMapRef = useRef<Map<string, GoalUpdate>>(new Map());
 
-  useEffect(() => {
-    const syncReadIds = (event: StorageEvent) => {
-      if (event.key === key) setReadIds(readUpdateIds(key));
-    };
-    setReadIds(readUpdateIds(key));
-    window.addEventListener('storage', syncReadIds);
-    return () => window.removeEventListener('storage', syncReadIds);
-  }, [key]);
-
   useLayoutEffect(() => {
+    if (goalId === undefined) return;
     mounted.current = true;
     generation.current++;
     morePending.current = false;
@@ -861,7 +851,37 @@ export function useGoalUpdates(scope: DataScope, isOpen: boolean, goalId = '') {
     return found ? legacyToDetail(found) : undefined;
   }, []);
 
-  const hasUnread = items.some((item) => !readIds.has(item.updateId));
+  return {
+    items,
+    latestDelta,
+    cursor,
+    loading,
+    loadingMore,
+    error: refreshError,
+    moreError,
+    more,
+    isLegacyMode: legacyModeRef.current,
+    getLegacyDetail,
+  };
+}
+
+export function useGoalUpdates(scope: DataScope, isOpen: boolean, goalId = '') {
+  const key = 'hh:goal-updates-read:v1:' + dataScopeKey(scope);
+  // The global stream owns unread state and detail deltas. A filter has its own
+  // cursor and is subscribed only while that filter is displayed.
+  const all = useProgressFeed(key, '');
+  const filtered = useProgressFeed(key, goalId || undefined);
+  const [readIds, setReadIds] = useState(() => readUpdateIds(key));
+  useEffect(() => {
+    const syncReadIds = (event: StorageEvent) => {
+      if (event.key === key) setReadIds(readUpdateIds(key));
+    };
+    setReadIds(readUpdateIds(key));
+    window.addEventListener('storage', syncReadIds);
+    return () => window.removeEventListener('storage', syncReadIds);
+  }, [key]);
+
+  const hasUnread = all.items.some((item) => !readIds.has(item.updateId));
   const readProgress = useVisibleReceipts(key, isOpen, {
     kind: 'progress',
     onVisible(ids) {
@@ -877,16 +897,9 @@ export function useGoalUpdates(scope: DataScope, isOpen: boolean, goalId = '') {
   });
 
   return {
-    items,
-    latestDelta,
-    cursor,
-    loading,
-    loadingMore,
-    error: refreshError,
-    moreError,
-    more,
-    isLegacyMode: legacyModeRef.current,
-    getLegacyDetail,
+    ...(goalId ? filtered : all),
+    latestDelta: all.latestDelta,
+    isLegacyMode: all.isLegacyMode,
     readProgress,
     hasUnread: !isOpen && hasUnread,
   };

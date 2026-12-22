@@ -7,7 +7,8 @@ import { TaskConfirmationPanel } from '../chat/cards/task-confirmation.js';
 import { useEffect, useRef, useState } from 'react';
 import type { GoalEditResult } from '@hi-harness/client-sdk';
 import { TextArea } from '@heroui/react/textarea';
-import { TaskEditor, TaskConditions, type TaskActions } from './goal-task-editor.js';
+import { WorkspaceTaskSheet, type WorkspaceDrafts } from './workspace-task-sheet.js';
+import { TaskConditions, type TaskActions } from './goal-task-editor.js';
 import type { Goal, Task } from '@hi-harness/contracts';
 import { taskUrgency } from './task-time.js';
 import { Icon } from '../../ui/components.js';
@@ -341,6 +342,7 @@ export function GoalTaskPreviewList({
 }
 
 export function GoalTasks({
+  agentName,
   counts,
   tasks,
   actions,
@@ -348,10 +350,12 @@ export function GoalTasks({
 }: {
   tasks: readonly Task[];
   actions: TaskActions;
+  agentName: string;
   counts?: readonly import('@hi-harness/contracts').TaskGroupCount[] | undefined;
   onChanged(result?: import('./goal-task-editor.js').TaskSaveResult): void;
 }) {
   const [editing, setEditing] = useState<Task | 'new'>();
+  const drafts = useRef<WorkspaceDrafts>(new Map());
   const [feedback, setFeedback] = useState('');
   function changed(result: import('./goal-task-editor.js').TaskSaveResult) {
     setFeedback(deliveryWarning(result) || t('desktop.goal.taskUpdated'));
@@ -385,7 +389,18 @@ export function GoalTasks({
         </div>
       </div>
       {editing && (
-        <TaskEditor
+        <WorkspaceTaskSheet
+          agentName={agentName}
+          startEditing
+          readOnly={false}
+          onBack={() => setEditing(undefined)}
+          drafts={drafts.current}
+          renderLayout={(sheet, controls) => (
+            <div className="workspace-item">
+              {sheet}
+              {controls}
+            </div>
+          )}
           key={editing === 'new' ? 'new' : editing.taskId}
           task={editing === 'new' ? undefined : editing}
           tasks={tasks}
@@ -494,7 +509,7 @@ export function GoalTasks({
                   <button
                     type="button"
                     className="pill"
-                    disabled={!!editing}
+                    disabled={!!editing || task.state === 'awaiting_confirmation'}
                     onClick={() => {
                       setEditing(task);
                       setFeedback('');

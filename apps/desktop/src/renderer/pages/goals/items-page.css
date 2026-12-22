@@ -508,13 +508,6 @@
   }
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .item-row:not(:hover, :focus-within) > .task-confirmation[data-reveal-on-hover] .item-actions {
-    pointer-events: none;
-    opacity: 0;
-  }
-}
-
 .item-row .sr-only {
   position: absolute;
   width: 1px;

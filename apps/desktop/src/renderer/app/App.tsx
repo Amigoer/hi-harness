@@ -902,6 +902,7 @@ function GoalRuntimeDetail({
               }
             />
             <GoalTasks
+              agentName={agentName}
               tasks={tasks.items}
               counts={counts.loading || counts.failed ? undefined : counts.items}
               actions={taskActions}
@@ -1315,12 +1316,14 @@ function PersonalAgentApp({
     goalIds: [],
   });
   const hasUnread = unread.main || unread.goalIds.length > 0;
-  const [progressGoal, setProgressGoal] = useState('');
-  const progressFilter = page === 'updates' ? progressGoal : '';
+  const scopeKey = dataScopeKey(scope);
+  const [progressGoal, setProgressGoal] = useState<{ scopeKey: string; goalId: string }>();
+  const progressFilter =
+    page === 'updates' && progressGoal?.scopeKey === scopeKey ? progressGoal.goalId : '';
   const goalUpdates = useGoalUpdates(scope, page === 'updates', progressFilter);
   useEffect(() => {
-    if (page !== 'updates') setProgressGoal('');
-  }, [page]);
+    if (page !== 'updates' || progressGoal?.scopeKey !== scopeKey) setProgressGoal(undefined);
+  }, [page, scopeKey, progressGoal]);
   const [modelSettingsContainer, setModelSettingsContainer] = useState<HTMLDivElement | null>(null);
   const [modelSettingsRevision, setModelSettingsRevision] = useState(0);
   useEffect(() => {
@@ -1429,7 +1432,6 @@ function PersonalAgentApp({
     return () => window.removeEventListener('keydown', onShortcut);
   }, []);
   const [sessionQuery, setSessionQuery] = useState('');
-  const scopeKey = dataScopeKey(scope);
   const seenMessages = useMemo(() => new Map<string, SeenMessage>(), [scopeKey, harnessRevision]);
   useEffect(() => {
     setSelectedGoalTask((current) => (current?.sourceGoalId === selectedId ? current : undefined));
@@ -2202,7 +2204,9 @@ function PersonalAgentApp({
                       void goalPage.more();
                       return;
                     }
-                    setProgressGoal(value === 'all' ? '' : value.slice(5));
+                    setProgressGoal(
+                      value === 'all' ? undefined : { scopeKey, goalId: value.slice(5) },
+                    );
                   }}
                 />
               )}

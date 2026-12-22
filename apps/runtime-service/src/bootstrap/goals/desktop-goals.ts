@@ -1,4 +1,4 @@
-import type { ZodType } from 'zod';
+import { z, type ZodType } from 'zod';
 import {
   ApplicationError,
   type JsonValue,
@@ -20,6 +20,18 @@ import type { ConversationService } from '@hi-harness/conversations';
 import { goalToolInputs } from '@hi-harness/tools';
 
 const desktopCreateInput = goalToolInputs.goals_create.omit({ homeConversationId: true });
+
+// Desktop can replace the complete criteria list in the same revision as other fields.
+// Keep the numbered list operations and the agent tool schema unchanged.
+const desktopTaskEdit = goalToolInputs.tasks_edit.extend({
+  patch: z.union([
+    goalToolInputs.tasks_edit.shape.patch,
+    z.strictObject({
+      ...goalToolInputs.tasks_edit.shape.patch.shape,
+      doneWhen: z.strictObject({ set: goalToolInputs.tasks_create.shape.doneWhen.unwrap() }),
+    }),
+  ]),
+});
 
 const ok = (data: unknown) => ({ isError: false, output: data as JsonValue });
 const fail = (error: string) => ({ isError: true, output: { error } as JsonValue });
@@ -208,7 +220,7 @@ export function createDesktopGoals(
             ...(await ops.taskSummary(context, result.task, owner, true)),
           });
         })(raw);
-      return checked(goalToolInputs.tasks_edit, async ({ patch, ...input }) => {
+      return checked(desktopTaskEdit, async ({ patch, ...input }) => {
         const result = await ops.updateTask(context, { ...input, patch: defined(patch) }, owner);
         if (result.status !== 'updated') return fail(result.status);
         return saved(

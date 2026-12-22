@@ -72,12 +72,15 @@
 
 「事项」默认展示需我处理的任务。各状态分组在同一列表中分别分页加载。点击状态会滚动到对应分组，滚动列表时导航也会更新。点击一行查看详情，再次点击收起。可以在列表或详情中确认方案、要求调整。两处都通过 `POST /v1/tasks/{taskId}/confirm` 提交原确认编号和预期任务版本。提交结果不确定时，重试会发送原答复。其他关联目标的任务可以直接编辑，使用与目标页相同的任务接口和版本校验。
 
+将事项字段和完整的完成条件列表一起提交到 `POST /v1/goals/{goalId}/tasks`。例如 `{"action":"update","taskId":"task-1","expectedRevision":3,"patch":{"description":"核对发布说明","doneWhen":{"set":["记录结论"]}}}`。传入空数组可清空条件。保存成功只增加一个版本，版本冲突时所有字段保持不变。
+
 修改事项状态时，向 `POST /v1/tasks/{taskId}/state` 提交 `{"state":"done","expectedRevision":3}`。目标下的事项会通知主聊和所属目标会话。直接归属会话的事项只通知其 `conversationId` 对应的会话。两种情况都使用 `wake: next`。若 `notificationWarnings` 提示投递未确认，状态已经保存，请先到所属会话核对。
 
 后两步的可执行示例在 `tests/goals/goal-execution-progress.e2e.test.mjs`，它使用受控的模型响应。记录定义见 `packages/contracts/src/goal.ts` 和同目录的 `task.ts`，客户端调用见 `packages/client-sdk/src/chat.ts`。
 
 ### 按范围读取进展
 
+- 传入 `goalId` 可在分页前筛选目标。例如 `client.goalUpdatesFeedV2({ goalId, limit: 30 })` 只返回该目标的进展。读取历史和增量时继续使用同一目标，切换目标后重置分页游标和增量序号。
 - 用 `GET /v1/goals/{goalId}/progress?scope=goal_only&limit=20` 读取目标整体进展。只有响应中的 `scopeApplied` 为 `goal_only` 时才展示为目标整体进展。旧服务端可能忽略筛选条件。省略范围会返回混合历史。若 `hasLegacy` 为真，另用 `scope=legacy_only` 读取迁移前的只读归档。
 - 用 `GET /v1/tasks/{taskId}/progress?goalId={goalId}&limit=20` 读取单个任务的进展。翻页时保持筛选条件不变，把 `nextCursor` 原样作为 `cursor` 传回。正式进展按记录时间倒序，同一时间按序号倒序。
 - 全局进展从 `GET /v1/goal-updates/v2/feed?tz=Asia%2FShanghai&days=2&limit=30` 开始。用上次处理完的 `latestSeq` 作为 `afterSeq` 获取新增和补录记录。即使后续请求失败，也要将成功批次交给已打开的时间线。历史翻页不能推进这个序号。

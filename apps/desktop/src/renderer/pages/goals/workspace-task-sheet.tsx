@@ -5,7 +5,6 @@ import { useId, useEffect, useRef, useState, type ReactNode } from 'react';
 import { MessageMarkdown } from '../chat/messages/message-markdown.js';
 import { TextArea } from '@heroui/react/textarea';
 import type { Task } from '@hi-harness/contracts';
-import { criterionEdits } from './task-criteria.js';
 import { t } from '../../i18n/locale.js';
 import { Icon, IconButton } from '../../ui/components.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
@@ -51,48 +50,57 @@ export function WorkspaceTaskSheet({
   confirmation,
   history,
   readOnly,
-  renderInInbox,
+  renderLayout,
+  startEditing = false,
+  onCancel,
 }: {
   task: Task | undefined;
   tasks: readonly Task[];
   actions: TaskActions;
   onBack(): void;
-  onSelect(task: Task): void;
+  onSelect?(task: Task): void;
   agentName: string;
   onSaved(result: TaskSaveResult): void;
   drafts: WorkspaceDrafts;
-  onComplete(task: Task): void;
-  onCompose(text: string, goalId: Task['goalId']): void;
+  onComplete?(task: Task): void;
+  onCompose?(text: string, goalId: Task['goalId']): void;
   confirmation?: ((footer: HTMLElement | null) => ReactNode) | undefined;
   history?: ReactNode;
   readOnly: boolean;
-  renderInInbox?: (sheet: ReactNode, controls: ReactNode, editing: boolean) => ReactNode;
+  startEditing?: boolean;
+  onCancel?(): void;
+  renderLayout?: (sheet: ReactNode, controls: ReactNode, editing: boolean) => ReactNode;
 }) {
   const formId = useId();
   const [decisionBar, setDecisionBar] = useState<HTMLDivElement | null>(null);
   const needsInput = !!task?.confirmation?.inputPrompt;
   const id = task?.taskId ?? 'new';
-  const [draft, setDraft] = useState(() => drafts.get(id) ?? (!task ? initial(task) : undefined));
+  const [draft, setDraft] = useState(
+    () => drafts.get(id) ?? (startEditing || !task ? initial(task) : undefined),
+  );
   const current = draft ?? initial(task);
   const { base, fields, criteria } = current;
   const { title, worker, state, description, checkAt, dueAt, dependsOn } = fields;
   const [busy, setBusy] = useState(false);
+  const dependencyError = useRef(false);
   const [error, setError] = useState('');
   const [confirm, setConfirm] = useState<'delete' | 'complete'>();
   const heading = useRef<HTMLTextAreaElement>(null);
   const body = useRef<HTMLTextAreaElement>(null);
   const form = useRef<HTMLFormElement>(null);
-  const list = renderInInbox ? [] : orderedGoalTasks(tasks);
+  const list = renderLayout ? [] : orderedGoalTasks(tasks);
   const index = list.findIndex((item) => item.taskId === id);
   const previous = list[index - 1],
     next = list[index + 1];
-  const editable = !readOnly && !confirmation;
+  const editable = !readOnly && !confirmation && task?.state !== 'awaiting_confirmation';
   const disabled = busy || !editable;
   const normalized = criteria.map((line) => line.trim()).filter(Boolean);
-  const edits = criterionEdits(base?.doneWhen ?? [], normalized);
+  const criteriaChanged =
+    normalized.length !== base?.doneWhen.length ||
+    normalized.some((text, i) => text !== base.doneWhen[i]);
   const changed =
     !base ||
-    !!edits.length ||
+    criteriaChanged ||
     title.trim() !== base.title ||
     description.trim() !== base.description ||
     worker !== base.worker ||
@@ -111,6 +119,10 @@ export function WorkspaceTaskSheet({
   useDismissUnchangedEdit(form, unchanged && !busy && !error && !confirm, cancel);
   const valid = changed && title.trim() && description.trim() && !error && !disabled;
   function change(patch: Partial<TaskFields>, lines = criteria) {
+    if (patch.dependsOn && dependencyError.current) {
+      setError('');
+      dependencyError.current = false;
+    }
     const value = { base, fields: { ...fields, ...patch }, criteria: lines };
     setDraft(value);
     drafts.set(id, value);
@@ -120,7 +132,8 @@ export function WorkspaceTaskSheet({
     setDraft(undefined);
     setError('');
     setConfirm(undefined);
-    if (!task) onBack();
+    if (onCancel) onCancel();
+    else if (!task) onBack();
   }
   useEffect(() => {
     form.current?.closest('.goal-task-panel')?.scrollTo(0, 0);
@@ -128,38 +141,31 @@ export function WorkspaceTaskSheet({
   async function submit(remove = false) {
     if (busy || disabled || error || (!remove && !valid)) return;
     setBusy(true);
-    let first: Task | undefined;
     try {
       const input = taskInput(base, fields);
       let result: TaskSaveResult;
       if (base && remove) result = await actions.remove(base);
       else if (!base) result = await actions.create({ ...input, doneWhen: normalized });
       else {
-        // Apply a length change before completion, never after the task becomes terminal.
-        let original = base;
-        if (edits.length > 1) {
-          first = await actions.update(base, { doneWhen: edits[0]! });
-          original = first;
-        }
-        result = await actions.update(original, {
+        result = await actions.update(base, {
           ...input,
           state,
-          ...(edits.length ? { doneWhen: edits.at(-1)! } : {}),
+          ...(criteriaChanged ? { doneWhen: { set: normalized } } : {}),
         });
       }
       drafts.delete(id);
       setDraft(undefined);
       onSaved(result);
+      if (!form.current?.isConnected) return;
       if (remove) onBack();
-      else if (!task && 'taskId' in result) onSelect(result);
+      else if (!task && 'taskId' in result) onSelect?.(result);
     } catch (cause) {
-      if (first) {
-        onSaved(first);
-        setError(t('desktop.task.partialChange'));
-      } else setError(taskEditFailure(cause));
+      if (confirm === 'complete') throw cause;
+      dependencyError.current = cause instanceof Error && cause.message === 'invalid_dependency';
+      setError(taskEditFailure(cause));
     } finally {
       setBusy(false);
-      setConfirm(undefined);
+      if (confirm === 'delete') setConfirm(undefined);
     }
   }
   const options: Task['state'][] =
@@ -213,7 +219,7 @@ export function WorkspaceTaskSheet({
               <Icon name="edit" />
               {t('desktop.action.edit')}
             </button>
-            {!renderInInbox && (
+            {!renderLayout && onComplete && onCompose && (
               <TaskDetailActions
                 task={task}
                 agentName={agentName}
@@ -245,7 +251,7 @@ export function WorkspaceTaskSheet({
           busy ||
           event.defaultPrevented ||
           document.querySelector(
-            '.task-revision-popover,.sheet-time-picker,.task-prerequisite-picker,[role="listbox"],dialog[open]:not(.item-dialog)',
+            '.task-revision-popover,.sheet-time-picker,.task-prerequisite-picker,[role="listbox"],dialog[open]:not(.item-dialog,.goal-detail-dialog,.goal-form-dialog)',
           )
         )
           return;
@@ -270,7 +276,7 @@ export function WorkspaceTaskSheet({
         }
       }}
     >
-      {!renderInInbox && (
+      {!renderLayout && (
         <header className="sheet-nav">
           <button
             type="button"
@@ -289,7 +295,7 @@ export function WorkspaceTaskSheet({
                 label={t('desktop.task.previousItem')}
                 title={previous?.title ?? ''}
                 disabled={busy || !previous}
-                onClick={() => previous && onSelect(previous)}
+                onClick={() => previous && onSelect?.(previous)}
               />
               <span>
                 {index + 1} / {list.length}
@@ -299,7 +305,7 @@ export function WorkspaceTaskSheet({
                 label={t('desktop.task.nextItem')}
                 title={next?.title ?? ''}
                 disabled={busy || !next}
-                onClick={() => next && onSelect(next)}
+                onClick={() => next && onSelect?.(next)}
               />
             </div>
           )}
@@ -345,7 +351,7 @@ export function WorkspaceTaskSheet({
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.ctrlKey && !e.metaKey) {
                 e.preventDefault();
-                if (!body.current && renderInInbox) editDescription();
+                if (!body.current) editDescription();
                 else body.current?.focus();
               }
             }}
@@ -402,8 +408,8 @@ export function WorkspaceTaskSheet({
             />
           </div>
           <section className="sheet-writing">
-            {!renderInInbox && <h4>{t('desktop.task.sheetDescription')}</h4>}
-            {renderInInbox && !draft && description ? (
+            {!renderLayout && <h4>{t('desktop.task.sheetDescription')}</h4>}
+            {!draft && description ? (
               <div
                 className="item-description"
                 role="button"
@@ -520,5 +526,5 @@ export function WorkspaceTaskSheet({
         <div className="item-footer review-input" ref={setDecisionBar} />
       </>
     );
-  return renderInInbox ? renderInInbox(sheet, controls, !!draft) : sheet;
+  return renderLayout ? renderLayout(sheet, controls, !!draft) : sheet;
 }
