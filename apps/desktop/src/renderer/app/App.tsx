@@ -388,7 +388,7 @@ export function GoalRuntimeDetail({
   selectedTaskSnapshot?: Task | undefined;
   onSelectTask(task: Task, scrollTop: number): void;
   onOpenReportTask(taskId: string, title: string): void;
-  onBackToGoal(deleted?: boolean): void;
+  onBackToGoal(reason?: 'deleted' | 'create'): void;
   onActiveTaskTitleChange(title: string): void;
   restoreTask?: { taskId: string; scrollTop: number; seq: number } | undefined;
 }) {
@@ -606,7 +606,7 @@ export function GoalRuntimeDetail({
         if (!live || singleTaskSeqRef.current !== seq) return;
         if (loaded.goalId !== goalId) {
           setDeletedNotice(true);
-          onBackToGoal(true);
+          onBackToGoal('deleted');
           return;
         }
         setSingleTaskState({ taskId: activeTaskId, task: loaded, loading: false, error: '' });
@@ -615,7 +615,7 @@ export function GoalRuntimeDetail({
         if (!live || singleTaskSeqRef.current !== seq) return;
         if (isNotFoundError(err)) {
           setDeletedNotice(true);
-          onBackToGoal(true);
+          onBackToGoal('deleted');
           return;
         }
         setSingleTaskState((prev) => ({
@@ -721,7 +721,7 @@ export function GoalRuntimeDetail({
           }
           onRetryRefresh={() => setSingleTaskReloadTick((n) => n + 1)}
           onChanged={handleTaskChanged}
-          onBack={() => onBackToGoal(false)}
+          onBack={() => onBackToGoal()}
         />
       );
     }
@@ -826,10 +826,20 @@ export function GoalRuntimeDetail({
       hasMore={Boolean(tasks.cursor)}
       onMore={tasks.more}
       onReload={tasks.reload}
-      onSelectTask={onSelectTask}
+      selectedId={activeTaskId}
+      onSelectTask={(task, scrollTop) => {
+        setAddingTask(false);
+        onSelectTask(task, scrollTop);
+      }}
       restoreTask={restoreTask}
       {...(inline && editable
-        ? { onAdd: () => setAddingTask(true), onComplete: setCompleting }
+        ? {
+            onAdd: () => {
+              if (activeTaskId) onBackToGoal('create');
+              setAddingTask(true);
+            },
+            onComplete: setCompleting,
+          }
         : {})}
     />
   );
@@ -1066,7 +1076,9 @@ export function GoalRuntimeDetail({
           taskCount={total ? completed + ' / ' + total + ' ' + t('desktop.task.completed') : ''}
           rules={ruleList}
           ruleCount={goal.rules.length}
-          tasks={(visible) =>
+          tasks={taskList}
+          readOnly={!editable}
+          taskDetail={
             activeTaskId || (addingTask && editable) ? (
               <div className="workspace-item" key={activeTaskId || 'create'}>
                 {activeTaskId && !activeTask ? (
@@ -1074,10 +1086,10 @@ export function GoalRuntimeDetail({
                     <button
                       className="workspace-return"
                       type="button"
-                      onClick={() => onBackToGoal(false)}
+                      onClick={() => onBackToGoal()}
                     >
-                      <Icon name="back" />
-                      {t('desktop.task.list')}
+                      <Icon name="close" />
+                      {t('desktop.chat.close')}
                     </button>
                     {taskDetail()}
                   </>
@@ -1119,7 +1131,7 @@ export function GoalRuntimeDetail({
                       setAddingTask(false);
                       onSelectTask(item, 0);
                     }}
-                    onBack={() => (activeTaskId ? onBackToGoal(false) : setAddingTask(false))}
+                    onBack={() => (activeTaskId ? onBackToGoal() : setAddingTask(false))}
                     onSaved={(result) => {
                       handleTaskChanged(result);
                       if ('revision' in result) setCompletionWarning(deliveryWarning(result));
@@ -1137,15 +1149,7 @@ export function GoalRuntimeDetail({
                     </div>
                   )}
               </div>
-            ) : (
-              <SchedulesPanel
-                readOnly={!editable}
-                goalId={goalId}
-                goalOnly
-                active={visible}
-                beforeList={taskList}
-              />
-            )
+            ) : null
           }
         />
       ) : (
@@ -2444,6 +2448,7 @@ function PersonalAgentApp({
                   onBack: fromItems ? () => show('todo') : closeGoalDetail,
                 },
                 active: inGoalChat || goalHistory,
+                unread: unread.goalIds.includes(selectedGoal.goalId),
                 onCompose: (text) => {
                   setAdditions((pending) => [...pending, { goalId: selectedGoal.goalId, text }]);
                   changeGoalConversation(true);
@@ -2497,10 +2502,10 @@ function PersonalAgentApp({
             snapshot: task,
           });
         }}
-        onBackToGoal={(deleted) => {
+        onBackToGoal={(reason) => {
           const prevTask = selectedGoalTask;
           setSelectedGoalTask(undefined);
-          if (prevTask && !deleted) {
+          if (prevTask && !reason) {
             setRestoreGoalTask((prev) => ({
               taskId: prevTask.taskId,
               scrollTop: prevTask.scrollTop,

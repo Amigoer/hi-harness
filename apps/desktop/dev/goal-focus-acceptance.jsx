@@ -5,7 +5,10 @@ import { client } from '../src/renderer/host/chat-client';
 import { useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
+import '../src/renderer/app/styles.css';
 import '../src/renderer/ui/dialog-layout.css';
+import { IdeaPreview } from '../src/renderer/pages/ideas/idea-preview';
+import '../src/renderer/pages/ideas/ideas.css';
 import { GoalRules } from '../src/renderer/pages/goals/goal-detail';
 import { GoalWorkspace } from '../src/renderer/pages/goals/goal-workspace';
 import { GoalDetailFrame, GoalPage } from '../src/renderer/pages/goals/goal-page';
@@ -41,6 +44,7 @@ function Goals() {
             <GoalWorkspace
               conversation={{
                 active: chat,
+                unread: goal.goalId === 'one' && !chat,
                 onChange: setChat,
                 view: () => (
                   <div className="chat-view">
@@ -58,14 +62,14 @@ function Goals() {
                 },
                 onBack: () => setSelectedId(''),
               }}
-              tasks={(visible) => (
+              tasks={
                 <>
                   <div style={{ height: 1200 }} />{' '}
-                  <button data-visible={visible} onClick={() => setTask(true)}>
+                  <button data-task-link onClick={() => setTask(true)}>
                     Detail action
                   </button>
                 </>
-              )}
+              }
               taskCount={goal.goalId === 'one' ? '1 / 2' : ''}
               ruleCount={goal.goalId === 'one' ? 1 : 0}
               rules={<GoalRules goal={{ ...goal, revision: 1, rules: ['Rule body'] }} />}
@@ -114,7 +118,7 @@ for (const row of rows) {
       !document.body.innerText.includes('Detail action')
     )
       throw new Error('Hiding activity must keep tasks visible');
-    const progress = document.querySelectorAll('.goal-tabs [role="tab"]')[3];
+    const progress = document.querySelectorAll('.goal-tabs [role="tab"]')[4];
     if (progress.querySelector('small')?.textContent !== (row === rows[0] ? '3' : undefined))
       throw new Error('Moving progress into tabs should retain the report count');
     const firstTab = document.querySelector('.goal-tabs [role="tab"]');
@@ -137,6 +141,8 @@ for (const row of rows) {
   if (document.querySelector('.goal-brief button'))
     throw new Error('Short text should not be truncated');
   const [tasks, conversation, rules] = document.querySelectorAll('.goal-tabs button');
+  if (Boolean(conversation.querySelector('.unread-dot')) !== (row === rows[0]))
+    throw Error('Conversation tab did not reflect this goal’s unread status');
   const input = document.querySelector('textarea');
   const panel = document.querySelector('.goal-task-panel');
   panel.scrollTop = panel.scrollHeight;
@@ -148,7 +154,8 @@ for (const row of rows) {
   flushSync(() => conversation.click());
   if (
     conversation.getAttribute('aria-selected') !== 'true' ||
-    !document.querySelector('button[data-visible=false]') ||
+    conversation.querySelector('.unread-dot') ||
+    !panel.hidden ||
     document.body.innerText.includes('Detail action')
   )
     throw new Error('Conversation did not replace the task list');
@@ -161,8 +168,7 @@ for (const row of rows) {
   flushSync(() => tasks.click());
   if (input !== document.querySelector('textarea') || input.value !== 'Follow up')
     throw new Error('Switching tabs lost the draft');
-  const openTask = () =>
-    flushSync(() => document.querySelector('button[data-visible=true]').click());
+  const openTask = () => flushSync(() => document.querySelector('button[data-task-link]').click());
   openTask();
   const taskBack = () => document.querySelector('.goal-task-navigation button');
   if (document.activeElement !== taskBack() || !document.body.innerText.includes('Task detail'))
@@ -186,7 +192,13 @@ for (const row of rows) {
 
 async function verifyWorkspace() {
   const now = new Date().toISOString();
-  const goal = { ...goals[0], description: 'Weekly plan', revision: 1, updatedAt: now, rules: [] };
+  const goal = {
+    ...goals[0],
+    description: 'Weekly plan',
+    revision: 1,
+    updatedAt: now,
+    rules: ['Weekly report'],
+  };
   const item = {
     taskId: 'review',
     goalId: goal.goalId,
@@ -239,17 +251,19 @@ async function verifyWorkspace() {
           : [],
       ),
     schedules: async () =>
-      page([
-        {
-          scheduleId: 'schedule',
+      page(
+        ['first', 'second'].map((scheduleId) => ({
+          scheduleId,
+          version: 1,
           source: { goalId: goal.goalId },
           target: { type: 'goal_session', id: 'session' },
           state: 'active',
           timezone: 'UTC',
           instruction: 'Review tasks',
           rule: { kind: 'cron', expression: '0 9 * * *' },
-        },
-      ]),
+        })),
+      ),
+    previewGoalSchedule: async () => ({ upcoming: [] }),
     goalScheduleRuns: async () => page([]),
     taskCounts: async () =>
       page([item, pending].map(({ worker, state }) => ({ state, worker, count: 1 }))),
@@ -300,6 +314,7 @@ async function verifyWorkspace() {
             heading: {},
             drafts,
             active: false,
+            unread: false,
             view: () => null,
             onChange: () => {},
           }}
@@ -323,7 +338,7 @@ async function verifyWorkspace() {
     !find('.goal-tabs small')?.textContent.includes('0 / 2')
   )
     throw Error('Missing inline goal editor or completion count');
-  if (find('.goal-tabs button:nth-child(4)')) click('.goal-tabs button:nth-child(4)');
+  if (find('.goal-tabs button:nth-child(5)')) click('.goal-tabs button:nth-child(5)');
   await waitFor('.workspace-feed .progress-read');
   if (!find('.workspace-source.overall') || !find('button.workspace-source'))
     throw Error('Missing progress sources');
@@ -334,13 +349,55 @@ async function verifyWorkspace() {
   flushSync(() => dialog.querySelector('button').dispatchEvent(escape));
   if (escape.defaultPrevented) throw Error('Workspace intercepted dialog Escape');
   click('.completion-actions button');
+  if (find('.goal-schedules .schedule-item button'))
+    throw Error('Schedules loaded before opening the tab');
+  click('.goal-tabs button:nth-child(3)');
+  click('.goal-rule-edit');
+  const editor = await waitFor('dialog[open].goal-rule-dialog textarea');
+  if (editor.value !== goal.rules[0] || !find('.goal-rule-text'))
+    throw Error('Editing must open the rule in a dialog over the list');
+  click('.goal-rule-dialog .detail-head-actions button');
+  click('.goal-tabs button:nth-child(4)');
   await waitFor('.goal-schedules .schedule-item button');
   click('.goal-schedules .schedule-item button');
+  function verifyDetail(row, panel) {
+    const detail = find(panel).closest('.goal-side');
+    const selection = find(row);
+    if (!detail?.getClientRects().length || !selection?.matches('[aria-current=true]'))
+      throw Error('Expected selection and corresponding details');
+    if (
+      !narrow &&
+      (!selection.getClientRects().length ||
+        selection.getBoundingClientRect().right > detail.getBoundingClientRect().left)
+    )
+      throw Error('Detail did not open beside its list');
+  }
+  verifyDetail('.schedule-item button', '.workspace-schedule');
+  if (!narrow) {
+    click('.workspace-schedule .sheet-actions');
+    const toggle = '.workspace-schedule [role=switch]';
+    click(toggle);
+    const [, other] = document.querySelectorAll('.goal-schedules .schedule-item button');
+    flushSync(() => other.click());
+    if (find(toggle)) throw Error('Editing leaked into the next schedule');
+    click('.goal-schedules .schedule-item button');
+    if (find(toggle)?.getAttribute('aria-checked') !== 'false')
+      throw Error('Switching schedules lost the pending change');
+    click('.workspace-schedule .detail-actions button');
+    click('.workspace-schedule .sheet-actions');
+    if (find(toggle)?.getAttribute('aria-checked') !== 'true')
+      throw Error('Cancelling did not discard the schedule draft');
+    click('.workspace-schedule .detail-actions button');
+  }
   click('.workspace-schedule .workspace-return');
+  if (!find('.schedule-item button').getClientRects().length || find('.workspace-schedule'))
+    throw Error('Closing the schedule must keep its list open');
+  click('.goal-tabs button');
   if (!find('button.goal-complete')?.getClientRects().length)
     throw Error('Returning from a schedule lost the task list');
   click('.goal-task-row[data-state=open]');
   await waitFor('.workspace-sheet .sheet-nav');
+  verifyDetail('.goal-task-row[data-state=open]', '.workspace-sheet');
   if (!find('.goal-workspace .workspace-sheet')) throw Error('Task replaced the workspace');
   click('.workspace-sheet .workspace-return');
   click('.goal-detail-tasks .goal-add-task');
@@ -360,6 +417,27 @@ async function verifyWorkspace() {
   click('.task-revision-popover .pill');
   flushSync(() => root.render(items('cancelled')));
   if (find('.item-actions button')) throw Error('Ended goal still accepts responses');
+
+  client.previewIdea = async () => ({ draft: 'A long plan. '.repeat(800) });
+  flushSync(() =>
+    root.render(
+      <IdeaPreview
+        idea={{ id: 'daily-plan', pluginId: 'hh-ideas' }}
+        title="Plan today"
+        onClose={() => {}}
+      />,
+    ),
+  );
+  await waitFor('.idea-preview .idea-message p');
+  const preview = find('.idea-preview-body');
+  const action = find('.idea-detail-actions button');
+  if (
+    !preview.clientHeight ||
+    preview.scrollHeight <= preview.clientHeight ||
+    action.getBoundingClientRect().bottom > window.innerHeight ||
+    action.disabled
+  )
+    throw Error('The idea preview needs a scrollable message and a visible action');
 }
 verifyWorkspace().then(() => {
   document.body.dataset.verification = 'passed';

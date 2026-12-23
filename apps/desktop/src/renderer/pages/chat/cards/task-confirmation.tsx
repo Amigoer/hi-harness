@@ -191,10 +191,11 @@ export function TaskConfirmationPanel({
                     className="task-revision-popover"
                     aria-label={label}
                     align="end"
+                    side={footer?.closest('.goal-side') ? 'left' : 'bottom'}
                     onInteractOutside={(event) => {
                       if (
                         event.target instanceof Element &&
-                        event.target.closest('.item-detail-scroll')
+                        event.target.closest('.item-detail-scroll, .goal-side .item-readonly')
                       )
                         event.preventDefault();
                     }}

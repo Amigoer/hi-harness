@@ -66,23 +66,45 @@ function formatTrigger(iso: string, form: ScheduleForm) {
   }).format(new Date(iso));
 }
 
+interface ScheduleDraft {
+  schedule: Schedule;
+  enabled: boolean;
+  form: ScheduleForm;
+  replacement?: string;
+  showInstruction: boolean;
+}
+export type ScheduleDrafts = Map<string, ScheduleDraft>;
+
 export function ScheduleEditor({
+  drafts,
   inline,
   schedule,
   onSaved,
   onCancel,
 }: {
+  drafts: ScheduleDrafts | undefined;
   inline: boolean;
   schedule: Schedule;
   onSaved(next: Schedule, warning: boolean): void;
   onCancel(): void;
 }) {
   const defaultLabel = defaultScheduleLabel(schedule.instruction);
-  const [showInstruction, setShowInstruction] = useState(!inline || !defaultLabel);
-  const [replacement, setReplacement] = useState<string>();
+  const [draft, setDraft] = useState<ScheduleDraft>(
+    () =>
+      drafts?.get(schedule.scheduleId) ?? {
+        schedule,
+        enabled: schedule.state === 'active',
+        form: scheduleForm(schedule),
+        showInstruction: !inline || !defaultLabel,
+      },
+  );
+  const { form, enabled, replacement, showInstruction } = draft;
   const instruction = replacement ?? schedule.instruction;
-  const [enabled, setEnabled] = useState(schedule.state === 'active');
-  const [form, update] = useState(() => scheduleForm(schedule));
+  function update(patch: Partial<ScheduleDraft>) {
+    const next = { ...draft, ...patch };
+    setDraft(next);
+    drafts?.set(schedule.scheduleId, next);
+  }
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const [error, setError] = useState<Failure>();
@@ -123,7 +145,7 @@ export function ScheduleEditor({
   const invalid = !!message || !preview.upcoming;
   function change(patch: Partial<ScheduleForm>) {
     if (error === 'invalid') setError(undefined);
-    update((current) => ({ ...current, ...patch }));
+    update({ form: { ...form, ...patch } });
   }
   async function save() {
     if (!rule || invalid || saving.current || !changed) return;
@@ -160,7 +182,7 @@ export function ScheduleEditor({
           checked={enabled}
           disabled={busy}
           size="sm"
-          onClick={() => setEnabled(!enabled)}
+          onClick={() => update({ enabled: !enabled })}
         >
           {inline
             ? t(enabled ? 'settings.schedules.enabled' : 'settings.schedules.paused')
@@ -171,7 +193,11 @@ export function ScheduleEditor({
         {!showInstruction && defaultLabel ? (
           <div className="calendar-instruction">
             {t(defaultLabel)}{' '}
-            <button type="button" className="account-link" onClick={() => setShowInstruction(true)}>
+            <button
+              type="button"
+              className="account-link"
+              onClick={() => update({ showInstruction: true })}
+            >
               {t('settings.scheduleEdit.editContent')}
             </button>
           </div>
@@ -187,7 +213,7 @@ export function ScheduleEditor({
               fullWidth
               value={instruction}
               maxLength={32000}
-              onChange={(event) => setReplacement(event.target.value)}
+              onChange={(event) => update({ replacement: event.target.value })}
             />
           </label>
         )}
