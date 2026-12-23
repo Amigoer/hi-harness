@@ -116,7 +116,7 @@ const { draft } = await client.previewIdea(idea, crypto.randomUUID(), {}, 'zh-CN
 2. 目标会话可以要求执行器读取任务并发布进展。一条聊天回复和一条已保存的进展是两种结果。
 3. 读取 `GET /v1/goals/{goalId}/progress`，确认 `subject.id` 指向当前目标。「进展」按日期显示记录，附上可用的目标名称和事项名称。点击任一名称可在「目标」中打开对应内容。
 
-「事项」默认展示需我处理的任务。各状态分组在同一列表中分别分页加载。点击状态会滚动到对应分组，滚动列表时导航也会更新。点击一行查看详情，再次点击收起。可以在列表或详情中确认方案、要求调整。两处都通过 `POST /v1/tasks/{taskId}/confirm` 提交原确认编号和预期任务版本。提交结果不确定时，重试会发送原答复。其他关联目标的任务可以直接编辑，使用与目标页相同的任务接口和版本校验。
+「事项」默认展示需我处理的任务。各状态分组在同一列表中分别分页加载。点击状态会滚动到对应分组，滚动列表时导航也会更新。点击一行查看详情，再次点击收起。可以在列表或详情中确认方案、要求调整。从列表点「要求调整」会同时打开详情和反馈输入框。按 Esc 先关闭输入框。两处都通过 `POST /v1/tasks/{taskId}/confirm` 提交原确认编号和预期任务版本。提交结果不确定时，重试会发送原答复。进行中或已暂停目标的其他任务可以直接编辑，使用与目标页相同的任务接口和版本校验。目标达成或结束后，事项和跟进规则只读。提交新的确认答复会返回冲突，事项状态不变。
 
 将事项字段和完整的完成条件列表一起提交到 `POST /v1/goals/{goalId}/tasks`。例如 `{"action":"update","taskId":"task-1","expectedRevision":3,"patch":{"description":"核对发布说明","doneWhen":{"set":["记录结论"]}}}`。传入空数组可清空条件。保存成功只增加一个版本，版本冲突时所有字段保持不变。
 
@@ -124,9 +124,9 @@ const { draft } = await client.previewIdea(idea, crypto.randomUUID(), {}, 'zh-CN
 
 后两步的可执行示例在 `tests/goals/goal-execution-progress.e2e.test.mjs`，它使用受控的模型响应。记录定义见 `packages/contracts/src/goal.ts` 和同目录的 `task.ts`，客户端调用见 `packages/client-sdk/src/chat.ts`。
 
-将事项字段和完整的完成条件列表一起提交到 `POST /v1/goals/{goalId}/tasks`。例如 `{"action":"update","taskId":"task-1","expectedRevision":3,"patch":{"description":"核对发布说明","doneWhen":{"set":["记录结论"]}}}`。传入空数组可清空条件。保存成功只增加一个版本，版本冲突时所有字段保持不变。
-
 ### 查看定时任务执行记录
+
+按 `goalId` 查询定时任务时，桌面端和 `schedules_list` 都按实际投递的目标会话筛选。只有没有投递目标的历史记录才按 `source.goalId` 筛选。
 
 通过 `GET /v1/schedules/{scheduleId}/runs` 查看目标定时任务的执行记录。每页最多十条，按计划触发时间倒序排列，只匹配该计划在当前指定的目标会话中的执行。将返回的 `nextCursor` 按 URL 编码后作为同一计划的 `cursor` 继续读取。记录展示当时的输入和执行状态。仅有触发时间不能判定执行成功，读取历史不会触发执行。
 

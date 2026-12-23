@@ -78,6 +78,7 @@ export function ScheduleEditor({
   onCancel(): void;
 }) {
   const defaultLabel = defaultScheduleLabel(schedule.instruction);
+  const [showInstruction, setShowInstruction] = useState(!inline || !defaultLabel);
   const [replacement, setReplacement] = useState<string>();
   const instruction = replacement ?? schedule.instruction;
   const [enabled, setEnabled] = useState(schedule.state === 'active');
@@ -167,19 +168,29 @@ export function ScheduleEditor({
         </UiSwitch>
       </div>
       <fieldset className="calendar-body" disabled={busy}>
-        <label className="calendar-instruction">
-          <span>
-            {t(inline ? 'settings.scheduleEdit.content' : 'settings.refinement.instructions')}
-          </span>
-          {defaultLabel && <small>{t(defaultLabel)}</small>}
-          <TextArea
-            rows={defaultLabel ? 5 : 2}
-            fullWidth
-            value={instruction}
-            maxLength={32000}
-            onChange={(event) => setReplacement(event.target.value)}
-          />
-        </label>
+        {!showInstruction && defaultLabel ? (
+          <div className="calendar-instruction">
+            {t(defaultLabel)}{' '}
+            <button type="button" className="account-link" onClick={() => setShowInstruction(true)}>
+              {t('settings.scheduleEdit.editContent')}
+            </button>
+          </div>
+        ) : (
+          <label className="calendar-instruction">
+            <span>
+              {t(inline ? 'settings.scheduleEdit.content' : 'settings.refinement.instructions')}
+            </span>
+            {defaultLabel && <small>{t(defaultLabel)}</small>}
+            <TextArea
+              autoFocus={inline && !!defaultLabel}
+              rows={defaultLabel ? 5 : 2}
+              fullWidth
+              value={instruction}
+              maxLength={32000}
+              onChange={(event) => setReplacement(event.target.value)}
+            />
+          </label>
+        )}
         <CalendarEditor data={form} change={change} />
       </fieldset>
       <div className="calendar-preview" aria-live="polite">

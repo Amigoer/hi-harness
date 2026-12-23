@@ -536,12 +536,10 @@ export function createSqliteRecordsReader(
       ${query.state && query.state !== 'all' ? "AND json_extract(value, '$.state')=?" : ''}
       ${
         query.goalId
-          ? grouped
-            ? `AND CASE json_extract(value,'$.target.type')
+          ? `AND CASE json_extract(value,'$.target.type')
             WHEN 'goal_session' THEN (SELECT goal_id FROM goal_sessions WHERE goal_session_id=json_extract(value,'$.target.id'))
             ELSE CASE WHEN json_extract(value,'$.target.type') IS NULL THEN json_extract(value,'$.source.goalId') END
           END = ?`
-            : "AND json_extract(value, '$.source.goalId')=?"
           : ''
       }
       ORDER BY ${grouped ? 'schedule_group DESC, ' : ''}${timing ? 'id' : `${createdAt} DESC, id DESC`} LIMIT ?`,

@@ -1,3 +1,7 @@
+import { preserveNewerGoals, useGoalPages } from '../src/renderer/pages/goals/goal-pages';
+import { GoalRuntimeDetail } from '../src/renderer/app/App';
+import { ItemsPage } from '../src/renderer/pages/goals/items-page';
+import { client } from '../src/renderer/host/chat-client';
 import { useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -180,4 +184,183 @@ for (const row of rows) {
   if (document.activeElement !== row) throw new Error('Back did not restore the selected row');
 }
 
-document.body.dataset.verification = 'passed';
+async function verifyWorkspace() {
+  const now = new Date().toISOString();
+  const goal = { ...goals[0], description: 'Weekly plan', revision: 1, updatedAt: now, rules: [] };
+  const item = {
+    taskId: 'review',
+    goalId: goal.goalId,
+    worker: 'agent',
+    revision: 1,
+    title: 'Review',
+    description: 'Checklist',
+    blockedBy: [],
+    dependsOn: [],
+    doneWhen: [],
+    state: 'open',
+    createdAt: now,
+    updatedAt: now,
+  };
+  const pending = {
+    ...item,
+    taskId: 'proposal',
+    state: 'awaiting_confirmation',
+    confirmation: {
+      confirmationId: 'answer',
+      question: 'Ready?',
+      recommendation: 'Release',
+      context: 'Checks passed',
+      nextAction: 'Publish',
+    },
+  };
+  const report = {
+    updateId: 'first',
+    seq: 2,
+    goalId: goal.goalId,
+    goalTitle: goal.title,
+    publishedAt: now,
+    title: 'Result',
+    preview: 'Short preview',
+    hasDetail: true,
+    kind: 'update',
+    emoji: '📌',
+  };
+  const page = (items) => ({ items });
+  Object.assign(client, {
+    goal: async () => goal,
+    progress: async () => ({ ...page([]), scopeApplied: 'goal_only' }),
+    goalUpdatesFeedV2: async ({ goalId }) =>
+      page(
+        goalId === goal.goalId
+          ? [
+              report,
+              { ...report, seq: 1, updateId: 'second', taskId: item.taskId, taskTitle: item.title },
+            ]
+          : [],
+      ),
+    schedules: async () =>
+      page([
+        {
+          scheduleId: 'schedule',
+          source: { goalId: goal.goalId },
+          target: { type: 'goal_session', id: 'session' },
+          state: 'active',
+          timezone: 'UTC',
+          instruction: 'Review tasks',
+          rule: { kind: 'cron', expression: '0 9 * * *' },
+        },
+      ]),
+    goalScheduleRuns: async () => page([]),
+    taskCounts: async () =>
+      page([item, pending].map(({ worker, state }) => ({ state, worker, count: 1 }))),
+    tasks: async () => page([item, pending]),
+    task: async () => pending,
+    allTasks: async (_cursor, _limit, _filter, { state }) =>
+      page(state === pending.state ? [pending] : []),
+  });
+  const find = (selector) => document.querySelector(selector);
+  async function waitFor(selector) {
+    for (let i = 0; i < 100 && !find(selector); i++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    const element = find(selector);
+    if (!element) throw Error('Missing ' + selector);
+    return element;
+  }
+  const click = (selector) => flushSync(() => find(selector).click());
+  const response = Promise.withResolvers();
+  const load = () => response.promise;
+  function PendingList() {
+    const { items, setItems, loading } = useGoalPages(load, undefined, true, preserveNewerGoals);
+    return (
+      <button
+        data-loaded={!loading}
+        onClick={() => setItems([{ ...goal, revision: 2, title: 'Saved' }])}
+      >
+        {items[0]?.title}
+      </button>
+    );
+  }
+  const drafts = new Map();
+  function Workspace() {
+    const [id, select] = useState('');
+    return (
+      <GoalDetailFrame
+        inline
+        fromItems
+        title={goal.title}
+        onClose={() => {
+          throw Error('Closed the workspace behind a dialog');
+        }}
+      >
+        <GoalRuntimeDetail
+          goalId={goal.goalId}
+          state={goal.state}
+          agentName="Sam"
+          conversation={{
+            heading: {},
+            drafts,
+            active: false,
+            view: () => null,
+            onChange: () => {},
+          }}
+          activeTaskId={id}
+          onSelectTask={(task) => select(task.taskId)}
+          onActiveTaskTitleChange={() => {}}
+          onBackToGoal={() => select('')}
+        />
+      </GoalDetailFrame>
+    );
+  }
+  flushSync(() => root.render(<PendingList />));
+  click('button[data-loaded=false]');
+  response.resolve(page([goal]));
+  const saved = await waitFor('button[data-loaded=true]');
+  if (saved.textContent !== 'Saved') throw Error('An older list response replaced the saved goal');
+  flushSync(() => root.render(<Workspace />));
+  await waitFor('button.goal-complete');
+  if (
+    !find('.goal-page-detail-head h2 button') ||
+    !find('.goal-tabs small')?.textContent.includes('0 / 2')
+  )
+    throw Error('Missing inline goal editor or completion count');
+  if (find('.goal-tabs button:nth-child(4)')) click('.goal-tabs button:nth-child(4)');
+  await waitFor('.workspace-feed .progress-read');
+  if (!find('.workspace-source.overall') || !find('button.workspace-source'))
+    throw Error('Missing progress sources');
+  click('.goal-tabs button');
+  click('button.goal-complete');
+  const dialog = await waitFor('dialog.completion-check');
+  const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  flushSync(() => dialog.querySelector('button').dispatchEvent(escape));
+  if (escape.defaultPrevented) throw Error('Workspace intercepted dialog Escape');
+  click('.completion-actions button');
+  await waitFor('.goal-schedules .schedule-item button');
+  click('.goal-schedules .schedule-item button');
+  click('.workspace-schedule .workspace-return');
+  if (!find('button.goal-complete')?.getClientRects().length)
+    throw Error('Returning from a schedule lost the task list');
+  click('.goal-task-row[data-state=open]');
+  await waitFor('.workspace-sheet .sheet-nav');
+  if (!find('.goal-workspace .workspace-sheet')) throw Error('Task replaced the workspace');
+  click('.workspace-sheet .workspace-return');
+  click('.goal-detail-tasks .goal-add-task');
+  await waitFor('.goal-workspace .workspace-sheet .sheet-title');
+  const items = (state) => (
+    <ItemsPage goals={[{ ...goal, state }]} agentName="Sam" active scopeKey="qa" />
+  );
+  flushSync(() => root.render(items('active')));
+  await waitFor('.item-row .item-actions button');
+  click('.item-row .item-actions button');
+  await waitFor('.task-revision-popover textarea');
+  if (
+    !find('.item-detail-scroll .task-confirmation') ||
+    document.querySelectorAll('.task-revision-popover').length !== 1
+  )
+    throw Error('Revision must open exactly one editor alongside the proposal');
+  click('.task-revision-popover .pill');
+  flushSync(() => root.render(items('cancelled')));
+  if (find('.item-actions button')) throw Error('Ended goal still accepts responses');
+}
+verifyWorkspace().then(() => {
+  document.body.dataset.verification = 'passed';
+});

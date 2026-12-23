@@ -587,6 +587,14 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
         if (task.state !== 'awaiting_confirmation') {
           return { status: 'invalid_transition' };
         }
+        // Check the goal under the same planning lock as the write, after idempotent replays.
+        if (task.goalId) {
+          const goal = await reader.getGoal(scope, task.goalId);
+          if (!goal || goal.ownerPrincipalId !== input.principalId) return { status: 'not_found' };
+          if (goal.state !== 'active' && goal.state !== 'paused') {
+            return { status: 'invalid_transition' };
+          }
+        }
         if (task.confirmation.inputPrompt && !input.feedback.trim()) {
           return { status: 'invalid_input' };
         }

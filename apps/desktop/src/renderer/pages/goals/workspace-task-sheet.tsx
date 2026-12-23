@@ -185,6 +185,7 @@ export function WorkspaceTaskSheet({
           {task && (
             <button
               type="button"
+              form={formId}
               className="sheet-delete"
               disabled={busy || !!error}
               onClick={() => (confirm === 'delete' ? void submit(true) : setConfirm('delete'))}
@@ -192,7 +193,7 @@ export function WorkspaceTaskSheet({
               {t(confirm === 'delete' ? 'desktop.task.confirmDelete' : 'desktop.action.delete')}
             </button>
           )}
-          <button type="button" disabled={busy} onClick={cancel}>
+          <button type="button" form={formId} disabled={busy} onClick={cancel}>
             {t('desktop.action.cancel')}
           </button>
           <button type="submit" form={formId} className="sheet-save" disabled={!valid}>

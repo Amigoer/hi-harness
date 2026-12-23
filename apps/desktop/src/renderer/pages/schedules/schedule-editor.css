@@ -1,7 +1,4 @@
-.goal-task-panel:has(.workspace-schedule) > .goal-detail-tasks {
-  display: none;
-}
-.goal-workspace .goal-task-panel .schedules-list:has(.workspace-schedule) {
+.goal-workspace .goal-task-panel .schedules-list[data-inline-detail] {
   padding: 0;
 }
 .workspace-schedule {

@@ -1,10 +1,12 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { t } from '../../i18n/locale.js';
 import { GoalHeading, type GoalHeadingProps } from './goal-heading.js';
+import type { WorkspaceDrafts } from './workspace-task-sheet.js';
 import './goal-workspace.css';
 
 export interface GoalConversation {
-  heading: Pick<GoalHeadingProps, 'actions' | 'onBack' | 'fromItems'>;
+  heading: Pick<GoalHeadingProps, 'actions' | 'onBack' | 'fromItems' | 'onSaved'>;
+  drafts: WorkspaceDrafts;
   active: boolean;
   onChange(active: boolean): void;
   onCompose(text: string): void;

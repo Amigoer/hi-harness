@@ -282,6 +282,7 @@ export function TaskProgressTimeline({
 }
 
 export function GoalTaskDetailPanel({
+  readOnly,
   task,
   tasks,
   goalTitle,
@@ -293,6 +294,7 @@ export function GoalTaskDetailPanel({
   onChanged,
   onBack,
 }: {
+  readOnly: boolean;
   task: Task;
   tasks: readonly Task[];
   goalTitle: string;
@@ -332,6 +334,11 @@ export function GoalTaskDetailPanel({
           origin={origin}
           confirmation={
             <TaskConfirmationPanel
+              readOnly={readOnly}
+              onExpired={() => {
+                setFeedback(t('desktop.task.replyExpired'));
+                onChanged();
+              }}
               key={task.confirmation?.confirmationId}
               task={task}
               onResolved={(key) => {
@@ -347,7 +354,7 @@ export function GoalTaskDetailPanel({
           tasks={tasks}
           actions={actions}
           agentName={agentName}
-          readOnly={false}
+          readOnly={readOnly}
           onBack={onBack}
           drafts={drafts.current}
           onSaved={(result) => {

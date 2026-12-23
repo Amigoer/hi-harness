@@ -8,7 +8,7 @@ import { BackgroundBudgetNotice } from '../models/background-budget.js';
 import { desktopLanguage, t } from '../../i18n/locale.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { UiEmptyState } from '../../ui/ui-empty-state.js';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Tabs } from '@heroui/react/tabs';
 import type { Schedule } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
@@ -156,6 +156,7 @@ function ScheduleInstruction({ text }: { text: string }) {
 }
 
 function ScheduleDetails({
+  readOnly,
   active,
   inline,
   schedule,
@@ -163,6 +164,7 @@ function ScheduleDetails({
   onUpdate,
 }: {
   active: boolean;
+  readOnly: boolean;
   inline: boolean;
   schedule: Schedule;
   onClose(): void;
@@ -179,7 +181,8 @@ function ScheduleDetails({
   const hasGoal = schedule.target
     ? schedule.target.type === 'goal_session'
     : !!schedule.source.goalId;
-  const canEdit = hasGoal && (schedule.state === 'active' || schedule.state === 'paused');
+  const canEdit =
+    !readOnly && hasGoal && (schedule.state === 'active' || schedule.state === 'paused');
   function startEditing() {
     setEditing(schedule);
     setNotice(undefined);
@@ -231,7 +234,7 @@ function ScheduleDetails({
           )}
         </FeedbackToast>
       )}
-      {editing ? (
+      {editing && canEdit ? (
         <ScheduleEditor
           inline={inline}
           schedule={editing}
@@ -350,11 +353,15 @@ function ScheduleDetails({
 export function SchedulesPanel({
   active = true,
   goalOnly = false,
+  beforeList,
+  readOnly = false,
   goalId,
   conversationId,
 }: {
   active?: boolean;
   goalOnly?: boolean;
+  beforeList?: ReactNode;
+  readOnly?: boolean;
   goalId?: string | undefined;
   conversationId?: string | undefined;
 }) {
@@ -486,18 +493,20 @@ export function SchedulesPanel({
           <LoadingLabel>{t('settings.schedules.loadingSchedules')}</LoadingLabel>
         </p>
       )}
-      {schedules && !groups.some((group) => group.items.length) && (
-        <UiEmptyState
-          size="sm"
-          media={<Icon name="clock" />}
-          title={
-            filterGoalId
-              ? t('settings.schedules.noPendingSchedulesForThis')
-              : t('settings.schedules.noPendingSchedules')
-          }
-          description={!filterGoalId && t('settings.schedules.tellHhWhatToDo')}
-        />
-      )}
+      {schedules &&
+        !(goalOnly && history.length) &&
+        !groups.some((group) => group.items.length) && (
+          <UiEmptyState
+            size="sm"
+            media={<Icon name="clock" />}
+            title={
+              filterGoalId
+                ? t('settings.schedules.noPendingSchedulesForThis')
+                : t('settings.schedules.noPendingSchedules')
+            }
+            description={!filterGoalId && t('settings.schedules.tellHhWhatToDo')}
+          />
+        )}
       {groups
         .filter((group) => group.items.length)
         .map((group) => (
@@ -539,9 +548,10 @@ export function SchedulesPanel({
       )}
     </>
   );
-  if (goalOnly && !error && schedules?.length === 0) return null;
+  if (goalOnly && !error && schedules?.length === 0) return beforeList ?? null;
   const details = selected && (
     <ScheduleDetails
+      readOnly={readOnly}
       active={active}
       inline={goalOnly}
       key={selected.scheduleId}
@@ -555,9 +565,10 @@ export function SchedulesPanel({
       }}
     />
   );
-  return (
+  const panel = (
     <div
       ref={list}
+      data-inline-detail={goalOnly && selected ? true : undefined}
       className="schedules-list"
       aria-label={t('settings.schedules.schedules')}
       tabIndex={-1}
@@ -598,5 +609,11 @@ export function SchedulesPanel({
       )}
       {goalOnly ? details : <OverlayPresence>{details}</OverlayPresence>}
     </div>
+  );
+  return (
+    <>
+      {!selected && beforeList}
+      {panel}
+    </>
   );
 }
