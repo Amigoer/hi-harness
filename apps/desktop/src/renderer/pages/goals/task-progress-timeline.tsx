@@ -1,3 +1,4 @@
+import { findScrollParent } from '../../ui/scroll-loader.js';
 import { deliveryWarning } from './goal-detail.js';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { GoalUpdateV2FeedItem, Task } from '@hi-harness/contracts';
@@ -13,7 +14,6 @@ import { WorkspaceTaskSheet, type WorkspaceDrafts } from './workspace-task-sheet
 import { TaskReview } from './task-review.js';
 import { mergeUpdates } from './goal-updates-state.js';
 import {
-  findScrollParent,
   GoalSourceIcon,
   isForbiddenError,
   isNotFoundError,

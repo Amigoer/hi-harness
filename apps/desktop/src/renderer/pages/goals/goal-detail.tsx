@@ -1,3 +1,4 @@
+import { findScrollParent } from '../../ui/scroll-loader.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { desktopLanguage, t } from '../../i18n/locale.js';
@@ -18,7 +19,7 @@ import type { Goal, Task } from '@hi-harness/contracts';
 import { taskUrgency } from './task-time.js';
 import { Drawer, Icon } from '../../ui/components.js';
 import { PetAvatar } from '../pets/pet-avatar.js';
-import { formatDayDividerLabel, formatUpdateClock, findScrollParent } from './goal-updates.js';
+import { formatDayDividerLabel, formatUpdateClock } from './goal-updates.js';
 
 export function deliveryWarning(result: GoalEditResult<unknown>) {
   const destinations = result.notificationUnconfirmed;

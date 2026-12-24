@@ -240,18 +240,24 @@ async function verifyWorkspace() {
     emoji: '📌',
   };
   const page = (items) => ({ items });
+  let olderRequests = 0;
   Object.assign(client, {
     goal: async () => goal,
     progress: async () => ({ ...page([]), scopeApplied: 'goal_only' }),
-    goalUpdatesFeedV2: async ({ goalId }) =>
-      page(
-        goalId === goal.goalId
-          ? [
-              report,
-              { ...report, seq: 1, updateId: 'second', taskId: item.taskId, taskTitle: item.title },
-            ]
-          : [],
-      ),
+    goalUpdatesFeedV2: async ({ goalId, cursor }) => {
+      if (goalId !== goal.goalId) return page([]);
+      if (cursor === 'older') {
+        if (++olderRequests === 1) throw Error('Offline');
+        return page([{ ...report, seq: 0, updateId: 'third', title: 'Older update' }]);
+      }
+      return {
+        items: [
+          report,
+          { ...report, seq: 1, updateId: 'second', taskId: item.taskId, taskTitle: item.title },
+        ],
+        nextCursor: 'older',
+      };
+    },
     schedules: async () =>
       page(
         ['first', 'second'].map((scheduleId) => ({
@@ -333,7 +339,13 @@ async function verifyWorkspace() {
   response.resolve(page([goal]));
   const saved = await waitFor('button[data-loaded=true]');
   if (saved.textContent !== 'Saved') throw Error('An older list response replaced the saved goal');
-  flushSync(() => root.render(<Workspace />));
+  flushSync(() =>
+    root.render(
+      <div style={{ display: 'grid', height: '100vh' }}>
+        <Workspace />
+      </div>,
+    ),
+  );
   await waitFor('button.goal-complete');
   if (
     !find('.goal-page-detail-head h2 button') ||
@@ -344,6 +356,13 @@ async function verifyWorkspace() {
   await waitFor('.workspace-feed .progress-read');
   if (!find('.workspace-source.overall') || !find('button.workspace-source'))
     throw Error('Missing progress sources');
+  const retry = await waitFor('.goal-activity .update-load-more-btn');
+  if (olderRequests !== 1 || !find('.goal-timeline-heading small')?.textContent.includes('2+'))
+    throw Error('Loading older reports should pause on error and retain the count');
+  flushSync(() => retry.click());
+  await waitFor('.workspace-feed .progress-row[data-update-id=third]');
+  if (olderRequests !== 2 || find('.goal-timeline-heading small')?.textContent !== '3')
+    throw Error('Expected an exact count on reaching the end of progress');
   click('.goal-tabs button');
   click('button.goal-complete');
   const dialog = await waitFor('dialog.completion-check');
@@ -361,8 +380,16 @@ async function verifyWorkspace() {
   click('.goal-rule-dialog .detail-head-actions button');
   click('.goal-tabs button:nth-child(4)');
   await waitFor('.goal-schedules .schedule-item button');
+  if (find('.goal-toggle-activity[aria-expanded=true]')) click('.goal-toggle-activity');
+  const tabCounts = () =>
+    [...document.querySelectorAll('.goal-tabs small')].map((count) =>
+      count.getBoundingClientRect().width ? count.textContent : '',
+    );
+  const counts = tabCounts();
+  if (counts.length !== 3 || counts.some((value) => !value)) throw Error('Missing tab counts');
   click('.goal-schedules .schedule-item button');
   function verifyDetail(row, panel) {
+    if (tabCounts().join() !== counts.join()) throw Error('Detail lost a tab count');
     const detail = find(panel).closest('.goal-side');
     const selection = find(row);
     if (!detail?.getClientRects().length || !selection?.matches('[aria-current=true]'))
