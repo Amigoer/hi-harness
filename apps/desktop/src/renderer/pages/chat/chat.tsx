@@ -2497,32 +2497,34 @@ export function ChatView({
   const modelPlaceholder = modelsLoading
     ? t('desktop.chat.loading')
     : modelsError || (models.length ? t('desktop.chat.chooseModel') : t('desktop.chat.noModels'));
-  const modelOptions = [
-    ...(chat?.model && selectedModelKey && !listedSelection
-      ? [
-          {
-            value: modelKey(chat.model),
-            label: chat.model.id,
-            detail: t('desktop.chat.currentSelection'),
-            disabled: true,
-          },
-        ]
-      : []),
-    ...models.map((model) => ({
-      value: modelKey(model),
-      label: model.name,
-      detail: [
-        model.available === false
-          ? model.unavailableReason || t('desktop.chat.unavailable')
-          : undefined,
-        modelSourceLabel(model),
-        model.budgetLabel,
+  const modelOptions = goal
+    ? [
+        ...(chat?.model && selectedModelKey && !listedSelection
+          ? [
+              {
+                value: modelKey(chat.model),
+                label: chat.model.id,
+                detail: t('desktop.chat.currentSelection'),
+                disabled: true,
+              },
+            ]
+          : []),
+        ...models.map((model) => ({
+          value: modelKey(model),
+          label: model.name,
+          detail: [
+            model.available === false
+              ? model.unavailableReason || t('desktop.chat.unavailable')
+              : undefined,
+            modelSourceLabel(model),
+            model.budgetLabel,
+          ]
+            .filter(Boolean)
+            .join(' / '),
+          disabled: model.available === false,
+        })),
       ]
-        .filter(Boolean)
-        .join(' / '),
-      disabled: model.available === false,
-    })),
-  ];
+    : [];
   function reportPickerError(message: ChatError) {
     setError('');
     setShowRuntimeErrorInChat(true);
@@ -3391,9 +3393,7 @@ export function ChatView({
         createPortal(
           <RuntimeConversationModels
             key={chat?.conversationId + ':' + profileId}
-            title={
-              goal ? t('settings.App.goalModelTitle', { title: goal.title }) : t('setup.mainModel')
-            }
+            goalTitle={goal ? t('settings.App.goalModelTitle', { title: goal.title }) : undefined}
             kind={selectedProfile?.kind ?? chat?.kind ?? ''}
             onModelsChanged={() => setCatalogRevision((n) => n + 1)}
             label={modelAccessibleLabel}
@@ -3405,7 +3405,7 @@ export function ChatView({
             error={runtimeError}
             nextRunNote={
               active(chat) || chat?.status === 'queued'
-                ? t(goal ? 'desktop.chat.goalModelAppliesNext' : 'desktop.chat.modelAppliesNext')
+                ? t('desktop.chat.goalModelAppliesNext')
                 : ''
             }
             onSave={async (key) => {

@@ -612,11 +612,6 @@ export const zhCN = {
   'settings.output.scheduleGroup': '发送时间',
   'settings.output.remindersGroup': '主动提醒',
   'settings.models.conversationGroup': '对话',
-  'settings.models.sidechatTitle': '旁聊标题模型',
-  'settings.models.sidechatTitleHint': '用于生成新旁聊的标题。可选用轻量模型。',
-  'settings.models.firstTurnModel': '使用首轮对话的模型',
-  'settings.models.sidechatTitleLoadFailed': '旁聊标题模型设置加载失败。',
-  'settings.models.sidechatTitleSaveFailed': '未能确认旁聊标题模型是否已保存。',
   'settings.models.conversationHelp': '用于日常对话与任务执行。',
   'settings.models.manage': '管理',
   'settings.models.eventGroup': '事件处理',
@@ -3600,8 +3595,6 @@ export const zhCN = {
   'settings.harnessSettings.switchingRuntime': '切换中…',
   'desktop.chat.runtimeAppliesNext': '切换对后续对话生效，进行中的任务继续使用原 Runtime。',
   'desktop.chat.modelSettings': '模型设置',
-  'desktop.chat.modelAppliesNext':
-    '用于主聊及所有仍跟随默认设置的目标。正在执行的任务从下一轮生效。',
   'desktop.chat.goalModelAppliesNext': '仅对当前目标会话生效，正在执行的任务从下一轮生效。',
   'desktop.chat.viewNamedGoal': '查看目标：{title}',
   'desktop.chat.openRuntimeSettings': '打开执行器设置',
@@ -4701,12 +4694,6 @@ export const en = {
   'settings.output.scheduleGroup': 'Delivery schedule',
   'settings.output.remindersGroup': 'Proactive reminders',
   'settings.models.conversationGroup': 'Conversation',
-  'settings.models.sidechatTitle': 'Side chat title model',
-  'settings.models.sidechatTitleHint': 'Choose a lightweight model to name new side chats.',
-  'settings.models.firstTurnModel': 'Use the first-turn model',
-  'settings.models.sidechatTitleLoadFailed': 'Could not load the side chat title setting.',
-  'settings.models.sidechatTitleSaveFailed':
-    'Could not confirm the side chat title model was saved.',
   'settings.models.conversationHelp': 'Used for conversations and tasks.',
   'settings.models.manage': 'Manage',
   'settings.models.eventGroup': 'Event handling',
@@ -7973,8 +7960,6 @@ export const en = {
   'desktop.chat.runtimeAppliesNext':
     'Applies to future messages. Active tasks keep their current runtime.',
   'desktop.chat.modelSettings': 'Models',
-  'desktop.chat.modelAppliesNext':
-    'Applies to Main Chat and all goals that still follow the default. Active tasks use the change on their next turn.',
   'desktop.chat.goalModelAppliesNext':
     'Applies only to this goal session. Active tasks use the change on their next turn.',
   'desktop.chat.viewNamedGoal': 'View goal: {title}',
