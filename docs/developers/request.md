@@ -116,7 +116,7 @@ The service delivers the changes as platform context to Main and the owning goal
 2. The goal conversation can ask its executor to read those tasks and publish progress. A normal chat reply and a saved progress record are distinct results.
 3. Read `GET /v1/goals/{goalId}/progress` and match `subject.id` to the goal. Progress groups records by day and shows goal and task names when available. Select either name to open the corresponding entry in Goals.
 
-Tasks opens on work that needs your attention. Each status group loads its own pages in a single scrolling list. Select a status to scroll to the group. The selected status follows the list as you scroll. Select a row to open its details and select it again to return to the list. Confirm a proposal or request changes from either view. Both send the original confirmation ID and expected task revision to `POST /v1/tasks/{taskId}/confirm`. If delivery is uncertain, retry the same reply. For other tasks linked to a goal, Edit uses the same revision-checked task endpoint as Goals.
+Tasks opens on work that needs your attention. Each status group loads its own pages in a single scrolling list. Select a status to scroll to the group. The selected status follows the list as you scroll. Select a row to open its details and select it again to return to the list. Confirm a proposal or request changes from either view. Requesting changes from the list opens both the task details and the feedback field. Escape closes the field first. Both send the original confirmation ID and expected task revision to `POST /v1/tasks/{taskId}/confirm`. If delivery is uncertain, retry the same reply. For other tasks in active or paused goals, Edit uses the same revision-checked task endpoint as Goals. Tasks and rules in achieved or cancelled goals are read-only. A new reply returns a conflict and leaves the task unchanged.
 
 Send task fields and the full list of completion criteria together to `POST /v1/goals/{goalId}/tasks`. For example, use `{"action":"update","taskId":"task-1","expectedRevision":3,"patch":{"description":"Check release notes","doneWhen":{"set":["Record the result"]}}}`. An empty array clears the criteria. A successful change advances the revision once. A version conflict leaves every field unchanged.
 
@@ -124,9 +124,9 @@ To change a task’s state, send `{"state":"done","expectedRevision":3}` to `POS
 
 For an executable example of the last two steps, see `tests/goals/goal-execution-progress.e2e.test.mjs`. It uses a controlled model response. The record definitions are in `packages/contracts/src/goal.ts` and `task.ts`; the client calls are in `packages/client-sdk/src/chat.ts`.
 
-Send task fields and the full list of completion criteria together to `POST /v1/goals/{goalId}/tasks`. For example, use `{"action":"update","taskId":"task-1","expectedRevision":3,"patch":{"description":"Check release notes","doneWhen":{"set":["Record the result"]}}}`. An empty array clears the criteria. A successful change advances the revision once. A version conflict leaves every field unchanged.
-
 ### Review scheduled runs
+
+When filtering schedules by `goalId`, both the desktop and `schedules_list` use the target goal session. Only legacy schedules without a target use `source.goalId`.
 
 To review a goal schedule, call `GET /v1/schedules/{scheduleId}/runs`. A page includes up to ten occurrences from the currently targeted goal conversation, newest first. URL-encode the returned `nextCursor` as `cursor` for the same schedule. Each occurrence shows its original input and recorded execution state. A trigger without a confirmed result does not count as success. This read never dispatches a run.
 

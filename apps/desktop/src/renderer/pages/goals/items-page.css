@@ -692,6 +692,12 @@
   font-size: 14px;
   line-height: 1.7;
 }
+.task-revision-popover button:enabled,
+.task-confirmation .item-actions button:enabled,
+.item-footer .item-actions button:enabled,
+.review-actions .item-actions button:enabled {
+  cursor: pointer;
+}
 .task-revision-popover {
   z-index: 50;
   width: min(360px, calc(100vw - 24px));

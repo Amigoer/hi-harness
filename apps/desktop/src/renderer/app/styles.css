@@ -6433,14 +6433,6 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
   width: 15px;
   height: 15px;
 }
-.goal-rule-editor {
-  grid-column: 2 / -1;
-  min-width: 0;
-}
-.goal-rule-list li:has(form) .goal-rule-number {
-  align-self: start;
-  padding-top: 8px;
-}
 .goal-rule-editor textarea {
   resize: vertical;
   min-height: 76px;
