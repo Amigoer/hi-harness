@@ -1788,18 +1788,17 @@ export function GoalUpdatesPanel({
   }
 
   if (!loading && !items.length && !cursor && !error) {
-    if (filtered)
-      return (
-        <UiEmptyState
-          title={t('desktop.goal.noMatchingUpdates')}
-          media={<Icon name="progress-feed" />}
-        />
-      );
     return (
-      <UiEmptyState title={t('desktop.goal.updatesEmpty')} media={<Icon name="progress-feed" />}>
-        <Button type="button" variant="secondary" className="ui-empty-action" onPress={onIdeas}>
-          {t('desktop.goal.startWithIdeas')}
-        </Button>
+      <UiEmptyState
+        className="progress-empty"
+        title={t(filtered ? 'desktop.goal.noMatchingUpdates' : 'desktop.goal.updatesEmpty')}
+        media={<Icon name="progress-feed" />}
+      >
+        {!filtered && (
+          <Button type="button" variant="secondary" className="ui-empty-action" onPress={onIdeas}>
+            {t('desktop.goal.startWithIdeas')}
+          </Button>
+        )}
       </UiEmptyState>
     );
   }
