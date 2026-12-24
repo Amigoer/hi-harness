@@ -144,7 +144,11 @@ When filtering schedules by `goalId`, both the desktop and `schedules_list` use 
 
 To review a goal schedule, call `GET /v1/schedules/{scheduleId}/runs`. A page includes up to ten occurrences from the currently targeted goal conversation, newest first. URL-encode the returned `nextCursor` as `cursor` for the same schedule. Each occurrence shows its original input and recorded execution state. A trigger without a confirmed result does not count as success. This read never dispatches a run.
 
+In the desktop goal workspace, open **Schedules** and expand an execution to see its recorded timing and instruction summary. Choose **Original instructions** for the exact input, including any scheduler context. Earlier runs load automatically as you scroll.
+
 ### Read progress by scope
+
+In the desktop goal workspace, progress loads in pages of 20 as you scroll. A count such as `20+` means more reports are available. Once the last page arrives, the count shows the total. If a page fails, retry from the same position.
 
 - Add `goalId` to filter before pagination. For example, `client.goalUpdatesFeedV2({ goalId, limit: 30 })` returns only that goal’s updates. Keep the same filter for older pages and incremental requests. Reset both cursor and sequence when switching goals.
 - Use `GET /v1/goals/{goalId}/progress?scope=goal_only&limit=20` for overall updates. Only display the page as goal-wide when `scopeApplied` is `goal_only`. Older runtimes can ignore the filter. Omitting the scope returns mixed history. If `hasLegacy` is true, request `scope=legacy_only` separately for the read-only archive.

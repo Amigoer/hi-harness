@@ -1,3 +1,4 @@
+import { findScrollParent } from '../../ui/scroll-loader.js';
 import { createPortal } from 'react-dom';
 import { useVisibleReceipts } from '../../host/use-visible-receipts.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
@@ -474,16 +475,6 @@ export function groupUpdatesByLocalDay(items: readonly GoalUpdateV2FeedItem[]) {
     group.items.push(item);
   }
   return groups;
-}
-
-export function findScrollParent(node: HTMLElement | null): HTMLElement | Window {
-  let current = node?.parentElement ?? null;
-  while (current) {
-    const style = getComputedStyle(current);
-    if (/(auto|scroll)/.test(style.overflowY)) return current;
-    current = current.parentElement;
-  }
-  return window;
 }
 
 export function kindLabel(kind: ProgressKind) {

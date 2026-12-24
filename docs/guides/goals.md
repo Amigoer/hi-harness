@@ -8,7 +8,7 @@ When the assistant retries the same task creation call after a lost reply, it ge
 
 In **Goals**, choose **New goal**, fill in the outcome and how the assistant can help, then select **Create goal**. The saved goal opens immediately.
 
-For a starting point, select a prompt in **Ideas**. You can close the preview without sending anything. **Send to Main** submits only the displayed text and keeps any existing draft. If Main is busy, try again after the current request finishes. If delivery is uncertain, check Main before sending again. A connection shortcut opens **Connections**.
+For a starting point, select a prompt in **Ideas**. You can close the preview without sending anything. **Start now** sends the displayed text to Main and keeps any existing draft. If Main is busy, try again after the current request finishes. If delivery is uncertain, check Main before sending again. A connection shortcut opens **Connections**.
 
 ## Inspect or add a task
 

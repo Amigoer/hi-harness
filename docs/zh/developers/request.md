@@ -144,7 +144,11 @@ const { draft } = await client.previewIdea(idea, crypto.randomUUID(), {}, 'zh-CN
 
 通过 `GET /v1/schedules/{scheduleId}/runs` 查看目标定时任务的执行记录。每页最多十条，按计划触发时间倒序排列，只匹配该计划在当前指定的目标会话中的执行。将返回的 `nextCursor` 按 URL 编码后作为同一计划的 `cursor` 继续读取。记录展示当时的输入和执行状态。仅有触发时间不能判定执行成功，读取历史不会触发执行。
 
+在桌面端目标工作区打开「定时任务」，展开一条执行记录即可查看时间和指令摘要。展开「原始指令」可核对当次完整输入，包括调度器附加的上下文。向下滚动时会自动接上更早的记录。
+
 ### 按范围读取进展
+
+桌面端目标工作区的进展每页 20 条，随滚动自动续载。`20+` 表示还有更早的进展，读完最后一页后显示总数。加载失败时可以在原处重试。
 
 - 传入 `goalId` 可在分页前筛选目标。例如 `client.goalUpdatesFeedV2({ goalId, limit: 30 })` 只返回该目标的进展。读取历史和增量时继续使用同一目标，切换目标后重置分页游标和增量序号。
 - 用 `GET /v1/goals/{goalId}/progress?scope=goal_only&limit=20` 读取目标整体进展。只有响应中的 `scopeApplied` 为 `goal_only` 时才展示为目标整体进展。旧服务端可能忽略筛选条件。省略范围会返回混合历史。若 `hasLegacy` 为真，另用 `scope=legacy_only` 读取迁移前的只读归档。

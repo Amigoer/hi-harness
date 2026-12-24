@@ -16,6 +16,7 @@ import { AccountAvatar, accountDisplayName } from '../pages/accounts/account-ava
 import { OverlayPresence } from '../ui/overlay-presence.js';
 import { isModelUsagePage } from '../pages/models/model-usage-navigation.js';
 import { LoadingLabel } from '../ui/loading.js';
+import { ScrollLoader } from '../ui/scroll-loader.js';
 import { SessionColumn } from './session-column.js';
 import { NavigationIcon } from './navigation-icon.js';
 import { AssistantStyleSettings } from '../pages/settings/assistant-style.js';
@@ -353,6 +354,28 @@ function mergeGoalProgressItems(
   });
 }
 
+function ProgressContinuation({
+  failed,
+  busy,
+  onLoad,
+}: {
+  failed: boolean;
+  busy: boolean;
+  onLoad(): void;
+}) {
+  if (!failed || busy) return <ScrollLoader continuous busy={busy} onLoad={onLoad} />;
+  return (
+    <div className="update-feed-footer">
+      <p className="update-feed-error" role="alert">
+        {t('desktop.goal.olderUpdatesFailed')}
+      </p>
+      <button type="button" className="update-load-more-btn" onClick={onLoad}>
+        {t('desktop.task.timelineRetry')}
+      </button>
+    </div>
+  );
+}
+
 export function GoalRuntimeDetail({
   onRuleSaved,
   conversation,
@@ -520,6 +543,7 @@ export function GoalRuntimeDetail({
     try {
       const page = await readTimeline(goalId, inline, progressCursor);
       if (progressReqSeqRef.current !== seq) return;
+      if (page.nextCursor === progressCursor) throw new Error('Progress cursor did not advance');
       setProgressFailed(false);
       if (page.scopeApplied !== timelineScope) {
         setProgressScopeApplied(page.scopeApplied);
@@ -544,6 +568,7 @@ export function GoalRuntimeDetail({
       try {
         const page = await client.progress(goalId, cursor, 20, 'legacy_only');
         if (page.scopeApplied !== 'legacy_only') throw new Error('Unsupported legacy scope');
+        if (cursor && page.nextCursor === cursor) throw new Error('History cursor did not advance');
         setLegacyItems((current) =>
           cursor ? mergeGoalProgressItems(current, page.items) : [...page.items],
         );
@@ -844,10 +869,10 @@ export function GoalRuntimeDetail({
     />
   );
   const activityCount =
-    progressLoading || progressFailed || !progressItems.length
+    progressLoading || !progressItems.length
       ? ''
       : String(progressItems.length) + (progressCursor ? '+' : '');
-  const timeline = (showTasks?: () => void) => (
+  const timeline = (showTasks?: () => void, visible = true) => (
     <>
       <div className="goal-timeline-heading">
         <h3>{t(inline ? 'settings.App.progress' : 'settings.App.activity')}</h3>
@@ -938,21 +963,12 @@ export function GoalRuntimeDetail({
           )}
         </ol>
       )}
-      {progressCursor && (
-        <button
-          type="button"
-          className="pill"
-          disabled={progressLoadingMore}
-          onClick={() => void loadMoreProgress()}
-        >
-          {progressLoadingMore ? (
-            <LoadingLabel>{t('desktop.action.loading')}</LoadingLabel>
-          ) : progressFailed ? (
-            t('desktop.task.timelineRetry')
-          ) : (
-            t('settings.refinement.loadMore')
-          )}
-        </button>
+      {visible && progressCursor && (
+        <ProgressContinuation
+          failed={progressFailed}
+          busy={progressLoadingMore}
+          onLoad={loadMoreProgress}
+        />
       )}
       {hasLegacy && (
         <section className="goal-legacy-section" aria-label={t('desktop.goal.legacyHistoryTitle')}>
@@ -1013,19 +1029,12 @@ export function GoalRuntimeDetail({
                       );
                     })}
                   </ol>
-                  {legacyCursor && (
-                    <button
-                      type="button"
-                      className="pill"
-                      disabled={legacyLoading}
-                      onClick={() => void loadLegacyHistory(legacyCursor)}
-                    >
-                      {legacyLoading ? (
-                        <LoadingLabel>{t('desktop.action.loading')}</LoadingLabel>
-                      ) : (
-                        t('settings.refinement.loadMore')
-                      )}
-                    </button>
+                  {visible && legacyCursor && (
+                    <ProgressContinuation
+                      failed={legacyFailed}
+                      busy={legacyLoading}
+                      onLoad={() => void loadLegacyHistory(legacyCursor)}
+                    />
                   )}
                 </>
               )}
@@ -1073,7 +1082,7 @@ export function GoalRuntimeDetail({
           }}
           activity={timeline}
           activityCount={activityCount}
-          taskCount={total ? completed + ' / ' + total + ' ' + t('desktop.task.completed') : ''}
+          taskCount={total ? completed + ' / ' + total : ''}
           rules={ruleList}
           ruleCount={goal.rules.length}
           tasks={taskList}
