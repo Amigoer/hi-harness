@@ -144,6 +144,7 @@ function dispatchWork(work: Work | undefined) {
   return {
     phase: work.phase,
     forceFullHistory: work.forceFullHistory,
+    dispatchPermission: work.dispatchPermission,
     enqueuedAt: work.enqueuedAt,
     view: {
       turnId: work.view.turnId,
@@ -483,18 +484,22 @@ export function createManagedConversationService(
         !(await state.messages({ conversationId: input.conversationId, human: true, limit: 1 }))
           .length
       ) {
-        const title = (input.displayText ?? input.text).replace(/\s+/g, ' ').trim();
+        const opening = extractAttachmentLinks(input.displayText ?? input.text);
+        const title = (opening.text || opening.attachments[0]?.name || '')
+          .replace(/\s+/g, ' ')
+          .trim();
         if (title) {
           view.title = Array.from(title).slice(0, 40).join('');
-          const selection = deps.generateSidechatTitle
-            ? await readSelectedRuntime(state.tx, view)
-            : undefined;
+          const selection =
+            opening.text && deps.generateSidechatTitle
+              ? await readSelectedRuntime(state.tx, view)
+              : undefined;
           if (selection?.runtimeProfileId) {
             state.sidechatTitle = {
               conversationId: view.conversationId,
               profileId: selection.runtimeProfileId,
               model: selection.runtimeModel,
-              user: input.displayText ?? input.text,
+              user: opening.text,
             };
             await state.put('sidechat-title-policy', input.conversationId, 'suggest');
           }
@@ -528,6 +533,7 @@ export function createManagedConversationService(
     message: MessageView,
     background?: BackgroundRunPolicy,
     pause?: BackgroundPause,
+    dispatchPermission?: import('@hi-harness/contracts').RuntimePermission | null,
   ) {
     const view: TurnView = {
       turnId: randomUUID(),
@@ -541,6 +547,7 @@ export function createManagedConversationService(
       view,
       origin: structuredClone(context),
       enqueuedAt: Date.now(),
+      ...(dispatchPermission !== undefined ? { dispatchPermission } : {}),
       clientMessageId: input.clientMessageId,
       ...(input.trigger ? { trigger: structuredClone(input.trigger) } : {}),
       ...(background ? { background: structuredClone(background) } : {}),
@@ -1034,6 +1041,9 @@ export function createManagedConversationService(
             },
           },
           message,
+          undefined,
+          undefined,
+          work.dispatchPermission,
         );
       }
       if (restartInterrupted || result.state === 'unknown_outcome') return;
@@ -1422,6 +1432,28 @@ export function createManagedConversationService(
                   state,
                   await requireConversation(state, conversationId),
                 );
+                if (work.dispatchPermission !== undefined) {
+                  const permission = work.dispatchPermission;
+                  if (
+                    conversation.purpose !== 'history' ||
+                    !conversation.runtimeProfileId ||
+                    (permission &&
+                      !runtime
+                        ?.permissionModes(work.origin, conversation.runtimeProfileId)
+                        .includes(permission))
+                  )
+                    throw new ApplicationError(
+                      'unavailable',
+                      'Dispatched permission is no longer supported',
+                    );
+                  // Never restore broader access after a change or let a later grant expand this turn.
+                  if (permission === 'ask') conversation.runtimePermission = 'ask';
+                  else if ((conversation.runtimePermission ?? null) !== permission)
+                    throw new ApplicationError(
+                      'conflict',
+                      'Worker permission changed before dispatch',
+                    );
+                }
                 const continuationOnly =
                   !work.forceFullHistory &&
                   !work.background &&
@@ -2044,11 +2076,11 @@ export function createManagedConversationService(
         await state.insert('conversation-views', conversation.conversationId, conversation);
         await state.insert('conversation-creations', creationKey, conversation.conversationId);
         if (input.historyProfileId) {
-          const permission = await initialSidechatPermission(
-            state.tx,
-            input.historyProfileId,
-            main,
-          );
+          // A dispatched worker must never pick up a stale choice for an inactive profile.
+          const permission =
+            input.dispatchPermission === undefined
+              ? await initialSidechatPermission(state.tx, input.historyProfileId, main)
+              : input.dispatchPermission;
           if (permission || model)
             await writeRuntimeSelection(
               state.tx,
@@ -2602,7 +2634,7 @@ export function createManagedConversationService(
         return { status: 'deferred' };
       return candidate;
     },
-    async deliver(context, input) {
+    async deliver(context, input, dispatchPermission) {
       if (input.eventReference !== undefined) {
         const parsed = MessageEventReferenceSchema.safeParse(input.eventReference);
         if (!parsed.success)
@@ -2814,7 +2846,7 @@ export function createManagedConversationService(
         });
         const turn =
           status === 'queued'
-            ? await enqueue(state, context, input, message, undefined, pause)
+            ? await enqueue(state, context, input, message, undefined, pause, dispatchPermission)
             : undefined;
         if (input.sidechatDispatch && turn)
           await state.insert(sidechatHandoffCollection, input.conversationId, {
@@ -3605,6 +3637,7 @@ export function createManagedConversationService(
             sourceRef: input.sourceRef,
             ...(input.transcriptOnly && { transcriptOnly: true }),
           });
+          await input.beforeCommit?.(state.tx);
           await state.insert('conversation-external', externalKey, {
             digest: digest(input),
             messageId: message.messageId,
