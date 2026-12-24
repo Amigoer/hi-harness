@@ -57,7 +57,7 @@ if (mode === 'edit') {
     dependsOn: ['missing-internal-id'],
     doneWhen: ['Check', 'Record'],
   });
-  client.goal = async () => ({ title: 'Goal' });
+  client.goal = async () => ({ title: 'Goal', state: 'active' });
   client.tasks = async () => ({ items: [tasks[0]] });
 }
 const taskRows = mode === 'empty' ? [] : tasks;

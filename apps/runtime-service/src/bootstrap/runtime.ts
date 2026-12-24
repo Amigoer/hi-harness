@@ -9,7 +9,12 @@ import { currentRuntimeName } from './current-runtime.js';
 import { observePreparation } from '@hi-harness/observability';
 import { createSubagentResults } from './conversations/subagent-results.js';
 import { createChatInlineImages } from './conversations/chat-inline-images.js';
-import { artifactItems, previewArtifactFile, resolveProgressMediaForOrigin } from './artifacts.js';
+import {
+  artifactItems,
+  previewArtifactFile,
+  resolveProgressMediaForOrigin,
+  verifyProgressMedia,
+} from './artifacts.js';
 import { createComputerUseAccess } from '@hi-harness/policy';
 import { createRuntimeSecretStore, prepareLocalCodexLogin } from '@hi-harness/credentials';
 import { randomBytes, generateKeyPairSync, createHash, randomUUID } from 'node:crypto';
@@ -628,6 +633,8 @@ export async function assembleRuntime(
               ? { goalId: conversation.goalId! }
               : { conversationId: conversation.conversationId };
           },
+          verifyProgressMedia: (request, meta) =>
+            verifyProgressMedia(request, meta, bundle.conversations),
           resolveProgressMedia: (request, origin, callId, mediaInput) =>
             resolveProgressMediaForOrigin(request, origin, callId, mediaInput, {
               conversations: bundle.conversations,
@@ -753,13 +760,10 @@ export async function assembleRuntime(
   });
   const sidechatDispatchTools = createSidechatDispatchToolService({
     historySources: (ctx) => bundle.chat.historySources(ctx),
-    createDraft: (ctx, profileId, clientConversationId) =>
-      bundle.chat.createHistoryDraft(ctx, profileId, clientConversationId),
+    createDraft: (...args) => bundle.chat.createHistoryDraft(...args),
+    mainConversation: (ctx) => bundle.chat.mainConversation(ctx),
     rename: (ctx, conversationId, name) =>
       bundle.chat.manageSidechats(ctx, { action: 'rename', conversationId, name }),
-    mainPermission: async (ctx) => (await bundle.conversations.main(ctx)).runtimePermission,
-    setPermission: (ctx, conversationId, profileId, permission) =>
-      bundle.chat.selectRuntime(ctx, conversationId, { profileId, permission }),
     ...createSidechatResultDelivery({
       conversations: () => bundle.conversations,
     }),

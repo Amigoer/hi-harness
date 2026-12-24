@@ -149,7 +149,8 @@ async function fixture(t, { loseFirstReceipt = false } = {}) {
   state.attempts = 0;
   const tools = createSidechatDispatchToolService({
     historySources: (ctx) => chat.historySources(ctx),
-    createDraft: (ctx, profileId, id) => chat.createHistoryDraft(ctx, profileId, id),
+    createDraft: chat.createHistoryDraft,
+    mainConversation: chat.mainConversation,
     rename: (ctx, conversationId, name) =>
       chat.manageSidechats(ctx, { action: 'rename', conversationId, name }),
     sidechats: (ctx, page) => chat.sidechats(ctx, page),
@@ -185,6 +186,7 @@ async function fixture(t, { loseFirstReceipt = false } = {}) {
         name: 'sidechat_dispatch',
         callId: randomUUID(),
         runId: 'main-run',
+        origin: { conversationId: mainId, runId: 'main-run', permission: 'auto' },
         input: { title, prompt: 'Review the change' },
       });
       return result.output.conversationId;

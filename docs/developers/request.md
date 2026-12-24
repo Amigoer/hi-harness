@@ -20,6 +20,8 @@ If `savedCredentialUnreadable` is true, the CLI can use its native sign-in. Ask 
 
 ## Send images with a chat message
 
+The first message in a new desktop sidechat can contain just an image. With no caption, the Runtime uses the first attachment’s filename for the title. Retrying the same submission reuses both the draft and message IDs and preserves a title you set manually.
+
 The Gateway resolves uploaded attachment IDs on the Runtime host. The conversation queue selects attachments from the current user message and any held user messages being sent for the first time. Restoring history, quoting a message or recovering a missing reply keeps the text without reopening earlier attachments. For example, after a restart you can ask about a previous answer even if an old screenshot was deleted. Attach the image again if you want the model to inspect its pixels.
 
 For runtimes that accept image blocks or image links, a turn can include up to eight distinct images of up to 20 MiB each. Inline images have a combined limit of 40 MiB before Base64 encoding. If preparation rejects a new image, correct the attachment and send again. When delivery is uncertain, retrying the same message ID checks the original execution without replaying it.
@@ -56,6 +58,8 @@ For an inherited reply in a copied or forked side chat, use the new chat and mes
 ## Track a worker dispatched from Main Chat
 
 Main Chat can call `sidechat_dispatch` with a task such as `{"harness":"codex","title":"Check the build","prompt":"Run the release checks."}`. The Runtime saves the title and queues the prompt before returning `conversationId`, `title`, `harness` and `status`. If the requested harness is missing, the first configured sidechat profile handles the task. Compare `requestedHarness` with `harness` to detect that fallback.
+
+The first turn and its automatic continuations use the permission of the Main Chat run that dispatched the worker. Check the returned `permission`. If the worker cannot apply the requested mode, it falls back to `ask` and returns `permissionFallback: "ask"`. If that fallback is unavailable, dispatch stops before the task enters the queue.
 
 Find the same `conversationId` in `GET /v1/chat/sidechats`. The managed row has `sidechatOrigin: "hh"`, a `runtimeKind` and a display `sourceLabel`. Its status is `running` from queue acceptance through execution, `attention` for a pending approval, failure or unknown outcome, and `review` for 24 hours after success. Older successes, cancelled turns and idle drafts show `done`. Opening a returned thread clears its sidebar badge without changing the Runtime status.
 

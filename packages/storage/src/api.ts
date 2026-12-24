@@ -206,6 +206,7 @@ export type ConversationRowQuery =
       human?: boolean;
       latestHumanAt?: boolean;
       eventDecision?: boolean;
+      outputReview?: boolean;
       excludeTranscriptOnly?: boolean;
       cardResponses?: boolean;
       cardResponseRunIds?: readonly string[];
@@ -394,6 +395,8 @@ export interface UpdateStoredGoalInput {
     /** A revision-checked form can replace the whole list in one transaction. */
     rules?: NonNullable<GoalPatch['rules']> | { set: readonly string[] };
   };
+  /** Latest report observed by the host before file verification. Null means no report. */
+  checkedReport?: string | null;
 }
 
 export type GoalUpdateResult =
