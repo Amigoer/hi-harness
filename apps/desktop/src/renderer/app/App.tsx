@@ -318,6 +318,10 @@ async function readTimeline(goalId: string, inline: boolean, cursor?: string) {
   const feed = await client.goalUpdatesFeedV2({ goalId, limit: 20, ...(cursor ? { cursor } : {}) });
   return {
     items: feed.items.map(feedDeltaToGoalProgress),
+    snapshot:
+      feed.totalCount === undefined
+        ? undefined
+        : { totalCount: feed.totalCount, latestSeq: feed.latestSeq },
     nextCursor: feed.nextCursor,
     scopeApplied: 'all' as const,
   };
@@ -434,6 +438,10 @@ export function GoalRuntimeDetail({
   const [progressItems, setProgressItems] = useState<TimelineEntry[]>([]);
   const timelineScope = inline ? 'all' : 'goal_only';
   const [progressCursor, setProgressCursor] = useState<string>();
+  const [progressSnapshot, setProgressSnapshot] = useState<{
+    totalCount: number;
+    latestSeq: number;
+  }>();
   const [progressLoading, setProgressLoading] = useState(true);
   const [progressLoadingMore, setProgressLoadingMore] = useState(false);
   const [progressFailed, setProgressFailed] = useState(false);
@@ -478,6 +486,7 @@ export function GoalRuntimeDetail({
     let live = true;
     lastAppliedGoalDeltaSeqRef.current = latestDelta?.seq ?? 0;
     setProgressItems([]);
+    setProgressSnapshot(undefined);
     setProgressCursor(undefined);
     setProgressLoadingMore(false);
     setProgressScopeApplied(undefined);
@@ -505,6 +514,7 @@ export function GoalRuntimeDetail({
         if (!live || progressReqSeqRef.current !== seq) return;
         // Keep deltas received while the initial page was in flight.
         if (page.scopeApplied === timelineScope) {
+          if ('snapshot' in page) setProgressSnapshot(page.snapshot);
           setProgressItems((current) => mergeGoalProgressItems(current, page.items));
           setProgressCursor(page.nextCursor);
         } else {
@@ -535,6 +545,21 @@ export function GoalRuntimeDetail({
     if (matching.length === 0) return;
     setProgressItems((current) => mergeGoalProgressItems(current, matching));
   }, [latestDelta, goalId, inline, timelineScope, progressLoading, progressScopeApplied]);
+
+  const activityCount = useMemo(() => {
+    if (progressLoading) return '';
+    // Older runtimes only give us a reliable count when the history is complete.
+    if (!progressSnapshot)
+      return !progressCursor && progressItems.length ? String(progressItems.length) : '';
+    // Items are deduplicated by update ID. Older pages and replayed deltas already
+    // belong to the snapshot, even when they were not on the first page.
+    const total = progressItems.reduce(
+      (count, item) =>
+        item.feedItem && item.feedItem.seq > progressSnapshot.latestSeq ? count + 1 : count,
+      progressSnapshot.totalCount,
+    );
+    return total ? String(total) : '';
+  }, [progressLoading, progressSnapshot, progressItems, progressCursor]);
 
   const loadMoreProgress = useCallback(async () => {
     if (!progressCursor || progressLoadingMore) return;
@@ -868,10 +893,6 @@ export function GoalRuntimeDetail({
         : {})}
     />
   );
-  const activityCount =
-    progressLoading || !progressItems.length
-      ? ''
-      : String(progressItems.length) + (progressCursor ? '+' : '');
   const timeline = (showTasks?: () => void, visible = true) => (
     <>
       <div className="goal-timeline-heading">

@@ -148,7 +148,7 @@ const { draft } = await client.previewIdea(idea, crypto.randomUUID(), {}, 'zh-CN
 
 ### 按范围读取进展
 
-桌面端目标工作区的进展每页 20 条，随滚动自动续载。`20+` 表示还有更早的进展，读完最后一页后显示总数。加载失败时可以在原处重试。
+指定 `goalId` 时，首个历史页的 `totalCount` 是当前用户在该目标下可见的目标和事项进展总数，不受分页条数或天数限制。桌面工作区每页最多读取 20 条，默认覆盖两个有进展的日期。滚动续载、重试和切换标签时，计数保持不变。收到新进展后按唯一记录更新计数。
 
 - 传入 `goalId` 可在分页前筛选目标。例如 `client.goalUpdatesFeedV2({ goalId, limit: 30 })` 只返回该目标的进展。读取历史和增量时继续使用同一目标，切换目标后重置分页游标和增量序号。
 - 用 `GET /v1/goals/{goalId}/progress?scope=goal_only&limit=20` 读取目标整体进展。只有响应中的 `scopeApplied` 为 `goal_only` 时才展示为目标整体进展。旧服务端可能忽略筛选条件。省略范围会返回混合历史。若 `hasLegacy` 为真，另用 `scope=legacy_only` 读取迁移前的只读归档。
