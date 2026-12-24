@@ -406,7 +406,17 @@ async function verifyWorkspace() {
     <ItemsPage goals={[{ ...goal, state }]} agentName="Sam" active scopeKey="qa" />
   );
   flushSync(() => root.render(items('active')));
-  await waitFor('.item-row .item-actions button');
+  const requestChanges = await waitFor('.item-row .item-actions button');
+  const actionStyle = getComputedStyle(requestChanges.closest('.item-actions'));
+  const hover = matchMedia('(hover: hover) and (pointer: fine)').matches;
+  if (hover && (actionStyle.opacity !== '0' || actionStyle.pointerEvents !== 'none'))
+    throw Error('Idle confirmation actions should stay hidden until hover or keyboard focus');
+  requestChanges.focus();
+  if (actionStyle.opacity !== '1' || actionStyle.pointerEvents === 'none')
+    throw Error('Keyboard users must be able to reach confirmation actions');
+  requestChanges.blur();
+  if (hover && actionStyle.opacity !== '0')
+    throw Error('Confirmation actions remained visible after focus left the row');
   click('.item-row .item-actions button');
   await waitFor('.task-revision-popover textarea');
   if (
