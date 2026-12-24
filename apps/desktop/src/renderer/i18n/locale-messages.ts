@@ -3017,6 +3017,8 @@ export const zhCN = {
   'desktop.chat.rateLimit': '模型请求受到限流，请稍后重试或换一个模型',
   'desktop.chat.contextLength': '会话内容超出模型容量，请缩短输入或换一个模型',
   'desktop.chat.modelUnavailable': '模型服务暂时不可用，请稍后重试或换一个模型',
+  'desktop.chat.retryingPreparation': '准备超时，正在自动重试，请勿重复发送',
+  'desktop.chat.preparationTimedOut': '准备超时，这条消息未执行。请重新发送原文。',
   'desktop.chat.preparationFailed': '执行准备失败，请检查执行器和模型配置',
   'desktop.chat.deadlineMissed': '后台任务已错过启动时间，本次已跳过',
   'desktop.chat.codexBusy': '原会话仍被 Codex 占用，消息未发送。请释放原会话后重新发送。',
@@ -6992,6 +6994,10 @@ export const en = {
     'The conversation exceeds the model’s context limit. Shorten the input or switch models.',
   'desktop.chat.modelUnavailable':
     'The model is temporarily unavailable. Try again later or choose another model.',
+  'desktop.chat.retryingPreparation':
+    'Preparation timed out. Retrying automatically. No need to resend.',
+  'desktop.chat.preparationTimedOut':
+    'Preparation timed out before execution. Please resend the original message.',
   'desktop.chat.preparationFailed':
     'Could not prepare the run. Check the runtime and model configuration.',
   'desktop.chat.deadlineMissed': 'The background task missed its scheduled start and was skipped.',

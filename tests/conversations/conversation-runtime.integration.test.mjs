@@ -160,6 +160,47 @@ function fakeRuntimes({
   return runtimes;
 }
 
+test('a buffered runtime stream yields to the event loop before draining', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  const adapter = await runtimes.acquire();
+  const sequences = [];
+  const checkpoint = Promise.withResolvers();
+  adapter.observe = async function* ({ nativeRunId }) {
+    yield { nativeRunId, sequence: 1, type: 'started' };
+    setImmediate(() => checkpoint.resolve(sequences.length));
+    for (let sequence = 2; sequence <= 129; sequence++) {
+      yield { nativeRunId, sequence, type: 'text', itemId: 'reply', mode: 'append', text: 'x' };
+    }
+    yield { nativeRunId, sequence: 130, type: 'terminal', state: 'succeeded' };
+  };
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    onRunEvent: (_context, _runId, event) => sequences.push(event.sequence),
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversationId } = await bundle.chat.createHistoryDraft(owner, 'codex', randomUUID());
+  await bundle.conversations.send(owner, {
+    conversationId,
+    text: 'stream',
+    clientMessageId: 'stream',
+  });
+  const processed = await checkpoint.promise;
+  await eventually(
+    async () => (await bundle.chat.get(owner, conversationId)).status === 'succeeded',
+  );
+  assert.deepEqual(
+    sequences,
+    Array.from({ length: 130 }, (_, i) => i + 1),
+  );
+  assert.ok(processed < 129, 'the entire text backlog ran before the event loop checkpoint');
+});
+
 test('live chat shows only the active run while stored tool traces remain complete', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   const runtimes = fakeRuntimes();
@@ -1296,6 +1337,162 @@ async function titleFixture(t, { runtimes = fakeRuntimes(), sessionModel, ...opt
     title: async () =>
       (await bundle.chat.sidechats(owner)).sessions.find((s) => s.conversationId === id).title,
   };
+}
+
+test('a timed-out sidechat retries the same input before a queued follow-up and ignores late compilation', async (t) => {
+  const runtimes = fakeRuntimes();
+  const nativeIds = [];
+  const adapter = await runtimes.acquire();
+  const createSession = adapter.createSession;
+  adapter.createSession = async (input) => {
+    const session = await createSession(input);
+    nativeIds.push(session.nativeSessionId);
+    return session;
+  };
+  const slow = Promise.withResolvers();
+  const retry = Promise.withResolvers();
+  const attempts = [];
+  const side = await titleFixture(t, {
+    runtimes,
+    preparationTimeoutMs: 500,
+    context: {
+      async compile(context, input) {
+        if (input.trigger.text === 'Earlier topic')
+          return compileConversationContext(context, input);
+        attempts.push(input.trigger.messageId);
+        if (attempts.length === 1) await slow.promise;
+        if (attempts.length === 2) await retry.promise;
+        return compileConversationContext(context, input);
+      },
+    },
+  });
+  await side.waitForTurn(await side.send('Earlier topic'), 'succeeded');
+  const first = await side.send('Which files changed?');
+  await eventually(() => attempts.length === 1);
+  const second = await side.send('Continue');
+  await eventually(() => attempts.length === 2);
+  const pending = await side.chat.get(owner, side.conversationId);
+  assert.equal(pending.status, 'queued');
+  assert.equal(pending.retryingPreparationTurnId, first);
+  assert.equal(
+    pending.turnMessageId,
+    pending.messages.find((m) => m.text === 'Which files changed?')?.id,
+  );
+  assert.deepEqual(attempts, [pending.turnMessageId, pending.turnMessageId]);
+  assert.equal(runtimes.calls.length, 1);
+  slow.resolve();
+  retry.resolve();
+  await side.waitForTurn(first, 'succeeded');
+  await side.waitForTurn(second, 'succeeded');
+  const done = await side.chat.get(owner, side.conversationId);
+  assert.equal(done.retryingPreparationTurnId, undefined);
+  assert.equal(runtimes.sessions[1].nativeSessionId, nativeIds[0]);
+  assert.equal(runtimes.sessions[2].nativeSessionId, nativeIds[1]);
+  assert.deepEqual(
+    runtimes.calls.map((call) => call.context.instruction),
+    ['Earlier topic', 'Which files changed?', 'Continue'],
+  );
+  assert.deepEqual(
+    done.messages.filter((m) => m.role === 'user').map((m) => m.id),
+    pending.messages.filter((m) => m.role === 'user').map((m) => m.id),
+  );
+});
+
+test('a previously settled sidechat timeout stays visible without replay after restart', async (t) => {
+  const runtimes = fakeRuntimes();
+  const side = await titleFixture(t, {
+    runtimes,
+    context: {
+      compile(context, input) {
+        // Reproduce the stored failure reason without firing the queue's own deadline.
+        if (input.trigger.text === 'Old question')
+          throw new Error('Conversation preparation timed out');
+        return compileConversationContext(context, input);
+      },
+    },
+  });
+  await side.waitForTurn(await side.send('Old question'), 'failed');
+  await side.restart();
+  await side.finishTurn('Continue');
+  const reopened = await side.chat.get(owner, side.conversationId);
+  assert.deepEqual(
+    reopened.messages.filter((m) => m.preparationTimedOut).map((m) => m.text),
+    ['Old question'],
+  );
+  assert.deepEqual(
+    runtimes.calls.map((call) => call.context.instruction),
+    ['Continue'],
+  );
+});
+
+for (const action of ['cancel', 'restart', 'pause', 'aborted pause']) {
+  test(`a slow sidechat preparation retry respects ${action}`, async (t) => {
+    const runtimes = fakeRuntimes();
+    const blocked = Promise.withResolvers();
+    let attempts = 0;
+    const side = await titleFixture(t, {
+      runtimes,
+      preparationTimeoutMs: 250,
+      context: {
+        async compile(context, input) {
+          if (++attempts <= 2) await blocked.promise;
+          return compileConversationContext(context, input);
+        },
+      },
+    });
+    const turn = await side.send('Original question');
+    await eventually(() => attempts === 2);
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    assert.equal(attempts, 2);
+    if (action === 'cancel') {
+      const next = await side.send('Next question');
+      const gateway = await startGateway(
+        { host: '127.0.0.1', port: 0 },
+        {
+          conversations: side.conversations,
+          services: { conversations: side.chat, runtimes },
+          authenticate: async () => owner,
+          status: { protocolVersion: 1, persistence: 'sqlite', execution: 'external' },
+        },
+      );
+      t.after(() => gateway.close());
+      const desktop = createChatClient({
+        async request(path, method, body) {
+          const response = await fetch(gateway.url + path, {
+            method,
+            headers: { authorization: 'Bearer test', 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+          assert.ok(response.ok, path);
+          return response.json();
+        },
+      });
+      t.after(() => desktop.close());
+      const pending = await desktop.get(side.conversationId);
+      assert.equal(pending.retryingPreparationTurnId, turn);
+      await desktop.cancelTurn(side.conversationId, pending.retryingPreparationTurnId);
+      blocked.resolve();
+      await side.waitForTurn(next, 'succeeded');
+    } else {
+      if (action.includes('pause')) {
+        let checks = 0;
+        assert.equal(
+          await side.conversations.tryPauseDispatch(() => ++checks === 1 || action === 'pause'),
+          action === 'pause',
+        );
+      }
+      if (action !== 'aborted pause') {
+        await side.restart();
+        await side.conversations.resume(owner);
+      }
+      blocked.resolve();
+    }
+    await side.waitForTurn(turn, action === 'cancel' ? 'cancelled' : 'succeeded');
+    assert.deepEqual(
+      runtimes.calls.map((call) => call.context.instruction),
+      action === 'cancel' ? ['Next question'] : ['Original question'],
+    );
+  });
 }
 
 test('forking a finished reply skips later queued inputs and cannot cross account or chat boundaries', async (t) => {

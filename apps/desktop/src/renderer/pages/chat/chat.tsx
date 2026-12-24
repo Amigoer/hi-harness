@@ -1922,20 +1922,21 @@ export function ChatView({
       (opener?.isConnected ? opener : persona.current)?.focus();
     });
   };
+  const retryTurnId = chat?.status === 'queued' ? chat.retryingPreparationTurnId : undefined;
+  const canStop = active(chat) || Boolean(retryTurnId);
   useEffect(() => {
-    if (!active(chat)) {
-      stopRequested.current = false;
-      setStopping(false);
-    }
-  }, [chat?.status]);
+    stopRequested.current = false;
+    setStopping(false);
+  }, [canStop, chat?.conversationId, chat?.turnMessageId]);
   async function stopExecution() {
-    if (!active(chat) || stopRequested.current) return;
+    if (!chat || !canStop || stopRequested.current) return;
     const version = viewVersion.current;
     stopRequested.current = true;
     setStopping(true);
     setError('');
     try {
-      await client.interrupt(chat.conversationId);
+      if (retryTurnId) await client.cancelTurn(chat.conversationId, retryTurnId);
+      else await client.interrupt(chat.conversationId);
       // The execution receipt, not the HTTP response, determines the final state.
       if (mounted.current && version === viewVersion.current) subscription.current?.refresh();
     } catch {
@@ -2603,8 +2604,11 @@ export function ChatView({
     chat?.backgroundPause ??
     (chat?.backgroundPauseReason ? { reason: chat.backgroundPauseReason } : undefined);
   function loadingStatus() {
-    if (chat?.status === 'queued')
-      return stopping ? t('desktop.chat.stopping') : hasCurrentFeed ? undefined : t(labels.queued);
+    if (chat?.status === 'queued') {
+      if (stopping) return t('desktop.chat.stopping');
+      if (retryTurnId) return t('desktop.chat.retryingPreparation');
+      return hasCurrentFeed ? undefined : t(labels.queued);
+    }
     if (!active(chat) || ended || currentRun?.endedAt) return;
     if (stopping) return t('desktop.chat.stopping');
     if (chat.userInputRequests?.length) return t('desktop.chat.waitingForAnswer');
@@ -3600,6 +3604,11 @@ export function ChatView({
                     : t('desktop.chat.answerUnconfirmed')}
                 </span>
               )}
+              {message.preparationTimedOut && (
+                <span className="steering-status danger" role="status">
+                  {t('desktop.chat.preparationTimedOut')}
+                </span>
+              )}
               {(sendingStatus || message.steering) && (
                 <span className="steering-status" role="status">
                   {sendingStatus ?? steeringStatus(message.steering!)}
@@ -3675,6 +3684,9 @@ export function ChatView({
         )}
         {chat &&
           (chat.status === 'failed' || chat.status === 'unknown_outcome') &&
+          !rows.some(
+            ({ message }) => message.id === chat.turnMessageId && message.preparationTimedOut,
+          ) &&
           !(chat.writerBlocked && chat.failureReason === 'runtime_session_busy') && (
             <div className="runtime-progress" role="status">
               <strong>
@@ -4040,7 +4052,7 @@ export function ChatView({
                     {active(chat) ? t('desktop.chat.addInstructions') : <Icon name="arrow" />}
                   </button>
                 ) : null}
-                {active(chat) && (
+                {canStop && (
                   <button
                     type="button"
                     className="stop-execution icon-button"
