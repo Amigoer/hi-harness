@@ -636,6 +636,8 @@ export interface FeedProgressV2Query {
   afterSeq?: number;
 }
 export interface FeedProgressV2Result {
+  /** All matching reports in the first goal-scoped history snapshot, before pagination. */
+  totalCount?: number;
   items: ProgressRecordWithMeta[];
   nextCursor?: string;
   latestSeq: number;

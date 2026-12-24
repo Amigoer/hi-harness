@@ -229,7 +229,7 @@ async function verifyWorkspace() {
   };
   const report = {
     updateId: 'first',
-    seq: 2,
+    seq: 12,
     goalId: goal.goalId,
     goalTitle: goal.title,
     publishedAt: now,
@@ -248,13 +248,23 @@ async function verifyWorkspace() {
       if (goalId !== goal.goalId) return page([]);
       if (cursor === 'older') {
         if (++olderRequests === 1) throw Error('Offline');
-        return page([{ ...report, seq: 0, updateId: 'third', title: 'Older update' }]);
+        return page(
+          Array.from({ length: 5 }, (_, index) => ({
+            ...report,
+            seq: 9 - index,
+            updateId: 'older-' + index,
+            title: 'Older update',
+          })),
+        );
       }
       return {
         items: [
           report,
-          { ...report, seq: 1, updateId: 'second', taskId: item.taskId, taskTitle: item.title },
+          { ...report, seq: 11, updateId: 'second', taskId: item.taskId, taskTitle: item.title },
+          { ...report, seq: 10, updateId: 'third' },
         ],
+        latestSeq: 12,
+        totalCount: 8,
         nextCursor: 'older',
       };
     },
@@ -303,7 +313,7 @@ async function verifyWorkspace() {
     );
   }
   const drafts = new Map();
-  function Workspace() {
+  function Workspace({ latestDelta }) {
     const [id, select] = useState('');
     return (
       <GoalDetailFrame
@@ -315,6 +325,7 @@ async function verifyWorkspace() {
         }}
       >
         <GoalRuntimeDetail
+          latestDelta={latestDelta}
           goalId={goal.goalId}
           state={goal.state}
           agentName="Sam"
@@ -339,30 +350,57 @@ async function verifyWorkspace() {
   response.resolve(page([goal]));
   const saved = await waitFor('button[data-loaded=true]');
   if (saved.textContent !== 'Saved') throw Error('An older list response replaced the saved goal');
-  flushSync(() =>
-    root.render(
-      <div style={{ display: 'grid', height: '100vh' }}>
-        <Workspace />
-      </div>,
-    ),
-  );
+  const renderWorkspace = (latestDelta) =>
+    flushSync(() =>
+      root.render(
+        <div style={{ display: 'grid', height: '100vh' }}>
+          <Workspace latestDelta={latestDelta} />
+        </div>,
+      ),
+    );
+  renderWorkspace();
   await waitFor('button.goal-complete');
   if (
     !find('.goal-page-detail-head h2 button') ||
     !find('.goal-tabs small')?.textContent.includes('0 / 2')
   )
     throw Error('Missing inline goal editor or completion count');
-  if (find('.goal-tabs button:nth-child(5)')) click('.goal-tabs button:nth-child(5)');
+  const progressTab = '.goal-tabs button:nth-child(5)';
+  const verifyCount = (expected) => {
+    const counter = find(progressTab) ? progressTab + ' small' : '.goal-timeline-heading small';
+    if (find(counter)?.textContent !== String(expected))
+      throw Error('Expected the goal progress total to be ' + expected);
+  };
+  await waitFor(find(progressTab) ? progressTab + ' small' : '.goal-timeline-heading small');
+  verifyCount(8);
+  if (find(progressTab)) click(progressTab);
   await waitFor('.workspace-feed .progress-read');
   if (!find('.workspace-source.overall') || !find('button.workspace-source'))
     throw Error('Missing progress sources');
   const retry = await waitFor('.goal-activity .update-load-more-btn');
-  if (olderRequests !== 1 || !find('.goal-timeline-heading small')?.textContent.includes('2+'))
-    throw Error('Loading older reports should pause on error and retain the count');
+  if (
+    olderRequests !== 1 ||
+    document.querySelectorAll('.workspace-feed .progress-row').length !== 3
+  )
+    throw Error('Loading older reports should pause on error');
+  verifyCount(8);
   flushSync(() => retry.click());
-  await waitFor('.workspace-feed .progress-row[data-update-id=third]');
-  if (olderRequests !== 2 || find('.goal-timeline-heading small')?.textContent !== '3')
-    throw Error('Expected an exact count on reaching the end of progress');
+  await waitFor('.workspace-feed .progress-row[data-update-id=older-4]');
+  if (
+    olderRequests !== 2 ||
+    document.querySelectorAll('.workspace-feed .progress-row').length !== 8
+  )
+    throw Error('Retry should append all five older reports');
+  verifyCount(8);
+  const fresh = { ...report, seq: 13, updateId: 'fresh' };
+  renderWorkspace({
+    seq: 14,
+    items: [report, fresh, { ...fresh, seq: 14, goalId: 'another', updateId: 'other' }],
+  });
+  await waitFor('.workspace-feed .progress-row[data-update-id=fresh]');
+  verifyCount(9);
+  renderWorkspace({ seq: 15, items: [fresh] });
+  verifyCount(9);
   click('.goal-tabs button');
   click('button.goal-complete');
   const dialog = await waitFor('dialog.completion-check');

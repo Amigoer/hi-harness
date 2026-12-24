@@ -148,7 +148,7 @@ In the desktop goal workspace, open **Schedules** and expand an execution to see
 
 ### Read progress by scope
 
-In the desktop goal workspace, progress loads in pages of 20 as you scroll. A count such as `20+` means more reports are available. Once the last page arrives, the count shows the total. If a page fails, retry from the same position.
+With `goalId`, the first history page returns `totalCount` for all goal and task reports visible to the caller under that goal, independent of page size and day limits. The desktop workspace loads at most 20 reports across two active days per page by default. Scrolling, retrying and switching tabs leave the count unchanged. Each new report increases it once.
 
 - Add `goalId` to filter before pagination. For example, `client.goalUpdatesFeedV2({ goalId, limit: 30 })` returns only that goal’s updates. Keep the same filter for older pages and incremental requests. Reset both cursor and sequence when switching goals.
 - Use `GET /v1/goals/{goalId}/progress?scope=goal_only&limit=20` for overall updates. Only display the page as goal-wide when `scopeApplied` is `goal_only`. Older runtimes can ignore the filter. Omitting the scope returns mixed history. If `hasLegacy` is true, request `scope=legacy_only` separately for the read-only archive.
