@@ -3695,7 +3695,7 @@ export const zhCN = {
   'desktop.ideas.repositoryInvalid':
     '请输入完整的 GitHub 仓库地址，例如 https://github.com/owner/repo。',
   'desktop.ideas.previewMessage': '预览消息',
-  'desktop.ideas.sendMain': '发送到主聊',
+  'desktop.ideas.sendMain': '立即开始',
   'desktop.ideas.messageTooLong': '消息超过 32,000 字符的发送上限。',
   'desktop.ideas.openConnections': '打开连接器',
   'desktop.ideas.checkCreated': '暂时无法确认是否创建成功，请先在目标列表中查看。',
@@ -8070,7 +8070,7 @@ export const en = {
   'desktop.ideas.repositoryInvalid':
     'Enter a GitHub repository URL, such as https://github.com/owner/repo.',
   'desktop.ideas.previewMessage': 'Preview message',
-  'desktop.ideas.sendMain': 'Send to Main',
+  'desktop.ideas.sendMain': 'Start now',
   'desktop.ideas.messageTooLong': 'This message exceeds the limit of 32,000 characters.',
   'desktop.ideas.openConnections': 'Open connectors',
   'desktop.ideas.checkCreated': 'Creation unconfirmed. Check Goals before trying again.',
