@@ -6,9 +6,11 @@ import { useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import '../src/renderer/app/styles.css';
+import '../src/renderer/pages/chat/cards/card-tabs.css';
 import '../src/renderer/ui/dialog-layout.css';
 import { IdeaPreview } from '../src/renderer/pages/ideas/idea-preview';
 import '../src/renderer/pages/ideas/ideas.css';
+import { GoalUpdatesPanel } from '../src/renderer/pages/goals/goal-updates';
 import { GoalRules } from '../src/renderer/pages/goals/goal-detail';
 import { GoalWorkspace } from '../src/renderer/pages/goals/goal-workspace';
 import { GoalDetailFrame, GoalPage } from '../src/renderer/pages/goals/goal-page';
@@ -449,6 +451,49 @@ async function verifyWorkspace() {
   )
     throw Error('The idea preview needs a scrollable message and a visible action');
 }
+function verifyProgressEmptyStates() {
+  let ideasOpened = 0;
+  for (const filtered of [false, true]) {
+    flushSync(() =>
+      root.render(
+        <section className="page card-tab updates-page" style={{ height: '75vh' }}>
+          <div className="card-tab-surface">
+            <header className="card-tab-header progress-header">
+              <h1>Progress</h1>
+              <button type="button">Filter</button>
+            </header>
+            <GoalUpdatesPanel
+              feed={{ items: [], loading: false }}
+              filtered={filtered}
+              onTask={() => {}}
+              onGoal={() => true}
+              onIdeas={() => ideasOpened++}
+            />
+          </div>
+        </section>,
+      ),
+    );
+    const page = document.querySelector('.updates-page');
+    const header = page.querySelector('.progress-header');
+    const empty = page.querySelector('.ui-empty-state');
+    const centerX = (rect) => (rect.left + rect.right) / 2;
+    const targetX = centerX(page.getBoundingClientRect());
+    const title = empty.querySelector('h3');
+    if (Math.abs(centerX(title.getBoundingClientRect()) - targetX) > 1)
+      throw Error('The progress empty state is offset from the content center');
+    if (
+      empty.getBoundingClientRect().height <
+      (page.getBoundingClientRect().bottom - header.getBoundingClientRect().bottom) * 0.8
+    )
+      throw Error('The progress empty state should fill the space below the header');
+    const action = empty.querySelector('button');
+    if (Boolean(action) === filtered)
+      throw Error('Only the unfiltered empty state should offer an Ideas action');
+    action?.click();
+  }
+  if (ideasOpened !== 1) throw Error('The empty state should open Ideas');
+}
 verifyWorkspace().then(() => {
+  verifyProgressEmptyStates();
   document.body.dataset.verification = 'passed';
 });
